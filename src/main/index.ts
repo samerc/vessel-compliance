@@ -3356,6 +3356,14 @@ app.whenReady().then(() => {
     requireSession(event)
     return db.getDataValidationResults()
   })
+  safeHandle('compliance:dismissDataQuality', async (event, ruleId: string, itemId: string) => {
+    const user = await requirePermission(event, 'vessels:edit')
+    return db.dismissDataQualityItem(String(ruleId), String(itemId), user.username)
+  })
+  safeHandle('compliance:restoreDataQuality', async (event, ruleId: string) => {
+    await requirePermission(event, 'vessels:edit')
+    return db.restoreDataQualityItems(String(ruleId))
+  })
 
   // Custom Validation Rules
   safeHandle('validationRules:getAll', (event) => {
@@ -8924,6 +8932,7 @@ app.whenReady().then(() => {
           if (vessel) {
             replacements['{{vesselName}}'] = vessel.name || ''
             replacements['{{imoNumber}}'] = vessel.imo_number || ''
+            replacements['{{registryNumber}}'] = vessel.registry_number || ''
             replacements['{{vesselType}}'] = vessel.vessel_type || ''
             replacements['{{flagState}}'] = vessel.flagStateName || ''
             replacements['{{grossTonnage}}'] = vessel.gross_tonnage

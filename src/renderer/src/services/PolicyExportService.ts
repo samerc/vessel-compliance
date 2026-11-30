@@ -1,3 +1,4 @@
+import { vesselNumber } from '../../../shared/vesselNumbers'
 import { saveFile, savePolicyFile } from '../utils/saveFile'
 import {
   Document,
@@ -94,6 +95,8 @@ export interface BlueCardData {
   policyNumber: string
   vesselName: string
   imoNumber: string
+  /** Printed under its own label when the vessel has no IMO number */
+  registryNumber?: string | null
   flagState: string
   grossTonnage: number | string
   inceptionDate: string
@@ -388,7 +391,10 @@ function buildBbcWrcPage(
         ? `${portOfRegistry.toUpperCase()}${data.flagState ? ' / ' + data.flagState.toUpperCase() : ''}`
         : data.flagState?.toUpperCase() || ''
     ),
-    bcDetailRow('IMO NUMBER', data.imoNumber)
+    bcDetailRow(
+      vesselNumber(data.imoNumber, data.registryNumber, 'IMO NUMBER', 'REGISTRY NUMBER').label,
+      vesselNumber(data.imoNumber, data.registryNumber).value
+    )
   )
 
   children.push(
@@ -565,7 +571,10 @@ function buildMlcPage(
   // 3. Vessel details table — same design as BBC/WRC (reuse bcDetailRow)
   const vesselRows = [
     bcDetailRow('NAME OF SHIP', data.vesselName),
-    bcDetailRow('IMO NUMBER', data.imoNumber),
+    bcDetailRow(
+      vesselNumber(data.imoNumber, data.registryNumber, 'IMO NUMBER', 'REGISTRY NUMBER').label,
+      vesselNumber(data.imoNumber, data.registryNumber).value
+    ),
     bcDetailRow('DISTINCTIVE NUMBER OR LETTERS', data.callSign || ''),
     bcDetailRow(
       'PORT OF REGISTRY',
@@ -1161,6 +1170,7 @@ interface AltScopedRow {
 interface PolVesselInfo {
   name: string
   imo?: string
+  registry?: string | null
   built?: number
   rebuilt?: number | null
   gt?: number
@@ -1521,6 +1531,7 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
       vesselInfo = {
         name: realVessel.name || vesselInfo.name,
         imo: realVessel.imoNumber || vesselInfo.imo,
+        registry: realVessel.registryNumber || vesselInfo.registry,
         built: realVessel.builtYear || vesselInfo.built,
         rebuilt: realVessel.rebuiltYear ?? vesselInfo.rebuilt,
         gt: realVessel.grossTonnage || vesselInfo.gt,
@@ -1843,6 +1854,7 @@ function polGetVesselInfo(
     return {
       name: reg.name,
       imo: reg.imoNumber,
+      registry: reg.registryNumber,
       built: reg.builtYear,
       rebuilt: reg.rebuiltYear,
       gt: reg.grossTonnage,
@@ -1855,6 +1867,7 @@ function polGetVesselInfo(
   return {
     name: qv.name || 'Unknown',
     imo: qv.imoNumber,
+    registry: qv.registryNumber,
     built: qv.builtYear,
     rebuilt: qv.rebuiltYear,
     gt: qv.grossTonnage,
@@ -2751,7 +2764,7 @@ function polBuildVesselTable(data: PolicyExportData): Table {
       vi.built ? (vi.rebuilt ? `${vi.built} - Rebuilt: ${vi.rebuilt}` : String(vi.built)) : '-'
     ],
     ['GT', vi.gt ? Number(vi.gt).toLocaleString() : '-'],
-    ['IMO Number', vi.imo || '-'],
+    [vesselNumber(vi.imo, vi.registry).label, vesselNumber(vi.imo, vi.registry).value || '-'],
     [
       'Classification',
       (data.vessel && data.vesselClassificationNames[data.vessel.id]) || vi.classification || '-'
@@ -6988,7 +7001,7 @@ export async function loadDeclarationFields(policyId: string): Promise<Declarati
     reinsured: data.companyName + ', LEBANON.',
     assuredText: assuredLines.join('\n'),
     vesselName: vi.name,
-    vesselImo: vi.imo || '',
+    vesselImo: vesselNumber(vi.imo, vi.registry).text,
     vesselSumInsured: sumInsured.main,
     vesselSumInsuredIV: sumInsured.second,
     vesselTotalValue: sumInsured.total,

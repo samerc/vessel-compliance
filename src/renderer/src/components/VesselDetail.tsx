@@ -1,3 +1,4 @@
+import { imoWarning } from '../../../shared/vesselNumbers'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   ArrowLeft,
@@ -448,6 +449,7 @@ export default function VesselDetail({
   }
   const [editName, setEditName] = useState(vessel.name)
   const [editImo, setEditImo] = useState(vessel.imoNumber)
+  const [editRegistry, setEditRegistry] = useState(vessel.registryNumber || '')
   const [editingExpiry, setEditingExpiry] = useState<Record<string, string>>({})
   const [editingReceived, setEditingReceived] = useState<Record<string, string>>({})
   // Asked after a file is linked or replaced (table view): its received and expiry dates
@@ -586,6 +588,7 @@ export default function VesselDetail({
     isEditing &&
     (editName !== (vessel.name || '') ||
       editImo !== (vessel.imoNumber || '') ||
+      editRegistry !== (vessel.registryNumber || '') ||
       editBuiltYear !== (vessel.builtYear?.toString() || '') ||
       editRebuiltYear !== (vessel.rebuiltYear?.toString() || '') ||
       editGrossTonnage !== (vessel.grossTonnage?.toString() || '') ||
@@ -925,6 +928,7 @@ export default function VesselDetail({
     setIsEditing(false)
     setEditName(vessel.name)
     setEditImo(vessel.imoNumber)
+    setEditRegistry(vessel.registryNumber || '')
     setEditBuiltYear(vessel.builtYear?.toString() || '')
     setEditRebuiltYear(vessel.rebuiltYear?.toString() || '')
     setShowRebuiltYear(!!vessel.rebuiltYear)
@@ -968,7 +972,7 @@ export default function VesselDetail({
   })
 
   const handleSaveVessel = async (): Promise<void> => {
-    if (!editName.trim() || !editImo.trim()) return
+    if (!editName.trim()) return
     // A changed name: renamed, or a typo?
     if (editName.trim() !== (vessel.name || '').trim()) setAskRename(true)
     else await saveVesselDetails()
@@ -981,7 +985,8 @@ export default function VesselDetail({
       flagStateId: vessel.flagStateId || '',
       classificationSociety: vessel.classificationSociety || ''
     }
-    // Derive classification text from junction table selection
+    // The class is the linked societies only; the text column is a copy the server rebuilds
+    // from the links (no link = no class)
     const classText =
       vesselClassificationIds.size > 0
         ? classSocieties
@@ -989,12 +994,13 @@ export default function VesselDetail({
             .sort((a, b) => (b.isIacs ? 1 : 0) - (a.isIacs ? 1 : 0))
             .map((cs) => cs.abbreviation || cs.name)
             .join(' / ')
-        : editClassification || null
+        : null
     await window.api.updateVessel(
       vessel.id,
       {
         name: editName,
-        imoNumber: editImo,
+        imoNumber: editImo.trim(),
+        registryNumber: editRegistry.trim() || null,
         builtYear: editBuiltYear ? parseInt(editBuiltYear) : null,
         rebuiltYear: editRebuiltYear ? parseInt(editRebuiltYear) : null,
         grossTonnage: editGrossTonnage ? parseFloat(editGrossTonnage) : null,
@@ -1009,13 +1015,14 @@ export default function VesselDetail({
     setVessel((v) => ({
       ...v,
       name: editName,
-      imoNumber: editImo,
+      imoNumber: editImo.trim(),
+      registryNumber: editRegistry.trim() || undefined,
       builtYear: editBuiltYear ? parseInt(editBuiltYear) : undefined,
       rebuiltYear: editRebuiltYear ? parseInt(editRebuiltYear) : undefined,
       grossTonnage: editGrossTonnage ? parseFloat(editGrossTonnage) : undefined,
       vesselTypeId: editVesselType || undefined,
       vesselType: vesselTypes.find((vt) => vt.id === editVesselType)?.name || undefined,
-      classificationSociety: editClassification || undefined,
+      classificationSociety: classText || undefined,
       callSign: editCallSign || undefined,
       flagStateId: selectedFlagStateId || undefined
     }))
@@ -1372,16 +1379,34 @@ export default function VesselDetail({
                 style={{ fontSize: '2.5rem', width: '100%', textTransform: 'uppercase' }}
                 aria-label="Vessel name"
               />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <span className="field-label">IMO</span>
-                <input
-                  type="text"
-                  value={editImo}
-                  onChange={(e) => setEditImo(e.target.value)}
-                  style={{ padding: '4px 8px', borderRadius: '4px', width: '160px' }}
-                  aria-label="IMO number"
-                />
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span className="field-label">IMO</span>
+                  <input
+                    type="text"
+                    value={editImo}
+                    onChange={(e) => setEditImo(e.target.value)}
+                    style={{ padding: '4px 8px', borderRadius: '4px', width: '160px' }}
+                    aria-label="IMO number"
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <span className="field-label">Registry No.</span>
+                  <input
+                    type="text"
+                    value={editRegistry}
+                    onChange={(e) => setEditRegistry(e.target.value.toUpperCase())}
+                    style={{ padding: '4px 8px', borderRadius: '4px', width: '160px' }}
+                    aria-label="Registry number"
+                    title="Flag registry / official number, for a vessel without an IMO number"
+                  />
+                </div>
               </div>
+              {(imoWarning(editImo) || (!editImo.trim() && !editRegistry.trim())) && (
+                <span style={{ fontSize: '0.8rem', color: 'var(--warning)' }}>
+                  {imoWarning(editImo) || 'Fill in the IMO number or the registry number.'}
+                </span>
+              )}
               <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <span className="field-label">Built</span>
@@ -1796,11 +1821,19 @@ export default function VesselDetail({
                     <>
                       {flag && <span>Flag {strong(flag.name)}</span>}
                       <span>
-                        IMO{' '}
+                        {vessel.imoNumber || !vessel.registryNumber ? 'IMO' : 'Reg. No.'}{' '}
                         <span className="mono" style={{ color: 'var(--text-primary)' }}>
-                          {vessel.imoNumber || '-'}
+                          {vessel.imoNumber || vessel.registryNumber || '-'}
                         </span>
                       </span>
+                      {vessel.imoNumber && vessel.registryNumber && (
+                        <span>
+                          Reg. No.{' '}
+                          <span className="mono" style={{ color: 'var(--text-primary)' }}>
+                            {vessel.registryNumber}
+                          </span>
+                        </span>
+                      )}
                       {typeName && <span>{strong(typeName)}</span>}
                       {vessel.builtYear && (
                         <span>

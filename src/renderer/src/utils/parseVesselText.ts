@@ -10,6 +10,7 @@ import type { ClassificationSociety, FlagState, VesselType } from '../../../shar
 export interface ParsedVesselFields {
   name?: string
   imoNumber?: string
+  registryNumber?: string
   builtYear?: string
   rebuiltYear?: string
   grossTonnage?: string
@@ -42,7 +43,9 @@ const LABELS: [LabelField, string][] = [
   ['name', 'vessel'],
   ['name', 'ship'],
   ['name', 'name'],
-  ['imoNumber', 'imo(?:\\s*(?:no\\.?|number|nr\\.?|#))?'],
+  ['imoNumber', 'imo(?:\\s*(?:no\\.?|n°|number|nr\\.?|#))?'],
+  ['registryNumber', 'reg(?:istry|istration|\\.)?\\s*(?:no\\.?|n°|number|nr\\.?|#)'],
+  ['registryNumber', 'official\\s*(?:no\\.?|n°|number|nr\\.?|#)'],
   ['rebuiltYear', 're-?buil[dt](?:\\s+(?:in|year))?'],
   ['rebuiltYear', 'year\\s+(?:of\\s+)?re-?buil[dt]'],
   ['rebuiltYear', 'convert(?:ed|ion)(?:\\s+(?:in|year))?'],
@@ -110,7 +113,8 @@ const LABELS: [LabelField, string][] = [
 const ORDERED = [...LABELS].sort((a, b) => b[1].length - a[1].length)
 const LABEL_RE = new RegExp(
   // A label starts a line or follows a separator (; | , / tab, bullet, or 2+ spaces)
-  '(?<=^|[\\n;|,/\\t•]|\\s{2})[ \\t]*(?:[-*•]\\s*|\\d{1,2}[.)]\\s+)?(' +
+  // (or a full stop: "IMO 7812945. Class INSB")
+  '(?<=^|[\\n;|,/\\t•]|\\s{2}|[a-z0-9]\\.\\s)[ \\t]*(?:[-*•]\\s*|\\d{1,2}[.)]\\s+)?(' +
     ORDERED.map((l) => l[1]).join('|') +
     ")(?![a-z0-9'])[ \\t]*(?:\\([^)\\n]{0,20}\\))?[ \\t]*([:=]+|[-–—](?=\\s)|\\.{2,}|\\t)?[ \\t]*",
   'gim'
@@ -257,6 +261,20 @@ const TYPE_WORDS: Record<string, string> = {
   'container vessel': 'container carrier',
   containership: 'container carrier',
   reefer: 'refrigerated',
+  'roro passenger': 'ro ro pax',
+  'ro ro passenger': 'ro ro pax',
+  'roro passenger ship': 'ro ro pax',
+  'roro pax': 'ro ro pax',
+  ropax: 'ro ro pax',
+  'ro pax': 'ro ro pax',
+  roro: 'ro ro',
+  'roro vessel': 'ro ro',
+  cement: 'cement carrier',
+  'cement carrier vessel': 'cement carrier',
+  'chemical tanker vessel': 'chemical tanker',
+  'lpg carrier': 'gas carrier lpg',
+  'lpg tanker': 'gas carrier lpg',
+  'gas carrier': 'gas carrier lpg',
   tug: 'tug',
   tugboat: 'tug'
 }
@@ -385,6 +403,11 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
         if (d) set('imoNumber', d[0])
         break
       }
+      case 'registryNumber': {
+        const r = v.match(/^[A-Z0-9][A-Z0-9 ./-]{0,30}/i)
+        if (r) set('registryNumber', r[0].trim().toUpperCase())
+        break
+      }
       case 'builtYear': {
         const ys = years(v)
         if (ys[0]) set('builtYear', String(ys[0]))
@@ -446,6 +469,17 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
       src.match(/\bIMO\b\D{0,12}?(\d{7})(?!\d)/i)?.[1] ||
       [...src.matchAll(/(?<![\d.,])\d{7}(?![\d.,])/g)].map((m) => m[0]).find(isImo)
     if (d) values.imoNumber = d
+  }
+  // A type written without a label: "MV X, Roro-Passenger, Lebanon flag, ..."
+  if (!values.vesselType) {
+    for (const part of src.split(/[,;\n|]/)) {
+      const hit = matchType(part, lists.types)
+      if (hit) {
+        values.vesselType = hit.name
+        inList.vesselType = true
+        break
+      }
+    }
   }
   // "MV OCEAN STAR" anywhere
   if (!values.name) {

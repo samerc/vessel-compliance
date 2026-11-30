@@ -35,7 +35,10 @@ export interface Fleet {
 export interface Vessel {
   id: string
   name: string
+  /** '' when the vessel has no IMO number (then registryNumber is set) */
   imoNumber: string
+  /** Flag registry / official number, for vessels without an IMO number */
+  registryNumber?: string
   fleetId?: string
   ofacCheckedAt?: string
   ofacMatchFound?: boolean
@@ -579,6 +582,7 @@ export interface SurveyWarranty {
   // joined fields from queries
   vesselName?: string
   imoNumber?: string
+  registryNumber?: string | null
   customerName?: string
   fleetName?: string
   policyTypeName?: string
@@ -1483,6 +1487,7 @@ export interface QuotationNewVessel {
   quotationId: string
   name: string
   imoNumber?: string
+  registryNumber?: string | null
   builtYear?: number
   rebuiltYear?: number | null
   grossTonnage?: number
@@ -1519,6 +1524,7 @@ export interface QuotationVessel {
   // populated from vessels table when vesselId is set
   name?: string
   imoNumber?: string
+  registryNumber?: string
   builtYear?: number
   rebuiltYear?: number | null
   grossTonnage?: number
@@ -2010,6 +2016,7 @@ export const TEMPLATE_PLACEHOLDERS = [
   // Vessel
   { key: '{{vesselName}}', label: 'Vessel Name', category: 'Vessel' },
   { key: '{{imoNumber}}', label: 'IMO Number', category: 'Vessel' },
+  { key: '{{registryNumber}}', label: 'Registry No.', category: 'Vessel' },
   { key: '{{vesselType}}', label: 'Vessel Type', category: 'Vessel' },
   { key: '{{flagState}}', label: 'Flag State', category: 'Vessel' },
   { key: '{{grossTonnage}}', label: 'Gross Tonnage', category: 'Vessel' },
@@ -2363,6 +2370,7 @@ export interface OpenDefectRow {
   vesselId: string
   vesselName: string
   imoNumber: string
+  registryNumber?: string | null
   surveyId: string
   surveyDate: string
   surveyorName: string | null
@@ -2398,6 +2406,7 @@ export interface EndorsementDueRow {
   endorsementReminderDate: string
   vesselName: string
   imoNumber: string
+  registryNumber?: string | null
   /** only in survey_warranty:getUnsentEndorsements */
   reference?: string | null
 }
@@ -2425,6 +2434,7 @@ export interface PolicyExpiryRow {
   vesselId: string
   vesselName: string
   imoNumber: string
+  registryNumber?: string | null
   policyTypeName: string
   policyNumber: string | null
   status: string
@@ -2499,6 +2509,7 @@ export interface PolicyRenewalRow {
   vesselId: string
   vesselName: string
   imoNumber: string
+  registryNumber?: string | null
   policyTypeName: string
   policyTypeId: string
   policyNumber: string | null
@@ -2686,6 +2697,7 @@ export interface AnalyticsVesselRow {
   id: string
   name: string
   imoNumber: string
+  registryNumber?: string | null
   fleetId: string | null
   flagStateId: string | null
   builtYear: number | null
@@ -2729,6 +2741,7 @@ export interface PolicyListRow {
   exportedAt: string | null
   vesselName: string | null
   imoNumber: string | null
+  registryNumber?: string | null
   customerName: string | null
   quotationTypeCode: string | null
   quotationTypeName: string | null
@@ -2805,6 +2818,7 @@ export interface PolicyDocument {
   quotationReference: string | null
   vesselName: string | null
   imoNumber: string | null
+  registryNumber?: string | null
   vesselType: string | null
   flagStateId: string | null
   builtYear: number | null

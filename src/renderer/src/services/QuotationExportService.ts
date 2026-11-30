@@ -1,3 +1,4 @@
+import { vesselNumber } from '../../../shared/vesselNumbers'
 import { saveFile } from '../utils/saveFile'
 import { latestIdResolver } from '../utils/settingsItems'
 import {
@@ -872,7 +873,8 @@ function getVesselInfo(
         : classAbbrev(reg.classificationSociety || qv.classification)
     return {
       name: reg.name,
-      imo: reg.imoNumber,
+      // The vessel table's IMO column: "Reg. 12345" for a vessel without an IMO number
+      imo: vesselNumber(reg.imoNumber, reg.registryNumber || qv.registryNumber).text,
       built: reg.builtYear,
       rebuilt: reg.rebuiltYear,
       gt: reg.grossTonnage,
@@ -885,7 +887,7 @@ function getVesselInfo(
   }
   return {
     name: qv.name || 'Unknown',
-    imo: qv.imoNumber,
+    imo: vesselNumber(qv.imoNumber, qv.registryNumber).text,
     built: qv.builtYear,
     rebuilt: qv.rebuiltYear,
     gt: qv.grossTonnage,

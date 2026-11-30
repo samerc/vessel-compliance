@@ -1433,6 +1433,7 @@ export default function PolicyDetail({
     policyNumber: policy?.policyNumber || '',
     vesselName: policy?.vesselName || '',
     imoNumber: policy?.imoNumber || '',
+    registryNumber: policy?.registryNumber || null,
     flagState: policy?.flagStateName || '',
     grossTonnage: policy?.grossTonnage || 0,
     inceptionDate: card.inceptionDate || policy?.inceptionDate || '',

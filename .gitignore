@@ -125,3 +125,6 @@ cargo/
 # Local test environment (test registers / folders, see test-env/setup-test-env.cjs)
 test-env/*
 !test-env/setup-test-env.cjs
+
+# One-off production data fixes (vessel names, numbers): never committed
+data-fixes/

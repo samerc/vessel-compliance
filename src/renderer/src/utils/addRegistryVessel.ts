@@ -45,6 +45,7 @@ export async function addRegistryVessel(
     order,
     name: vessel.name,
     imoNumber: vessel.imoNumber,
+    registryNumber: vessel.registryNumber || undefined,
     builtYear: vessel.builtYear,
     rebuiltYear: vessel.rebuiltYear,
     grossTonnage: vessel.grossTonnage,

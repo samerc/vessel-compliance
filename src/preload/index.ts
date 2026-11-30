@@ -463,6 +463,10 @@ const api: Api = {
     ipcRenderer.invoke('db:updateConditionSurveyEndorsement', surveyId, issued),
 
   complianceGetDataValidation: () => ipcRenderer.invoke('compliance:getDataValidation'),
+  complianceDismissDataQuality: (ruleId: string, itemId: string) =>
+    ipcRenderer.invoke('compliance:dismissDataQuality', ruleId, itemId),
+  complianceRestoreDataQuality: (ruleId: string) =>
+    ipcRenderer.invoke('compliance:restoreDataQuality', ruleId),
 
   // Survey Warranties
   surveyWarrantyGetByVessel: (vesselId) =>

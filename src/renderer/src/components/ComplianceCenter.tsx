@@ -84,7 +84,39 @@ const STATIC_RULES = [
     name: 'Orphaned entities',
     description: 'Entities not linked to any vessel'
   },
-  { id: 'empty_fleets', name: 'Empty fleets', description: 'Fleets with no vessels assigned' }
+  { id: 'empty_fleets', name: 'Empty fleets', description: 'Fleets with no vessels assigned' },
+  // Vessel particulars (ids as the server sends them)
+  {
+    id: 'vessels-bad-number',
+    name: 'Vessels with no valid IMO or registry number',
+    description: 'No IMO and no registry number, or an IMO that fails the check digit'
+  },
+  {
+    id: 'vessels-no-type',
+    name: 'Vessels without type',
+    description: 'Active vessels with no type'
+  },
+  {
+    id: 'vessels-no-flag',
+    name: 'Vessels without flag',
+    description: 'Active vessels with no flag'
+  },
+  {
+    id: 'vessels-no-class',
+    name: 'Vessels without class',
+    description: 'Active vessels linked to no class society (TBA counts as none)'
+  },
+  {
+    id: 'vessels-no-built',
+    name: 'Vessels without built year',
+    description: 'Active vessels with no built year'
+  },
+  { id: 'vessels-no-gt', name: 'Vessels without GT', description: 'Active vessels with no GT' },
+  {
+    id: 'vessels-duplicate-name',
+    name: 'Vessels with the same name',
+    description: 'Active vessels sharing a name'
+  }
 ]
 
 const RULE_FIELDS: Record<
@@ -223,6 +255,7 @@ export default function ComplianceCenter({
       category: string
       count: number
       items: { id: string; name: string; type: string }[]
+      leftAsIs?: number
     }[]
   >([])
   const [expandedRules, setExpandedRules] = useState<Set<string>>(new Set())
@@ -1412,6 +1445,29 @@ export default function ComplianceCenter({
                               >
                                 {rule.description}
                               </div>
+                              {!!rule.leftAsIs && (
+                                <div
+                                  style={{
+                                    fontSize: '0.72rem',
+                                    color: 'var(--text-secondary)',
+                                    marginTop: '2px'
+                                  }}
+                                >
+                                  {rule.leftAsIs} left as is ·{' '}
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-sm"
+                                    style={{ fontSize: '0.72rem', padding: 0 }}
+                                    onClick={async (e) => {
+                                      e.stopPropagation()
+                                      await window.api.complianceRestoreDataQuality(rule.id)
+                                      loadDataValidation()
+                                    }}
+                                  >
+                                    Show them again
+                                  </button>
+                                </div>
+                              )}
                             </td>
                             <td>
                               <span
@@ -1494,9 +1550,34 @@ export default function ComplianceCenter({
                                         }}
                                       />
                                       <span style={{ fontWeight: '500' }}>{item.name}</span>
+                                      {item.type === 'vessel' && rule.id.startsWith('vessels-') && (
+                                        <button
+                                          type="button"
+                                          className="btn-ghost btn-sm"
+                                          title="Checked: take it off this list"
+                                          style={{
+                                            marginLeft: 'auto',
+                                            fontSize: '0.72rem',
+                                            padding: 0
+                                          }}
+                                          onClick={async (e) => {
+                                            e.stopPropagation()
+                                            await window.api.complianceDismissDataQuality(
+                                              rule.id,
+                                              item.id
+                                            )
+                                            loadDataValidation()
+                                          }}
+                                        >
+                                          Leave as is
+                                        </button>
+                                      )}
                                       <span
                                         style={{
-                                          marginLeft: 'auto',
+                                          marginLeft:
+                                            item.type === 'vessel' && rule.id.startsWith('vessels-')
+                                              ? '8px'
+                                              : 'auto',
                                           fontSize: '0.68rem',
                                           fontWeight: '600',
                                           padding: '1px 6px',

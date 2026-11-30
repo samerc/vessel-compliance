@@ -1,3 +1,4 @@
+import { imoWarning } from '../../../../shared/vesselNumbers'
 import { useState, useEffect, useCallback, Fragment } from 'react'
 import { Plus, Trash2, Layers, RefreshCw, Pencil, Check, X, ClipboardPaste } from 'lucide-react'
 import {
@@ -21,6 +22,7 @@ import { masterData } from './masterDataCache'
 const EMPTY_NEW_VESSEL = {
   name: '',
   imoNumber: '',
+  registryNumber: '',
   builtYear: '',
   rebuiltYear: '',
   grossTonnage: '',
@@ -113,6 +115,7 @@ function matchSocieties(q: string, societies: ClassificationSociety[]): Classifi
 const PASTE_FIELDS: [ParsedField, string][] = [
   ['name', 'Name'],
   ['imoNumber', 'IMO number'],
+  ['registryNumber', 'Registry No.'],
   ['builtYear', 'Built year'],
   ['rebuiltYear', 'Rebuilt year'],
   ['grossTonnage', 'Gross tonnage'],
@@ -398,6 +401,7 @@ export default function VesselTab({
         order: qVessels.length,
         name: newData.name,
         imoNumber: newData.imoNumber || undefined,
+        registryNumber: newData.registryNumber || undefined,
         builtYear: newData.builtYear ? parseInt(newData.builtYear) : undefined,
         rebuiltYear: newData.rebuiltYear ? parseInt(newData.rebuiltYear) : undefined,
         grossTonnage: newData.grossTonnage ? parseFloat(newData.grossTonnage) : undefined,
@@ -435,6 +439,7 @@ export default function VesselTab({
     setEditData({
       name: qv.name || '',
       imoNumber: qv.imoNumber || '',
+      registryNumber: qv.registryNumber || '',
       builtYear: qv.builtYear != null ? String(qv.builtYear) : '',
       rebuiltYear: qv.rebuiltYear != null ? String(qv.rebuiltYear) : '',
       grossTonnage: qv.grossTonnage != null ? String(qv.grossTonnage) : '',
@@ -451,6 +456,7 @@ export default function VesselTab({
       await window.api.updateQuotationVessel(editingId, {
         name: editData.name.toUpperCase(),
         imoNumber: editData.imoNumber || undefined,
+        registryNumber: editData.registryNumber || '',
         builtYear: editData.builtYear ? parseInt(editData.builtYear) : undefined,
         rebuiltYear: editData.rebuiltYear ? parseInt(editData.rebuiltYear) : null,
         grossTonnage: editData.grossTonnage ? parseFloat(editData.grossTonnage) : undefined,
@@ -486,6 +492,7 @@ export default function VesselTab({
         await window.api.updateQuotationVessel(qv.id, {
           name: v.name,
           imoNumber: v.imoNumber,
+          registryNumber: v.registryNumber || undefined,
           builtYear: v.builtYear,
           rebuiltYear: v.rebuiltYear ?? null,
           grossTonnage: v.grossTonnage,
@@ -577,6 +584,7 @@ export default function VesselTab({
           order: currentCount,
           name: v.name,
           imoNumber: v.imoNumber,
+          registryNumber: v.registryNumber || undefined,
           builtYear: v.builtYear,
           rebuiltYear: v.rebuiltYear,
           grossTonnage: v.grossTonnage,
@@ -890,7 +898,11 @@ export default function VesselTab({
                         fontSize: '0.8rem'
                       }}
                     >
-                      IMO: {v.imoNumber}
+                      {v.imoNumber
+                        ? `IMO: ${v.imoNumber}`
+                        : v.registryNumber
+                          ? `Reg. No.: ${v.registryNumber}`
+                          : ''}
                     </span>
                   </>
                 )}
@@ -967,13 +979,21 @@ export default function VesselTab({
                   [
                     ['name', 'Name', 'text', true],
                     ['imoNumber', 'IMO number', 'text', false],
+                    ['registryNumber', 'Registry No.', 'text', true],
                     ['builtYear', 'Built year', 'number', false],
                     ['rebuiltYear', 'Rebuilt year', 'number', false],
                     ['grossTonnage', 'Gross tonnage', 'number', false],
                     ['callSign', 'Call sign', 'text', false]
                   ] as [keyof typeof EMPTY_NEW_VESSEL, string, string, boolean][]
                 ).map(([field, label, type, upper]) => (
-                  <Field key={field} label={label} required={field === 'name'}>
+                  <Field
+                    key={field}
+                    label={label}
+                    required={field === 'name'}
+                    hint={
+                      field === 'imoNumber' ? imoWarning(newData.imoNumber) || undefined : undefined
+                    }
+                  >
                     <input
                       type={type}
                       value={newData[field]}
@@ -1077,6 +1097,7 @@ export default function VesselTab({
         // record. Use the "Refresh" button to re-sync the snapshot from the registry.
         const name = qv.name || reg?.name || '(unnamed)'
         const imo = qv.imoNumber || reg?.imoNumber
+        const registry = qv.registryNumber || reg?.registryNumber
         const built = qv.builtYear || reg?.builtYear
         const rebuilt = qv.rebuiltYear || reg?.rebuiltYear
         const gt = qv.grossTonnage || reg?.grossTonnage
@@ -1129,6 +1150,7 @@ export default function VesselTab({
                     [
                       ['name', 'Name', true],
                       ['imoNumber', 'IMO number', true],
+                      ['registryNumber', 'Registry No.', true],
                       ['builtYear', 'Built year', false],
                       ['rebuiltYear', 'Rebuilt year', false],
                       ['grossTonnage', 'Gross tonnage', false],
@@ -1138,7 +1160,16 @@ export default function VesselTab({
                       ['classification', 'Classification', false]
                     ] as [keyof typeof EMPTY_NEW_VESSEL, string, boolean][]
                   ).map(([field, label, upper]) => (
-                    <Field key={field} label={label} required={field === 'name'}>
+                    <Field
+                      key={field}
+                      label={label}
+                      required={field === 'name'}
+                      hint={
+                        field === 'imoNumber'
+                          ? imoWarning(editData.imoNumber) || undefined
+                          : undefined
+                      }
+                    >
                       {field === 'classification' ? (
                         <ClassSocietyInput
                           value={editData.classification}
@@ -1246,6 +1277,7 @@ export default function VesselTab({
                   }}
                 >
                   {imo && <span>IMO: {imo}</span>}
+                  {registry && <span>Reg. No.: {registry}</span>}
                   {built && <span>Built: {rebuilt ? `${built}/${rebuilt}` : built}</span>}
                   {gt && <span>GT: {Number(gt).toLocaleString()}</span>}
                   {flag && <span>Flag: {flag}</span>}

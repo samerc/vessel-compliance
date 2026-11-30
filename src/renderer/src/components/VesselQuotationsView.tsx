@@ -129,6 +129,7 @@ export default function VesselQuotationsView({
           order: i,
           name: v.name,
           imoNumber: v.imoNumber,
+          registryNumber: v.registryNumber || undefined,
           builtYear: v.builtYear,
           grossTonnage: v.grossTonnage,
           flag: flagName,

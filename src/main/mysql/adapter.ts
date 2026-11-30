@@ -1,3 +1,4 @@
+import { isValidImo } from '../../shared/vesselNumbers'
 import { createPool, Pool, PoolConnection } from 'mysql2/promise'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type {
@@ -1277,6 +1278,27 @@ export class MySQLAdapter {
       }
       if (!vesselColNames.includes('call_sign')) {
         await this.pool.query('ALTER TABLE vessels ADD COLUMN call_sign VARCHAR(50) NULL')
+      }
+      // Flag registry / official number, for vessels without an IMO number
+      if (!vesselColNames.includes('registry_number')) {
+        await this.pool.query('ALTER TABLE vessels ADD COLUMN registry_number VARCHAR(50) NULL')
+      }
+      // Data quality: items the user chose to leave as they are (per rule)
+      await this.pool.query(`CREATE TABLE IF NOT EXISTS data_quality_dismissals (
+        rule_id VARCHAR(64) NOT NULL,
+        item_id VARCHAR(36) NOT NULL,
+        dismissed_by VARCHAR(100) NULL,
+        dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (rule_id, item_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+      {
+        const [qvRegCols] = await this.pool.query(
+          "SHOW COLUMNS FROM quotation_vessels LIKE 'registry_number'"
+        )
+        if ((qvRegCols as RowDataPacket[]).length === 0)
+          await this.pool.query(
+            'ALTER TABLE quotation_vessels ADD COLUMN registry_number VARCHAR(50) NULL'
+          )
       }
 
       await addIndexIfNotExists('vessels', 'idx_vessels_fleet', 'fleet_id')
@@ -6944,7 +6966,7 @@ export class MySQLAdapter {
     if (!this.pool) return []
     try {
       const [rows] = await this.pool.query(
-        'SELECT v.id, v.name, v.imo_number as imoNumber, v.fleet_id as fleetId, v.ofac_checked_at as ofacCheckedAt, v.ofac_match_found as ofacMatchFound, v.ofac_status as ofacStatus, v.is_active as isActive, v.customer_id as customerId, v.customer_type as customerType, v.policy_expiry_date as policyExpiryDate, v.notes, v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage, COALESCE(vt.name, v.vessel_type) as vesselType, v.vessel_type_id as vesselTypeId, v.classification_society as classificationSociety, v.call_sign as callSign FROM vessels v LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id'
+        'SELECT v.id, v.name, v.imo_number as imoNumber, v.registry_number as registryNumber, v.fleet_id as fleetId, v.ofac_checked_at as ofacCheckedAt, v.ofac_match_found as ofacMatchFound, v.ofac_status as ofacStatus, v.is_active as isActive, v.customer_id as customerId, v.customer_type as customerType, v.policy_expiry_date as policyExpiryDate, v.notes, v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage, COALESCE(vt.name, v.vessel_type) as vesselType, v.vessel_type_id as vesselTypeId, v.classification_society as classificationSociety, v.call_sign as callSign FROM vessels v LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id'
       )
       return (rows as Row<Vessel>[]).map((r) => ({
         ...r,
@@ -6957,7 +6979,7 @@ export class MySQLAdapter {
     } catch {
       // Fallback if vessel_type_id column doesn't exist yet
       const [rows] = await this.pool.query(
-        'SELECT id, name, imo_number as imoNumber, fleet_id as fleetId, ofac_checked_at as ofacCheckedAt, ofac_match_found as ofacMatchFound, ofac_status as ofacStatus, is_active as isActive, customer_id as customerId, customer_type as customerType, policy_expiry_date as policyExpiryDate, notes, flag_state_id as flagStateId, built_year as builtYear, rebuilt_year as rebuiltYear, gross_tonnage as grossTonnage, vessel_type as vesselType, classification_society as classificationSociety, call_sign as callSign FROM vessels'
+        'SELECT id, name, imo_number as imoNumber, registry_number as registryNumber, fleet_id as fleetId, ofac_checked_at as ofacCheckedAt, ofac_match_found as ofacMatchFound, ofac_status as ofacStatus, is_active as isActive, customer_id as customerId, customer_type as customerType, policy_expiry_date as policyExpiryDate, notes, flag_state_id as flagStateId, built_year as builtYear, rebuilt_year as rebuiltYear, gross_tonnage as grossTonnage, vessel_type as vesselType, classification_society as classificationSociety, call_sign as callSign FROM vessels'
       )
       return (rows as Row<Vessel>[]).map((r) => ({
         ...r,
@@ -6987,16 +7009,16 @@ export class MySQLAdapter {
     const offset = (page - 1) * limit
 
     let query =
-      'SELECT vessels.id, vessels.name, vessels.imo_number as imoNumber, vessels.fleet_id as fleetId, vessels.ofac_checked_at as ofacCheckedAt, vessels.ofac_match_found as ofacMatchFound, vessels.ofac_status as ofacStatus, vessels.is_active as isActive, vessels.customer_id as customerId, vessels.customer_type as customerType, vessels.policy_expiry_date as policyExpiryDate, vessels.notes, vessels.flag_state_id as flagStateId, vessels.built_year as builtYear, vessels.rebuilt_year as rebuiltYear, vessels.gross_tonnage as grossTonnage, COALESCE(vt.name, vessels.vessel_type) as vesselType, vessels.vessel_type_id as vesselTypeId, vessels.classification_society as classificationSociety, vessels.call_sign as callSign FROM vessels LEFT JOIN vessel_types vt ON vessels.vessel_type_id = vt.id'
+      'SELECT vessels.id, vessels.name, vessels.imo_number as imoNumber, vessels.registry_number as registryNumber, vessels.fleet_id as fleetId, vessels.ofac_checked_at as ofacCheckedAt, vessels.ofac_match_found as ofacMatchFound, vessels.ofac_status as ofacStatus, vessels.is_active as isActive, vessels.customer_id as customerId, vessels.customer_type as customerType, vessels.policy_expiry_date as policyExpiryDate, vessels.notes, vessels.flag_state_id as flagStateId, vessels.built_year as builtYear, vessels.rebuilt_year as rebuiltYear, vessels.gross_tonnage as grossTonnage, COALESCE(vt.name, vessels.vessel_type) as vesselType, vessels.vessel_type_id as vesselTypeId, vessels.classification_society as classificationSociety, vessels.call_sign as callSign FROM vessels LEFT JOIN vessel_types vt ON vessels.vessel_type_id = vt.id'
     let countQuery = 'SELECT COUNT(*) as total FROM vessels'
     const conditions: string[] = []
     const values: SqlValue[] = []
 
     if (search) {
       conditions.push(
-        '(vessels.name LIKE ? OR vessels.imo_number LIKE ? OR EXISTS (SELECT 1 FROM vessel_name_history vnh WHERE vnh.vessel_id = vessels.id AND vnh.previous_name LIKE ?))'
+        '(vessels.name LIKE ? OR vessels.imo_number LIKE ? OR vessels.registry_number LIKE ? OR EXISTS (SELECT 1 FROM vessel_name_history vnh WHERE vnh.vessel_id = vessels.id AND vnh.previous_name LIKE ?))'
       )
-      values.push(`%${search}%`, `%${search}%`, `%${search}%`)
+      values.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`)
     }
 
     if (fleetId !== undefined && fleetId !== 'all') {
@@ -7081,21 +7103,23 @@ export class MySQLAdapter {
   async addVessel(vessel: Omit<Vessel, 'id'>): Promise<Vessel> {
     if (!this.pool) throw new Error('DB Not connected')
 
-    // Check for duplicate IMO
-    const [existing] = await this.pool.query('SELECT id FROM vessels WHERE imo_number = ?', [
-      vessel.imoNumber
-    ])
-    if ((existing as RowDataPacket[]).length > 0) {
-      throw new Error(`Vessel with IMO number ${vessel.imoNumber} already exists`)
+    // Check for duplicate IMO (a vessel without one has '' and is never a duplicate)
+    const imo = (vessel.imoNumber || '').trim()
+    if (imo) {
+      const [existing] = await this.pool.query('SELECT id FROM vessels WHERE imo_number = ?', [imo])
+      if ((existing as RowDataPacket[]).length > 0) {
+        throw new Error(`Vessel with IMO number ${imo} already exists`)
+      }
     }
 
     const id = uuidv4()
     await this.pool.execute(
-      'INSERT INTO vessels (id, name, imo_number, fleet_id, ofac_checked_at, ofac_match_found, ofac_status, is_active, customer_id, customer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO vessels (id, name, imo_number, registry_number, fleet_id, ofac_checked_at, ofac_match_found, ofac_status, is_active, customer_id, customer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         id,
         vessel.name,
-        vessel.imoNumber,
+        imo,
+        (vessel.registryNumber || '').trim() || null,
         vessel.fleetId || null,
         formatDateForMySQL(vessel.ofacCheckedAt),
         vessel.ofacMatchFound || false,
@@ -7118,7 +7142,7 @@ export class MySQLAdapter {
 
     // Fetch current vessel for audit logging
     const [currentRows] = await this.pool.query<RowDataPacket[]>(
-      'SELECT name, imo_number, fleet_id, flag_state_id, built_year, rebuilt_year, gross_tonnage, vessel_type, vessel_type_id, classification_society, call_sign, is_active, customer_id, customer_type FROM vessels WHERE id = ?',
+      'SELECT name, imo_number, registry_number, fleet_id, flag_state_id, built_year, rebuilt_year, gross_tonnage, vessel_type, vessel_type_id, classification_society, call_sign, is_active, customer_id, customer_type FROM vessels WHERE id = ?',
       [id]
     )
     const current = currentRows.length > 0 ? currentRows[0] : null
@@ -7130,6 +7154,7 @@ export class MySQLAdapter {
     const auditFields: { updateKey: keyof Vessel; dbCol: string; label: string }[] = [
       { updateKey: 'name', dbCol: 'name', label: 'Name' },
       { updateKey: 'imoNumber', dbCol: 'imo_number', label: 'IMO Number' },
+      { updateKey: 'registryNumber', dbCol: 'registry_number', label: 'Registry No.' },
       { updateKey: 'fleetId', dbCol: 'fleet_id', label: 'Fleet' },
       { updateKey: 'flagStateId', dbCol: 'flag_state_id', label: 'Flag State' },
       { updateKey: 'builtYear', dbCol: 'built_year', label: 'Built Year' },
@@ -7168,7 +7193,11 @@ export class MySQLAdapter {
     }
     if (updates.imoNumber !== undefined) {
       fields.push('imo_number = ?')
-      values.push(updates.imoNumber)
+      values.push((updates.imoNumber || '').trim())
+    }
+    if (updates.registryNumber !== undefined) {
+      fields.push('registry_number = ?')
+      values.push((updates.registryNumber || '').trim() || null)
     }
     if (updates.fleetId !== undefined) {
       fields.push('fleet_id = ?')
@@ -9526,13 +9555,22 @@ export class MySQLAdapter {
     ])) as [RowDataPacket[], unknown]
     const qv = rows[0]
     if (!qv) throw new Error('This vessel is no longer on the quotation')
-    const imo = (imoNumber || qv.imo_number || '').trim()
-    if (!imo) throw new Error('Enter the IMO or registration number')
+    const typed = (imoNumber || qv.imo_number || qv.registry_number || '').trim()
+    if (!typed) throw new Error('Enter the IMO or registration number')
+    // 7 digits = an IMO number; anything else is the flag registry / official number
+    const isImo = /^\d{7}$/.test(typed.replace(/^IMO\s*/i, ''))
+    const imo = isImo ? typed.replace(/^IMO\s*/i, '') : ''
+    const registry = isImo ? (qv.registry_number || '').trim() : typed
     const name = String(qv.name || '')
       .trim()
       .toUpperCase()
     if (!name) throw new Error('This vessel has no name on the quotation')
-    const created = await this.addVessel({ name, imoNumber: imo, isActive: true })
+    const created = await this.addVessel({
+      name,
+      imoNumber: imo,
+      registryNumber: registry || undefined,
+      isActive: true
+    })
     // The flag can be typed as its name or its code (STP)
     const [flag] = (await this.pool.query(
       'SELECT id FROM flag_states WHERE name = ? OR iso3_code = ? OR display_name = ? LIMIT 1',
@@ -9549,11 +9587,29 @@ export class MySQLAdapter {
         builtYear: qv.built_year ?? undefined,
         rebuiltYear: qv.rebuilt_year ?? undefined,
         grossTonnage: qv.gross_tonnage != null ? Number(qv.gross_tonnage) : undefined,
-        classificationSociety: qv.classification || undefined,
         callSign: qv.call_sign || undefined
       },
       changedBy
     )
+    // The class is linked to the list ("NK / INTLREG" = two societies, by name or abbreviation)
+    if (qv.classification) {
+      const [socs] = (await this.pool.query(
+        'SELECT id, name, abbreviation FROM classification_societies'
+      )) as [RowDataPacket[], unknown]
+      const ids: string[] = []
+      for (const part of String(qv.classification).split(/\s*[/+&,]\s*/)) {
+        const t = part.trim().toLowerCase()
+        const hit = t
+          ? socs.find(
+              (c) =>
+                String(c.name).toLowerCase() === t ||
+                String(c.abbreviation || '').toLowerCase() === t
+            )
+          : undefined
+        if (hit && !ids.includes(hit.id)) ids.push(hit.id)
+      }
+      if (ids.length) await this.setVesselClassifications(created.id, ids)
+    }
     // A type typed as an abbreviation (GC, BC) has no row in the list: the text is kept
     if (!type[0] && qv.vessel_type)
       await this.pool.execute('UPDATE vessels SET vessel_type = ? WHERE id = ?', [
@@ -10957,7 +11013,13 @@ export class MySQLAdapter {
         "SELECT id, name FROM vessels WHERE REPLACE(REPLACE(imo_number, ' ', ''), 'IMO', '') = ? LIMIT 1",
         [digits(imo)]
       )
-      return v[0] ? { id: v[0].id, name: v[0].name } : null
+      if (v[0]) return { id: v[0].id, name: v[0].name }
+      // A vessel without an IMO number: the sheet's number is its registry number
+      const [r] = await pool.query<RowDataPacket[]>(
+        "SELECT id, name FROM vessels WHERE REPLACE(UPPER(registry_number), ' ', '') = ? LIMIT 1",
+        [String(imo).replace(/\s/g, '').toUpperCase()]
+      )
+      return r[0] ? { id: r[0].id, name: r[0].name } : null
     }
     // Lines the import writes into notes: replaced on each import, the user's own lines stay
     const IMPORTED_DEFECT_LINE = /^(Due condition:|Reservation:|Text auto-generated)/
@@ -11255,7 +11317,7 @@ export class MySQLAdapter {
     if (!this.pool) return []
     const [rows] = await this.pool.query(`
             SELECT
-                v.id as vesselId, v.name as vesselName, v.imo_number as imoNumber,
+                v.id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                 cs.id as surveyId, cs.survey_date as surveyDate,
                 s.company_name as surveyorName,
                 sd.id as defectId, sd.defect_number as defectNumber, sd.description,
@@ -11428,7 +11490,121 @@ export class MySQLAdapter {
       items: r8.map((r) => ({ id: r.id, name: r.name, type: 'fleet' }))
     })
 
+    rules.push(...(await this.vesselParticularsRules()))
+
+    // Items the user left as they are drop out of their rule (counted apart)
+    const [dis] = (await this.pool.query(
+      'SELECT rule_id, item_id FROM data_quality_dismissals'
+    )) as QueryRows
+    const left = new Set(dis.map((d) => `${d.rule_id}|${d.item_id}`))
+    for (const r of rules) {
+      const kept = r.items.filter((i) => !left.has(`${r.id}|${i.id}`))
+      r.leftAsIs = r.items.length - kept.length
+      r.items = kept
+      r.count = kept.length
+    }
     return { rules }
+  }
+
+  /** Active vessels with missing or doubtful particulars (one rule per check) */
+  private async vesselParticularsRules(): Promise<DataValidationRuleResult[]> {
+    if (!this.pool) return []
+    const [vs] = (await this.pool.query(
+      `SELECT v.id, v.name, v.imo_number, v.registry_number, v.flag_state_id, v.vessel_type_id,
+              v.vessel_type, v.built_year, v.gross_tonnage,
+              (SELECT COUNT(*) FROM vessel_classifications vc
+                 JOIN classification_societies cs ON cs.id = vc.classification_society_id
+                WHERE vc.vessel_id = v.id AND UPPER(cs.abbreviation) <> 'TBA') AS classes
+         FROM vessels v WHERE v.is_active = TRUE ORDER BY v.name`
+    )) as QueryRows
+    const label = (v: RowDataPacket): string =>
+      v.imo_number
+        ? `${v.name} (IMO ${v.imo_number})`
+        : v.registry_number
+          ? `${v.name} (Reg. ${v.registry_number})`
+          : v.name
+    const rule = (
+      id: string,
+      name: string,
+      description: string,
+      test: (v: RowDataPacket) => boolean
+    ): DataValidationRuleResult => {
+      const items = vs.filter(test).map((v) => ({ id: v.id, name: label(v), type: 'vessel' }))
+      return { id, name, description, category: 'vessels', count: items.length, items }
+    }
+    const names = new Map<string, number>()
+    for (const v of vs) {
+      const k = String(v.name || '')
+        .trim()
+        .toUpperCase()
+      names.set(k, (names.get(k) || 0) + 1)
+    }
+    return [
+      rule(
+        'vessels-bad-number',
+        'Vessels with no valid IMO or registry number',
+        'No IMO and no registry number, or an IMO number that fails the check digit',
+        (v) => {
+          const imo = String(v.imo_number || '').trim()
+          return imo ? !isValidImo(imo) : !String(v.registry_number || '').trim()
+        }
+      ),
+      rule(
+        'vessels-no-type',
+        'Vessels without type',
+        'Active vessels with no vessel type',
+        (v) => !v.vessel_type_id && !String(v.vessel_type || '').trim()
+      ),
+      rule(
+        'vessels-no-flag',
+        'Vessels without flag',
+        'Active vessels with no flag',
+        (v) => !v.flag_state_id
+      ),
+      rule(
+        'vessels-no-class',
+        'Vessels without class',
+        'Active vessels linked to no classification society (TBA counts as none)',
+        (v) => Number(v.classes) === 0
+      ),
+      rule(
+        'vessels-no-built',
+        'Vessels without built year',
+        'Active vessels with no built year',
+        (v) => !v.built_year
+      ),
+      rule(
+        'vessels-no-gt',
+        'Vessels without GT',
+        'Active vessels with no gross tonnage',
+        (v) => !Number(v.gross_tonnage)
+      ),
+      rule(
+        'vessels-duplicate-name',
+        'Vessels with the same name',
+        'Active vessels sharing a name: leave as is when they are different ships',
+        (v) =>
+          (names.get(
+            String(v.name || '')
+              .trim()
+              .toUpperCase()
+          ) || 0) > 1
+      )
+    ]
+  }
+
+  async dismissDataQualityItem(ruleId: string, itemId: string, user: string): Promise<void> {
+    if (!this.pool) return
+    await this.pool.execute(
+      'INSERT IGNORE INTO data_quality_dismissals (rule_id, item_id, dismissed_by) VALUES (?, ?, ?)',
+      [ruleId, itemId, user]
+    )
+  }
+
+  /** Show a rule's left-as-is items again */
+  async restoreDataQualityItems(ruleId: string): Promise<void> {
+    if (!this.pool) return
+    await this.pool.execute('DELETE FROM data_quality_dismissals WHERE rule_id = ?', [ruleId])
   }
 
   // --- Custom Validation Rules ---
@@ -11709,7 +11885,7 @@ export class MySQLAdapter {
                 sw.condition_survey_id as conditionSurveyId,
                 sw.reference,
                 sw.created_at as createdAt,
-                v.name as vesselName, v.imo_number as imoNumber, v.is_active as vesselIsActive,
+                v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, v.is_active as vesselIsActive,
                 COALESCE(ce.name, e.name) as customerName,
                 f.name as fleetName,
                 pt.name as policyTypeName,
@@ -11749,7 +11925,7 @@ export class MySQLAdapter {
     const [rows] = await this.pool.query(
       `
             SELECT sw.id, sw.description, sw.status,
-                v.name as vesselName, v.imo_number as imoNumber,
+                v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                 (SELECT swr.next_reminder_date FROM survey_warranty_reminders swr WHERE swr.warranty_id = sw.id ORDER BY swr.created_at DESC LIMIT 1) as nextReminderDate
             FROM survey_warranties sw
             JOIN vessels v ON v.id = sw.vessel_id
@@ -14194,6 +14370,7 @@ export class MySQLAdapter {
                     qv.order_index as \`order\`,
                     COALESCE(v.name, qv.name) as name,
                     COALESCE(v.imo_number, qv.imo_number) as imoNumber,
+                    COALESCE(v.registry_number, qv.registry_number) as registryNumber,
                     COALESCE(v.built_year, qv.built_year) as builtYear,
                     COALESCE(v.rebuilt_year, qv.rebuilt_year) as rebuiltYear,
                     COALESCE(v.gross_tonnage, qv.gross_tonnage) as grossTonnage,
@@ -14254,12 +14431,13 @@ export class MySQLAdapter {
     callSign?: string
     agreedValue?: number | null
     ivValue?: number | null
+    registryNumber?: string
   }): Promise<QuotationVessel> {
     if (!this.pool) throw new Error('DB not connected')
     const id = uuidv4()
     await this.pool.execute(
-      `INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, agreed_value, iv_value)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, registry_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, agreed_value, iv_value)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         data.quotationId,
@@ -14268,6 +14446,7 @@ export class MySQLAdapter {
         data.order,
         data.name || null,
         data.imoNumber || null,
+        data.registryNumber || null,
         data.builtYear || null,
         data.rebuiltYear || null,
         data.grossTonnage || null,
@@ -14305,6 +14484,7 @@ export class MySQLAdapter {
     data: Partial<{
       name: string
       imoNumber: string
+      registryNumber: string
       builtYear: number
       rebuiltYear: number | null
       grossTonnage: number
@@ -14330,6 +14510,7 @@ export class MySQLAdapter {
     const colMap: Record<string, string> = {
       name: 'name',
       imoNumber: 'imo_number',
+      registryNumber: 'registry_number',
       builtYear: 'built_year',
       rebuiltYear: 'rebuilt_year',
       grossTonnage: 'gross_tonnage',
@@ -17452,7 +17633,7 @@ export class MySQLAdapter {
       for (const qv of qVessels as RowDataPacket[]) {
         if (!qv.vessel_id) continue
         const [vRows] = await fk.query(
-          'SELECT name, imo_number, built_year, rebuilt_year, gross_tonnage, flag_state_id, vessel_type, classification_society, call_sign FROM vessels WHERE id = ?',
+          'SELECT name, imo_number, registry_number, built_year, rebuilt_year, gross_tonnage, flag_state_id, vessel_type, classification_society, call_sign FROM vessels WHERE id = ?',
           [qv.vessel_id]
         )
         const v = (vRows as RowDataPacket[])[0]
@@ -17474,10 +17655,11 @@ export class MySQLAdapter {
           if ((cRows as RowDataPacket[]).length > 0) className = (cRows as RowDataPacket[])[0].name
         }
         await fk.execute(
-          `UPDATE quotation_vessels SET name = ?, imo_number = ?, built_year = ?, rebuilt_year = ?, gross_tonnage = ?, flag = ?, vessel_type = ?, classification = ?, call_sign = ? WHERE id = ?`,
+          `UPDATE quotation_vessels SET name = ?, imo_number = ?, registry_number = ?, built_year = ?, rebuilt_year = ?, gross_tonnage = ?, flag = ?, vessel_type = ?, classification = ?, call_sign = ? WHERE id = ?`,
           [
             v.name,
             v.imo_number,
+            v.registry_number,
             v.built_year,
             v.rebuilt_year,
             v.gross_tonnage,
@@ -19684,11 +19866,51 @@ export class MySQLAdapter {
       `UPDATE classification_societies SET ${fields.join(', ')} WHERE id = ?`,
       values
     )
+    // The vessels' class text shows the abbreviation: rebuild it for the linked vessels
+    if (
+      updates.name !== undefined ||
+      updates.abbreviation !== undefined ||
+      updates.isIacs !== undefined
+    )
+      await this.syncVesselClassText({ societyId: id })
   }
 
   async deleteClassificationSociety(id: string): Promise<void> {
     if (!this.pool) return
+    const [linked] = await this.pool.query(
+      'SELECT DISTINCT vessel_id FROM vessel_classifications WHERE classification_society_id = ?',
+      [id]
+    )
+    await this.pool.execute(
+      'DELETE FROM vessel_classifications WHERE classification_society_id = ?',
+      [id]
+    )
     await this.pool.execute('DELETE FROM classification_societies WHERE id = ?', [id])
+    for (const r of linked as RowDataPacket[])
+      await this.syncVesselClassText({ vesselId: r.vessel_id })
+  }
+
+  /**
+   * vessels.classification_society is a copy of the linked societies (IACS first, abbreviations,
+   * " / "), kept for the exports and reports that read it. Only the links are edited; this
+   * rebuilds the copy for one vessel, the vessels linked to one society, or every vessel.
+   */
+  async syncVesselClassText(scope: { vesselId?: string; societyId?: string } = {}): Promise<void> {
+    if (!this.pool) return
+    const where = scope.vesselId
+      ? 'WHERE v.id = ?'
+      : scope.societyId
+        ? 'WHERE v.id IN (SELECT vessel_id FROM vessel_classifications WHERE classification_society_id = ?)'
+        : ''
+    await this.pool.execute(
+      `UPDATE vessels v SET v.classification_society = (
+         SELECT GROUP_CONCAT(DISTINCT COALESCE(NULLIF(cs.abbreviation, ''), cs.name)
+                ORDER BY cs.is_iacs DESC, cs.order_index ASC SEPARATOR ' / ')
+         FROM vessel_classifications vc
+         JOIN classification_societies cs ON cs.id = vc.classification_society_id
+         WHERE vc.vessel_id = v.id) ${where}`,
+      scope.vesselId ? [scope.vesselId] : scope.societyId ? [scope.societyId] : []
+    )
   }
 
   async reorderClassificationSocieties(ids: string[]): Promise<void> {
@@ -19721,12 +19943,13 @@ export class MySQLAdapter {
   ): Promise<void> {
     if (!this.pool) return
     await this.pool.execute('DELETE FROM vessel_classifications WHERE vessel_id = ?', [vesselId])
-    for (const csId of classificationSocietyIds) {
+    for (const csId of new Set(classificationSocietyIds)) {
       await this.pool.execute(
         'INSERT INTO vessel_classifications (id, vessel_id, classification_society_id) VALUES (?, ?, ?)',
         [uuidv4(), vesselId, csId]
       )
     }
+    await this.syncVesselClassText({ vesselId })
   }
 
   // --- Vessel Types ---
@@ -20255,7 +20478,7 @@ export class MySQLAdapter {
                     pd.commission_percent as commissionPercent,
                     pd.created_at as createdAt,
                     pd.exported_at as exportedAt,
-                    v.name as vesselName, v.imo_number as imoNumber,
+                    v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     COALESCE(ce.name, q.co_name, e.name) as customerName,
                     qt.code as quotationTypeCode, qt.name as quotationTypeName,
                     qt.id as policyTypeId, qt.name as policyTypeName,
@@ -20619,7 +20842,7 @@ export class MySQLAdapter {
       `
             SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName,
                    q.reference_number as quotationReference, q.premium_currency as premiumCurrency,
-                   v.name as vesselName, v.imo_number as imoNumber, v.vessel_type as vesselType,
+                   v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, v.vessel_type as vesselType,
                    v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage,
                    v.classification_society as classificationSociety, v.fleet_id as fleetId, v.call_sign as callSign,
                    fs.name as flagStateName, fs.iso3_code as flagIso3Code,
@@ -22402,7 +22625,7 @@ export class MySQLAdapter {
   async getExpiredActivePolicies(): Promise<PolicyExpiryRow[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber,
+      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     pt.name as policyTypeName, vdp.policy_number as policyNumber, vdp.status,
                     vpv.value_date as endDate
              FROM vessel_dynamic_policies vdp
@@ -22599,7 +22822,7 @@ export class MySQLAdapter {
   async getExpiringSoonPolicies(daysAhead = 90): Promise<PolicyExpiryRow[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber,
+      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     pt.name as policyTypeName, vdp.policy_number as policyNumber, vdp.status,
                     vpv.value_date as endDate
              FROM vessel_dynamic_policies vdp
@@ -22628,7 +22851,7 @@ export class MySQLAdapter {
     const endYear = month === 12 ? year + 1 : year
     const endDate = `${endYear}-${String(endMonth).padStart(2, '0')}-01`
     const [rows] = await this.pool.query(
-      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber,
+      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     pt.name as policyTypeName, pt.id as policyTypeId, vdp.policy_number as policyNumber,
                     vpv.value_date as endDate,
                     ce.name as customerName, vdp.customer_type as customerType,
@@ -22684,7 +22907,7 @@ export class MySQLAdapter {
   async getRenewalPipeline(dateFrom: string, dateTo: string): Promise<PolicyRenewalRow[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber,
+      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     pt.name as policyTypeName, pt.id as policyTypeId,
                     vdp.policy_number as policyNumber,
                     vdp.status, vdp.renewal_status_id as renewalStatusId,
@@ -24646,7 +24869,7 @@ export class MySQLAdapter {
 
     // Main vessel query
     const [vessels] = await this.pool.execute(
-      `SELECT v.id, v.name, v.imo_number AS imoNumber, v.fleet_id AS fleetId, v.flag_state_id AS flagStateId,
+      `SELECT v.id, v.name, v.imo_number AS imoNumber, v.registry_number AS registryNumber, v.fleet_id AS fleetId, v.flag_state_id AS flagStateId,
                     v.built_year AS builtYear, v.rebuilt_year AS rebuiltYear, v.gross_tonnage AS grossTonnage,
                     COALESCE(avt.name, v.vessel_type) AS vesselType, v.vessel_type_id AS vesselTypeId,
                     v.is_active AS isActive, v.customer_id AS customerId, v.customer_type AS customerType,
@@ -26353,12 +26576,12 @@ export class MySQLAdapter {
     const [vessels, entities, quotations, policies] = await Promise.all([
       this.pool
         .query(
-          `SELECT id, name, imo_number AS imoNumber, is_active AS isActive
+          `SELECT id, name, imo_number AS imoNumber, registry_number AS registryNumber, is_active AS isActive
                  FROM vessels
-                 WHERE name LIKE ? OR imo_number LIKE ?
+                 WHERE name LIKE ? OR imo_number LIKE ? OR registry_number LIKE ?
                  ORDER BY is_active DESC, name ASC
                  LIMIT ?`,
-          [like, like, perCategory]
+          [like, like, like, perCategory]
         )
         .then(([rows]) => rows as Row<GlobalSearchResults['vessels'][number]>[]),
 

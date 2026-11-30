@@ -226,6 +226,8 @@ export interface DataValidationRuleResult {
   category: string
   count: number
   items: { id: string; name: string; type: string }[]
+  /** Items the user chose to leave as they are (not in items / count) */
+  leftAsIs?: number
 }
 
 /** A survey warranty template as listed (title is null when not set) */

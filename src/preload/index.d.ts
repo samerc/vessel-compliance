@@ -725,8 +725,12 @@ export interface Api {
       category: string
       count: number
       items: Array<{ id: string; name: string; type: string }>
+      leftAsIs?: number
     }>
   }>
+  /** Data quality: leave one item of a rule as it is / show a rule's left items again */
+  complianceDismissDataQuality: (ruleId: string, itemId: string) => Promise<void>
+  complianceRestoreDataQuality: (ruleId: string) => Promise<void>
 
   // Survey Warranties
   surveyWarrantyGetByVessel: (vesselId: string) => Promise<SurveyWarranty[]>
@@ -1532,6 +1536,7 @@ export interface Api {
     order: number
     name?: string
     imoNumber?: string
+    registryNumber?: string
     builtYear?: number
     rebuiltYear?: number | null
     grossTonnage?: number

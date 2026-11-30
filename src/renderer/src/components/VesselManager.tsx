@@ -1,3 +1,4 @@
+import { imoWarning } from '../../../shared/vesselNumbers'
 import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -126,6 +127,7 @@ export default function VesselManager({
   const [newVessel, setNewVessel] = useState({
     name: '',
     imo: '',
+    registry: '',
     fleetId: '',
     customerId: '',
     customerType: '' as '' | 'broker' | 'direct'
@@ -344,7 +346,7 @@ export default function VesselManager({
 
   const handleAddVessel = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!newVessel.name || !newVessel.imo) return
+    if (!newVessel.name || (!newVessel.imo.trim() && !newVessel.registry.trim())) return
 
     setIsAdding(true)
     try {
@@ -354,7 +356,8 @@ export default function VesselManager({
 
       const result = await window.api.addVessel({
         name: newVessel.name,
-        imoNumber: newVessel.imo,
+        imoNumber: newVessel.imo.trim(),
+        registryNumber: newVessel.registry.trim() || undefined,
         fleetId: newVessel.fleetId,
         customerId: newVessel.customerId || undefined,
         customerType: newVessel.customerType || undefined,
@@ -368,7 +371,14 @@ export default function VesselManager({
       }
 
       const vessel = result.data
-      setNewVessel({ name: '', imo: '', fleetId: '', customerId: '', customerType: '' })
+      setNewVessel({
+        name: '',
+        imo: '',
+        registry: '',
+        fleetId: '',
+        customerId: '',
+        customerType: ''
+      })
       showSuccess(`Vessel "${vessel.name}" registered successfully`)
       loadData()
       setOpenInEditMode(true)
@@ -721,13 +731,36 @@ export default function VesselManager({
                   placeholder="Vessel Name"
                 />
               </Field>
-              <Field label="IMO number" htmlFor="qr-vessel-imo">
+              <Field
+                label="IMO number"
+                htmlFor="qr-vessel-imo"
+                hint={imoWarning(newVessel.imo) || undefined}
+              >
                 <input
                   id="qr-vessel-imo"
                   type="text"
                   value={newVessel.imo}
                   onChange={(e) => setNewVessel({ ...newVessel, imo: e.target.value })}
                   placeholder="IMO No."
+                />
+              </Field>
+              <Field
+                label="Registry No."
+                htmlFor="qr-vessel-registry"
+                hint={
+                  !newVessel.imo.trim() && !newVessel.registry.trim()
+                    ? 'Fill in the IMO number or, for a vessel without one, its registry number'
+                    : undefined
+                }
+              >
+                <input
+                  id="qr-vessel-registry"
+                  type="text"
+                  value={newVessel.registry}
+                  onChange={(e) =>
+                    setNewVessel({ ...newVessel, registry: e.target.value.toUpperCase() })
+                  }
+                  placeholder="Registry / official No."
                 />
               </Field>
               <Field label="Fleet">
@@ -958,7 +991,14 @@ export default function VesselManager({
                 className="btn-secondary"
                 onClick={() => {
                   setShowQuickAdd(false)
-                  setNewVessel({ name: '', imo: '', fleetId: '', customerId: '', customerType: '' })
+                  setNewVessel({
+                    name: '',
+                    imo: '',
+                    registry: '',
+                    fleetId: '',
+                    customerId: '',
+                    customerType: ''
+                  })
                 }}
               >
                 <X size={16} /> Cancel
@@ -1527,7 +1567,9 @@ export default function VesselManager({
                     {visibleSet.has('imo') && (
                       <td className="muted">
                         <Hash size={14} style={{ marginRight: '4px' }} />{' '}
-                        <span className="mono">{v.imoNumber}</span>
+                        <span className="mono">
+                          {v.imoNumber || (v.registryNumber ? `Reg. ${v.registryNumber}` : '')}
+                        </span>
                       </td>
                     )}
                     {visibleSet.has('vesselType') && (

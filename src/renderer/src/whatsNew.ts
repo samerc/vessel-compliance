@@ -26,6 +26,21 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'vessel-registry-data-quality',
+    date: '2026-11-30',
+    items: [
+      {
+        tag: 'New',
+        text: 'Vessels: a Registry No. field for vessels without an IMO number. Documents print it when there is no IMO, and search finds it. A mistyped IMO number is flagged as you type.'
+      },
+      {
+        tag: 'New',
+        text: 'Compliance Center > Data Quality lists vessels with no valid IMO or registry number, or no type, flag, class, built year or GT. Mark one "Leave as is" to take it off the list.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'survey-excel-import',
     date: '2026-11-26',
     items: [

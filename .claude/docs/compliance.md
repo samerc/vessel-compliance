@@ -123,7 +123,8 @@ Named screening report generated from the Sanctions Search page ("Check Report" 
 
 ### Data Validation Rules
 
-- **Built-in Rules**: 8 predefined (vessels without customer, entities without email, etc.)
+- **Built-in Rules**: 8 predefined (vessels without customer, entities without email, etc.) + vessel particulars (2026-11-30, active vessels): no valid IMO / registry number (IMO check digit), no type, no flag, no class (TBA = none), no built year, no GT, same name. `vesselParticularsRules()` in the adapter
+- **Leave as is**: a vessel item of a `vessels-*` rule can be taken off its list (`data_quality_dismissals` rule_id + item_id; `compliance:dismissDataQuality`, permission vessels:edit); the rule shows "N left as is · Show them again" (`compliance:restoreDataQuality` clears the rule's list)
 - **Custom Rules** (`custom_validation_rules`): Admin-created with entity type, field, operator, value, severity
 - **Compliance Center Tab**: "Data Quality" with toggle on/off per rule
 - **Operators**: is_null, is_empty, equals, not_equals, less_than, greater_than, contains, not_contains

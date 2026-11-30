@@ -134,6 +134,18 @@ Vessel type stored as FK reference, not text. Renaming a type in settings auto-r
 - **Edit**: Hidden "+ Rebuilt Year" button, expandable
 - **Display**: "1972/1992" in quotations/reports, "Built: 1972 - Rebuilt: 1992" in policies
 
+### Class = the links only (2026-11-30)
+
+- The class is `vessel_classifications` (vessel -> `classification_societies`, several = dual class). `vessels.classification_society` is a COPY the adapter rebuilds (`syncVesselClassText`: IACS first, abbreviations, " / ") on every `setVesselClassifications`, and for the linked vessels when a society is renamed / deleted (deleting a society now removes its links). Exports, reports, endorsement triggers and audit keep reading the copy. VesselDetail no longer saves a typed class (no link = no class); `createVesselFromQuotationVessel` links the quotation's class by name / abbreviation ("NK / INTLREG" = two links)
+- "TBA" (To Be Advised) is a list entry for quotations whose class is not given yet; it counts as no class in Data Quality
+- One-off data cleanup 2026-11 (lists merged, typed classes linked, registry numbers moved): scripts in the gitignored `data-fixes/`, run by the user on prod; review page with the decisions: claude.ai artifact (see memory project_vessel_data_cleanup)
+
+### IMO and Registry No. (2026-11-30)
+
+- `vessels.registry_number` / `quotation_vessels.registry_number`: the flag registry / official number of a vessel without an IMO number. `imo_number` stays NOT NULL ('' = none); an empty IMO is never a duplicate on add
+- New vessel needs one of the two; editing allows neither (placeholders kept for later) but warns. `shared/vesselNumbers.ts`: `isValidImo` (check digit), `imoWarning` (shown under IMO fields: vessel page, Register Vessel, quotation vessel card), `vesselNumber` (what documents print: IMO, else "Registry No." label / "Reg. X" in an IMO column: blue cards, policy / DA / CA vessel tables, quotation vessel table; templates get `{{registryNumber}}`)
+- Search (vessel list, Ctrl+K) finds the registry number; the survey Excel import falls back to it when the sheet's IMO matches no vessel; quotation->vessel conversion puts a non-7-digit number in Registry No.
+
 ### Vessel Classification Change
 
 - **Confirmation modal**: When selecting a new class and one exists, asks "Replace" or "Add Alongside"

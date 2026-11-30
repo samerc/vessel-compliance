@@ -59,6 +59,7 @@ export async function buildTemplateContext(opts: {
       if (vessel) {
         ctx['{{vesselName}}'] = vessel.name || ''
         ctx['{{imoNumber}}'] = vessel.imoNumber || ''
+        ctx['{{registryNumber}}'] = vessel.registryNumber || ''
         ctx['{{vesselType}}'] = vessel.vesselType || ''
         ctx['{{grossTonnage}}'] = vessel.grossTonnage ? String(vessel.grossTonnage) : ''
         ctx['{{builtYear}}'] = vessel.builtYear ? String(vessel.builtYear) : ''
