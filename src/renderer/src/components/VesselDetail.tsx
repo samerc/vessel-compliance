@@ -573,7 +573,6 @@ export default function VesselDetail({
   const [showAddClass, setShowAddClass] = useState(false)
   const [newClassName, setNewClassName] = useState('')
   const [newClassAbbr, setNewClassAbbr] = useState('')
-  const [editClassification, setEditClassification] = useState(vessel.classificationSociety || '')
   const [vesselClassificationIds, setVesselClassificationIds] = useState<Set<string>>(new Set())
   const [classConfirm, setClassConfirm] = useState<{
     show: boolean
@@ -594,7 +593,6 @@ export default function VesselDetail({
       editGrossTonnage !== (vessel.grossTonnage?.toString() || '') ||
       (editVesselType !== (vessel.vesselTypeId || '') &&
         editVesselType !== (vessel.vesselType || '')) ||
-      editClassification !== (vessel.classificationSociety || '') ||
       editCallSign !== (vessel.callSign || '') ||
       selectedFlagStateId !== (vessel.flagStateId || ''))
   useUnsavedGuard(particularsDirty)
@@ -934,7 +932,6 @@ export default function VesselDetail({
     setShowRebuiltYear(!!vessel.rebuiltYear)
     setEditGrossTonnage(vessel.grossTonnage?.toString() || '')
     setEditVesselType(vessel.vesselTypeId || '')
-    setEditClassification(vessel.classificationSociety || '')
     setEditCallSign(vessel.callSign || '')
     setSelectedFlagStateId(vessel.flagStateId || '')
     const vcs = await window.api.getVesselClassifications(vessel.id)

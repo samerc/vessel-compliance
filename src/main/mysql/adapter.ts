@@ -1291,15 +1291,6 @@ export class MySQLAdapter {
         dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (rule_id, item_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
-      {
-        const [qvRegCols] = await this.pool.query(
-          "SHOW COLUMNS FROM quotation_vessels LIKE 'registry_number'"
-        )
-        if ((qvRegCols as RowDataPacket[]).length === 0)
-          await this.pool.query(
-            'ALTER TABLE quotation_vessels ADD COLUMN registry_number VARCHAR(50) NULL'
-          )
-      }
 
       await addIndexIfNotExists('vessels', 'idx_vessels_fleet', 'fleet_id')
       await addIndexIfNotExists('vessels', 'idx_vessels_active', 'is_active')
@@ -1496,6 +1487,16 @@ export class MySQLAdapter {
                 INDEX idx_qv_vessel_id (vessel_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 
+      // Registry / official number of a vessel without an IMO number (after the table exists)
+      {
+        const [qvRegCols] = await this.pool.query(
+          "SHOW COLUMNS FROM quotation_vessels LIKE 'registry_number'"
+        )
+        if ((qvRegCols as RowDataPacket[]).length === 0)
+          await this.pool.query(
+            'ALTER TABLE quotation_vessels ADD COLUMN registry_number VARCHAR(50) NULL'
+          )
+      }
       // Data migration: move existing quotations.vessel_id + quotation_new_vessels into quotation_vessels
       {
         const [existingQv] = await this.pool.query('SELECT COUNT(*) as cnt FROM quotation_vessels')
@@ -9599,6 +9600,7 @@ export class MySQLAdapter {
       const ids: string[] = []
       for (const part of String(qv.classification).split(/\s*[/+&,]\s*/)) {
         const t = part.trim().toLowerCase()
+        if (t === 'tba' || t === 'to be advised') continue
         const hit = t
           ? socs.find(
               (c) =>
