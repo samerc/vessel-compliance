@@ -597,6 +597,8 @@ export default function SanctionsSearch({
     setUpdatingLists(true)
     let total = 0
     const failed: string[] = []
+    // Why they failed (one line per distinct reason: a network block gives the same for all)
+    const reasons = new Set<string>()
     try {
       // Refresh one source at a time so the user sees live progress
       for (let i = 0; i < SANCTION_SOURCES.length; i++) {
@@ -608,16 +610,19 @@ export default function SanctionsSearch({
           const single = Array.isArray(res) ? undefined : res
           if (single && (single.error || single.status === 'error')) {
             failed.push(src)
+            if (single.error) reasons.add(single.error)
           } else {
             total += single?.count || 0
           }
-        } catch {
+        } catch (err) {
           failed.push(src)
+          reasons.add((err instanceof Error ? err.message : '') || 'Unknown error')
         }
       }
       if (failed.length > 0) {
         showError(
-          `Updated with errors — failed: ${failed.join(', ')}. ${total.toLocaleString()} entities loaded from the rest.`
+          `Updated with errors — failed: ${failed.join(', ')}. ${total.toLocaleString()} entities loaded from the rest.` +
+            (reasons.size ? ` Reason: ${[...reasons].slice(0, 2).join(' / ')}` : '')
         )
       } else {
         showSuccess(`All sanctions lists updated — ${total.toLocaleString()} entities loaded`)
