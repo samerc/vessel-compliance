@@ -1,4 +1,5 @@
 import Fuse, { type FuseResult } from 'fuse.js'
+import { net } from 'electron'
 import { readFileSync } from 'fs'
 import { SanctionsDatabase, SanctionsEntity, DataUpdate } from './SanctionsDatabase'
 import { parseOfacSdn } from './parsers/ofacParser'
@@ -19,6 +20,39 @@ const DATA_SOURCES = {
 }
 
 const FETCH_TIMEOUT = 300000 // 5 minutes
+
+/**
+ * Downloads go through Electron's network stack (net.fetch), like Chrome: it uses the Windows
+ * proxy settings and certificate store. Node's own fetch ignores both, so behind an office proxy
+ * or a firewall that inspects HTTPS every list failed with "fetch failed" (2026-12-01).
+ */
+async function download(url: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const doFetch = (u: string, init: RequestInit): Promise<Response> =>
+    typeof net?.fetch === 'function' ? net.fetch(u, init) : fetch(u, init)
+  try {
+    return await doFetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'VesselCompliance/1.0' }
+    })
+  } catch (err) {
+    // "fetch failed" alone says nothing: add the cause (ENOTFOUND, ECONNRESET, certificate...)
+    const e = err as {
+      name?: string
+      message?: string
+      cause?: { code?: string; message?: string }
+    }
+    if (e?.name === 'AbortError')
+      throw new Error(`Timed out after ${timeoutMs / 1000} s (${url})`, { cause: err })
+    const cause = e?.cause ? ` (${e.cause.code || e.cause.message || ''})` : ''
+    throw new Error(`${e?.message || 'Download failed'}${cause}: ${new URL(url).host}`, {
+      cause: err
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 const FUSE_OPTIONS = {
   keys: [
@@ -470,43 +504,20 @@ export class SanctionsService {
   }
 
   private async fetchText(url: string): Promise<string> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT)
-    try {
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'VesselCompliance/1.0' }
-      })
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
-      return await res.text()
-    } finally {
-      clearTimeout(timer)
-    }
+    const res = await download(url, FETCH_TIMEOUT)
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
+    return await res.text()
   }
 
   private async fetchBuffer(url: string): Promise<Buffer> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT)
-    try {
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'VesselCompliance/1.0' }
-      })
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
-      return Buffer.from(await res.arrayBuffer())
-    } finally {
-      clearTimeout(timer)
-    }
+    const res = await download(url, FETCH_TIMEOUT)
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`)
+    return Buffer.from(await res.arrayBuffer())
   }
 
   private async getIsfDownloadUrl(): Promise<string | null> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 30000)
-    try {
-      const res = await fetch(DATA_SOURCES.ISF_PAGE, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'VesselCompliance/1.0' }
-      })
+    {
+      const res = await download(DATA_SOURCES.ISF_PAGE, 30000)
       if (!res.ok) return null
       const html = await res.text()
       const match =
@@ -518,8 +529,6 @@ export class SanctionsService {
         return url
       }
       return null
-    } finally {
-      clearTimeout(timer)
     }
   }
 
