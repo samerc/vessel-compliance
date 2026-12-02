@@ -258,7 +258,7 @@ export default function VesselSoldModal({
         const note =
           `Cancelled ${formatDate(date)} ${time}: vessel sold.` +
           (res
-            ? ` Return premium ${cur} ${money(res.returnPremium)} (${res.remainingDays}/${res.totalDays} days` +
+            ? ` Return premium ${cur} ${money(res.returnPremium)} (${daysText(res.remainingDays)}/${daysText(res.totalDays)} days` +
               (res.given ? `, NCB/UPCC ${cur} ${money(res.given.total)} reclaimed` : '') +
               ').' +
               (parseFloat(c.commission) > 0
@@ -441,7 +441,7 @@ export default function VesselSoldModal({
               style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '2px 0 8px' }}
             >
               Cancelled from {formatDate(date)} {time}. The return premium is pro-rata over the
-              policy&apos;s own period, as in the Pro-Rata calculator.
+              policy&apos;s own period, to the hour: the time of sale counts.
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {policies.map((p) => (
@@ -461,6 +461,9 @@ export default function VesselSoldModal({
     </Modal>
   )
 }
+
+/** Days with decimals from the hourly pro-rata: "365", "30.92" */
+const daysText = (d: number): string => (Number.isInteger(d) ? String(d) : d.toFixed(2))
 
 /** One active policy: its period and premium, what happens to it, and its return premium */
 function SalePolicyCard({
@@ -532,7 +535,8 @@ function SalePolicyCard({
         <div style={{ marginTop: '8px', fontSize: '0.84rem' }}>
           {res ? (
             <div>
-              {res.remainingDays} of {res.totalDays} days: {cur} {money(res.grossReturn)}
+              {daysText(res.remainingDays)} of {daysText(res.totalDays)} days (to the hour): {cur}{' '}
+              {money(res.grossReturn)}
               {res.given && ` less NCB/UPCC ${cur} ${money(res.given.total)}`} ={' '}
               <strong style={{ color: res.returnPremium <= 0 ? 'var(--danger)' : undefined }}>
                 return premium {cur} {money(res.returnPremium)}
