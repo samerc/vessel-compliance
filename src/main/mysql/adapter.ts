@@ -20015,7 +20015,29 @@ export class MySQLAdapter {
              FROM vessel_audit_log WHERE vessel_id = ? ORDER BY changed_at DESC`,
       [vesselId]
     )
-    return rows as VesselAuditEntry[]
+    // Older entries (the first import, Feb 2026) stored the flag / customer / type / fleet id:
+    // show the name instead
+    const entries = rows as VesselAuditEntry[]
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    const ids = [
+      ...new Set(
+        entries
+          .flatMap((e) => [e.oldValue, e.newValue])
+          .filter((v): v is string => !!v && UUID.test(v))
+      )
+    ]
+    if (ids.length === 0) return entries
+    const ph = ids.map(() => '?').join(',')
+    const [names] = await this.pool.query(
+      `SELECT id, name FROM flag_states WHERE id IN (${ph})
+       UNION ALL SELECT id, name FROM entities WHERE id IN (${ph})
+       UNION ALL SELECT id, name FROM vessel_types WHERE id IN (${ph})
+       UNION ALL SELECT id, name FROM fleets WHERE id IN (${ph})`,
+      [...ids, ...ids, ...ids, ...ids]
+    )
+    const nameOf = new Map((names as RowDataPacket[]).map((r) => [r.id, r.name as string]))
+    const show = (v: string | null): string | null => (v && nameOf.get(v)) || v
+    return entries.map((e) => ({ ...e, oldValue: show(e.oldValue), newValue: show(e.newValue) }))
   }
 
   async addVesselAuditEntry(
