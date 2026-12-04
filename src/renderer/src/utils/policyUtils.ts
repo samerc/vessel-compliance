@@ -19,18 +19,6 @@ function isHullPolicy(p: VesselDynamicPolicy): boolean {
 }
 
 /**
- * Returns all active P&I policies with their end dates (for multi-policy picker).
- */
-export function getActivePIPolicies(
-  policies: VesselDynamicPolicy[]
-): { policy: VesselDynamicPolicy; endDate: string | undefined }[] {
-  if (!policies || policies.length === 0) return []
-  return policies
-    .filter((p) => p.status === 'active' && isPIPolicy(p))
-    .map((p) => ({ policy: p, endDate: getEndDate(p) }))
-}
-
-/**
  * Resolves the effective policy expiry date for a vessel based on its active dynamic policies.
  * If preferredPolicyId is provided, use that specific policy.
  * Otherwise: P&I first, then Hull, then undefined.

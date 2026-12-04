@@ -23,8 +23,6 @@ import {
   RefreshCcw,
   Users,
   MessageSquare,
-  LayoutGrid,
-  List,
   Search,
   Clock,
   ArrowRight,
@@ -68,7 +66,6 @@ import { resolveEffectivePolicyExpiry } from '../utils/policyUtils'
 import { effectiveDocExpiry, getDocStatus, type DocStatus } from '../utils/docStatus'
 import 'flag-icons/css/flag-icons.min.css'
 
-import VesselDocumentsView from './VesselDocumentsView'
 import DocumentFiling, { DOCUMENTS_FILED_EVENT } from './DocumentFiling'
 import DocumentDatesModal, { type DocumentDatesRequest } from './DocumentDatesModal'
 import DocumentHistoryModal from './DocumentHistoryModal'
@@ -125,7 +122,7 @@ export default function VesselDetail({
   }
   const [docTypes, setDocTypes] = useState<DocumentType[]>([])
   const [vesselDocs, setVesselDocs] = useState<VesselDocument[]>([])
-  // Earlier files per document type (table view; the card view loads its own)
+  // Earlier files per document type
   const [docHistory, setDocHistory] = useState<DocumentHistoryEntry[]>([])
   const [docHistoryFor, setDocHistoryFor] = useState<{ id: string; name: string } | null>(null)
   useEffect(() => {
@@ -616,9 +613,6 @@ export default function VesselDetail({
       /* only a preference */
     }
   }
-  const [useCardDocs, setUseCardDocs] = useState(
-    () => localStorage.getItem('vessel_doc_card_view') === '1'
-  )
   const [showAddCustomDoc, setShowAddCustomDoc] = useState(false)
   // Table view: show only documents with this status ('attention' = missing/expired/expiring)
   const [docTableFilter, setDocTableFilter] = useState<
@@ -2556,30 +2550,6 @@ export default function VesselDetail({
                   <FolderSearch size={15} />
                   Remap Files
                 </button>
-                <button
-                  onClick={() => {
-                    const next = !useCardDocs
-                    setUseCardDocs(next)
-                    localStorage.setItem('vessel_doc_card_view', next ? '1' : '0')
-                  }}
-                  title={useCardDocs ? 'Switch to table view' : 'Switch to card view'}
-                  style={{
-                    marginBottom: '2px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '6px 12px',
-                    background: 'var(--bg-card)',
-                    border: '1px solid var(--glass-border-color)',
-                    borderRadius: '8px',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.8rem',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {useCardDocs ? <List size={15} /> : <LayoutGrid size={15} />}
-                  {useCardDocs ? 'Table View' : 'Card View'}
-                </button>
               </div>
             )}
             <button
@@ -2625,21 +2595,9 @@ export default function VesselDetail({
           {detailView === 'documents' && showFiling && hasPermission('documents:upload') && (
             <DocumentFiling vessel={vessel} onFiled={loadDocuments} />
           )}
-          {detailView === 'documents' && useCardDocs && (
-            <VesselDocumentsView
-              vessel={vessel}
-              dynamicPolicies={dynamicPolicies}
-              docTypes={docTypes}
-              vesselDocs={vesselDocs}
-              customDocTypes={customDocTypes}
-              fileStatus={fileStatus}
-              onReload={loadDocuments}
-            />
-          )}
-
-          {detailView === 'documents' && !useCardDocs && (
+          {detailView === 'documents' && (
             <>
-              {/* Status filter (same rule as the card view and the Compliance Center) */}
+              {/* Status filter (same rule as the Compliance Center) */}
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '12px' }}>
                 {(
                   [

@@ -65,10 +65,10 @@ Vessel and entity documents keep their earlier files as LINKS (never copies; a f
 - Merging entities moves the source's history to the target (and keeps the source's file there when the target has its own); `remapAllFilePaths` remaps history paths (and `entity_documents`, which it missed before)
 - IPC `docHistory:list(ownerType, ownerIds[])`, `docHistory:restore(historyId)`
 
-### Vessel Document Expiry (`VesselDocumentsView`)
+### Vessel Document Expiry (Documents tab table; the card view `VesselDocumentsView` was removed 2026-12-04)
 
 - **Expiry clear button**: explicit `×` (`X` icon, 18px circle) button renders next to the expiry date input when a date is set; calls `updateVesselDocumentExpiry(..., null)` directly. Chromium date input native clear is unreliable for controlled React inputs.
-- **No dates popup for annual documents**: after linking a file of an `annualRenewal` type the dates popup (`DocumentDatesModal`) is skipped when the vessel has a P&I / H&M end date (received = today is set by the upload; a toast names the policy end date). Without a policy end date it still asks (the document's own date is then the fallback). Both the card view (VesselDocumentsView) and the table view (VesselDetail `askDocDates`)
+- **No dates popup for annual documents**: after linking a file of an `annualRenewal` type the dates popup (`DocumentDatesModal`) is skipped when the vessel has a P&I / H&M end date (received = today is set by the upload; a toast names the policy end date). Without a policy end date it still asks (the document's own date is then the fallback). The table view (VesselDetail `askDocDates`)
 - **No expiry inheritance**: `uploadDoc` sets `expiryDate: undefined` (not `existing?.expiryDate || undefined`) so a newly uploaded file never inherits the previous file's expiry date.
 - **Annual doc expiry row**: shows P&I date as a read-only cyan badge if found, plus an always-editable `<input type="date">` for the document's own stored expiry (with clear button). The doc's stored date is the fallback for compliance when no P&I policy end date is configured.
 
@@ -105,9 +105,9 @@ For `annualRenewal = true` document types, the effective expiry is inherited fro
 - **`resolveEffectivePolicyExpiry(policies)`**: filters `status === 'active'`, matches policy name containing "p&i" or "protection" first, then "hull" or "h&m". Looks for a characteristic whose name contains "end date" and returns its `valueDate`.
 - **Short-cycle rule**: if `(expiryDate − receivedDate) < 60 days`, the document is treated as **Compliant** even when it would otherwise be flagged "Expiring Soon". Rationale: a document placed today against a P&I policy expiring in 30 days was intentionally uploaded knowing its short remaining life.
 - **Helper**: `annualShortCycle(expiry, received)` — returns `true` if span < 60 days
-- **Applied in**: one shared rule in `utils/docStatus.ts` (`effectiveDocExpiry`, `getDocStatus`, `isDocExpired`) used by `VesselDocumentsView.tsx`, Home and the Compliance Center (they now count the same expired documents; "expiring soon" is 60 days on the vessel page, 30 in the Compliance Center). Home and the Compliance Center get each vessel's P&I / H&M end date from IPC `policies:getVesselPolicyExpiries`. `ReportService.ts` still has its own copy (exports unchanged)
+- **Applied in**: one shared rule in `utils/docStatus.ts` (`effectiveDocExpiry`, `getDocStatus`, `isDocExpired`) used by the vessel Documents tab, Home and the Compliance Center (they now count the same expired documents; "expiring soon" is 60 days on the vessel page, 30 in the Compliance Center). Home and the Compliance Center get each vessel's P&I / H&M end date from IPC `policies:getVesselPolicyExpiries`. `ReportService.ts` still has its own copy (exports unchanged)
 - **CRITICAL — loading order**: `dynamicPolicies` must be loaded inside `VesselDetail.loadData()` (not just on Policies/Surveys tab switch), otherwise `effectivePolicyExpiry` is always `undefined` when the Documents tab opens. The fix: add `getVesselDynamicPolicies(vessel.id)` to the supplementary try/catch blocks in `loadData()`.
-- **Editable date**: Annual doc expiry row in `VesselDocumentsView` shows a P&I reference badge (cyan, read-only) above an always-editable date input. The stored doc date is the fallback when no P&I policy end date exists; editing it does NOT override the P&I date for compliance (P&I still takes priority in `effectiveExpiry` calculation).
+- **Editable date** (was the card view; removed 2026-12-04): annual doc expiry row showed a P&I reference badge (cyan, read-only) above an always-editable date input. The stored doc date is the fallback when no P&I policy end date exists; editing it does NOT override the P&I date for compliance (P&I still takes priority in `effectiveExpiry` calculation).
 
 ### Vessel Active Status
 
