@@ -599,6 +599,23 @@ export default function VesselDetail({
   const [classSocieties, setClassSocieties] = useState<ClassificationSociety[]>([])
   const [vesselTypes, setVesselTypes] = useState<VesselType[]>([])
   const [customDocTypes, setCustomDocTypes] = useState<VesselCustomDocType[]>([])
+  // The "drop several files" bar: hidden until the user opens it (remembered per PC)
+  const [showFiling, setShowFiling] = useState(() => {
+    try {
+      return localStorage.getItem('vessel_doc_filing_open') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleFiling = (): void => {
+    const next = !showFiling
+    setShowFiling(next)
+    try {
+      localStorage.setItem('vessel_doc_filing_open', next ? '1' : '0')
+    } catch {
+      /* only a preference */
+    }
+  }
   const [useCardDocs, setUseCardDocs] = useState(
     () => localStorage.getItem('vessel_doc_card_view') === '1'
   )
@@ -2476,6 +2493,37 @@ export default function VesselDetail({
               <div
                 style={{ marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' }}
               >
+                {hasPermission('documents:upload') && (
+                  <button
+                    onClick={toggleFiling}
+                    aria-pressed={showFiling}
+                    title={
+                      showFiling
+                        ? 'Hide the bar for filing several files at once'
+                        : 'File several files at once (drop them or choose them)'
+                    }
+                    style={{
+                      marginBottom: '2px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '6px 12px',
+                      background: showFiling
+                        ? 'rgba(var(--accent-primary-rgb), 0.1)'
+                        : 'var(--bg-card)',
+                      border: showFiling
+                        ? '1px solid var(--accent-primary)'
+                        : '1px solid var(--glass-border-color)',
+                      borderRadius: '8px',
+                      color: showFiling ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Upload size={15} />
+                    File documents
+                  </button>
+                )}
                 <button
                   onClick={async () => {
                     // Load associated entity IDs for combined remap
@@ -2574,7 +2622,7 @@ export default function VesselDetail({
               onRestored={loadDocuments}
             />
           )}
-          {detailView === 'documents' && hasPermission('documents:upload') && (
+          {detailView === 'documents' && showFiling && hasPermission('documents:upload') && (
             <DocumentFiling vessel={vessel} onFiled={loadDocuments} />
           )}
           {detailView === 'documents' && useCardDocs && (
