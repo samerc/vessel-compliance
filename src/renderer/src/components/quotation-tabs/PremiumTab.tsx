@@ -448,10 +448,32 @@ export default function PremiumTab({
   const premiumLabel = hasDiscount ? 'Technical Premium' : 'Premium'
   // A new-business quotation has no previous premium: the fields show on renewals only (or
   // when a previous amount was already entered, so it can still be seen and cleared)
-  const showPrevious = !!quotation.isRenewal || quotation.previousPremiumAmount != null
+  const showPrevious =
+    !!quotation.isRenewal ||
+    quotation.previousPremiumAmount != null ||
+    quotation.previousIvPremiumAmount != null
   const showVesselPrevious =
     !!quotation.isRenewal || qVessels.some((v) => v.previousPremium != null)
   const currency = quotation.premiumCurrency || 'USD'
+
+  // Hull renewal: the previous IV premium beside each IV premium input
+  const renderPreviousIv = (): React.JSX.Element | null =>
+    showPrevious ? (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' }}>
+        <label style={{ fontSize: '0.72rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}>
+          Previous:
+        </label>
+        <MoneyInput
+          value={quotation.previousIvPremiumAmount}
+          onChange={(val) => setQ((p) => ({ ...p, previousIvPremiumAmount: val || undefined }))}
+          onBlur={(val) => updateField('previousIvPremiumAmount', val || null)}
+          placeholder="—"
+          aria-label="Previous IV premium"
+          style={{ width: '120px', fontSize: '0.78rem', color: 'var(--danger)' }}
+          showZero
+        />
+      </div>
+    ) : null
 
   const updateVesselPremium = async (
     vesselId: string,
@@ -812,6 +834,7 @@ export default function PremiumTab({
               · {numInst} × {currency} {fmtAmt(ivPayable / numInst)}
             </span>
           )}
+          {renderPreviousIv()}
         </div>
       )}
     </div>
@@ -1108,6 +1131,7 @@ export default function PremiumTab({
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                     {currency} p.a.
                   </span>
+                  {renderPreviousIv()}
                 </div>
               )}
             </div>
@@ -1615,6 +1639,7 @@ export default function PremiumTab({
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                         {currency} p.a.
                       </span>
+                      {renderPreviousIv()}
                       {numInst > 1 && ivTechnical > 0 && (
                         <span
                           style={{

@@ -1459,6 +1459,8 @@ export interface Quotation {
   voyageText?: string
   cargoClauseId?: string
   previousPremiumAmount?: number | null
+  /** Hull renewal: the expiring IV premium (H&M is previousPremiumAmount) */
+  previousIvPremiumAmount?: number | null
   isProRata?: boolean
   annualPremiumAmount?: number | null
   proRataMonths?: number | null

@@ -111,6 +111,20 @@ import {
   upccPercentText
 } from '../../../shared/premium'
 
+/**
+ * "(previously X)" shows only when there is a previous amount and it differs from the current one
+ * (compared to the cent: amounts can arrive as strings or with float noise)
+ */
+function showsPrevious(
+  prev: number | string | null | undefined,
+  current: number | string | null | undefined
+): prev is number {
+  if (prev == null || prev === '') return false
+  const cents = (v: number | string | null | undefined): number =>
+    Math.round((Number(v) || 0) * 100)
+  return cents(prev) !== cents(current)
+}
+
 // ==================== Export Snapshot ====================
 
 interface ExportSnapshot {
@@ -3939,7 +3953,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
               color: dedColor
             })
           ]
-          if (d.previousAmount != null && d.previousAmount !== d.amount) {
+          if (showsPrevious(d.previousAmount, d.amount)) {
             dedAmtRuns.push(
               new TextRun({
                 text: ` (previously ${formatCurrency(d.previousAmount, d.currency)})`,
@@ -3991,10 +4005,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
                 color: dedColor
               })
             ]
-            if (
-              d.previousSecondaryAmount != null &&
-              d.previousSecondaryAmount !== (d.secondaryAmount ?? 0)
-            ) {
+            if (showsPrevious(d.previousSecondaryAmount, d.secondaryAmount)) {
               secAmtRuns.push(
                 new TextRun({
                   text: ` (previously ${formatCurrency(d.previousSecondaryAmount, d.currency)})`,
@@ -4566,7 +4577,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
 
       // Helper: build previous premium annotation in red for per-vessel DOCX
       const vpPrevRun = (v: QuotationVessel): TextRun | null => {
-        if (v.previousPremium != null && v.previousPremium !== (v.premiumAmount || 0)) {
+        if (showsPrevious(v.previousPremium, v.premiumAmount)) {
           return new TextRun({
             text: ` (previously ${formatCurrency(v.previousPremium, wq.premiumCurrency)})`,
             size: 22,
@@ -4794,6 +4805,38 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
             premCell(amount, true, undefined, premAmtW)
           ]
         })
+      // An amount row with the previous amount in red after it (when it differs)
+      const premRowPrev = (label: string, amount: number, prev?: number | null): TableRow =>
+        !showsPrevious(prev, amount)
+          ? premRow(label, formatCurrency(amount, wq.premiumCurrency))
+          : new TableRow({
+              children: [
+                premCell(label, true, undefined, premLabelW),
+                new TableCell({
+                  borders: noBorders(),
+                  width: { size: premAmtW, type: WidthType.DXA },
+                  children: [
+                    new Paragraph({
+                      children: [
+                        new TextRun({
+                          text: formatCurrency(amount, wq.premiumCurrency),
+                          size: 22,
+                          font: 'Arial',
+                          bold: true,
+                          color: '000000'
+                        }),
+                        new TextRun({
+                          text: ` (previously ${formatCurrency(prev, wq.premiumCurrency)})`,
+                          size: 22,
+                          font: 'Arial',
+                          color: RED
+                        })
+                      ]
+                    })
+                  ]
+                })
+              ]
+            })
       const premTable = (rows: TableRow[]): Table =>
         new Table({
           width: { size: BODY_W, type: WidthType.DXA },
@@ -4843,7 +4886,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
                 font: 'Arial'
               })
             ]
-            if (dPrevS1 != null && dPrevS1 !== s1Prem)
+            if (showsPrevious(dPrevS1, s1Prem))
               s1Runs.push(
                 new TextRun({
                   text: ` (previously ${formatCurrency(dPrevS1, wq.premiumCurrency)})`,
@@ -4860,7 +4903,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
                 font: 'Arial'
               })
             ]
-            if (dPrevS2 != null && dPrevS2 !== s2Prem)
+            if (showsPrevious(dPrevS2, s2Prem))
               s2Runs.push(
                 new TextRun({
                   text: ` (previously ${formatCurrency(dPrevS2, wq.premiumCurrency)})`,
@@ -4923,7 +4966,12 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           lines.push({ label: wAltLabel, tech: alt.premiumAmount || 0 })
         }
         if (wq.ivEnabled && wq.ivPremiumAmount != null)
-          lines.push({ label: 'IV', tech: wq.ivPremiumAmount, iv: true })
+          lines.push({
+            label: 'IV',
+            tech: wq.ivPremiumAmount,
+            iv: true,
+            prev: wq.previousIvPremiumAmount ?? undefined
+          })
       } else if (
         data.agreedValueOptions.length > 0 &&
         data.agreedValueOptions.some((o) => o.premiumAmount != null)
@@ -4937,11 +4985,25 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           }
         }
         if (wq.ivEnabled && wq.ivPremiumAmount != null)
-          lines.push({ label: 'IV', tech: wq.ivPremiumAmount, iv: true })
+          lines.push({
+            label: 'IV',
+            tech: wq.ivPremiumAmount,
+            iv: true,
+            prev: wq.previousIvPremiumAmount ?? undefined
+          })
       } else if (wq.ivEnabled) {
-        lines.push({ label: 'Section A', tech: wq.premiumAmount || 0 })
+        lines.push({
+          label: 'Section A',
+          tech: wq.premiumAmount || 0,
+          prev: wq.previousPremiumAmount ?? undefined
+        })
         if (wq.ivPremiumAmount != null)
-          lines.push({ label: 'Section B', tech: wq.ivPremiumAmount, iv: true })
+          lines.push({
+            label: 'Section B',
+            tech: wq.ivPremiumAmount,
+            iv: true,
+            prev: wq.previousIvPremiumAmount ?? undefined
+          })
       } else {
         lines.push({ label: '', tech: wq.premiumAmount || 0 })
       }
@@ -4967,11 +5029,9 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           // A heading row only when several premiums follow (one premium: no empty row above it)
           if (lines.length > 1) rows.push(premRow('Technical Premium', ''))
           for (const l of lines) {
-            const hasPrev =
-              wq.previousPremiumAmount != null &&
-              wq.previousPremiumAmount !== l.tech &&
-              lines.length === 1
-            if (hasPrev) {
+            // A line's own previous (H&M / IV), else the quotation's for a single premium
+            const linePrev = l.prev ?? (lines.length === 1 ? wq.previousPremiumAmount : undefined)
+            if (showsPrevious(linePrev, l.tech)) {
               // Custom row with red previous amount
               rows.push(
                 new TableRow({
@@ -4992,7 +5052,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
                               color: '000000'
                             }),
                             new TextRun({
-                              text: ` (previously ${formatCurrency(wq.previousPremiumAmount!, wq.premiumCurrency)})`,
+                              text: ` (previously ${formatCurrency(linePrev, wq.premiumCurrency)})`,
                               size: 22,
                               font: 'Arial',
                               color: RED
@@ -5047,10 +5107,10 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
             })
           )
         } else {
-          // Simple table: just amounts
+          // Simple table: the amounts, each with its previous amount when it differs
           const rows: TableRow[] = []
           for (const l of lines) {
-            rows.push(premRow(l.label, formatCurrency(l.tech, wq.premiumCurrency)))
+            rows.push(premRowPrev(l.label, l.tech, l.prev))
           }
           if (wSectionsTotal)
             rows.push(premRow('Total', formatCurrency(wSumTech, wq.premiumCurrency)))
@@ -5071,7 +5131,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           })
         ]
         const prevAmt = singleLine.prev ?? wq.previousPremiumAmount
-        if (prevAmt != null && prevAmt !== singleLine.tech) {
+        if (showsPrevious(prevAmt, singleLine.tech)) {
           singlePremRuns.push(
             new TextRun({
               text: ` (previously ${formatCurrency(prevAmt, wq.premiumCurrency)})`,
@@ -5096,10 +5156,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
               color: '000000'
             })
           ]
-          if (
-            wq.previousPremiumAmount != null &&
-            wq.previousPremiumAmount !== (wq.premiumAmount || 0)
-          ) {
+          if (showsPrevious(wq.previousPremiumAmount, wq.premiumAmount)) {
             proRataRuns.push(
               new TextRun({
                 text: ` (previously ${formatCurrency(wq.previousPremiumAmount, wq.premiumCurrency)})`,
@@ -5136,10 +5193,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
               color: premChanged ? RED : '000000'
             })
           ]
-          if (
-            wq.previousPremiumAmount != null &&
-            wq.previousPremiumAmount !== (wq.premiumAmount || 0)
-          ) {
+          if (showsPrevious(wq.previousPremiumAmount, wq.premiumAmount)) {
             singlePremRuns.push(
               new TextRun({
                 text: ` (previously ${formatCurrency(wq.previousPremiumAmount, wq.premiumCurrency)})`,

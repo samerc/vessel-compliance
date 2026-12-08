@@ -356,6 +356,7 @@ const QUOTATION_CONTENT_COLS = [
   'annual_premium_amount',
   'pro_rata_months',
   'previous_premium_amount',
+  'previous_iv_premium_amount',
   'subjectivity_days',
   'subjectivities_filled'
 ]
@@ -5224,6 +5225,19 @@ export class MySQLAdapter {
         if ((pqCol as RowDataPacket[]).length === 0) {
           await this.pool.query(
             'ALTER TABLE quotations ADD COLUMN previous_premium_amount DECIMAL(15,2) DEFAULT NULL'
+          )
+        }
+      } catch {
+        /* idempotent migration: already applied or not applicable */
+      }
+      // Hull renewal: the previous IV premium, apart from the H&M one (user 2026-12-08)
+      try {
+        const [pivCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM quotations LIKE 'previous_iv_premium_amount'"
+        )) as QueryRows
+        if ((pivCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE quotations ADD COLUMN previous_iv_premium_amount DECIMAL(15,2) DEFAULT NULL'
           )
         }
       } catch {
@@ -14365,6 +14379,94 @@ export class MySQLAdapter {
 
   // ==================== Quotation Vessels ====================
 
+  /**
+   * A renewal quotation's previous premiums from each registry vessel's active policy of the
+   * quotation's cover (the vessel policy row: its premium is before NCB, user 2026-12-08). Fills
+   * only what is empty, never a typed value. Hull is split: H&M Premium -> the vessel's (and a
+   * single vessel quotation's) previous premium, IV Premium -> the quotation's previous IV
+   * premium (summed over the vessels). War: War Premium -> the vessel's previous premium (the
+   * register has no section 1 / 2 split). A policy in another currency is skipped.
+   * `onlyQvId` = one quotation vessel (just added). Nothing happens on a new-business quotation.
+   */
+  async fillRenewalPreviousPremiums(quotationId: string, onlyQvId?: string): Promise<void> {
+    if (!this.pool) return
+    const [qRows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT is_renewal, quotation_type_id, premium_currency, previous_premium_amount,
+              previous_iv_premium_amount
+         FROM quotations WHERE id = ?`,
+      [quotationId]
+    )
+    const q = qRows[0]
+    if (!q || !q.is_renewal || !q.quotation_type_id) return
+    const [qvRows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT id, vessel_id, previous_premium FROM quotation_vessels WHERE quotation_id = ? ORDER BY order_index',
+      [quotationId]
+    )
+    const amount = (v: unknown): number => {
+      const n = Number(v)
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0
+    }
+    let ivTotal = 0
+    let firstMain = 0
+    for (const qv of qvRows) {
+      if (!qv.vessel_id) continue
+      // The active policy (else the latest not cancelled) of this cover, latest end first
+      const [pol] = await this.pool.query<RowDataPacket[]>(
+        `SELECT vdp.id, vdp.currency
+           FROM vessel_dynamic_policies vdp
+           LEFT JOIN vessel_policy_values ve ON ve.policy_id = vdp.id
+            AND ve.characteristic_id IN (SELECT id FROM policy_type_characteristics
+                                          WHERE field_type = 'date' AND LOWER(name) LIKE '%end%')
+          WHERE vdp.vessel_id = ? AND vdp.policy_type_id = ?
+            AND COALESCE(vdp.status, '') <> 'cancelled'
+          ORDER BY vdp.status = 'active' DESC, ve.value_date DESC
+          LIMIT 1`,
+        [qv.vessel_id, q.quotation_type_id]
+      )
+      const p = pol[0]
+      if (!p) continue
+      if (p.currency && q.premium_currency && p.currency !== q.premium_currency) continue
+      const [vals] = await this.pool.query<RowDataPacket[]>(
+        `SELECT ptc.name, vpv.value_amount
+           FROM vessel_policy_values vpv
+           JOIN policy_type_characteristics ptc ON ptc.id = vpv.characteristic_id
+          WHERE vpv.policy_id = ? AND ptc.field_type = 'amount' AND LOWER(ptc.name) LIKE '%premium%'`,
+        [p.id]
+      )
+      let main = 0
+      let iv = 0
+      for (const r of vals) {
+        const name = String(r.name || '').toLowerCase()
+        if (/^iv\b/.test(name)) iv += amount(r.value_amount)
+        else if (!main) main = amount(r.value_amount)
+      }
+      if (!firstMain) firstMain = main
+      ivTotal += iv
+      if (onlyQvId && qv.id !== onlyQvId) continue
+      if (main && qv.previous_premium == null)
+        await this.pool.execute('UPDATE quotation_vessels SET previous_premium = ? WHERE id = ?', [
+          main,
+          qv.id
+        ])
+    }
+    // Quotation level: one vessel = its premium; the IV premium is one figure for the quotation
+    const sets: string[] = []
+    const vals: SqlValue[] = []
+    if (qvRows.length === 1 && firstMain && q.previous_premium_amount == null) {
+      sets.push('previous_premium_amount = ?')
+      vals.push(firstMain)
+    }
+    if (ivTotal && q.previous_iv_premium_amount == null) {
+      sets.push('previous_iv_premium_amount = ?')
+      vals.push(Math.round(ivTotal * 100) / 100)
+    }
+    if (sets.length)
+      await this.pool.execute(`UPDATE quotations SET ${sets.join(', ')} WHERE id = ?`, [
+        ...vals,
+        quotationId
+      ])
+  }
+
   async getQuotationVessels(quotationId: string): Promise<QuotationVessel[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
@@ -14461,6 +14563,11 @@ export class MySQLAdapter {
       ]
     )
     await this.syncAltVesselPremiums(data.quotationId, id)
+    // A registry vessel added to a renewal: its previous premium from its active policy
+    if (data.vesselId)
+      await this.fillRenewalPreviousPremiums(data.quotationId, id).catch((e) =>
+        console.error('[addQuotationVessel] previous premium:', e)
+      )
     return {
       id,
       quotationId: data.quotationId,
@@ -15670,6 +15777,7 @@ export class MySQLAdapter {
                 q.voyage_text,
                 q.cargo_clause_id as cargoClauseId,
                 q.previous_premium_amount as previousPremiumAmount,
+                q.previous_iv_premium_amount as previousIvPremiumAmount,
                 q.is_pro_rata as isProRata,
                 q.annual_premium_amount as annualPremiumAmount,
                 q.pro_rata_months as proRataMonths,
@@ -15724,6 +15832,8 @@ export class MySQLAdapter {
       premiumAmount: r.premiumAmount ? Number(r.premiumAmount) : undefined,
       previousPremiumAmount:
         r.previousPremiumAmount != null ? Number(r.previousPremiumAmount) : null,
+      previousIvPremiumAmount:
+        r.previousIvPremiumAmount != null ? Number(r.previousIvPremiumAmount) : null,
       ncbDiscountType: r.ncbDiscountType || 'percentage',
       ncbDiscountPercent: r.ncbDiscountPercent ? Number(r.ncbDiscountPercent) : undefined,
       ncbDiscountAmount: r.ncbDiscountAmount ? Number(r.ncbDiscountAmount) : undefined,
@@ -16087,6 +16197,25 @@ export class MySQLAdapter {
 
   async updateQuotation(id: string, updates: Partial<Quotation>): Promise<void> {
     if (!this.pool) return
+    // Switched to Renewal: fill the empty previous premiums from the vessels' active policies
+    // (only on the change: a previous premium the user cleared later stays cleared)
+    let becameRenewal = false
+    if (updates.isRenewal === true) {
+      const [cur] = await this.pool.query<RowDataPacket[]>(
+        'SELECT is_renewal FROM quotations WHERE id = ?',
+        [id]
+      )
+      becameRenewal = !!cur[0] && !cur[0].is_renewal
+    }
+    await this.updateQuotationFields(id, updates)
+    if (becameRenewal)
+      await this.fillRenewalPreviousPremiums(id).catch((e) =>
+        console.error('[updateQuotation] previous premiums:', e)
+      )
+  }
+
+  private async updateQuotationFields(id: string, updates: Partial<Quotation>): Promise<void> {
+    if (!this.pool) return
     if (updates.status === 'exported') {
       await this.markRenewalQuotationSent(id).catch((e) =>
         console.error('[updateQuotation] quotation sent date:', e)
@@ -16168,6 +16297,7 @@ export class MySQLAdapter {
       voyageText: 'voyage_text',
       cargoClauseId: 'cargo_clause_id',
       previousPremiumAmount: 'previous_premium_amount',
+      previousIvPremiumAmount: 'previous_iv_premium_amount',
       isProRata: 'is_pro_rata',
       annualPremiumAmount: 'annual_premium_amount',
       proRataMonths: 'pro_rata_months',
@@ -17529,6 +17659,7 @@ export class MySQLAdapter {
           c !== 'period_text' &&
           c !== 'is_renewal' &&
           c !== 'previous_premium_amount' &&
+          c !== 'previous_iv_premium_amount' &&
           c !== 'outstanding_premium_enabled'
       )
       await fk.execute(
@@ -17537,14 +17668,14 @@ export class MySQLAdapter {
                     id, reference_number, quotation_date, status, title, period_text, is_renewal,
                     revision_number, revision_group_id, is_locked, export_snapshot, created_by,
                     renewed_from_policy_id, renewed_from_policy_number, previous_premium_amount,
-                    outstanding_premium_enabled,
+                    previous_iv_premium_amount, outstanding_premium_enabled,
                     ${renewCols.join(', ')}
                 )
                 SELECT
                     ?, ?, CURDATE(), 'draft', NULL, ?, TRUE,
                     0, ?, FALSE, NULL, ?,
                     ?, ?, premium_amount,
-                    TRUE,
+                    iv_premium_amount, TRUE,
                     ${renewCols.join(', ')}
                 FROM quotations WHERE id = ?
             `,
