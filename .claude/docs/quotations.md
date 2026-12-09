@@ -290,7 +290,7 @@ Draft quotation references include the policy type code:
 
 - **Format**: `DRAFT-{code}-{sequential}` (e.g., `DRAFT-P-0001`, `DRAFT-H-0002`, `DRAFT-W-0003`)
 - **Applied to**: new quotations, duplicates, revisions, renewals
-- **Revision suffix**: `/RN` appended (e.g. `Q/N/P/26/1552/R1`)
+- **Revision suffix**: a revision keeps the original number + `-RN` (`Q/N/H/26/2085-R1`, `createQuotationRevision`); approving it writes no register row. The Word export prints the stored number once (`quotationRefText`; it used to add `/RN` again: "2085-R1/R1", fixed 2026-12-09)
 - **Backward compatible**: `startsWith('DRAFT-')` checks work for both old and new formats
 
 ### Custom Hull Additional Conditions

@@ -984,6 +984,18 @@ function vesselName(data: QuotationData): string {
     .join(' / ')
 }
 
+/**
+ * The quotation number as printed: a revision's number already ends in its suffix
+ * (Q/N/H/26/2085-R1) and keeps the original number; only one without it gets /RN added
+ * (printing both gave "Q/N/H/26/2085-R1/R1", read as a new number, user 2026-12-09)
+ */
+export function quotationRefText(ref: string | null | undefined, revision?: number | null): string {
+  const r = (ref || '').trim()
+  if (!r) return '-'
+  if (!revision || /[/-]R\d+$/.test(r)) return r
+  return `${r}/R${revision}`
+}
+
 function getFileName(data: QuotationData, ext: string): string {
   const year = new Date().getFullYear()
   const typeName = data.quotation.quotationTypeName || 'P&I'
@@ -5719,7 +5731,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
       spacing: { after: data.quotation.revisionNumber ? 0 : 200 },
       children: [
         new TextRun({
-          text: `Ref: ${data.quotation.referenceNumber || '-'}${data.quotation.revisionNumber ? `/R${data.quotation.revisionNumber}` : ''}`,
+          text: `Ref: ${quotationRefText(data.quotation.referenceNumber, data.quotation.revisionNumber)}`,
           size: 22,
           font: 'Arial',
           color: '000000'
