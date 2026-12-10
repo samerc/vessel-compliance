@@ -228,7 +228,8 @@ import {
   WorkflowStep,
   WorkflowTransition,
   SettingsItemKind,
-  SettingsItemUsage
+  SettingsItemUsage,
+  ConversionVesselOverrides
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
 import { addMonthsISO } from '../../shared/premium'
@@ -22108,6 +22109,8 @@ export class MySQLAdapter {
       // Per-vessel payable premium + instalment amounts (same dates as `instalments`).
       // Each vessel becomes its own policy, so each needs its own figures.
       perVessel?: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> | null
+      /** A vessel's own converter choices, keyed like perVessel (each vessel = its own policy) */
+      vesselOverrides?: Record<string, ConversionVesselOverrides> | null
       // Explicit payable premium and selected LOL / agreed-value options from the wizard
       premiumAmount?: number
       selectedLolOptionId?: string | null
@@ -22147,6 +22150,14 @@ export class MySQLAdapter {
       const vessel = vessels.find((v) => v.vesselId === vid || v.id === vid)
       // Resolve actual vessel_id (vid might be quotation_vessels junction ID or actual vessel ID)
       const actualVesselId = vessel?.vesselId || vid
+      // This vessel's own choices in the converter (period, instalments, option, commission,
+      // bank, subjectivities, blue cards...) over the ones shared by all the vessels
+      const own =
+        options.vesselOverrides?.[vid] ||
+        (vessel?.vesselId ? options.vesselOverrides?.[vessel.vesselId] : undefined) ||
+        (vessel ? options.vesselOverrides?.[vessel.id] : undefined) ||
+        {}
+      const o = { ...options, ...own }
       polDraftSeq++
       const policyNumber = typeCode
         ? `POL-DRAFT-${typeCode}-${String(polDraftSeq).padStart(4, '0')}`
@@ -22156,12 +22167,12 @@ export class MySQLAdapter {
       // This vessel's own premium + instalments when the wizard sent a per-vessel split
       // (legacy callers send one shared set, which is only right for a single vessel).
       const pv =
-        options.perVessel?.[vid] ||
-        (vessel?.vesselId ? options.perVessel?.[vessel.vesselId] : undefined) ||
-        (vessel ? options.perVessel?.[vessel.id] : undefined)
-      const commPct = Number(options.commissionPercent) || 0
+        o.perVessel?.[vid] ||
+        (vessel?.vesselId ? o.perVessel?.[vessel.vesselId] : undefined) ||
+        (vessel ? o.perVessel?.[vessel.id] : undefined)
+      const commPct = Number(o.commissionPercent) || 0
       const vesselInstalments = pv
-        ? options.instalments.map((inst, i) => {
+        ? o.instalments.map((inst, i) => {
             const amt = pv.instalmentAmounts[i] ?? 0
             return {
               ...inst,
@@ -22169,7 +22180,7 @@ export class MySQLAdapter {
               commissionAmount: Math.round(((amt * commPct) / 100) * 100) / 100
             }
           })
-        : options.instalments
+        : o.instalments
 
       // Payable premium: per-vessel → explicit amount → instalment sum → vessel premium → quotation premium
       const instalmentSum = vesselInstalments.reduce(
@@ -22178,7 +22189,7 @@ export class MySQLAdapter {
       )
       const premiumAmount = pv
         ? pv.premiumAmount
-        : options.premiumAmount ||
+        : o.premiumAmount ||
           (instalmentSum > 0
             ? instalmentSum
             : vessel?.premiumAmount || quotation.premiumAmount || 0)
@@ -22200,41 +22211,31 @@ export class MySQLAdapter {
           quotationId,
           actualVesselId,
           policyNumber,
-          options.inceptionDate,
-          options.inceptionTime,
-          options.expiryDate,
-          options.expiryTime,
-          options.timezone,
-          options.commissionPercent,
-          options.showAddresses,
-          options.bankId,
+          o.inceptionDate,
+          o.inceptionTime,
+          o.expiryDate,
+          o.expiryTime,
+          o.timezone,
+          o.commissionPercent,
+          o.showAddresses,
+          o.bankId,
           premiumAmount,
-          options.selectedAlternativeId || null,
-          options.createdBy,
-          options.exchangeRate || 1,
-          options.sectionOrder && options.sectionOrder.length > 0
-            ? JSON.stringify(options.sectionOrder)
-            : null,
-          options.selectedLolOptionId || null,
-          options.selectedAgreedValueOptionId || null,
-          options.outstandingPremiumEnabled == null
-            ? null
-            : options.outstandingPremiumEnabled
-              ? 1
-              : 0,
-          options.outstandingPremiumText ?? null,
-          options.nonRefundableType ?? null,
-          options.nonRefundablePercent ?? null,
-          options.qrEnabled ? 1 : 0,
+          o.selectedAlternativeId || null,
+          o.createdBy,
+          o.exchangeRate || 1,
+          o.sectionOrder && o.sectionOrder.length > 0 ? JSON.stringify(o.sectionOrder) : null,
+          o.selectedLolOptionId || null,
+          o.selectedAgreedValueOptionId || null,
+          o.outstandingPremiumEnabled == null ? null : o.outstandingPremiumEnabled ? 1 : 0,
+          o.outstandingPremiumText ?? null,
+          o.nonRefundableType ?? null,
+          o.nonRefundablePercent ?? null,
+          o.qrEnabled ? 1 : 0,
           openingClauseSetting,
-          options.selectedSubjectivityIds != null
-            ? JSON.stringify(options.selectedSubjectivityIds)
-            : null,
-          options.subjectivityDays ?? 7,
+          o.selectedSubjectivityIds != null ? JSON.stringify(o.selectedSubjectivityIds) : null,
+          o.subjectivityDays ?? 7,
           // keyed by the converter's vessel id (same key as vesselIds)
-          options.surveyWarrantyTexts?.[vid]
-            ? JSON.stringify(options.surveyWarrantyTexts[vid])
-            : null
+          o.surveyWarrantyTexts?.[vid] ? JSON.stringify(o.surveyWarrantyTexts[vid]) : null
         ]
       )
 
@@ -22261,18 +22262,18 @@ export class MySQLAdapter {
 
       // Insured / addresses: use the wizard-edited list for this vessel when provided,
       // otherwise auto-derive from the quotation assureds (with vessel-assured fallback).
-      const insuredForVessel = (options.insured || []).filter(
+      const insuredForVessel = (o.insured || []).filter(
         (r) => r.vesselId === vid || r.vesselId === actualVesselId
       )
-      if (Array.isArray(options.insured)) {
+      if (Array.isArray(o.insured)) {
         for (let ai = 0; ai < insuredForVessel.length; ai++) {
           const r = insuredForVessel[ai]
           const entityId =
             r.entityId ||
             (await this.entityForTypedInsured(r.entityName, {
-              userId: options.createdBy,
-              username: options.createdByName,
-              parties: options.screenedParties
+              userId: o.createdBy,
+              username: o.createdByName,
+              parties: o.screenedParties
             }))
           // Persist a brand-new address back to the entity (dedup against existing line 1)
           if (
@@ -22366,7 +22367,7 @@ export class MySQLAdapter {
       }
 
       // Create blue cards (P&I only)
-      if (options.blueCards.length > 0) {
+      if (o.blueCards.length > 0) {
         // Resolve the port of registry + flag maritime authority (for BBC/WRC "addressed to")
         // from the vessel's flag state.
         let defaultPort: string | null = null
@@ -22506,11 +22507,11 @@ export class MySQLAdapter {
           }
         }
 
-        const bcInception = options.blueCardInception || options.inceptionDate
-        const bcExpiry = options.blueCardExpiry || options.expiryDate
-        for (const cardType of options.blueCards) {
+        const bcInception = o.blueCardInception || o.inceptionDate
+        const bcExpiry = o.blueCardExpiry || o.expiryDate
+        for (const cardType of o.blueCards) {
           const cardNumber = policyNumber + '/' + cardType
-          const ov = await resolveOwnerFor(options.blueCardOwners?.[cardType] || null)
+          const ov = await resolveOwnerFor(o.blueCardOwners?.[cardType] || null)
           // BBC/WRC certificates are addressed to the flag-state maritime authority when
           // the flag ratifies the relevant convention (BBC=bunker, WRC=wreck). MLC cards
           // are addressed to the provider, so they get no flag addressee.
@@ -22554,8 +22555,8 @@ export class MySQLAdapter {
           policyTypeId: quotation.quotationTypeId,
           policyDocumentId: policyId,
           policyNumber,
-          inceptionDate: options.inceptionDate,
-          expiryDate: options.expiryDate,
+          inceptionDate: o.inceptionDate,
+          expiryDate: o.expiryDate,
           premium: premiumAmount,
           currency: quotation.premiumCurrency || 'USD',
           customerEntityId: quotation.customerEntityId || null,

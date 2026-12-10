@@ -3165,3 +3165,39 @@ export interface SettingsItemUsage {
   drafts: number
   sent: number
 }
+
+/**
+ * A vessel's own choices in the policy converter, over the ones shared by all the vessels of a
+ * multi-vessel conversion (each vessel becomes its own policy). Absent = the shared value.
+ */
+export interface ConversionVesselOverrides {
+  inceptionDate?: string
+  inceptionTime?: string
+  expiryDate?: string
+  expiryTime?: string
+  timezone?: string
+  instalments?: {
+    dueDate: string
+    premiumAmount: number
+    commissionAmount: number
+    isNonRefundable: boolean
+  }[]
+  nonRefundableType?: 'first_instalment' | 'percentage' | 'none' | null
+  nonRefundablePercent?: number | null
+  outstandingPremiumEnabled?: boolean | null
+  outstandingPremiumText?: string | null
+  commissionPercent?: number | null
+  bankId?: string | null
+  exchangeRate?: number
+  selectedAlternativeId?: string | null
+  selectedLolOptionId?: string | null
+  selectedAgreedValueOptionId?: string | null
+  sectionOrder?: string[] | null
+  qrEnabled?: boolean
+  blueCards?: string[]
+  blueCardInception?: string | null
+  blueCardExpiry?: string | null
+  blueCardOwners?: Record<string, string>
+  selectedSubjectivityIds?: string[] | null
+  subjectivityDays?: number | null
+}

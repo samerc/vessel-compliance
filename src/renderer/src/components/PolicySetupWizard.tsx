@@ -517,13 +517,9 @@ export default function PolicySetupWizard({
           })
       }
       const allInsuredRows = Object.values(insuredByVessel).flat()
-      const regOwner =
-        allInsuredRows.find((r) => r.role.toLowerCase().includes('registered owner')) ||
-        allInsuredRows[0]
-      const defaultOwnerId = regOwner?.entityId || ''
+      // No owner picked = each vessel's own Registered Owner (the conversion resolves it per
+      // vessel). A default taken from the first vessel put its owner on every vessel's cards.
       const defaultBlueCardOwners: Record<string, string> = {}
-      for (const ct of ['BBC', 'WRC', 'MLC4.2', 'MLC2.5.2'])
-        defaultBlueCardOwners[ct] = defaultOwnerId
 
       // Load LOL options and agreed value options
       let safeLolOptions: typeof lolOptions = []
@@ -3165,6 +3161,11 @@ function StepBlueCards({
                   }
                   style={inputStyle}
                 >
+                  <option value="">
+                    {data.selectedVesselIds.length > 1
+                      ? "Each vessel's Registered Owner"
+                      : 'The Registered Owner'}
+                  </option>
                   {ownerOptions.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}

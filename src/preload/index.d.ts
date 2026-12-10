@@ -1,4 +1,5 @@
 import {
+  ConversionVesselOverrides,
   DocumentType,
   DocumentHistoryEntry,
   Fleet,
@@ -2219,6 +2220,8 @@ export interface Api {
       subjectivityDays?: number | null
       surveyWarrantyTexts?: Record<string, { id: string; text: string }[]> | null
       perVessel?: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> | null
+      /** A vessel's own choices over the shared ones (multi-vessel conversion) */
+      vesselOverrides?: Record<string, ConversionVesselOverrides> | null
     }
   ) => Promise<ConvertedPolicy[]>
   policyFindActiveForVessel: (vesselId: string, quotationTypeCode: string) => Promise<string | null>
