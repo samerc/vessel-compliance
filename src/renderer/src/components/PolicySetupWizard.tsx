@@ -317,6 +317,11 @@ function applyInceptionChange(prev: WizardData, next: WizardData): WizardData {
       out = { ...out, expiryDate: oneYear, expiryTime: next.inceptionTime }
     }
   }
+  // Blue card dates that followed the policy period (or were empty) keep following it
+  if (!next.blueCardInception || next.blueCardInception === prev.inceptionDate)
+    out = { ...out, blueCardInception: out.inceptionDate }
+  if (!next.blueCardExpiry || next.blueCardExpiry === prev.expiryDate)
+    out = { ...out, blueCardExpiry: out.expiryDate }
   if (next.inceptionDate !== prev.inceptionDate && next.instalmentDays.length > 0) {
     const inception = next.inceptionDate
     out = {
@@ -478,6 +483,13 @@ export default function PolicySetupWizard({
   // One vessel's full view: the shared values, its own groups, its own premium
   const viewFor = (vid: string): WizardData => {
     const eff = { ...data, ...(overrides[vid] || {}) } as WizardData
+    // Blue cards cover the vessel's own policy period, unless its cards have their own dates
+    if (!('blueCardInception' in (overrides[vid] || {}))) {
+      if (!data.blueCardInception || data.blueCardInception === data.inceptionDate)
+        eff.blueCardInception = eff.inceptionDate
+      if (!data.blueCardExpiry || data.blueCardExpiry === data.expiryDate)
+        eff.blueCardExpiry = eff.expiryDate
+    }
     if (!isMultiSelection) return eff
     const prem = data.vesselPremiums[vid] || 0
     return {
@@ -860,9 +872,8 @@ export default function PolicySetupWizard({
       }
       if (Object.keys(vesselAlts).length > 0) {
         setOverrides(vesselAlts)
-        setData((prev) => ({
-          ...prev,
-          vesselPremiums: Object.fromEntries(
+        setData((prev) => {
+          const vesselPremiums: Record<string, number> = Object.fromEntries(
             Object.entries(prev.vesselPremiums).map(([vid, amt]) => {
               const qv = vessels.find((x) => (x.vesselId || x.id) === vid)
               const alt = vesselAlts[vid]?.selectedAltId
@@ -892,7 +903,14 @@ export default function PolicySetupWizard({
               ]
             })
           )
-        }))
+          // The total and the instalment amounts follow the vessels' own premiums
+          return {
+            ...prev,
+            vesselPremiums,
+            totalPremium: round2(Object.values(vesselPremiums).reduce((t, a) => t + a, 0)),
+            instalmentAmounts: sumVesselInstalments(vesselPremiums, prev.instalmentDates.length)
+          }
+        })
       }
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to load data')
@@ -966,7 +984,8 @@ export default function PolicySetupWizard({
       }))
     if (Object.keys(own).length === 0) return
     setOverrides((prevAll) => {
-      const before = { ...data, ...(prevAll[vid] || {}) } as WizardData
+      // As the vessel sees it now (its own period's card dates, its own instalment split)
+      const before = { ...viewFor(vid), ...(prevAll[vid] || {}) } as WizardData
       // The whole group of each touched field becomes the vessel's (as it stands now)
       const mine: Partial<WizardData> = { ...(prevAll[vid] || {}) }
       for (const k of Object.keys(own) as (keyof WizardData)[])
@@ -1888,7 +1907,12 @@ export default function PolicySetupWizard({
                 flagStates={flagStates}
                 isLight={isLight}
                 onUpdate={updateScoped}
-                ownerOptions={ownerOptions}
+                ownerOptions={isMultiSelection && scope === 'all' ? [] : ownerOptions}
+                ownerNote={
+                  isMultiSelection && scope === 'all'
+                    ? "Each vessel's cards name its own Registered Owner. To name someone else, choose the vessel above."
+                    : undefined
+                }
                 labelStyle={labelStyle}
               />
             )}
@@ -3539,6 +3563,7 @@ function StepBlueCards({
   isLight,
   onUpdate,
   ownerOptions,
+  ownerNote,
   labelStyle
 }: {
   data: WizardData
@@ -3547,6 +3572,8 @@ function StepBlueCards({
   isLight: boolean
   onUpdate: (partial: Partial<WizardData>) => void
   ownerOptions: { id: string; name: string; role: string }[]
+  /** Shown instead of a named-assured choice (All vessels of a multi-vessel conversion) */
+  ownerNote?: string
   labelStyle: React.CSSProperties
 }): React.JSX.Element {
   // Find the vessel's flag state for ratification checks
@@ -3731,6 +3758,11 @@ function StepBlueCards({
       </div>
 
       {/* Named assured per card (defaults to Registered Owner) */}
+      {!data.blueCardNone && data.blueCards.length > 0 && ownerNote && (
+        <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '18px 0 0' }}>
+          {ownerNote}
+        </p>
+      )}
       {!data.blueCardNone && data.blueCards.length > 0 && ownerOptions.length > 0 && (
         <div style={{ marginTop: '18px' }}>
           <label style={labelStyle}>Named assured on each card</label>

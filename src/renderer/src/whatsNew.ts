@@ -26,6 +26,17 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'policy-per-vessel-details',
+    date: '2026-12-10',
+    items: [
+      {
+        tag: 'New',
+        text: 'Convert to Policy with several vessels: a bar "All vessels | each vessel" on every step. On a vessel, set its own alternative, period and instalments, commission, bank, subjectivities, blue cards or section order; Review shows one card per policy.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'vessel-registry-data-quality',
     date: '2026-11-30',
     items: [
