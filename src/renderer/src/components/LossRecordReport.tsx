@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { RowInput, Styles } from 'jspdf-autotable'
 import { FileText, X, AlertCircle } from 'lucide-react'
-import { FileDrop } from './ui'
+import { FileDrop, Field } from './ui'
 import { getReportSettings, tintColor } from '../services/ReportSettingsService'
 import { formatDateShort, formatDate } from '../utils/dateUtils'
 import type { ReportSettings, Vessel, VesselAssured } from '../../../shared/types'
@@ -345,12 +345,37 @@ async function parseExcel(buffer: ArrayBuffer): Promise<LossUWY[]> {
   return result
 }
 
+/** "X (Crew Managers)", "X (ISM Managers)" -> "X (Crew, ISM Managers)": one company once */
+function mergeRoles(names: string[]): string {
+  const byName = new Map<string, string[]>()
+  for (const n of names) {
+    const m = /^(.*\S)\s*\(([^()]*)\)$/.exec(n)
+    const name = m ? m[1] : n
+    if (!byName.has(name)) byName.set(name, [])
+    if (m) byName.get(name)!.push(m[2].trim())
+  }
+  return [...byName.entries()]
+    .map(([name, roles]) => {
+      if (!roles.length) return name
+      const tail = / managers$/i
+      const all = roles.length > 1 && roles.every((r) => tail.test(r))
+      const text = all
+        ? `${roles.map((r) => r.replace(tail, '')).join(', ')} Managers`
+        : roles.join(', ')
+      return `${name} (${text})`
+    })
+    .join(', ')
+}
+
 // ── PDF export ────────────────────────────────────────────────────────────────
 
 interface LossReportOpts {
   currency: string
   showReserves: boolean
   showClaimSubtotals: boolean
+  /** Typed on the report screen for this report: printed before / after the claims */
+  textBefore: string
+  textAfter: string
 }
 
 async function exportToPDF(
@@ -448,6 +473,12 @@ async function exportToPDF(
       fontStyle: 'bold' as const,
       fontSize: 9
     },
+    vesselParties: {
+      fillColor: tintColor(primary, 0.92),
+      textColor: [40, 40, 40] as [number, number, number],
+      fontStyle: 'normal' as const,
+      fontSize: 8
+    },
     claimTotal: {
       fillColor: claimBg,
       textColor: [40, 40, 40] as [number, number, number],
@@ -483,6 +514,18 @@ async function exportToPDF(
   const fmtCur = (v: number): string =>
     fmtAmount(v, cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$')
 
+  // Each vessel's IMO, owners and managers go under its name (user 2026-12-10: a separate
+  // particulars table took 3 pages for 10 vessels)
+  const particularsOf = new Map(particulars.map((p) => [`${p.vesselName}|${p.policyId}`, p]))
+  const partyLine = (p?: VesselParticulars): string =>
+    [
+      p?.imo ? `IMO ${p.imo}` : '',
+      p?.owners.length ? `Owners: ${mergeRoles(p.owners)}` : '',
+      p?.managers.length ? `Managers: ${mergeRoles(p.managers)}` : ''
+    ]
+      .filter(Boolean)
+      .join('   ·   ')
+
   for (const uwy of data) {
     bodyRows.push([
       {
@@ -500,6 +543,15 @@ async function exportToPDF(
           styles: S.vesselHeader
         }
       ])
+      const parties = partyLine(particularsOf.get(`${vessel.vesselName}|${vessel.policyId}`))
+      if (parties)
+        bodyRows.push([
+          {
+            content: parties,
+            colSpan: colCount,
+            styles: { ...S.vesselParties }
+          }
+        ])
 
       for (const claim of vessel.claims) {
         const multi = claim.payments.length > 1
@@ -604,50 +656,32 @@ async function exportToPDF(
     { content: fmtCur(grandIncurred), styles: { ...S.grandTotal, ...R } }
   ])
 
-  // ── Vessel particulars (always, even for one vessel) ──────────────────────
   const margin = { top: 14, right: 14, bottom: 42, left: 14 }
-  autoTable(doc, {
-    startY: s.companySubtitle ? 64 : 60,
-    margin,
-    head: [['Vessel', 'IMO', 'Owners', 'Managers', 'Other Parties']],
-    body: particulars.map((p) => [
-      // The same vessel on two policies: the policy tells the rows apart
-      particulars.filter((x) => x.vesselName === p.vesselName).length > 1
-        ? `${p.vesselName}\n${p.policyId}`
-        : p.vesselName,
-      p.imo || '-',
-      p.owners.join('\n') || '-',
-      p.managers.join('\n') || '-',
-      p.others.join('\n') || '-'
-    ]),
-    theme: 'grid',
-    headStyles: {
-      fillColor: primary,
-      textColor: [255, 255, 255],
-      fontSize: 7.5,
-      fontStyle: 'bold',
-      cellPadding: { top: 3, right: 3, bottom: 3, left: 3 },
-      lineColor: primary
-    },
-    columnStyles: {
-      0: { cellWidth: 32, fontStyle: 'bold' },
-      1: { cellWidth: 18 },
-      2: { cellWidth: 44 },
-      3: { cellWidth: 44 },
-      4: { cellWidth: 44 }
-    },
-    styles: {
-      fontSize: 8,
-      cellPadding: { top: 2, right: 3, bottom: 2, left: 3 },
-      lineColor: [210, 215, 220],
-      lineWidth: 0.3,
-      textColor: [20, 20, 20],
-      overflow: 'linebreak'
+  const pageBottom = 297 - margin.bottom
+  const lineH = 4.6
+
+  /** Free text typed for this report, wrapped to the page, on new pages when needed */
+  const writeText = (text: string, y: number): number => {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9.5)
+    doc.setTextColor(20, 20, 20)
+    for (const para of text.replace(/\r/g, '').split('\n')) {
+      const lines: string[] = para.trim() ? doc.splitTextToSize(para, 182) : ['']
+      for (const line of lines) {
+        if (y + lineH > pageBottom) {
+          doc.addPage()
+          y = margin.top + 4
+        }
+        doc.text(line, 14, y)
+        y += lineH
+      }
     }
-  })
+    return y
+  }
 
   // ── Render table ─────────────────────────────────────────────────────────
-  const startY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8
+  let startY = s.companySubtitle ? 64 : 60
+  if (opts.textBefore.trim()) startY = writeText(opts.textBefore.trim(), startY + 2) + 4
 
   const numCol = { halign: 'right' as const, overflow: 'ellipsize' as const }
   const w: Partial<
@@ -698,6 +732,11 @@ async function exportToPDF(
     alternateRowStyles: { fillColor: [250, 251, 252] }
   })
 
+  if (opts.textAfter.trim()) {
+    const after = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY
+    writeText(opts.textAfter.trim(), after + 10)
+  }
+
   // ── Page footers ─────────────────────────────────────────────────────────
   const pageCount = doc.getNumberOfPages()
   for (let i = 1; i <= pageCount; i++) {
@@ -730,6 +769,9 @@ export default function LossRecordReport(): React.JSX.Element {
   const { showSuccess, showError } = useToast()
   const [showReserves, setShowReserves] = useState(true)
   const [showClaimSubtotals, setShowClaimSubtotals] = useState(true)
+  // Typed for each report (user 2026-12-10), printed before / after the claims
+  const [textBefore, setTextBefore] = useState('')
+  const [textAfter, setTextAfter] = useState('')
 
   const handleFile = (file: File): void => {
     if (!file.name.match(/\.(xlsx|xls)$/i)) {
@@ -771,7 +813,9 @@ export default function LossRecordReport(): React.JSX.Element {
       await exportToPDF(data, merged, settings, {
         currency,
         showReserves,
-        showClaimSubtotals
+        showClaimSubtotals,
+        textBefore,
+        textAfter
       })
       showSuccess('Loss record exported')
     } catch (err) {
@@ -1125,6 +1169,28 @@ export default function LossRecordReport(): React.JSX.Element {
               />
               Show claim subtotals
             </label>
+          </div>
+
+          {/* Free text for this report only */}
+          <div className="form-grid cols-2" style={{ marginBottom: '16px' }}>
+            <Field label="Text before the loss record">
+              <textarea
+                rows={4}
+                value={textBefore}
+                onChange={(e) => setTextBefore(e.target.value)}
+                placeholder="Printed under the title, before the claims"
+                style={{ width: '100%', resize: 'vertical' }}
+              />
+            </Field>
+            <Field label="Text after the loss record">
+              <textarea
+                rows={4}
+                value={textAfter}
+                onChange={(e) => setTextAfter(e.target.value)}
+                placeholder="Printed after the grand total"
+                style={{ width: '100%', resize: 'vertical' }}
+              />
+            </Field>
           </div>
 
           {/* Export button */}

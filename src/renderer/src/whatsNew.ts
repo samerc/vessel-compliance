@@ -36,6 +36,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       {
         tag: 'New',
         text: 'Adding a policy on a vessel: a broker not in the Directory yet can be created from the broker search ("+ Create ...").'
+      },
+      {
+        tag: 'New',
+        text: "Loss record: each vessel's IMO, owners and managers print under its name instead of a long table at the top, and you can add your own text before and after the record."
       }
     ]
   },
