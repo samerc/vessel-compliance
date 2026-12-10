@@ -388,11 +388,21 @@ export default function DeductiblesTab({
                 onSelect={handleAddFromMaster}
               />
               {presets.length > 0 && (
-                <PickerDropdown
-                  placeholder="Apply preset..."
-                  options={presets.map((p) => ({ value: p.id, label: p.name }))}
-                  onSelect={(id) => void applyPreset(id)}
-                />
+                <select
+                  aria-label="Apply preset"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) void applyPreset(e.target.value)
+                  }}
+                  style={{ fontSize: '0.85rem', minWidth: '200px' }}
+                >
+                  <option value="">Apply preset...</option>
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
               )}
             </div>
           )}
