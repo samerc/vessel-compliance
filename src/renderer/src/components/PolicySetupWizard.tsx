@@ -27,6 +27,7 @@ import {
   QuotationVessel,
   QuotationPIAlternative,
   QuotationHullAlternative,
+  ConversionVesselOverrides,
   QuotationInstalment,
   FlagState,
   QuotationAgreedValueOption,
@@ -129,6 +130,8 @@ interface WizardData {
   // Step 3
   instalmentDates: string[]
   instalmentAmounts: number[]
+  // Days from inception of each instalment (its due date follows the inception)
+  instalmentDays: number[]
   // Non-refundable: same model as the quotation — 1st instalment OR a percentage (or none)
   nonRefundableType: 'first_instalment' | 'percentage' | null
   nonRefundablePercent: number
@@ -163,6 +166,88 @@ interface WizardData {
   surveyWarrantyEdits: Record<string, Record<string, string>>
   // Vessel folder per converter vessel id: the policy's exports go to a year folder inside it
   policyFolders: Record<string, string>
+}
+
+/**
+ * What one vessel of a multi-vessel conversion can have of its own, by group: changing one field
+ * makes the whole group the vessel's (a period without its instalment dates would be wrong).
+ */
+type GroupKey =
+  | 'option'
+  | 'periodInstalments'
+  | 'outstanding'
+  | 'commission'
+  | 'bank'
+  | 'subjectivities'
+  | 'blueCards'
+  | 'sectionOrder'
+  | 'qr'
+const VESSEL_GROUPS: Record<GroupKey, (keyof WizardData)[]> = {
+  option: ['selectedAltId', 'selectedLolOptionId', 'selectedAgreedValueOptionId'],
+  periodInstalments: [
+    'inceptionDate',
+    'inceptionTime',
+    'expiryDate',
+    'expiryTime',
+    'timezone',
+    'instalmentDates',
+    'instalmentAmounts',
+    'instalmentDays',
+    'nonRefundableType',
+    'nonRefundablePercent'
+  ],
+  outstanding: ['outstandingPremiumEnabled', 'outstandingPremiumText'],
+  commission: ['commissionEnabled', 'commissionPercent'],
+  bank: ['bankId', 'exchangeRate'],
+  subjectivities: ['selectedSubjectivityIds', 'subjectivityDays'],
+  blueCards: [
+    'blueCards',
+    'blueCardNone',
+    'blueCardInception',
+    'blueCardExpiry',
+    'blueCardOwners',
+    'blueCardAddressedTo'
+  ],
+  sectionOrder: ['sectionOrder'],
+  qr: ['qrEnabled']
+}
+const GROUP_LABELS: Record<GroupKey, string> = {
+  option: 'alternative / option',
+  periodInstalments: 'period and instalments',
+  outstanding: 'outstanding premium notice',
+  commission: 'commission',
+  bank: 'bank',
+  subjectivities: 'subjectivities',
+  blueCards: 'blue cards',
+  sectionOrder: 'section order',
+  qr: 'QR code'
+}
+const GROUP_OF: Partial<Record<keyof WizardData, GroupKey>> = Object.fromEntries(
+  (Object.entries(VESSEL_GROUPS) as [GroupKey, (keyof WizardData)[]][]).flatMap(([g, keys]) =>
+    keys.map((k) => [k, g])
+  )
+)
+// The step where each group is edited
+const GROUP_STEP: Record<GroupKey, number> = {
+  option: 0,
+  periodInstalments: 1,
+  outstanding: 1,
+  commission: 3,
+  bank: 3,
+  subjectivities: 6,
+  blueCards: 4,
+  sectionOrder: 3,
+  qr: 3
+}
+
+/** An alternative covers a quotation vessel when it is not scoped, or scoped to it */
+function altCovers(
+  alt: QuotationPIAlternative | QuotationHullAlternative,
+  quotationVesselId: string
+): boolean {
+  // Hull alternatives can be priced for one vessel of a fleet; P&I ones cover every vessel
+  const hullScope = (alt as QuotationHullAlternative).vesselScopeId
+  return !hullScope || hullScope === quotationVesselId
 }
 
 interface SurveyWarrantyItem {
@@ -218,11 +303,7 @@ function instalmentDueDate(inception: string, daysFromInception: number): string
 /** When the inception date/time changed between `prev` and `next`: expiry = 1 year later at the
  *  same time (00:00 inception → 1 year minus 1 day at 23:59); a new inception date also
  *  recalculates the instalment due dates. */
-function applyInceptionChange(
-  prev: WizardData,
-  next: WizardData,
-  instalments: QuotationInstalment[]
-): WizardData {
+function applyInceptionChange(prev: WizardData, next: WizardData): WizardData {
   if (!next.inceptionDate) return next
   let out = next
   if (next.inceptionDate !== prev.inceptionDate || next.inceptionTime !== prev.inceptionTime) {
@@ -236,13 +317,11 @@ function applyInceptionChange(
       out = { ...out, expiryDate: oneYear, expiryTime: next.inceptionTime }
     }
   }
-  if (next.inceptionDate !== prev.inceptionDate && instalments.length > 0) {
+  if (next.inceptionDate !== prev.inceptionDate && next.instalmentDays.length > 0) {
     const inception = next.inceptionDate
     out = {
       ...out,
-      instalmentDates: instalments.map((inst) =>
-        instalmentDueDate(inception, inst.daysFromInception)
-      )
+      instalmentDates: next.instalmentDays.map((days) => instalmentDueDate(inception, days))
     }
   }
   return out
@@ -290,7 +369,6 @@ export default function PolicySetupWizard({
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const [piAlts, setPiAlts] = useState<QuotationPIAlternative[]>([])
   const [hullAlts, setHullAlts] = useState<QuotationHullAlternative[]>([])
-  const [instalments, setInstalments] = useState<QuotationInstalment[]>([])
   const [banks, setBanks] = useState<
     { id: string; name: string; details: string; order: number }[]
   >([])
@@ -311,6 +389,7 @@ export default function PolicySetupWizard({
     vesselPremiums: {},
     instalmentDates: [],
     instalmentAmounts: [],
+    instalmentDays: [],
     nonRefundableType: null,
     nonRefundablePercent: 0,
     outstandingPremiumEnabled: false,
@@ -363,14 +442,74 @@ export default function PolicySetupWizard({
   const isMultiVessel = qVessels.length > 1
   // More than one vessel being converted now → one policy per vessel, each with its own premium
   const isMultiSelection = data.selectedVesselIds.length > 1
+
+  // ---- One policy per vessel: each vessel can have its own choices ----
+  // `data` holds what the vessels share ("All vessels"); `overrides[vid]` what one vessel has
+  // of its own, by group (changing one field of a group makes the whole group the vessel's).
+  const [overrides, setOverrides] = useState<Record<string, Partial<WizardData>>>({})
+  // What the steps show and edit: 'all' or one vessel id (multi-vessel conversions only)
+  const [scopeRaw, setScope] = useState<string>('all')
+  const scope =
+    isMultiSelection && data.selectedVesselIds.includes(scopeRaw) ? scopeRaw : ('all' as const)
+  const qvOf = (vid: string): QuotationVessel | undefined =>
+    qVessels.find((v) => (v.vesselId || v.id) === vid)
+  const vesselName = (vid: string): string => {
+    const qv = qvOf(vid)
+    return (qv?.name || qv?.vesselLabel || 'Vessel').toUpperCase()
+  }
+  const ownGroups = (vid: string): GroupKey[] =>
+    (Object.keys(VESSEL_GROUPS) as GroupKey[]).filter((g) =>
+      VESSEL_GROUPS[g].some((k) => k in (overrides[vid] || {}))
+    )
+  // A vessel's instalment amounts: its own edited split while it still adds up to its premium,
+  // else its premium split over its instalments
+  const amountsFor = (vid: string, eff: WizardData): number[] => {
+    const prem = data.vesselPremiums[vid] || 0
+    const own = overrides[vid]?.instalmentAmounts
+    const count = eff.instalmentDates.length
+    if (
+      own &&
+      own.length === count &&
+      round2(own.reduce((t, a) => t + (a || 0), 0)) === round2(prem)
+    )
+      return own
+    return splitInstalments(prem, count)
+  }
+  // One vessel's full view: the shared values, its own groups, its own premium
+  const viewFor = (vid: string): WizardData => {
+    const eff = { ...data, ...(overrides[vid] || {}) } as WizardData
+    if (!isMultiSelection) return eff
+    const prem = data.vesselPremiums[vid] || 0
+    return {
+      ...eff,
+      selectedVesselIds: [vid],
+      vesselPremiums: { [vid]: prem },
+      totalPremium: prem,
+      instalmentAmounts: amountsFor(vid, eff)
+    }
+  }
+  // "All vessels": the instalment amounts add up the vessels that follow the shared schedule
+  const allView: WizardData = (() => {
+    if (!isMultiSelection) return data
+    const following = data.selectedVesselIds.filter(
+      (vid) => !ownGroups(vid).includes('periodInstalments')
+    )
+    const prems = Object.fromEntries(following.map((vid) => [vid, data.vesselPremiums[vid] || 0]))
+    return { ...data, instalmentAmounts: sumVesselInstalments(prems, data.instalmentDates.length) }
+  })()
+  const view: WizardData = scope === 'all' ? allView : viewFor(scope)
+  // The alternative / limit option a vessel's premium is priced on
+  const altOf = (vid: string): string => overrides[vid]?.selectedAltId ?? data.selectedAltId
+  const lolOf = (vid: string): string =>
+    overrides[vid]?.selectedLolOptionId ?? data.selectedLolOptionId
   // Price shown on an alternative: for a fleet priced per vessel, the vessels being converted
   // (the alternative itself holds the whole fleet's total)
   const altPrice = (alt: { id: string; premiumAmount?: number | null }): number | null => {
     if (qVessels.length > 1 && Object.keys(altVesselPrems).some((k) => k.startsWith(`${alt.id}:`)))
-      return data.selectedVesselIds.reduce(
-        (t, qvId) => t + (altVesselPrems[`${alt.id}:${qvId}`] || 0),
-        0
-      )
+      return (scope === 'all' ? data.selectedVesselIds : [scope]).reduce((t, vid) => {
+        const qvId = qVessels.find((v) => (v.vesselId || v.id) === vid)?.id || vid
+        return t + (altVesselPrems[`${alt.id}:${qvId}`] || 0)
+      }, 0)
     return alt.premiumAmount ?? null
   }
   const hasBroker = useMemo(
@@ -479,7 +618,6 @@ export default function PolicySetupWizard({
       setQVessels(vessels)
       if (Array.isArray(bankData)) setBanks(bankData)
       const safeInstalments = Array.isArray(instData) ? instData : []
-      setInstalments(safeInstalments)
       if (Array.isArray(fs)) setFlagStates(fs)
 
       const safePiAlts = Array.isArray(piAltsRes) ? piAltsRes : []
@@ -679,40 +817,83 @@ export default function PolicySetupWizard({
       }
 
       setData((prev) =>
-        applyInceptionChange(
-          prev,
-          {
-            ...prev,
-            // Don't pre-select vessels that already have a policy (avoids duplicate conversion)
-            selectedVesselIds: initialSelection,
-            selectedAltId: firstAltId,
-            selectedLolOptionId: firstLolId,
-            inceptionDate: inception,
-            expiryDate: expiry,
-            totalPremium: payable,
-            vesselPremiums: seeded.vesselPremiums,
-            instalmentDates: initDates,
-            instalmentAmounts: initAmounts,
-            nonRefundableType: (quot.nonRefundableType as WizardData['nonRefundableType']) || null,
-            nonRefundablePercent: quot.nonRefundablePercent || 0,
-            // No broker on the business = no commission by default (can still be ticked by hand)
-            commissionEnabled:
-              quoteHasBroker(quot, allInsuredRows) &&
-              resolvedCommission !== '' &&
-              Number(resolvedCommission) > 0,
-            commissionPercent: resolvedCommission,
-            insuredByVessel,
-            outstandingPremiumEnabled: !!quot.outstandingPremiumEnabled,
-            outstandingPremiumText: htmlToPlainText(quot.outstandingPremiumText || ''),
-            blueCardInception: inception,
-            blueCardExpiry: expiry,
-            blueCardOwners: defaultBlueCardOwners,
-            qrEnabled: qrDefault,
-            policyFolders
-          },
-          safeInstalments
-        )
+        applyInceptionChange(prev, {
+          ...prev,
+          // Don't pre-select vessels that already have a policy (avoids duplicate conversion)
+          selectedVesselIds: initialSelection,
+          selectedAltId: firstAltId,
+          selectedLolOptionId: firstLolId,
+          inceptionDate: inception,
+          expiryDate: expiry,
+          totalPremium: payable,
+          vesselPremiums: seeded.vesselPremiums,
+          instalmentDates: initDates,
+          instalmentAmounts: initAmounts,
+          instalmentDays: safeInstalments.map((inst) => inst.daysFromInception),
+          nonRefundableType: (quot.nonRefundableType as WizardData['nonRefundableType']) || null,
+          nonRefundablePercent: quot.nonRefundablePercent || 0,
+          // No broker on the business = no commission by default (can still be ticked by hand)
+          commissionEnabled:
+            quoteHasBroker(quot, allInsuredRows) &&
+            resolvedCommission !== '' &&
+            Number(resolvedCommission) > 0,
+          commissionPercent: resolvedCommission,
+          insuredByVessel,
+          outstandingPremiumEnabled: !!quot.outstandingPremiumEnabled,
+          outstandingPremiumText: htmlToPlainText(quot.outstandingPremiumText || ''),
+          blueCardInception: inception,
+          blueCardExpiry: expiry,
+          blueCardOwners: defaultBlueCardOwners,
+          qrEnabled: qrDefault,
+          policyFolders
+        })
       )
+      // Vessel-scoped alternatives: a vessel the first alternative does not cover gets its own
+      const vesselAlts: Record<string, Partial<WizardData>> = {}
+      for (const v of vessels) {
+        const vid = (v.vesselId || v.id) as string
+        if (!initialSelection.includes(vid) || !firstAltId) continue
+        const first = allAltsLocal.find((a) => a.id === firstAltId)
+        if (first && altCovers(first, v.id)) continue
+        const own = allAltsLocal.find((a) => altCovers(a, v.id))
+        if (own) vesselAlts[vid] = { selectedAltId: own.id }
+      }
+      if (Object.keys(vesselAlts).length > 0) {
+        setOverrides(vesselAlts)
+        setData((prev) => ({
+          ...prev,
+          vesselPremiums: Object.fromEntries(
+            Object.entries(prev.vesselPremiums).map(([vid, amt]) => {
+              const qv = vessels.find((x) => (x.vesselId || x.id) === vid)
+              const alt = vesselAlts[vid]?.selectedAltId
+              if (!qv || !alt) return [vid, amt]
+              return [
+                vid,
+                computePayablePremium(
+                  vesselTechnical(
+                    {
+                      quotation: quot,
+                      vessels,
+                      piAlts: safePiAlts,
+                      hullAlts: safeHullAlts,
+                      lolOptions: safeLolOptions,
+                      altVesselPrems: safeAltVesselPrems,
+                      discounts: safeDiscounts,
+                      warDefaults: safeWarDefaults
+                    },
+                    qv,
+                    alt,
+                    firstLolId
+                  ),
+                  quot,
+                  safeDiscounts,
+                  qv
+                )
+              ]
+            })
+          )
+        }))
+      }
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to load data')
     } finally {
@@ -731,7 +912,91 @@ export default function PolicySetupWizard({
   // (applied in the same update, see applyInceptionChange)
   const updateData = (partial: Partial<WizardData>): void => {
     setTouched(true)
-    setData((prev) => applyInceptionChange(prev, { ...prev, ...partial }, instalments))
+    setData((prev) => applyInceptionChange(prev, { ...prev, ...partial }))
+  }
+
+  // An edit made on the current scope: "All vessels" edits the shared values; a vessel's view
+  // makes the groups it touches that vessel's own (premium edits go to its own premium)
+  const updateScoped = (partial: Partial<WizardData>): void => {
+    if (scope === 'all') return updateData(partial)
+    const vid = scope
+    setTouched(true)
+    // A premium change re-splits the vessel's instalments by itself: that alone does not make
+    // its period and instalments its own (only a real edit of them does)
+    if (
+      partial.instalmentAmounts &&
+      Object.keys(partial).every(
+        (k) => k === 'instalmentAmounts' || k === 'totalPremium' || k === 'vesselPremiums'
+      )
+    ) {
+      const prem = partial.totalPremium ?? view.totalPremium
+      const even = splitInstalments(prem || 0, partial.instalmentAmounts.length)
+      if (even.every((a, i) => round2(a) === round2(partial.instalmentAmounts![i] || 0))) {
+        const rest = { ...partial }
+        delete rest.instalmentAmounts
+        partial = rest
+      }
+    }
+    const shared: Partial<WizardData> = {}
+    const own: Partial<WizardData> = {}
+    for (const [k, val] of Object.entries(partial) as [keyof WizardData, never][]) {
+      if (GROUP_OF[k]) (own as Record<string, unknown>)[k] = val
+      else if (k === 'totalPremium') {
+        /* below: the vessel's own premium */
+      } else if (k === 'vesselPremiums' || k === 'selectedVesselIds') {
+        /* a vessel view never changes the selection; its premium is handled below */
+      } else (shared as Record<string, unknown>)[k] = val
+    }
+    const prem =
+      partial.totalPremium ?? (partial.vesselPremiums ? partial.vesselPremiums[vid] : undefined)
+    if (Object.keys(shared).length > 0 || prem != null)
+      setData((prev) => ({
+        ...prev,
+        ...shared,
+        ...(prem != null
+          ? {
+              vesselPremiums: { ...prev.vesselPremiums, [vid]: round2(prem) },
+              totalPremium: round2(
+                Object.entries({ ...prev.vesselPremiums, [vid]: round2(prem) })
+                  .filter(([id]) => prev.selectedVesselIds.includes(id))
+                  .reduce((t, [, a]) => t + a, 0)
+              )
+            }
+          : {})
+      }))
+    if (Object.keys(own).length === 0) return
+    setOverrides((prevAll) => {
+      const before = { ...data, ...(prevAll[vid] || {}) } as WizardData
+      // The whole group of each touched field becomes the vessel's (as it stands now)
+      const mine: Partial<WizardData> = { ...(prevAll[vid] || {}) }
+      for (const k of Object.keys(own) as (keyof WizardData)[])
+        for (const gk of VESSEL_GROUPS[GROUP_OF[k]!])
+          if (!(gk in mine)) (mine as Record<string, unknown>)[gk] = before[gk]
+      const after = applyInceptionChange(before, { ...before, ...mine, ...own } as WizardData)
+      for (const gk of Object.keys(mine) as (keyof WizardData)[])
+        (mine as Record<string, unknown>)[gk] = after[gk]
+      return { ...prevAll, [vid]: mine }
+    })
+  }
+
+  // Back to the shared values for one group of a vessel
+  const resetGroup = (vid: string, group: GroupKey): void => {
+    setOverrides((prevAll) => {
+      const mine = { ...(prevAll[vid] || {}) }
+      for (const k of VESSEL_GROUPS[group]) delete (mine as Record<string, unknown>)[k]
+      return { ...prevAll, [vid]: mine }
+    })
+    if (group === 'option') {
+      const qv = qvOf(vid)
+      if (qv && quotation)
+        setData((prev) => ({
+          ...prev,
+          vesselPremiums: {
+            ...prev.vesselPremiums,
+            [vid]: payableFor(qv, prev.selectedAltId, prev.selectedLolOptionId)
+          }
+        }))
+    }
   }
 
   // Default day-from-inception spacing per instalment count (mirrors PremiumTab)
@@ -755,14 +1020,18 @@ export default function PolicySetupWizard({
       instalmentNumber: i + 1,
       daysFromInception: instalmentDaysFor(count, i)
     }))
-    const dates = data.inceptionDate
-      ? newInstalments.map((inst) => instalmentDueDate(data.inceptionDate, inst.daysFromInception))
+    const dates = view.inceptionDate
+      ? newInstalments.map((inst) => instalmentDueDate(view.inceptionDate, inst.daysFromInception))
       : Array.from({ length: count }, () => '')
-    const amounts = isMultiSelection
-      ? sumVesselInstalments(data.vesselPremiums, count)
-      : splitInstalments(data.totalPremium || 0, count)
-    setInstalments(newInstalments)
-    setData((prev) => ({ ...prev, instalmentDates: dates, instalmentAmounts: amounts }))
+    const amounts =
+      isMultiSelection && scope === 'all'
+        ? sumVesselInstalments(data.vesselPremiums, count)
+        : splitInstalments(view.totalPremium || 0, count)
+    updateScoped({
+      instalmentDays: newInstalments.map((i) => i.daysFromInception),
+      instalmentDates: dates,
+      instalmentAmounts: amounts
+    })
   }
 
   // Instalment dates copied from another policy: its number of instalments and due dates; the
@@ -770,7 +1039,7 @@ export default function PolicySetupWizard({
   const applyCopiedDates = (dates: string[]): void => {
     const count = dates.length
     if (count === 0) return
-    const inc = data.inceptionDate ? Date.parse(data.inceptionDate) : NaN
+    const inc = view.inceptionDate ? Date.parse(view.inceptionDate) : NaN
     const newInstalments: QuotationInstalment[] = dates.map((d, i) => ({
       id: `wiz-inst-${i}`,
       quotationId,
@@ -780,44 +1049,69 @@ export default function PolicySetupWizard({
           ? Math.round((Date.parse(d) - inc) / 86400000)
           : instalmentDaysFor(count, i)
     }))
-    const amounts = isMultiSelection
-      ? sumVesselInstalments(data.vesselPremiums, count)
-      : splitInstalments(data.totalPremium || 0, count)
-    setInstalments(newInstalments)
-    setData((prev) => ({ ...prev, instalmentDates: [...dates], instalmentAmounts: amounts }))
+    const amounts =
+      isMultiSelection && scope === 'all'
+        ? sumVesselInstalments(data.vesselPremiums, count)
+        : splitInstalments(view.totalPremium || 0, count)
+    updateScoped({
+      instalmentDays: newInstalments.map((i) => i.daysFromInception),
+      instalmentDates: [...dates],
+      instalmentAmounts: amounts
+    })
   }
 
-  // Re-derive per-vessel payable premiums + instalment amounts for a selection / alternative / LOL
+  const premiumCtx = (): PremiumContext => ({
+    quotation: quotation!,
+    vessels: qVessels,
+    piAlts,
+    hullAlts,
+    lolOptions,
+    altVesselPrems,
+    discounts,
+    warDefaults
+  })
+  // One vessel's payable premium on an alternative / limit option
+  const payableFor = (qv: QuotationVessel, altId: string, lolId: string): number =>
+    computePayablePremium(
+      vesselTechnical(premiumCtx(), qv, altId, lolId),
+      quotation!,
+      discounts,
+      qv
+    )
+  // Re-derive per-vessel payable premiums + instalment amounts for a selection / alternative /
+  // LOL: a vessel with its own option keeps it
   const reseedPremiums = (
     selection: string[],
     altId: string,
     lolId: string
   ): Partial<WizardData> => {
     if (!quotation) return {}
-    return seedPremiums(
-      {
-        quotation,
-        vessels: qVessels,
-        piAlts,
-        hullAlts,
-        lolOptions,
-        altVesselPrems,
-        discounts,
-        warDefaults
-      },
-      selection,
-      altId,
-      lolId,
+    const seeded = seedPremiums(premiumCtx(), selection, altId, lolId, data.instalmentDates.length)
+    for (const vid of selection) {
+      const own = overrides[vid]
+      if (!own || (own.selectedAltId == null && own.selectedLolOptionId == null)) continue
+      const qv = qvOf(vid)
+      if (qv)
+        seeded.vesselPremiums[vid] = payableFor(
+          qv,
+          own.selectedAltId ?? altId,
+          own.selectedLolOptionId ?? lolId
+        )
+    }
+    seeded.totalPremium = round2(Object.values(seeded.vesselPremiums).reduce((t, a) => t + a, 0))
+    seeded.instalmentAmounts = sumVesselInstalments(
+      seeded.vesselPremiums,
       data.instalmentDates.length
     )
+    return seeded
   }
   const computePayable = (techPremium: number): number =>
     quotation ? computePayablePremium(techPremium, quotation, discounts) : techPremium
 
   // Hull technical premium (selected alternative, else quotation premium) — excludes IV
   const hullTechnical = (() => {
-    const piAlt = piAlts.find((a) => a.id === data.selectedAltId)
-    const hullAlt = hullAlts.find((a) => a.id === data.selectedAltId)
+    const piAlt = piAlts.find((a) => a.id === view.selectedAltId)
+    const hullAlt = hullAlts.find((a) => a.id === view.selectedAltId)
     const altPremium = piAlt?.premiumAmount ?? hullAlt?.premiumAmount ?? null
     return altPremium != null ? altPremium : quotation?.premiumAmount || 0
   })()
@@ -826,7 +1120,7 @@ export default function PolicySetupWizard({
   const ownerOptions = (() => {
     const seen = new Set<string>()
     const opts: { id: string; name: string; role: string }[] = []
-    for (const vid of data.selectedVesselIds) {
+    for (const vid of view.selectedVesselIds) {
       for (const r of data.insuredByVessel[vid] || []) {
         if (!r.entityId || seen.has(r.entityId)) continue
         seen.add(r.entityId)
@@ -843,9 +1137,31 @@ export default function PolicySetupWizard({
 
   const handleAltChange = (altId: string): void => {
     if (!quotation) return
+    if (scope !== 'all') {
+      const qv = qvOf(scope)
+      updateScoped({
+        selectedAltId: altId,
+        ...(qv ? { totalPremium: payableFor(qv, altId, lolOf(scope)) } : {})
+      })
+      return
+    }
     updateData({
       selectedAltId: altId,
       ...reseedPremiums(data.selectedVesselIds, altId, data.selectedLolOptionId)
+    })
+  }
+  const handleLolChange = (lolId: string): void => {
+    if (scope !== 'all') {
+      const qv = qvOf(scope)
+      updateScoped({
+        selectedLolOptionId: lolId,
+        ...(qv ? { totalPremium: payableFor(qv, altOf(scope), lolId) } : {})
+      })
+      return
+    }
+    updateData({
+      selectedLolOptionId: lolId,
+      ...reseedPremiums(data.selectedVesselIds, data.selectedAltId, lolId)
     })
   }
 
@@ -861,6 +1177,10 @@ export default function PolicySetupWizard({
 
   const recalcPremiumFromInstalments = (amounts: number[]): void => {
     const sum = round2(amounts.reduce((s, a) => s + (a || 0), 0))
+    if (scope !== 'all') {
+      updateScoped({ instalmentAmounts: amounts, totalPremium: sum })
+      return
+    }
     const only = data.selectedVesselIds[0]
     updateData({
       instalmentAmounts: amounts,
@@ -870,28 +1190,34 @@ export default function PolicySetupWizard({
   }
 
   // Validation per step
-  const validateStep = (step: number): string | null => {
+  const validateStep = (step: number, d: WizardData = data): string | null => {
     switch (step) {
       case 0: // Vessel & Alternative
-        if (data.selectedVesselIds.length === 0) return 'Select at least one vessel'
-        if (hasAlts && !data.selectedAltId) return 'Please select an alternative'
-        if (lolOptions.length > 1 && !data.selectedLolOptionId)
+        if (d.selectedVesselIds.length === 0) return 'Select at least one vessel'
+        if (hasAlts && !d.selectedAltId) return 'Please select an alternative'
+        if (hasAlts && d.selectedVesselIds.length === 1) {
+          const qv = qvOf(d.selectedVesselIds[0])
+          const alt = allAlts.find((a) => a.id === d.selectedAltId)
+          if (qv && alt && !altCovers(alt, qv.id))
+            return `${alt.label || 'This alternative'} is not for this vessel: choose its own`
+        }
+        if (lolOptions.length > 1 && !d.selectedLolOptionId)
           return 'Please select a limit of liability option'
         return null
       case 1: // Period & Premium
-        if (!data.inceptionDate) return 'Inception date is required'
-        if (!data.expiryDate) return 'Expiry date is required'
-        if (!data.inceptionTime) return 'Inception time is required'
-        if (!data.expiryTime) return 'Expiry time is required'
-        if (!data.timezone.trim()) return 'Timezone is required'
-        if (data.totalPremium <= 0) return 'Premium must be greater than 0'
-        return validateStep(2) // instalments are on the same step
+        if (!d.inceptionDate) return 'Inception date is required'
+        if (!d.expiryDate) return 'Expiry date is required'
+        if (!d.inceptionTime) return 'Inception time is required'
+        if (!d.expiryTime) return 'Expiry time is required'
+        if (!d.timezone.trim()) return 'Timezone is required'
+        if (d.totalPremium <= 0) return 'Premium must be greater than 0'
+        return validateStep(2, d) // instalments are on the same step
       case 2: // Instalments
-        if (data.instalmentDates.some((d) => !d)) return 'All instalment dates are required'
-        if (data.instalmentAmounts.some((a) => !a || a <= 0))
+        if (d.instalmentDates.some((d) => !d)) return 'All instalment dates are required'
+        if (d.instalmentAmounts.some((a) => !a || a <= 0))
           return 'All instalment amounts must be greater than 0'
         if (isMultiSelection) {
-          const zero = data.selectedVesselIds.find((vid) => !(data.vesselPremiums[vid] > 0))
+          const zero = d.selectedVesselIds.find((vid) => !(d.vesselPremiums[vid] > 0))
           if (zero) {
             const qv = qVessels.find((v) => (v.vesselId || v.id) === zero)
             return `Premium for ${(qv?.name || qv?.vesselLabel || 'a vessel').toUpperCase()} must be greater than 0`
@@ -900,18 +1226,18 @@ export default function PolicySetupWizard({
         return null
       case 3: {
         // Details. Every vessel needs an insured: the policy prints none otherwise
-        const noInsured = data.selectedVesselIds.find(
-          (vid) => !(data.insuredByVessel[vid] || []).some((r) => r.entityName.trim())
+        const noInsured = d.selectedVesselIds.find(
+          (vid) => !(d.insuredByVessel[vid] || []).some((r) => r.entityName.trim())
         )
         if (noInsured) {
           const qv = qVessels.find((v) => (v.vesselId || v.id) === noInsured)
           return `Add the insured for ${(qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()}`
         }
-        if (!data.bankId && banks.length > 0) return 'Please select a bank'
+        if (!d.bankId && banks.length > 0) return 'Please select a bank'
         return null
       }
       case 4: // Blue Cards
-        if (!data.blueCardNone && data.blueCards.length === 0)
+        if (!d.blueCardNone && d.blueCards.length === 0)
           return 'Please select blue cards or choose "None"'
         return null
       default:
@@ -919,8 +1245,23 @@ export default function PolicySetupWizard({
     }
   }
 
+  // Every vessel is checked on its own values (one policy each); the error names the vessel and
+  // shows its view
+  const checkStep = (step: number): string | null => {
+    if (!isMultiSelection) return validateStep(step, data)
+    if (step === 0 && data.selectedVesselIds.length === 0) return 'Select at least one vessel'
+    for (const vid of data.selectedVesselIds) {
+      const err = validateStep(step, viewFor(vid))
+      if (err) {
+        setScope(vid)
+        return `${vesselName(vid)}: ${err}`
+      }
+    }
+    return null
+  }
+
   const handleNext = (): void => {
-    const error = validateStep(currentStep)
+    const error = checkStep(currentStep)
     if (error) {
       showError(error)
       return
@@ -982,7 +1323,7 @@ export default function PolicySetupWizard({
     if (!quotation || convertingRef.current) return
     // Validate all steps
     for (const step of steps.slice(0, -1)) {
-      const error = validateStep(step)
+      const error = checkStep(step)
       if (error) {
         showError(error)
         setCurrentStep(step)
@@ -1024,23 +1365,77 @@ export default function PolicySetupWizard({
             isNewAddress: !!r.isNew
           }))
       )
-      // Each vessel gets its own policy → its own premium + instalment split (same dates).
-      // A single vessel keeps the instalment amounts exactly as edited in the wizard.
+      // Each vessel gets its own policy → its own premium + instalment split. A single vessel
+      // keeps the instalment amounts exactly as edited in the wizard.
       const instCount = data.instalmentDates.length
       const perVessel: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> = {}
       for (const vid of data.selectedVesselIds) {
+        const v = viewFor(vid)
         const prem = isMultiSelection ? data.vesselPremiums[vid] || 0 : data.totalPremium || 0
         perVessel[vid] = {
           premiumAmount: prem,
           instalmentAmounts: isMultiSelection
-            ? splitInstalments(prem, instCount)
+            ? v.instalmentAmounts
             : data.instalmentAmounts.slice(0, instCount)
         }
       }
+      // A multi-vessel conversion sends every vessel's full set of its own values (the server
+      // lays them over the shared ones); one vessel sends exactly what it always did
+      const vesselOverrides: Record<string, ConversionVesselOverrides> | null = isMultiSelection
+        ? Object.fromEntries(
+            data.selectedVesselIds.map((vid) => {
+              const v = viewFor(vid)
+              const pct =
+                v.commissionEnabled && typeof v.commissionPercent === 'number'
+                  ? v.commissionPercent
+                  : 0
+              return [
+                vid,
+                {
+                  inceptionDate: v.inceptionDate,
+                  inceptionTime: v.inceptionTime,
+                  expiryDate: v.expiryDate,
+                  expiryTime: v.expiryTime,
+                  timezone: v.timezone,
+                  instalments: v.instalmentDates.map((dueDate, i) => ({
+                    dueDate,
+                    premiumAmount: v.instalmentAmounts[i] || 0,
+                    commissionAmount:
+                      Math.round((((v.instalmentAmounts[i] || 0) * pct) / 100) * 100) / 100,
+                    isNonRefundable: v.nonRefundableType === 'first_instalment' && i === 0
+                  })),
+                  nonRefundableType: v.nonRefundableType || 'none',
+                  nonRefundablePercent:
+                    v.nonRefundableType === 'percentage' ? v.nonRefundablePercent || 0 : null,
+                  outstandingPremiumEnabled: v.outstandingPremiumEnabled,
+                  outstandingPremiumText: v.outstandingPremiumEnabled
+                    ? v.outstandingPremiumText
+                    : null,
+                  commissionPercent: v.commissionEnabled ? pct || null : null,
+                  bankId: v.bankId || null,
+                  exchangeRate: v.exchangeRate || 1,
+                  selectedAlternativeId: v.selectedAltId || null,
+                  selectedLolOptionId: v.selectedLolOptionId || null,
+                  selectedAgreedValueOptionId: v.selectedAgreedValueOptionId || null,
+                  sectionOrder: v.sectionOrder,
+                  qrEnabled: v.qrEnabled,
+                  blueCards: v.blueCardNone ? [] : v.blueCards,
+                  blueCardInception: v.blueCardInception || v.inceptionDate || null,
+                  blueCardExpiry: v.blueCardExpiry || v.expiryDate || null,
+                  blueCardOwners: v.blueCardOwners,
+                  selectedSubjectivityIds:
+                    subjectivityItems.length > 0 ? v.selectedSubjectivityIds : null,
+                  subjectivityDays: v.subjectivityDays
+                }
+              ]
+            })
+          )
+        : null
       const result = await window.api.policyConvertFromQuotation(quotation.id, {
         screeningId: screening.id,
         vesselIds: data.selectedVesselIds,
         perVessel,
+        vesselOverrides,
         inceptionDate: data.inceptionDate,
         inceptionTime: data.inceptionTime,
         expiryDate: data.expiryDate,
@@ -1086,7 +1481,7 @@ export default function PolicySetupWizard({
             ? Object.fromEntries(
                 data.selectedVesselIds.map((vid) => [
                   vid,
-                  surveyItemsForVessel(surveyItems, qVessels, vid, data.selectedAltId)
+                  surveyItemsForVessel(surveyItems, qVessels, vid, altOf(vid))
                     .map((sw) => ({
                       id: sw.id,
                       text: data.surveyWarrantyEdits[vid]?.[sw.id] ?? sw.text
@@ -1208,9 +1603,9 @@ export default function PolicySetupWizard({
   const fmtMoney = (n: number): string =>
     `${quotation?.premiumCurrency || 'USD'} ${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
   const selectedVesselNames = qVessels
-    .filter((v) => data.selectedVesselIds.includes(v.vesselId || v.id))
+    .filter((v) => view.selectedVesselIds.includes(v.vesselId || v.id))
     .map((v) => v.name || '-')
-  const selectedAlt = allAlts.find((a) => a.id === data.selectedAltId)
+  const selectedAlt = allAlts.find((a) => a.id === view.selectedAltId)
   const summaryRows: { label: string; value: React.ReactNode }[] = [
     {
       label: selectedVesselNames.length > 1 ? 'Vessels' : 'Vessel',
@@ -1220,29 +1615,29 @@ export default function PolicySetupWizard({
     {
       label: 'Period',
       value:
-        data.inceptionDate && data.expiryDate
-          ? `${formatDate(data.inceptionDate)} to ${formatDate(data.expiryDate)}`
+        view.inceptionDate && view.expiryDate
+          ? `${formatDate(view.inceptionDate)} to ${formatDate(view.expiryDate)}`
           : '-'
     },
-    { label: 'Premium', value: data.totalPremium ? fmtMoney(data.totalPremium) : '-' },
+    { label: 'Premium', value: view.totalPremium ? fmtMoney(view.totalPremium) : '-' },
     {
       label: 'Instalments',
-      value: data.instalmentAmounts.length ? String(data.instalmentAmounts.length) : '-'
+      value: view.instalmentAmounts.length ? String(view.instalmentAmounts.length) : '-'
     },
     {
       label: 'Commission',
       value:
-        data.commissionEnabled && data.commissionPercent !== ''
-          ? `${data.commissionPercent}%`
+        view.commissionEnabled && view.commissionPercent !== ''
+          ? `${view.commissionPercent}%`
           : 'None'
     },
-    { label: 'Bank', value: banks.find((b) => b.id === data.bankId)?.name || '-' },
+    { label: 'Bank', value: banks.find((b) => b.id === view.bankId)?.name || '-' },
     ...(isPI
       ? [
           {
             label: 'Blue cards',
             value:
-              data.blueCardNone || data.blueCards.length === 0 ? 'None' : data.blueCards.join(', ')
+              view.blueCardNone || view.blueCards.length === 0 ? 'None' : view.blueCards.join(', ')
           }
         ]
       : [])
@@ -1372,14 +1767,35 @@ export default function PolicySetupWizard({
             style={{ padding: '24px 28px', minHeight: '200px' }}
             onChangeCapture={() => setTouched(true)}
           >
+            {isMultiSelection && currentStep !== 5 && (
+              <VesselScopeBar
+                vessels={data.selectedVesselIds.map((vid) => ({
+                  id: vid,
+                  name: vesselName(vid),
+                  own: ownGroups(vid)
+                }))}
+                scope={scope}
+                step={currentStep}
+                onScope={setScope}
+                onReset={resetGroup}
+              />
+            )}
             {currentStep === 0 && (
               <StepVesselAlternative
-                qVessels={qVessels}
-                allAlts={allAlts}
+                qVessels={
+                  scope === 'all'
+                    ? qVessels
+                    : qVessels.filter((v) => (v.vesselId || v.id) === scope)
+                }
+                allAlts={
+                  scope === 'all'
+                    ? allAlts
+                    : allAlts.filter((a) => altCovers(a, qvOf(scope)?.id || ''))
+                }
                 altPrice={altPrice}
                 hasAlts={hasAlts}
-                isMultiVessel={isMultiVessel}
-                data={data}
+                isMultiVessel={scope === 'all' && isMultiVessel}
+                data={view}
                 quotation={quotation}
                 isLight={isLight}
                 lolOptions={lolOptions}
@@ -1390,28 +1806,34 @@ export default function PolicySetupWizard({
                   const newSelection = data.selectedVesselIds.includes(id)
                     ? data.selectedVesselIds.filter((v) => v !== id)
                     : [...data.selectedVesselIds, id]
+                  // Down to one vessel: its own values become the policy's (no per-vessel view)
+                  const only = newSelection.length === 1 ? newSelection[0] : null
+                  const folded = only ? overrides[only] || {} : {}
+                  if (only) setOverrides({})
                   updateData({
+                    ...folded,
                     selectedVesselIds: newSelection,
-                    ...reseedPremiums(newSelection, data.selectedAltId, data.selectedLolOptionId)
+                    ...reseedPremiums(
+                      newSelection,
+                      folded.selectedAltId ?? data.selectedAltId,
+                      folded.selectedLolOptionId ?? data.selectedLolOptionId
+                    )
                   })
                 }}
                 onSelectAlt={handleAltChange}
-                onSelectLolOption={(id) =>
-                  updateData({
-                    selectedLolOptionId: id,
-                    ...reseedPremiums(data.selectedVesselIds, data.selectedAltId, id)
-                  })
+                onSelectLolOption={handleLolChange}
+                onSelectAgreedValueOption={(id) =>
+                  updateScoped({ selectedAgreedValueOptionId: id })
                 }
-                onSelectAgreedValueOption={(id) => updateData({ selectedAgreedValueOptionId: id })}
                 labelStyle={labelStyle}
               />
             )}
 
             {currentStep === 1 && (
               <StepPeriodPremium
-                data={data}
+                data={view}
                 timezoneOptions={timezoneOptions}
-                onUpdate={updateData}
+                onUpdate={updateScoped}
                 labelStyle={labelStyle}
                 inputStyle={inputStyle}
               />
@@ -1419,17 +1841,17 @@ export default function PolicySetupWizard({
             {currentStep === 1 && <hr style={stepDivider} />}
             {currentStep === 1 && (
               <StepInstalments
-                data={data}
+                data={view}
                 quotation={quotation}
                 isLight={isLight}
-                onUpdate={updateData}
+                onUpdate={updateScoped}
                 recalcPremiumFromInstalments={recalcPremiumFromInstalments}
                 onChangeCount={changeInstalmentCount}
                 onCopyDates={applyCopiedDates}
                 hullTechnical={hullTechnical}
                 inputStyle={inputStyle}
                 qVessels={qVessels}
-                isMultiSelection={isMultiSelection}
+                isMultiSelection={isMultiSelection && scope === 'all'}
                 onUpdateVesselPremium={updateVesselPremium}
                 computePayable={computePayable}
                 ivPayable={quotationIvPayable(
@@ -1443,12 +1865,12 @@ export default function PolicySetupWizard({
 
             {currentStep === 3 && (
               <StepDetails
-                data={data}
+                data={view}
                 banks={banks}
                 hasBroker={hasBroker}
                 premiumCurrency={quotation?.premiumCurrency || 'USD'}
                 baseCurrency={baseCurrency}
-                onUpdate={updateData}
+                onUpdate={updateScoped}
                 allEntities={allEntities}
                 entityAddrs={entityAddrs}
                 qVessels={qVessels}
@@ -1461,11 +1883,11 @@ export default function PolicySetupWizard({
 
             {currentStep === 4 && (
               <StepBlueCards
-                data={data}
+                data={view}
                 qVessels={qVessels}
                 flagStates={flagStates}
                 isLight={isLight}
-                onUpdate={updateData}
+                onUpdate={updateScoped}
                 ownerOptions={ownerOptions}
                 labelStyle={labelStyle}
               />
@@ -1474,10 +1896,10 @@ export default function PolicySetupWizard({
             {currentStep === 6 && subjectivityItems.length > 0 && (
               <StepSubjectivities
                 items={subjectivityItems}
-                selectedIds={data.selectedSubjectivityIds}
-                subjectivityDays={data.subjectivityDays}
+                selectedIds={view.selectedSubjectivityIds}
+                subjectivityDays={view.subjectivityDays}
                 isLight={isLight}
-                onUpdate={updateData}
+                onUpdate={updateScoped}
               />
             )}
 
@@ -1488,8 +1910,9 @@ export default function PolicySetupWizard({
               <StepSurveyWarranties
                 items={surveyItems}
                 qVessels={qVessels}
-                selectedVesselIds={data.selectedVesselIds}
-                altId={data.selectedAltId}
+                selectedVesselIds={view.selectedVesselIds}
+                altId={view.selectedAltId}
+                altIdFor={altOf}
                 edits={data.surveyWarrantyEdits}
                 onUpdate={updateData}
               />
@@ -1513,7 +1936,33 @@ export default function PolicySetupWizard({
                 onUpdate={updateData}
               />
             )}
-            {currentStep === 5 && (
+            {currentStep === 5 &&
+              isMultiSelection &&
+              data.selectedVesselIds.map((vid, idx) => (
+                <StepReview
+                  key={vid}
+                  heading={`Policy ${idx + 1} of ${data.selectedVesselIds.length}: ${vesselName(vid)}`}
+                  data={viewFor(vid)}
+                  quotation={quotation}
+                  qVessels={qVessels}
+                  allAlts={allAlts}
+                  altPrice={(alt) => {
+                    const qvId = qvOf(vid)?.id || vid
+                    const own = altVesselPrems[`${alt.id}:${qvId}`]
+                    return own != null ? own : (alt.premiumAmount ?? null)
+                  }}
+                  hasAlts={hasAlts}
+                  banks={banks}
+                  hasBroker={hasBroker}
+                  isPI={!!isPI}
+                  isLight={isLight}
+                  onGoToStep={(step) => {
+                    setScope(vid)
+                    setCurrentStep(step)
+                  }}
+                />
+              ))}
+            {currentStep === 5 && !isMultiSelection && (
               <StepReview
                 data={data}
                 quotation={quotation}
@@ -1595,7 +2044,10 @@ export default function PolicySetupWizard({
             padding: '18px'
           }}
         >
-          <h2 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 600 }}>Summary</h2>
+          <h2 style={{ margin: '0 0 12px', fontSize: '1rem', fontWeight: 600 }}>
+            Summary
+            {isMultiSelection ? `: ${scope === 'all' ? 'all vessels' : vesselName(scope)}` : ''}
+          </h2>
           <dl style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {summaryRows.map((r) => (
               <div key={r.label}>
@@ -1615,7 +2067,7 @@ export default function PolicySetupWizard({
             ...quotation,
             id: quotationId,
             quotationTypeCode: quotation.quotationTypeCode,
-            sectionOrder: data.sectionOrder ?? undefined
+            sectionOrder: view.sectionOrder ?? undefined
           }}
           docLabel="policy"
           isLight={isLight}
@@ -1632,7 +2084,7 @@ export default function PolicySetupWizard({
           }}
           // Don't persist here — just capture the order onto the wizard state
           persist={async (order) => {
-            updateData({ sectionOrder: order })
+            updateScoped({ sectionOrder: order })
           }}
           onClose={() => setShowSectionOrder(false)}
           onSave={() => setShowSectionOrder(false)}
@@ -1643,6 +2095,146 @@ export default function PolicySetupWizard({
 }
 
 // ==================== Step Components ====================
+
+/**
+ * Multi-vessel conversion: "All vessels" or one vessel. On a vessel, what it has of its own is
+ * listed with Reset; on "All vessels", which vessels keep their own values on this step.
+ */
+function VesselScopeBar({
+  vessels,
+  scope,
+  step,
+  onScope,
+  onReset
+}: {
+  vessels: { id: string; name: string; own: GroupKey[] }[]
+  scope: string
+  step: number
+  onScope: (scope: string) => void
+  onReset: (vid: string, group: GroupKey) => void
+}): React.JSX.Element {
+  const pill = (active: boolean): React.CSSProperties => ({
+    padding: '6px 14px',
+    borderRadius: '999px',
+    fontSize: '0.82rem',
+    fontWeight: 600,
+    cursor: 'pointer',
+    border: active ? '1.5px solid var(--accent-primary)' : '1px solid var(--input-border)',
+    background: active ? 'rgba(var(--accent-primary-rgb), 0.1)' : 'transparent',
+    color: active ? 'var(--accent-primary)' : 'var(--text-secondary)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px'
+  })
+  // The groups edited on this step (step 1 also holds the outstanding notice)
+  const onThisStep = (g: GroupKey): boolean => GROUP_STEP[g] === (step === 2 ? 1 : step)
+  const current = vessels.find((v) => v.id === scope)
+  const ownHere = current ? current.own.filter(onThisStep) : []
+  const othersHere = scope === 'all' ? vessels.filter((v) => v.own.some(onThisStep)) : []
+  return (
+    <div
+      style={{
+        marginBottom: '20px',
+        paddingBottom: '14px',
+        borderBottom: '1px solid var(--glass-border-color)'
+      }}
+    >
+      <div
+        role="tablist"
+        aria-label="Edit for all vessels or one vessel"
+        style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={scope === 'all'}
+          style={pill(scope === 'all')}
+          onClick={() => onScope('all')}
+        >
+          All vessels
+        </button>
+        {vessels.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            role="tab"
+            aria-selected={scope === v.id}
+            style={pill(scope === v.id)}
+            onClick={() => onScope(v.id)}
+            title={
+              v.own.length
+                ? `Own: ${v.own.map((g) => GROUP_LABELS[g]).join(', ')}`
+                : 'Same as all vessels'
+            }
+          >
+            <Ship size={13} />
+            {v.name}
+            {v.own.length > 0 && (
+              <span
+                aria-label={`${v.own.length} own setting${v.own.length === 1 ? '' : 's'}`}
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  background: 'var(--accent-primary)'
+                }}
+              />
+            )}
+          </button>
+        ))}
+      </div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '8px 0 0' }}>
+        {scope === 'all'
+          ? 'Changes here apply to every vessel, except what a vessel has of its own.'
+          : `Changes here apply to ${current?.name || 'this vessel'} only. Each vessel gets its own policy.`}
+      </p>
+      {ownHere.length > 0 && (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+          {ownHere.map((g) => (
+            <span
+              key={g}
+              style={{
+                fontSize: '0.78rem',
+                padding: '3px 10px',
+                borderRadius: '6px',
+                background: 'rgba(var(--accent-primary-rgb), 0.08)',
+                color: 'var(--text-primary)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              Own {GROUP_LABELS[g]}
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                style={{ padding: '0 4px', fontSize: '0.75rem' }}
+                onClick={() => onReset(scope, g)}
+                title="Use the values of all vessels again"
+              >
+                Reset
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {othersHere.length > 0 && (
+        <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '6px 0 0' }}>
+          Keep their own values here:{' '}
+          {othersHere
+            .map(
+              (v) =>
+                `${v.name} (${v.own
+                  .filter(onThisStep)
+                  .map((g) => GROUP_LABELS[g])
+                  .join(', ')})`
+            )
+            .join('; ')}
+        </p>
+      )}
+    </div>
+  )
+}
 
 function StepVesselAlternative({
   qVessels,
@@ -3321,6 +3913,7 @@ function StepSurveyWarranties({
   qVessels,
   selectedVesselIds,
   altId,
+  altIdFor,
   edits,
   onUpdate
 }: {
@@ -3328,6 +3921,8 @@ function StepSurveyWarranties({
   qVessels: QuotationVessel[]
   selectedVesselIds: string[]
   altId: string
+  /** Each vessel's own alternative (multi-vessel conversion) */
+  altIdFor?: (vid: string) => string
   edits: Record<string, Record<string, string>>
   onUpdate: (partial: Partial<WizardData>) => void
 }): React.JSX.Element {
@@ -3350,7 +3945,7 @@ function StepSurveyWarranties({
         from this policy. The quotation is not changed.
       </p>
       {selectedVesselIds.map((vid) => {
-        const list = surveyItemsForVessel(items, qVessels, vid, altId)
+        const list = surveyItemsForVessel(items, qVessels, vid, altIdFor ? altIdFor(vid) : altId)
         return (
           <div key={vid} style={{ marginBottom: '18px' }}>
             {selectedVesselIds.length > 1 && (
@@ -3643,6 +4238,7 @@ function StepSubjectivities({
 }
 
 function StepReview({
+  heading,
   data,
   quotation,
   qVessels,
@@ -3653,6 +4249,8 @@ function StepReview({
   isPI,
   onGoToStep
 }: {
+  /** A multi-vessel conversion reviews each policy under its own heading */
+  heading?: string
   data: WizardData
   quotation: Quotation
   qVessels: QuotationVessel[]
@@ -3708,9 +4306,13 @@ function StepReview({
 
   return (
     <div>
-      <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Review & Confirm</h2>
+      <h2 style={{ fontSize: '1.1rem', margin: heading ? '20px 0 4px' : '0 0 4px' }}>
+        {heading || 'Review & Confirm'}
+      </h2>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 20px' }}>
-        Please review all details before creating the policy.
+        {heading
+          ? 'This vessel gets its own policy with these details.'
+          : 'Please review all details before creating the policy.'}
       </p>
 
       {/* Vessels */}
