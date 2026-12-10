@@ -36,6 +36,7 @@ import {
   History
 } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
+import { OfacService } from '../services/OfacService'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -4438,6 +4439,32 @@ function DynamicPoliciesView({
   const [formCustomerType, setFormCustomerType] = useState<'broker' | 'direct' | ''>('')
   const [brokerSearch, setBrokerSearch] = useState('')
   const [brokerDropdownOpen, setBrokerDropdownOpen] = useState(false)
+  const [creatingBroker, setCreatingBroker] = useState(false)
+
+  // A broker / customer not in the Directory yet: create it here (sanctions-checked, as the
+  // Directory does) and pick it, without leaving the policy form
+  const createBroker = async (name: string): Promise<void> => {
+    setCreatingBroker(true)
+    try {
+      const scan = await OfacService.checkNewRecord(name)
+      if (scan.warning) showError(scan.warning)
+      const created = await window.api.addEntity({ name, type: 'company', ...scan.fields })
+      setEntities((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
+      setFormBrokerId(created.id)
+      if (!formCustomerType) setFormCustomerType('broker')
+      setBrokerSearch('')
+      setBrokerDropdownOpen(false)
+      if (scan.result?.matchFound)
+        showError(
+          `${name} was added to the Directory, but the sanctions check found possible matches: review it in the Directory`
+        )
+      else showSuccess(`${name} added to the Directory`)
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Failed to create the broker')
+    } finally {
+      setCreatingBroker(false)
+    }
+  }
   const [formNotes, setFormNotes] = useState('')
   const [formValues, setFormValues] = useState<Record<string, PolicyFormValue>>({})
   const [formAssureds, setFormAssureds] = useState<VesselPolicyAssured[]>([])
@@ -5227,6 +5254,29 @@ function DynamicPoliciesView({
                     else if (!formCustomerType) setFormCustomerType('broker')
                     setBrokerDropdownOpen(false)
                     setBrokerSearch('')
+                  }}
+                  footer={(q, close) => {
+                    const name = q.trim()
+                    if (
+                      !name ||
+                      entities.some((e) => e.name.trim().toLowerCase() === name.toLowerCase())
+                    )
+                      return null
+                    return (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ width: '100%', justifyContent: 'flex-start' }}
+                        disabled={creatingBroker}
+                        onClick={() => {
+                          close()
+                          void createBroker(name)
+                        }}
+                      >
+                        <Plus size={13} /> Create “{name}” as a new{' '}
+                        {formCustomerType === 'direct' ? 'customer' : 'broker'}
+                      </button>
+                    )
                   }}
                 />
               </Field>

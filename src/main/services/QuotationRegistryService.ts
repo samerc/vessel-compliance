@@ -78,13 +78,17 @@ async function getYearSheetReadOnly(
   return { ws, sheetName: year }
 }
 
+/** Highest serial in column D (not the last row: rows typed or sorted by hand can sit out of
+ *  order). A serial saved as text ("2075") counts too. */
 function getLastSerial(ws: XLSX.WorkSheet): number {
   const range = XLSX.utils.decode_range(ws['!ref'] || 'A1')
-  for (let r = range.e.r; r >= 2; r--) {
+  let max = 0
+  for (let r = 2; r <= range.e.r; r++) {
     const cell = ws[XLSX.utils.encode_cell({ r, c: 3 })]
-    if (cell && typeof cell.v === 'number' && cell.v > 0) return cell.v
+    const v = typeof cell?.v === 'number' ? cell.v : parseInt(String(cell?.v ?? ''), 10)
+    if (Number.isFinite(v) && v > max) max = v
   }
-  return 0
+  return max
 }
 
 // ── Write via Excel COM (preserves tables/formulas) ───────────────────────────
@@ -287,10 +291,13 @@ export async function assignRegistryNumber(
     imo: string
     vesselType: string
     broker: string
-  }
+  },
+  /** Highest serial already on a quotation this year (DB): a register that lost rows (an older
+   *  copy saved over it) must not hand the same number out again */
+  minSerial = 0
 ): Promise<{ reference: string; serial: number }> {
   const { ws, sheetName } = await getYearSheetReadOnly(filePath)
-  const lastSerial = getLastSerial(ws)
+  const lastSerial = Math.max(getLastSerial(ws), minSerial)
   const nextSerial = lastSerial + 1
 
   const yearShort = String(new Date().getFullYear()).slice(-2)

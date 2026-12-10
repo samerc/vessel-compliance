@@ -33,6 +33,7 @@ Classification system for vessel insurance policies:
 
 - **Policy Types**: Admin-managed list with CRUD and reorder (`policy_types` table)
 - **Vessel Policies**: Many-to-many assignment via `vessel_policies` table
+- **New broker from the policy form** (2026-12-10): the Customer / broker search on the vessel's Add / Edit Policy form offers "+ Create "NAME" as a new broker (customer)" when no Directory entity has that name: creates a company entity with its sanctions check (`OfacService.checkNewRecord`) and picks it
 - **VesselDetail**: Modal with checkbox list to assign/remove policy types per vessel
 - **Dynamic Policies**: `vessel_dynamic_policies` with configurable characteristics per policy type (`policy_type_characteristics`)
 - **Policy Values**: `vessel_policy_values` stores field values (text, date, number) per policy
@@ -115,6 +116,7 @@ P&I insurance certificates:
 - **Reissue for another flag state**: from an existing card, reissue defaults new inception = today, expiry carried over, number increments (`-2`). The addressee flag can be switched (updates the "To:"). **Cancel & Replace is driven by period OVERLAP** — `new inception < old expiry` — recomputed live as the dates change (consecutive/touching periods omit it); when on, the source card is superseded.
 - **Cancel & Replace**: Configurable text with placeholders; auto-set from period overlap on reissue
 - **Status**: Active / Superseded (one active per type)
+- **Shorter period** (2026-12-10): `BlueCardPeriod` chips above the dates in the issue / reissue / edit dialog AND the converter's Blue Cards step: Policy period, 1 / 3 / 6 months (from the card's inception, same day of month, capped at the policy expiry), Custom dates (typed). Warning when outside the policy period; expiry not after inception blocks the save. The export prints the card's own dates
 - **Further assureds**: `policy_blue_cards.additional_owners` (JSON `[{entityId, name, address}]`, `BlueCardOwner`): "Add another assured" under the Owner in the issue / reissue / edit dialog (picked from the vessel's assureds or typed). Printed under the owner on every card layout, each name + address in bold (`bcAdditionalOwners`); copied by reissue and policy revisions
 - **Export**: Individual DOCX per card matching real certificate templates. MLC provider block de-dupes the company name (report-settings `companyName` vs the `bc_mlc_company_address` first line, compared normalized so hyphenation differences match); Email/Tel contact rows have zero inter-row spacing. All blue-card tables use `BC_TABLE_MARGINS` (zero cell inset) to align with the surrounding paragraphs.
 

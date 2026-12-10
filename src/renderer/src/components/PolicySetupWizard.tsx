@@ -57,6 +57,7 @@ import { TypeChip, Combobox } from './ui'
 import { useUnsavedGuard } from '../utils/useUnsavedGuard'
 import { htmlToPlainText } from '../utils/htmlToDocx'
 import { ScreeningPanel } from './ScreeningPanel'
+import BlueCardPeriod from './BlueCardPeriod'
 import {
   buildScreeningReportPdf,
   screeningReportFileName
@@ -3636,6 +3637,13 @@ function StepBlueCards({
       {!data.blueCardNone && (
         <div style={{ marginBottom: '18px' }}>
           <label style={labelStyle}>Blue-card period</label>
+          <BlueCardPeriod
+            inception={data.blueCardInception}
+            expiry={data.blueCardExpiry}
+            policyInception={data.inceptionDate}
+            policyExpiry={data.expiryDate}
+            onChange={(inc, exp) => onUpdate({ blueCardInception: inc, blueCardExpiry: exp })}
+          />
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
             <div>
               <div

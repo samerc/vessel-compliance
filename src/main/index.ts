@@ -288,15 +288,19 @@ async function assignRegistryNumberLocked(
   }
 
   try {
-    const result = await assignRegistryNumber(resolvedPath, {
-      isRenewal: q.isRenewal || false,
-      typeCode: q.quotationTypeCode || 'P',
-      managers,
-      vessel: vesselNames.join(' / '),
-      imo: vesselIMOs.join(' / '),
-      vesselType: vesselTypes[0] || '',
-      broker
-    })
+    const result = await assignRegistryNumber(
+      resolvedPath,
+      {
+        isRenewal: q.isRenewal || false,
+        typeCode: q.quotationTypeCode || 'P',
+        managers,
+        vessel: vesselNames.join(' / '),
+        imo: vesselIMOs.join(' / '),
+        vesselType: vesselTypes[0] || '',
+        broker
+      },
+      await db.getMaxRegistrySerial()
+    )
 
     // Update quotation with the assigned reference
     await db.updateQuotation(quotationId, { referenceNumber: result.reference })

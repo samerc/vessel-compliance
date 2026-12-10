@@ -39,6 +39,7 @@ import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { formatDateShort, formatDate } from '../utils/dateUtils'
 import type { DeclarationFields, BlueCardData } from '../services/PolicyExportService'
+import BlueCardPeriod from './BlueCardPeriod'
 import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
@@ -1330,6 +1331,10 @@ export default function PolicyDetail({
   const handleSaveBlueCard = async (): Promise<void> => {
     if (!bcForm.inceptionDate || !bcForm.expiryDate) {
       showError('Inception and expiry dates are required')
+      return
+    }
+    if (bcForm.expiryDate <= bcForm.inceptionDate) {
+      showError('The blue card expiry must be after its inception')
       return
     }
     // BBC/WRC must be addressed to a ratified flag state authority — block otherwise.
@@ -4755,7 +4760,17 @@ export default function PolicyDetail({
                 </div>
               </div>
 
-              {/* Period */}
+              {/* Period: the policy's, 1 / 3 / 6 months or custom dates */}
+              <BlueCardPeriod
+                inception={bcForm.inceptionDate}
+                expiry={bcForm.expiryDate}
+                policyInception={policy?.inceptionDate}
+                policyExpiry={policy?.expiryDate}
+                onChange={(inc, exp) => {
+                  updateBcDate('inceptionDate', inc)
+                  updateBcDate('expiryDate', exp)
+                }}
+              />
               <div className="form-grid cols-2" style={{ marginBottom: '14px' }}>
                 <Field label="Inception date">
                   <input

@@ -10,6 +10,7 @@ Single `policy_types` table serves both vessel policies and quotations. The `cod
 - **Unified**: `quotation_types` table is legacy — all CRUD methods (`getQuotationTypes`, `addQuotationType`, etc.) now read/write `policy_types` WHERE code IS NOT NULL
 - **`quotation_type_id`** on `quotations` table — now references `policy_types` rows (migrated from old `quotation_types` IDs)
 - **Auto-reference**: `Q/{code}/{YY}/{serial}` for DB-based (e.g. `Q/P/26/1`); `Q/{R|N}/{branch}/{YY}/{serial}` for registry-based
+- **Registry serial guard** (2026-12-10): the next registry serial = the HIGHEST serial in the year sheet's column D (any row, text serials too; it used to be the last row's) or the highest serial on any quotation of the year in the DB (`getMaxRegistrySerial`, deleted and revisions included), whichever is bigger, + 1. Why: on 19 Nov 2026 the prod register showed 2071 as its last serial although 2072-2090 had been issued (rows lost, likely an older copy saved over it), so 2072-2085 were handed out again (duplicates 2073, 2076, 2078, 2079, 2085)
 - **Starting serial**: Configurable per type in Quotation Settings → Quotation Types
 - **Admin Panel**: Policy Types section manages both policy and quotation types with name + code fields
 - **Renaming**: Renaming a type auto-reflects everywhere since all references are by UUID. The `code` field should NOT be renamed (drives application logic).

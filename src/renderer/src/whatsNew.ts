@@ -26,6 +26,21 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'blue-card-period-new-broker',
+    date: '2026-12-10',
+    items: [
+      {
+        tag: 'New',
+        text: 'Blue cards for part of the policy: pick 1, 3 or 6 months (or type any dates) when issuing a card or in Convert to Policy.'
+      },
+      {
+        tag: 'New',
+        text: 'Adding a policy on a vessel: a broker not in the Directory yet can be created from the broker search ("+ Create ...").'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'policy-per-vessel-details',
     date: '2026-12-10',
     items: [

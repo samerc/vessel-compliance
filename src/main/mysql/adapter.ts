@@ -16778,6 +16778,23 @@ export class MySQLAdapter {
     return referenceNumber
   }
 
+  /** Highest register serial on any quotation of this year (Q/{R|N}/{branch}/{YY}/{serial},
+   *  revisions and deleted ones included: a number once issued is never issued again) */
+  async getMaxRegistrySerial(): Promise<number> {
+    if (!this.pool) return 0
+    const yy = String(new Date().getFullYear()).slice(-2)
+    const [rows] = await this.pool.query(
+      `SELECT reference_number AS ref FROM quotations WHERE reference_number LIKE ?`,
+      [`Q/%/%/${yy}/%`]
+    )
+    let max = 0
+    for (const r of rows as RowDataPacket[]) {
+      const m = /^Q\/[A-Z]\/[^/]+\/\d{2}\/(\d+)/.exec(String(r.ref))
+      if (m) max = Math.max(max, parseInt(m[1], 10))
+    }
+    return max
+  }
+
   /** Release a real quotation number — if it's the last assigned, decrement the counter; otherwise void it */
   async releaseQuotationNumber(quotationId: string): Promise<void> {
     if (!this.pool) return
