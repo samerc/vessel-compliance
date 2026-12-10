@@ -3,6 +3,7 @@ import { Plus, Trash2, ChevronDown, ChevronRight, X, Pencil, Save } from 'lucide
 import {
   Quotation,
   PIDeductible,
+  PIDeductibleSet,
   PITextDeductible,
   QuotationDeductible,
   QuotationTextDeductible,
@@ -56,6 +57,7 @@ export default function DeductiblesTab({
   // Per-vessel amounts opened / folded by the user (default: open only when a vessel differs)
   const [perVesselOpen, setPerVesselOpen] = useState<Record<string, boolean>>({})
   const [masterDeductibles, setMasterDeductibles] = useState<PIDeductible[]>([])
+  const [presets, setPresets] = useState<PIDeductibleSet[]>([])
   const [textDeds, setTextDeds] = useState<QuotationTextDeductible[]>([])
   const [masterTextDeds, setMasterTextDeds] = useState<PITextDeductible[]>([])
   const [newCustomDesc, setNewCustomDesc] = useState('')
@@ -92,6 +94,11 @@ export default function DeductiblesTab({
       setTextDeds(safeTd)
       setMasterTextDeds(safeMtd)
       setQVessels(Array.isArray(qv) ? qv : [])
+      // Presets are P&I lists of amount deductibles (Quotation Settings > P&I > Deductibles)
+      if (typeCode === 'P') {
+        const sets = await window.api.piGetDeductibleSets()
+        setPresets(Array.isArray(sets) ? sets : [])
+      }
 
       // Auto-include default text deductibles on first load — only when the quotation's list
       // really loaded empty (a failed load must not re-seed duplicates over existing rows)
@@ -147,6 +154,38 @@ export default function DeductiblesTab({
       order: deductibles.length
     })
     showSuccess('Deductible added')
+    await reload()
+  }
+
+  // One click: the preset's deductibles with its amounts, in the quotation's currency. One already
+  // on the quotation keeps what it has (nothing is replaced or removed)
+  const applyPreset = async (setId: string): Promise<void> => {
+    const preset = presets.find((p) => p.id === setId)
+    const items = await window.api.piGetDeductibleSetItems(setId)
+    if (!preset || !Array.isArray(items)) return
+    const have = new Set(deductibles.map((d) => d.piDeductibleId).filter(Boolean))
+    const byId = new Map(items.map((i) => [i.deductibleId, i]))
+    const toAdd = masterDeductibles.filter((m) => byId.has(m.id) && !have.has(m.id))
+    const kept = masterDeductibles.filter((m) => byId.has(m.id) && have.has(m.id)).length
+    for (let i = 0; i < toAdd.length; i++) {
+      const m = toAdd[i]
+      const item = byId.get(m.id)!
+      await window.api.addQuotationDeductible({
+        quotationId: quotation.id,
+        piDeductibleId: m.id,
+        title: m.title,
+        description: m.description,
+        amount: item.amount || 0,
+        currency: quotation.premiumCurrency || 'USD',
+        secondaryAmount: m.hasSecondary ? item.secondaryAmount || undefined : undefined,
+        secondaryDescription: m.hasSecondary ? m.secondaryDescription : undefined,
+        order: deductibles.length + i
+      })
+    }
+    showSuccess(
+      `${preset.name}: ${toAdd.length} deductible${toAdd.length === 1 ? '' : 's'} added` +
+        (kept ? `, ${kept} already on the quotation kept as they are` : '')
+    )
     await reload()
   }
 
@@ -348,6 +387,13 @@ export default function DeductiblesTab({
                 }))}
                 onSelect={handleAddFromMaster}
               />
+              {presets.length > 0 && (
+                <PickerDropdown
+                  placeholder="Apply preset..."
+                  options={presets.map((p) => ({ value: p.id, label: p.name }))}
+                  onSelect={(id) => void applyPreset(id)}
+                />
+              )}
             </div>
           )}
 

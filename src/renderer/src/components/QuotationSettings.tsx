@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import TypeScopeToggle from './TypeScopeToggle'
-import { TYPE_SCOPE_LABELS } from '../../../shared/quotationTypes'
+import { TYPE_SCOPE_LABELS, inTypeScope } from '../../../shared/quotationTypes'
 import {
   Plus,
   Trash2,
@@ -77,6 +77,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { countryNameToIso3 } from '../utils/countryCodeMap'
 import RichTextEditor from './RichTextEditor'
+import DeductiblePresets from './DeductiblePresets'
 import DeductibleValueInputs from './quotation-tabs/DeductibleValueInputs'
 import { confirmDialog } from './DialogHost'
 import { Modal, Field, Badge, useDragSort, DragHandle, moveInArray } from './ui'
@@ -3071,7 +3072,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
 
 // ==================== Deductibles Tab ====================
 
-function DeductiblesTab({ showSuccess }: TabProps): React.JSX.Element {
+function DeductiblesTab({ showSuccess, showError }: TabProps): React.JSX.Element {
   const [deductibles, setDeductibles] = useState<PIDeductible[]>([])
   const [textDeds, setTextDeds] = useState<PITextDeductible[]>([])
   const [newTitle, setNewTitle] = useState('')
@@ -3687,6 +3688,11 @@ function DeductiblesTab({ showSuccess }: TabProps): React.JSX.Element {
           </p>
         )}
       </section>
+      <DeductiblePresets
+        deductibles={deductibles.filter((d) => inTypeScope(d.typeScope, 'P'))}
+        showSuccess={showSuccess}
+        showError={showError}
+      />
     </div>
   )
 }

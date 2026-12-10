@@ -13956,6 +13956,8 @@ export class MySQLAdapter {
 
   async deletePIDeductibleSet(id: string): Promise<void> {
     if (!this.pool) return
+    // The items' FK cascade is missing on some databases (collation): delete them by hand
+    await this.pool.execute('DELETE FROM pi_deductible_set_items WHERE set_id = ?', [id])
     await this.pool.execute('DELETE FROM pi_deductible_sets WHERE id = ?', [id])
   }
 

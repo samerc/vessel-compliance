@@ -26,6 +26,17 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'deductible-presets',
+    date: '2026-12-10',
+    items: [
+      {
+        tag: 'New',
+        text: 'Deductible presets: save a list of P&I deductibles with default amounts (Quotation Settings > P&I / FD&D > Deductibles), then add them to a quotation in one click with "Apply preset" on its Deductibles tab.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'blue-card-period-new-broker',
     date: '2026-12-10',
     items: [
