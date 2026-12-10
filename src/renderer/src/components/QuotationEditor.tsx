@@ -846,7 +846,7 @@ export default function QuotationEditor({
       )
       if (fresh.length > 0)
         showToast(
-          `Sanctions: ${fresh.map((p) => p.name).join(', ')} ${fresh.length === 1 ? 'has' : 'have'} a potential match to review in the Compliance Center`,
+          `Sanctions: ${fresh.map((p) => p.name).join(', ')} ${fresh.length === 1 ? 'has' : 'have'} a potential match: click the sanctions badge at the top to review it`,
           'warning'
         )
       const describe = (status: string): string | null =>

@@ -19,7 +19,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { formatDateTime } from '../utils/dateUtils'
 import { saveFile, SaveCancelledError } from '../utils/saveFile'
-import { requestNavigate } from '../features'
+import SanctionsHitReview from './SanctionsHitReview'
 import {
   buildScreeningReportPdf,
   screeningReportFileName,
@@ -132,6 +132,7 @@ export function ScreeningPanel({
   const [overriding, setOverriding] = useState(false)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
   // A party confirmed sanctioned (MATCH) can never be overridden
   const sanctioned = screening?.outcome === 'MATCH'
   const canOverride = hasPermission('compliance:override') && !sanctioned
@@ -213,18 +214,14 @@ export function ScreeningPanel({
                   ? `${screening.error || 'Some parties could not be checked.'} ${blockingText} stays blocked until they are checked.`
                   : sanctioned
                     ? `A party is confirmed sanctioned. ${blockingText} is blocked and cannot be overridden; only reversing the decision in the Compliance Center (by a user allowed to clear hits) lifts it.`
-                    : `${blockingText} is blocked until the hits are reviewed in the Compliance Center (Clear or Sanction)${canOverride ? ', or you override the block with a reason' : ', or a Compliance user overrides it'}.`}
+                    : `${blockingText} is blocked until the hits are reviewed (Review the hits: Clear or Sanction)${canOverride ? ', or you override the block with a reason' : ', or a Compliance user overrides it'}.`}
           </p>
           <ScreeningPartiesTable parties={screening.parties} />
           {blocked && (
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               {screening.outcome !== 'ERROR' && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => requestNavigate({ tab: 'compliance', sub: 'sanctions' })}
-                >
-                  Open the Compliance Center
+                <button type="button" className="btn-primary" onClick={() => setReviewing(true)}>
+                  Review the hits
                 </button>
               )}
               {canOverride && !overriding && (
@@ -270,6 +267,17 @@ export function ScreeningPanel({
           )}
         </>
       )}
+      {reviewing && screening && (
+        <SanctionsHitReview
+          parties={screening.parties.filter((p) => p.status === 'REVIEW')}
+          onClose={() => {
+            setReviewing(false)
+            // The decisions changed the parties' status: check again for the new outcome
+            onRun()
+          }}
+          onDecided={() => {}}
+        />
+      )}
     </section>
   )
 }
@@ -293,6 +301,7 @@ export function ScreeningBadge({
   const [open, setOpen] = useState(false)
   const [history, setHistory] = useState<SanctionsScreening[]>([])
   const [running, setRunning] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
 
   const load = useCallback(
     (): Promise<void> =>
@@ -351,14 +360,8 @@ export function ScreeningBadge({
           footer={
             <>
               {status.outcome === 'REVIEW' && (
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    setOpen(false)
-                    requestNavigate({ tab: 'compliance', sub: 'sanctions' })
-                  }}
-                >
-                  Open the Compliance Center
+                <button className="btn-primary" onClick={() => setReviewing(true)}>
+                  Review the hits
                 </button>
               )}
               <button className="btn-primary" onClick={() => void screenNow()} disabled={running}>
@@ -426,6 +429,13 @@ export function ScreeningBadge({
             </>
           )}
         </Modal>
+      )}
+      {reviewing && (
+        <SanctionsHitReview
+          parties={status.parties.filter((p) => p.status === 'REVIEW')}
+          onClose={() => setReviewing(false)}
+          onDecided={() => void load()}
+        />
       )}
     </>
   )

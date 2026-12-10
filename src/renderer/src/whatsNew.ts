@@ -32,6 +32,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       {
         tag: 'New',
         text: 'Deductible presets: save a list of P&I deductibles with default amounts (Quotation Settings > P&I / FD&D > Deductibles), then add them to a quotation in one click with "Apply preset" on its Deductibles tab.'
+      },
+      {
+        tag: 'New',
+        text: 'Sanctions hits are reviewed where they are found: in a quotation, click the sanctions badge at the top, then "Review the hits" to clear or sanction without going to the Compliance Center (also in Convert to Policy).'
       }
     ]
   },
