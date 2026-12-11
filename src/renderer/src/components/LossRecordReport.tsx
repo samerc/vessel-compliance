@@ -428,16 +428,16 @@ async function exportToPDF(
 
   // ── Column layout ────────────────────────────────────────────────────────
   // With reserves: Claim# | Date | Damage Type | Payment Type | Paid | Reserves | Total = 182mm
-  //   22 | 22 | 36 | 30 | 24 | 24 | 24 = 182
+  //   22 | 26 | 32 | 30 | 24 | 24 | 24 = 182
   // Without reserves: Claim# | Date | Damage Type | Payment Type | Paid | Total = 182mm
-  //   22 | 22 | 44 | 36 | 28 | 30 = 182
+  //   22 | 26 | 40 | 36 | 28 | 30 = 182
 
   const showRes = opts.showReserves
   const colCount = showRes ? 7 : 6
 
   const colWidths = showRes
-    ? { claimId: 22, date: 22, dmg: 36, payType: 30, paid: 24, res: 24, total: 24 }
-    : { claimId: 22, date: 22, dmg: 44, payType: 36, paid: 28, total: 30 }
+    ? { claimId: 22, date: 26, dmg: 32, payType: 30, paid: 24, res: 24, total: 24 }
+    : { claimId: 22, date: 26, dmg: 40, payType: 36, paid: 28, total: 30 }
 
   const headRow = showRes
     ? [
@@ -690,7 +690,7 @@ async function exportToPDF(
   const columnStyles: Record<number, Partial<Styles>> = showRes
     ? {
         0: { cellWidth: w.claimId, halign: 'center' },
-        1: { cellWidth: w.date, overflow: 'ellipsize' },
+        1: { cellWidth: w.date, overflow: 'linebreak' },
         2: { cellWidth: w.dmg },
         3: { cellWidth: w.payType },
         4: { cellWidth: w.paid, ...numCol },
@@ -699,7 +699,7 @@ async function exportToPDF(
       }
     : {
         0: { cellWidth: w.claimId, halign: 'center' },
-        1: { cellWidth: w.date, overflow: 'ellipsize' },
+        1: { cellWidth: w.date, overflow: 'linebreak' },
         2: { cellWidth: w.dmg },
         3: { cellWidth: w.payType },
         4: { cellWidth: w.paid, ...numCol },
