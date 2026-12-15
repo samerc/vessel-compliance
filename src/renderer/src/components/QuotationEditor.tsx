@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useEffectEvent } from 'react'
+import { useState, useEffect, useRef, useEffectEvent, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
@@ -391,14 +391,38 @@ export default function QuotationEditor({
   const isApproved = q.status === 'approved' || q.status === 'exported' || q.status === 'converted'
   const canEdit = hasPermission('quotations:edit') && !isLockedByOther && stepCanEdit && !isApproved
 
-  // Reload quotation vessels when vessel list changes
+  // The server fills a renewal's EMPTY previous premiums from the vessel's active policy when a
+  // vessel is added or the quotation is switched to Renewal (fillRenewalPreviousPremiums): show
+  // them, or the export prints a previous premium the Premium tab never showed (user 2026-12-15)
   const quotationId = quotation.id
+  const refreshPreviousPremiums = useCallback(async (): Promise<void> => {
+    const fresh = await window.api.getQuotation(quotationId).catch(() => null)
+    if (!fresh || 'error' in fresh) return
+    setQ((p) => ({
+      ...p,
+      previousPremiumAmount: fresh.previousPremiumAmount,
+      previousIvPremiumAmount: fresh.previousIvPremiumAmount
+    }))
+  }, [quotationId])
+
+  // Reload quotation vessels when vessel list changes
   useEffect(() => {
     if (vesselVersion === 0) return
     window.api
       .getQuotationVessels(quotationId)
       .then((qv) => {
         setQVessels(Array.isArray(qv) ? qv : [])
+      })
+      .catch(() => {})
+    window.api
+      .getQuotation(quotationId)
+      .then((fresh) => {
+        if (!fresh || 'error' in fresh) return
+        setQ((p) => ({
+          ...p,
+          previousPremiumAmount: fresh.previousPremiumAmount,
+          previousIvPremiumAmount: fresh.previousIvPremiumAmount
+        }))
       })
       .catch(() => {})
   }, [vesselVersion, quotationId])
@@ -1755,7 +1779,9 @@ export default function QuotationEditor({
             onChange={(e) => {
               const v = e.target.value === 'renewal'
               setQ((p) => ({ ...p, isRenewal: v }))
-              updateField('isRenewal', v)
+              void updateField('isRenewal', v).then(() => {
+                if (v) void refreshPreviousPremiums()
+              })
               setSettingsNonce((n) => n + 1)
             }}
             disabled={isLocked || !canEdit}
