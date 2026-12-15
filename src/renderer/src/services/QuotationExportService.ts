@@ -4860,6 +4860,31 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
       // Build premium line items: { label, tech, prev? }
       type PremLine = { label: string; tech: number; prev?: number; iv?: boolean }
       const lines: PremLine[] = []
+      // Pro-rata (user 2026-12-15): the charged premium in bold WITHOUT "per annum", and the
+      // annual premium below it, not bold. The previous premium is a yearly figure (its input
+      // sits beside the Annual Premium), so it is printed after the annual premium
+      const wProRata = !!wq.isProRata
+      const annualPremiumP = (): Paragraph | null => {
+        if (!wq.annualPremiumAmount) return null
+        const runs: TextRun[] = [
+          new TextRun({
+            text: `Annual premium ${formatCurrency(wq.annualPremiumAmount, wq.premiumCurrency)}`,
+            size: 22,
+            font: 'Arial',
+            color: '000000'
+          })
+        ]
+        if (showsPrevious(wq.previousPremiumAmount, wq.annualPremiumAmount))
+          runs.push(
+            new TextRun({
+              text: ` (previously ${formatCurrency(wq.previousPremiumAmount, wq.premiumCurrency)})`,
+              size: 22,
+              font: 'Arial',
+              color: RED
+            })
+          )
+        return new Paragraph({ children: runs })
+      }
       // Limit alternatives: each premium is labelled with its limit, in a "Limit : Premium" table
       let wLolPremTable = false
       // War P&I Excess: per-vessel Section 1 + Section 2 premiums
@@ -5042,7 +5067,8 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           if (lines.length > 1) rows.push(premRow('Technical Premium', ''))
           for (const l of lines) {
             // A line's own previous (H&M / IV), else the quotation's for a single premium
-            const linePrev = l.prev ?? (lines.length === 1 ? wq.previousPremiumAmount : undefined)
+            const linePrev =
+              l.prev ?? (lines.length === 1 && !wProRata ? wq.previousPremiumAmount : undefined)
             if (showsPrevious(linePrev, l.tech)) {
               // Custom row with red previous amount
               rows.push(
@@ -5128,21 +5154,24 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
             rows.push(premRow('Total', formatCurrency(wSumTech, wq.premiumCurrency)))
           premContent.push(premTable(rows))
         }
-        if (!wLolPremTable || wHasDiscount) premContent.push(np('per annum'))
+        if (wProRata) {
+          const annual = annualPremiumP()
+          if (annual) premContent.push(annual)
+        } else if (!wLolPremTable || wHasDiscount) premContent.push(np('per annum'))
         premContent.push(emptyP())
       } else if (lines.length === 1) {
         // Single line (S2-only war or plain single premium) — bold text
         const singleLine = lines[0]
         const singlePremRuns: TextRun[] = [
           new TextRun({
-            text: `${formatCurrency(singleLine.tech, wq.premiumCurrency)} per annum`,
+            text: `${formatCurrency(singleLine.tech, wq.premiumCurrency)}${wProRata ? '' : ' per annum'}`,
             size: 22,
             font: 'Arial',
             bold: true,
             color: '000000'
           })
         ]
-        const prevAmt = singleLine.prev ?? wq.previousPremiumAmount
+        const prevAmt = singleLine.prev ?? (wProRata ? undefined : wq.previousPremiumAmount)
         if (showsPrevious(prevAmt, singleLine.tech)) {
           singlePremRuns.push(
             new TextRun({
@@ -5154,6 +5183,10 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           )
         }
         premContent.push(new Paragraph({ children: singlePremRuns }))
+        if (wProRata) {
+          const annual = annualPremiumP()
+          if (annual) premContent.push(annual)
+        }
         premContent.push(emptyP())
       } else if (!dWarExcessPrem) {
         // Single premium, no discount — plain bold text (skip if war excess already rendered)
@@ -5269,20 +5302,13 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
               ? 'prior inception'
               : `within ${inst.daysFromInception} days of inception`
           let instText = `${ordinal(inst.instalmentNumber)} Instalment ${timing}`
-          if (inst.instalmentNumber === 1 && wq.nonRefundableType) {
-            let nrText = ''
-            if (wq.nonRefundableType === 'first_instalment') {
-              nrText = stripHtml(
-                st(data, 'nonRefundableFirstText') ||
-                  'The first instalment is deemed to be non-refundable.'
-              )
-            } else if (wq.nonRefundableType === 'percentage' && wq.nonRefundablePercent) {
-              nrText = stripHtml(
-                (
-                  st(data, 'nonRefundablePercentText') || '{percent}% of premium is non-refundable.'
-                ).replace(/\{percent\}/g, fmtPct(wq.nonRefundablePercent!))
-              )
-            }
+          // The first instalment's own non-refundable text goes beside it; a percentage of the
+          // premium is about the whole premium: below the instalments (user 2026-12-15)
+          if (inst.instalmentNumber === 1 && wq.nonRefundableType === 'first_instalment') {
+            const nrText = stripHtml(
+              st(data, 'nonRefundableFirstText') ||
+                'The first instalment is deemed to be non-refundable.'
+            )
             if (nrText) instText += ' \u2014 ' + nrText
           }
           premContent.push(
@@ -5293,6 +5319,17 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           )
         }
         premContent.push(emptyP())
+        if (wq.nonRefundableType === 'percentage' && wq.nonRefundablePercent) {
+          const nrText = stripHtml(
+            (
+              st(data, 'nonRefundablePercentText') || '{percent}% of premium is non-refundable.'
+            ).replace(/\{percent\}/g, fmtPct(wq.nonRefundablePercent))
+          ).trim()
+          if (nrText) {
+            premContent.push(np(nrText))
+            premContent.push(emptyP())
+          }
+        }
       }
     }
     if (wq.outstandingPremiumEnabled && wq.outstandingPremiumText) {

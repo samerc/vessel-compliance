@@ -392,7 +392,8 @@ Sub-annual quotation premium with auto-detection:
 - **Fields**: `is_pro_rata`, `annual_premium_amount`, `pro_rata_months` on quotations
 - **UI**: Annual Premium input (p.a.) + Pro-Rata Premium (calculated) + editable months + enable/disable toggle
 - **Calculation**: `annualPremium / 12 × months`
-- **Export**: Annual amount "per annum" line + "Pro-rata premium: {currency} {amount}" line
+- **Export** (2026-12-15, user): the charged (pro-rata) premium in bold WITHOUT "per annum", then "Annual premium {currency} {amount}" below it, not bold, with "(previously X)" in red after the ANNUAL figure (the Previous input sits beside Annual Premium; it is never compared with the pro-rata amount). Same in the discount table path (the annual line replaces "per annum"). The old `isProRata` branch further down is only reached by war excess. Note: on a renewal the Previous is auto-filled from the vessel's active policy (`fillRenewalPreviousPremiums`)
+- **Non-refundable %** (2026-12-15): with several instalments the "{percent}% of premium is non-refundable" text prints BELOW the instalment list (as the policy export does); "first instalment" non-refundable stays beside the 1st instalment
 - **Not for cargo**: Cargo has its own rate-based premium
 
 ### Outstanding Premium & Full Loss Notices
