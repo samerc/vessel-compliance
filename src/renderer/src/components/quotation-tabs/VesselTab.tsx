@@ -706,15 +706,8 @@ export default function VesselTab({
     const newVessels = moveInArray(qVessels, from, to)
     setQVessels(newVessels)
 
-    // Reorder and relabel
-    const orderedIds = newVessels.map((v) => v.id)
-    await window.api.reorderQuotationVessels(orderedIds)
-    for (let i = 0; i < newVessels.length; i++) {
-      const newLabel = `V${i + 1}`
-      if (newVessels[i].vesselLabel !== newLabel) {
-        await window.api.updateQuotationVessel(newVessels[i].id, { vesselLabel: newLabel })
-      }
-    }
+    // The server reorders, relabels and moves each vessel's insureds to its new label
+    await window.api.reorderQuotationVessels(newVessels.map((v) => v.id))
     loadData()
     if (onVesselsChanged) onVesselsChanged()
   }

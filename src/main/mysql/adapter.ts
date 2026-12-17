@@ -14831,13 +14831,53 @@ export class MySQLAdapter {
     }
   }
 
+  // Sets the new order and relabels the vessels V1, V2... in it. The insureds of a multi-vessel
+  // quotation point at their vessel by LABEL, so they are relabelled with it in the same
+  // transaction (via temporary labels, so a swap V1 <-> V2 cannot mix them up)
   async reorderQuotationVessels(orderedIds: string[]): Promise<void> {
-    if (!this.pool) return
-    for (let i = 0; i < orderedIds.length; i++) {
-      await this.pool.execute('UPDATE quotation_vessels SET order_index = ? WHERE id = ?', [
-        i,
-        orderedIds[i]
-      ])
+    if (!this.pool || orderedIds.length === 0) return
+    const conn = await this.pool.getConnection()
+    try {
+      await conn.beginTransaction()
+      const [rows] = await conn.query(
+        `SELECT id, quotation_id, vessel_label FROM quotation_vessels WHERE id IN (${orderedIds.map(() => '?').join(',')})`,
+        orderedIds
+      )
+      const byId = new Map((rows as RowDataPacket[]).map((r) => [r.id as string, r]))
+      const qId = (rows as RowDataPacket[])[0]?.quotation_id as string | undefined
+      const moves: { tmp: string; from: string; to: string }[] = []
+      for (let i = 0; i < orderedIds.length; i++) {
+        const row = byId.get(orderedIds[i])
+        if (!row) continue
+        const newLabel = `V${i + 1}`
+        if (row.vessel_label && row.vessel_label !== newLabel) {
+          moves.push({ tmp: `~${i}`, from: row.vessel_label, to: newLabel })
+        }
+        await conn.execute(
+          'UPDATE quotation_vessels SET order_index = ?, vessel_label = ? WHERE id = ?',
+          [i, newLabel, orderedIds[i]]
+        )
+      }
+      if (qId) {
+        for (const m of moves) {
+          await conn.execute(
+            'UPDATE quotation_assureds SET vessel_label = ? WHERE quotation_id = ? AND vessel_label = ?',
+            [m.tmp, qId, m.from]
+          )
+        }
+        for (const m of moves) {
+          await conn.execute(
+            'UPDATE quotation_assureds SET vessel_label = ? WHERE quotation_id = ? AND vessel_label = ?',
+            [m.to, qId, m.tmp]
+          )
+        }
+      }
+      await conn.commit()
+    } catch (err) {
+      await conn.rollback()
+      throw err
+    } finally {
+      conn.release()
     }
   }
 

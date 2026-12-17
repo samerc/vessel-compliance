@@ -56,6 +56,7 @@ Per-item vessel scoping for multi-vessel quotations:
 - **VesselScopeChips** (`src/renderer/src/components/VesselScopeChips.tsx`): Compact chip row rendered under each item when 2+ vessels. "All" button + per-vessel toggle buttons
 - **Export annotation**: `vesselScopeSuffix()` helper appends `(VESSEL NAME, VESSEL NAME)` to scoped items in PDF/DOCX
 - **Bulk set preservation**: SET methods (warranties, clauses, exclusions) that delete-and-reinsert read existing `vessel_scope` into a `scopeMap` before delete, then restore during re-insert
+- **Insureds are scoped by LABEL**, not id: `quotation_assureds.vessel_label` (V1, V2...). Reordering vessels (`reorderQuotationVessels`) relabels the vessels AND moves their insureds to the new labels in one transaction (temporary labels avoid swap mix-ups); deleting a vessel does the same for the remaining ones. Before 2026-12-17 the reorder relabelled only the vessels, so insureds jumped to another vessel
 - **Update methods**: `updateQuotationWarrantyVesselScope` / `updateQuotationClauseVesselScope` update by `quotation_id + pi_*_id` pair; `updateQuotationItemVesselScope` is generic with `allowedTables` whitelist
 
 ### Quotation Premium System
