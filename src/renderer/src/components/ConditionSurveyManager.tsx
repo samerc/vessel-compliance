@@ -673,104 +673,8 @@ export default function ConditionSurveyManager({
             No condition surveys recorded
           </p>
         ) : (
-          <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {/* Surveys of this vessel: pick one to see it on the right */}
-            <nav
-              aria-label="Surveys of this vessel"
-              style={{
-                flex: '1 1 240px',
-                maxWidth: '290px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px'
-              }}
-            >
-              {surveys.map((survey) => {
-                const counts = defectCounts[survey.id] || { open: 0, closed: 0 }
-                const total = counts.open + counts.closed
-                const selected = survey.id === selectedSurveyId
-                const pill = survey.completedAt
-                  ? { label: 'Survey closed', color: 'var(--success)' }
-                  : counts.overdue > 0
-                    ? { label: `${counts.overdue} overdue`, color: 'var(--danger)' }
-                    : counts.open > 0
-                      ? { label: `${counts.open} open`, color: 'var(--warning)' }
-                      : total > 0
-                        ? { label: 'All closed', color: 'var(--success)' }
-                        : { label: 'No defects', color: 'var(--text-secondary)' }
-                return (
-                  <button
-                    key={survey.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setExpandedSurveyId(survey.id)}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'flex-start',
-                      gap: '4px',
-                      width: '100%',
-                      padding: '12px 14px',
-                      borderRadius: '12px',
-                      border: selected
-                        ? '1.5px solid var(--accent-primary)'
-                        : '1px solid var(--glass-border-color)',
-                      background: selected ? 'var(--accent-tint)' : 'var(--bg-card)',
-                      color: 'var(--text-primary)',
-                      font: 'inherit',
-                      textAlign: 'left',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <span
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                        width: '100%'
-                      }}
-                    >
-                      <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                        {survey.surveyType}
-                        {(survey.coverLine || survey.surveyCode) && (
-                          <span
-                            style={{
-                              marginLeft: '6px',
-                              fontWeight: 500,
-                              fontSize: '0.75rem',
-                              color: 'var(--text-secondary)'
-                            }}
-                          >
-                            {[survey.coverLine, survey.surveyCode].filter(Boolean).join(' · ')}
-                          </span>
-                        )}
-                      </span>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        {formatDate(survey.surveyDate) || survey.surveyDate}
-                      </span>
-                    </span>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                      {getSurveyorName(survey.surveyorId)}
-                    </span>
-                    <span
-                      style={{
-                        marginTop: '2px',
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        padding: '2px 8px',
-                        borderRadius: '999px',
-                        background: `color-mix(in srgb, ${pill.color} 15%, transparent)`,
-                        color: pill.color
-                      }}
-                    >
-                      {pill.label}
-                    </span>
-                  </button>
-                )
-              })}
-            </nav>
-
-            <div style={{ flex: '999 1 560px', minWidth: 0 }}>
+          <div>
+            <div style={{ minWidth: 0 }}>
               {surveys
                 .filter((s) => s.id === selectedSurveyId)
                 .map((survey) => {
@@ -813,18 +717,55 @@ export default function ConditionSurveyManager({
                               marginBottom: '6px'
                             }}
                           >
-                            <span
-                              style={{
-                                fontWeight: '700',
-                                fontSize: '1rem',
-                                color: 'var(--text-primary)'
-                              }}
-                            >
-                              {survey.surveyType}
-                            </span>
-                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                              {formatDate(survey.surveyDate) || survey.surveyDate}
-                            </span>
+                            {surveys.length > 1 ? (
+                              // Several surveys: pick one here (was a column of cards on the
+                              // left that took a third of the page, user 2026-12-18)
+                              <select
+                                value={survey.id}
+                                onChange={(e) => setExpandedSurveyId(e.target.value)}
+                                aria-label="Survey shown"
+                                style={{ fontWeight: 600, maxWidth: '100%' }}
+                              >
+                                {surveys.map((sv) => {
+                                  const c = defectCounts[sv.id] || { open: 0, closed: 0 }
+                                  return (
+                                    <option key={sv.id} value={sv.id}>
+                                      {[
+                                        formatDate(sv.surveyDate) || sv.surveyDate,
+                                        sv.surveyType,
+                                        getSurveyorName(sv.surveyorId),
+                                        sv.completedAt
+                                          ? 'survey closed'
+                                          : c.open > 0
+                                            ? `${c.open} open`
+                                            : c.open + c.closed > 0
+                                              ? 'all closed'
+                                              : 'no defects'
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </option>
+                                  )
+                                })}
+                              </select>
+                            ) : (
+                              <>
+                                <span
+                                  style={{
+                                    fontWeight: '700',
+                                    fontSize: '1rem',
+                                    color: 'var(--text-primary)'
+                                  }}
+                                >
+                                  {survey.surveyType}
+                                </span>
+                                <span
+                                  style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}
+                                >
+                                  {formatDate(survey.surveyDate) || survey.surveyDate}
+                                </span>
+                              </>
+                            )}
                             {survey.reference && (
                               <span
                                 style={{

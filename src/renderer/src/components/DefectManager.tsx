@@ -1024,8 +1024,9 @@ export default function DefectManager({
                     )}
                   </span>
 
-                  {/* Description + Due Date */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
+                  {/* Description + Due Date: keeps a readable width; the badges wrap instead
+                      (a narrow window squeezed the text to one word per line) */}
+                  <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                     <div
                       style={{
                         color: 'var(--text-primary)',
@@ -1104,7 +1105,19 @@ export default function DefectManager({
                   </div>
 
                   {/* Badges */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-end',
+                      flexWrap: 'wrap',
+                      gap: '6px 8px',
+                      // the badges give way first (they wrap), then the text; never narrower
+                      // than the widest badge (it would run over the text)
+                      flexShrink: 4,
+                      minWidth: 'min-content'
+                    }}
+                  >
                     {defect.area && (
                       <span
                         style={{
