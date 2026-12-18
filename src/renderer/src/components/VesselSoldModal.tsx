@@ -13,7 +13,7 @@ import { OfacService } from '../services/OfacService'
 import { asArray } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { todayIso } from '../utils/policyAssureds'
-import { upccPercentFor } from '../../../shared/premium'
+import { givenFromQuotation } from '../utils/givenFromQuotation'
 import type { GivenDiscount } from '../utils/premiumCalc'
 import {
   atTime,
@@ -59,33 +59,6 @@ const asGiven = (d: DiscountField): GivenDiscount | null =>
   parseFloat(d.value) > 0 ? { type: d.type, value: parseFloat(d.value) } : null
 const money = (n: number): string =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-
-/** The NCB / UPCC a policy made in the app was given, from its quotation */
-async function givenFromQuotation(
-  quotationId: string,
-  vesselId: string
-): Promise<{ ncb: GivenDiscount | null; upcc: GivenDiscount | null } | null> {
-  const [q, qvs] = await Promise.all([
-    window.api.getQuotation(quotationId),
-    window.api.getQuotationVessels(quotationId)
-  ])
-  if (!q || 'error' in q) return null
-  const qv = asArray(qvs).find((v) => v.vesselId === vesselId) || null
-  return {
-    ncb:
-      q.ncbEnabled && !qv?.ncbExcluded
-        ? q.ncbDiscountType === 'amount'
-          ? { type: 'amount', value: Number(q.ncbDiscountAmount) || 0 }
-          : { type: 'pct', value: Number(q.ncbDiscountPercent) || 0 }
-        : null,
-    upcc:
-      q.upccEnabled && !qv?.upccExcluded
-        ? q.upccDiscountType === 'amount'
-          ? { type: 'amount', value: Number(q.upccDiscountAmount) || 0 }
-          : { type: 'pct', value: upccPercentFor(q, qv) }
-        : null
-  }
-}
 
 /**
  * A sale in one step: date and time, new name, who ends, who comes on, and the vessel's active

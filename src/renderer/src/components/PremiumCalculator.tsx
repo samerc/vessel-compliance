@@ -1,11 +1,15 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { RotateCcw, Copy, Check, FileSpreadsheet, Printer } from 'lucide-react'
 import { countDays, calcProRataPremium, discountGivenFromPayable } from '../utils/premiumCalc'
-import type { InstalmentRow } from '../utils/premiumCalc'
+import type { GivenDiscount, InstalmentRow } from '../utils/premiumCalc'
+import type { SalePolicy, Vessel } from '../../../shared/types'
+import { parseGivenText } from '../utils/cancellationCalc'
+import { givenFromQuotation } from '../utils/givenFromQuotation'
+import { asArray } from '../utils/ipc'
 import { StrMoneyInput } from './quotation-tabs/shared'
-import { Field } from './ui'
+import { Combobox, Field } from './ui'
 import { useToast } from '../contexts/ToastContext'
-import { formatDateTime } from '../utils/dateUtils'
+import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { getReportSettings } from '../services/ReportSettingsService'
 
 // ── Number to words ────────────────────────────────────────────────────────────
@@ -130,6 +134,135 @@ export default function PremiumCalculator(): React.JSX.Element {
   const [ncbPct, setNcbPct] = useState<string>('')
   const [upccPct, setUpccPct] = useState<string>('')
   const [copiedField, setCopiedField] = useState<'premium' | 'commission' | null>(null)
+  // Fill from a policy (a cancellation): its expiry, premium, NCB / UPCC and commission. A
+  // hand-filled policy may lack some; those stay blank to be typed
+  const [vessels, setVessels] = useState<Vessel[]>([])
+  const [vesselText, setVesselText] = useState('')
+  const [pickedVessel, setPickedVessel] = useState<Vessel | null>(null)
+  const [vesselPolicies, setVesselPolicies] = useState<SalePolicy[] | null>(null)
+  const [filledFrom, setFilledFrom] = useState<{
+    vessel: string
+    policy: string
+    currency: string
+    filled: string[]
+    missing: string[]
+  } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void window.api.getVessels().then((v) => {
+      if (alive)
+        setVessels(asArray<Vessel>(v).sort((a, b) => (a.name || '').localeCompare(b.name || '')))
+    })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const pickVessel = (v: Vessel): void => {
+    setPickedVessel(v)
+    setVesselText(v.name || '')
+    setVesselPolicies(null)
+    void window.api.getVesselSalePolicies(v.id).then((p) => setVesselPolicies(asArray(p)))
+  }
+
+  const policyLabel = (p: SalePolicy): string =>
+    [
+      p.typeName || p.typeCode || 'Policy',
+      p.policyNumber,
+      p.expiryDate ? `to ${formatDate(p.expiryDate)}` : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+  const applyPolicy = async (p: SalePolicy): Promise<void> => {
+    if (!pickedVessel) return
+    const filled: string[] = []
+    const missing: string[] = []
+    // The end of the period = the policy's expiry; the start (the cancellation) is typed
+    if (p.expiryDate) {
+      setEndDate(`${p.expiryDate.slice(0, 10)}T${(p.expiryTime || '12:00').slice(0, 5)}`)
+      filled.push('expiry')
+    } else {
+      setEndDate('')
+      missing.push('expiry date')
+    }
+    // Pro-rata over the policy's own period when its inception is known
+    if (p.inceptionDate && p.expiryDate) {
+      const { days } = countDays(
+        `${p.inceptionDate.slice(0, 10)}T${(p.inceptionTime || '12:00').slice(0, 5)}`,
+        `${p.expiryDate.slice(0, 10)}T${(p.expiryTime || '12:00').slice(0, 5)}`
+      )
+      if (days > 0) {
+        setStandardPeriod(String(days))
+        filled.push(`period ${days} days`)
+      }
+    } else {
+      setStandardPeriod('365')
+    }
+    const premium = Number(p.premium) || 0
+    if (premium > 0) {
+      setAnnualPremium(String(premium))
+      filled.push('premium')
+    } else {
+      setAnnualPremium('')
+      missing.push('premium')
+    }
+    if (Number(p.commissionPercent) > 0) {
+      setCommissionPct(String(p.commissionPercent))
+      filled.push('commission')
+    } else {
+      setCommissionPct('')
+      missing.push('commission')
+    }
+    let instalments = 0
+    let ncb: GivenDiscount | null = parseGivenText(p.ncbText)
+    let upcc: GivenDiscount | null = parseGivenText(p.upccText)
+    let discountKnown = !!(ncb || upcc)
+    if (p.policyDocId) {
+      try {
+        instalments = asArray(await window.api.policyGetInstalments(p.policyDocId)).length
+        const fromQ = p.quotationId
+          ? await givenFromQuotation(p.quotationId, pickedVessel.id)
+          : null
+        if (fromQ) {
+          ;({ ncb, upcc } = fromQ)
+          discountKnown = true // made in the app: no NCB / UPCC on the quotation = none given
+        }
+      } catch {
+        /* what the vessel's policy row holds stays */
+      }
+    }
+    setNumInstalments(String(instalments > 0 ? instalments : 1))
+    if (instalments > 1) filled.push(`${instalments} instalments`)
+    // NCB / UPCC: filled, but only taken off when Reclaim is ticked (only some cancellations)
+    setReclaimOn(false)
+    setNcbPct('')
+    setUpccPct('')
+    setReclaimValue('')
+    setReclaimMode('pct')
+    if (ncb || upcc) {
+      if (ncb?.type !== 'amount' && upcc?.type !== 'amount') {
+        setNcbPct(ncb ? String(ncb.value) : '')
+        setUpccPct(upcc ? String(upcc.value) : '')
+      } else {
+        // A fixed amount: the calculator takes the whole discount as one amount
+        setReclaimMode('amount')
+        if (premium > 0)
+          setReclaimValue(discountGivenFromPayable(premium, ncb, upcc).total.toFixed(2))
+      }
+      filled.push('NCB/UPCC (tick Reclaim to take it off)')
+    } else if (!discountKnown) {
+      missing.push('NCB/UPCC')
+    }
+    setFilledFrom({
+      vessel: pickedVessel.name || '',
+      policy: p.policyNumber || p.typeName || '',
+      currency: p.currency || '',
+      filled,
+      missing
+    })
+  }
 
   const copyToClipboard = (value: number, field: 'premium' | 'commission'): void => {
     navigator.clipboard.writeText(numberToText(value)).then(() => {
@@ -354,13 +487,19 @@ export default function PremiumCalculator(): React.JSX.Element {
     results: [string, string | number][]
   } => {
     const c = calculation as CalcDetails
-    const inputs: [string, string | number][] = [
+    const inputs: [string, string | number][] = []
+    if (filledFrom) {
+      inputs.push(['Vessel', filledFrom.vessel])
+      if (filledFrom.policy) inputs.push(['Policy', filledFrom.policy])
+      if (filledFrom.currency) inputs.push(['Currency', filledFrom.currency])
+    }
+    inputs.push(
       ['Start date & time', formatDateTime(startDate)],
       ['End date & time', formatDateTime(endDate)],
       ['Annual premium', parseFloat(annualPremium) || 0],
       ['Standard period (days)', parseInt(standardPeriod) || 365],
       ['Number of instalments', parseInt(numInstalments) || 1]
-    ]
+    )
     if (commissionOn) inputs.push(['Commission', `${commissionPct}%`])
     if (c.reclaimAmount > 0) {
       if (reclaimMode === 'pct') {
@@ -522,6 +661,10 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
     setReclaimValue('')
     setNcbPct('')
     setUpccPct('')
+    setFilledFrom(null)
+    setPickedVessel(null)
+    setVesselText('')
+    setVesselPolicies(null)
   }
 
   const stepStyle = (color: string): React.CSSProperties => ({
@@ -550,11 +693,76 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
         <div
           style={{
             display: 'flex',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: '12px',
+            flexWrap: 'wrap',
             marginBottom: '20px'
           }}
         >
+          <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                Fill from a policy
+              </span>
+              <div style={{ width: '220px' }}>
+                <Combobox
+                  options={vessels}
+                  getKey={(v) => v.id}
+                  getLabel={(v) => v.name || ''}
+                  getDetail={(v) => v.imoNumber || null}
+                  value={vesselText}
+                  onInputChange={setVesselText}
+                  onSelect={pickVessel}
+                  placeholder="Vessel..."
+                  aria-label="Vessel of the policy"
+                />
+              </div>
+              {pickedVessel && vesselPolicies && vesselPolicies.length > 0 && (
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const pol = vesselPolicies.find(
+                      (x) => (x.vesselPolicyId || x.policyDocId) === e.target.value
+                    )
+                    if (pol) void applyPolicy(pol)
+                  }}
+                  aria-label="Policy to fill from"
+                  style={{ maxWidth: '320px' }}
+                >
+                  <option value="">Choose the policy...</option>
+                  {vesselPolicies.map((x) => (
+                    <option
+                      key={x.vesselPolicyId || x.policyDocId || ''}
+                      value={x.vesselPolicyId || x.policyDocId || ''}
+                    >
+                      {policyLabel(x)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {pickedVessel && vesselPolicies && vesselPolicies.length === 0 && (
+                <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  No active policy on this vessel
+                </span>
+              )}
+            </div>
+            {filledFrom && (
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                From {filledFrom.vessel}
+                {filledFrom.policy ? ` ${filledFrom.policy}` : ''}
+                {filledFrom.currency ? ` (${filledFrom.currency})` : ''}:{' '}
+                {filledFrom.filled.length ? filledFrom.filled.join(', ') : 'nothing found'}.
+                {filledFrom.missing.length > 0 && (
+                  <span style={{ color: 'var(--warning)' }}>
+                    {' '}
+                    Not on the policy, type it: {filledFrom.missing.join(', ')}.
+                  </span>
+                )}{' '}
+                Type the cancellation date as the start.
+              </div>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
               onClick={handleReset}
