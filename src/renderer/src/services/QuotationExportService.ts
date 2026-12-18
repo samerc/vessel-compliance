@@ -1319,6 +1319,37 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
       children: [new TextRun({ text, size: 22, font: 'Arial', color: color || '000000' })]
     })
 
+  // A typed item with paragraphs (a warranty typed in a text box): the first paragraph is the
+  // bullet, the next ones follow under it at the bullet's text indent (one TextRun would run
+  // them together, Word ignores the line breaks); a blank line keeps a gap
+  const bulletLinesP = (text: string, color?: string): Paragraph[] => {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n')
+    const out: Paragraph[] = []
+    let gap = false
+    for (const line of lines) {
+      if (!line.trim()) {
+        gap = out.length > 0
+        continue
+      }
+      if (out.length === 0) {
+        out.push(bulletP(line, color))
+      } else {
+        out.push(
+          new Paragraph({
+            indent: { left: 280 },
+            alignment: AlignmentType.JUSTIFIED,
+            spacing: { before: gap ? 120 : 0, after: 40, line: 240, lineRule: 'auto' as const },
+            children: [
+              new TextRun({ text: line, size: 22, font: 'Arial', color: color || '000000' })
+            ]
+          })
+        )
+      }
+      gap = false
+    }
+    return out.length ? out : [bulletP(text, color)]
+  }
+
   // Strikethrough red bullet for removed items
   const strikeP = (text: string): Paragraph =>
     new Paragraph({
@@ -3727,7 +3758,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
         const cwColor = isNewCW ? RED : undefined
         for (const entry of resolveIacsWarranty(cw.text, cw.vesselScope, data)) {
           paras.push(
-            bulletP(
+            ...bulletLinesP(
               entry.text + vesselScopeSuffix(entry.vesselScope, data.quotationVessels),
               cwColor
             )
@@ -3758,9 +3789,9 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
     const dIsWar = data.quotation.quotationTypeCode === 'W'
     const renderSurveyWarBullets = (items: typeof data.surveyWarranties): Paragraph[] => {
       if (dIsWar) return []
-      return items.map((sw) => {
+      return items.flatMap((sw) => {
         const isNewSW = origData && !origSurveyWarrantyTexts.has(sw.text)
-        return bulletP(
+        return bulletLinesP(
           sw.text + vesselScopeSuffix(sw.vesselScope, data.quotationVessels),
           isNewSW ? RED : undefined
         )

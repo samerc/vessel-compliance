@@ -2044,6 +2044,36 @@ function polBulletP(text: string): Paragraph {
   })
 }
 
+// A typed item with paragraphs: the first paragraph is the bullet, the next ones follow under it
+// at the bullet's text indent (Word ignores line breaks inside one TextRun); a blank line keeps a gap
+function polBulletLinesP(text: string): Paragraph[] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const out: Paragraph[] = []
+  let gap = false
+  for (const line of lines) {
+    if (!line.trim()) {
+      gap = out.length > 0
+      continue
+    }
+    if (out.length === 0) {
+      out.push(polBulletP(line))
+    } else {
+      out.push(
+        new Paragraph({
+          indent: { left: 280 },
+          alignment: AlignmentType.JUSTIFIED,
+          spacing: { before: gap ? 120 : 0, after: 40, line: 240, lineRule: 'auto' as const },
+          children: [
+            new TextRun({ text: line, size: POL_FONT_SIZE, font: 'Arial', color: '000000' })
+          ]
+        })
+      )
+    }
+    gap = false
+  }
+  return out.length ? out : [polBulletP(text)]
+}
+
 // HTML to plain lines that KEEPS paragraph breaks (htmlToPlainText alone uses textContent,
 // which runs separate <p>s together into one paragraph)
 function polHtmlToLines(html: string): string {
@@ -3893,14 +3923,14 @@ function polBuildWarrantiesSection(data: PolicyExportData): (Paragraph | Table)[
     if (w) content.push(polBulletP(iacs(decodeHtmlEntities(w.text))))
   }
   for (const cw of [...data.customWarranties].sort((a, b) => a.order - b.order)) {
-    content.push(polBulletP(iacs(decodeHtmlEntities(cw.text))))
+    content.push(...polBulletLinesP(iacs(decodeHtmlEntities(cw.text))))
   }
   if (data.quotation.quotationTypeCode !== 'W') {
     // Wording edited in the converter wins over the quotation's survey warranties
     const swTexts = data.policy.surveyWarrantyTexts
       ? data.policy.surveyWarrantyTexts.map((w) => w.text).filter((t) => t.trim())
       : data.surveyWarranties.map((sw) => sw.text)
-    for (const t of swTexts) content.push(polBulletP(iacs(decodeHtmlEntities(t))))
+    for (const t of swTexts) content.push(...polBulletLinesP(iacs(decodeHtmlEntities(t))))
   }
   // Like the quotation, the section only exists when it has warranty items
   if (content.length === 0) return content
