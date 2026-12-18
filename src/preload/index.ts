@@ -1290,6 +1290,7 @@ const api: Api = {
     ipcRenderer.invoke('entity:remapFilePaths', remaps),
   dialogOpenFolder: (defaultPath?: string) => ipcRenderer.invoke('dialog:openFolder', defaultPath),
   dialogLocateFile: () => ipcRenderer.invoke('dialog:locateFile'),
+  printHtml: (html: string, title?: string) => ipcRenderer.invoke('print:html', html, title),
   shellShowItemInFolder: (filePath: string) =>
     ipcRenderer.invoke('shell:showItemInFolder', filePath),
   warBreachSave: (record) => ipcRenderer.invoke('warBreach:save', record),

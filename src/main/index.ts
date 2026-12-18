@@ -3569,6 +3569,29 @@ app.whenReady().then(() => {
     app.exit(0)
   })
 
+  // Prints a page built by the renderer (a calculator's result, ...) through the Windows print
+  // dialog: the page loads in a hidden window, so the app window itself is never printed.
+  // Scripts are off in that window; the page is plain HTML and CSS
+  safeHandle('print:html', async (event, html: string, title?: string) => {
+    requireSession(event)
+    if (typeof html !== 'string' || !html) return { printed: false }
+    const win = new BrowserWindow({
+      show: false,
+      parent: BrowserWindow.fromWebContents(event.sender) ?? undefined,
+      webPreferences: { javascript: false, sandbox: true, contextIsolation: true }
+    })
+    try {
+      await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+      if (title) win.setTitle(String(title))
+      const printed = await new Promise<boolean>((res) =>
+        win.webContents.print({ silent: false, printBackground: true }, (ok) => res(ok))
+      )
+      return { printed }
+    } finally {
+      win.destroy()
+    }
+  })
+
   safeHandle('shell:showItemInFolder', (event, filePath: string) => {
     requireSession(event)
     if (typeof filePath !== 'string' || !filePath) return

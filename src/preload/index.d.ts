@@ -1944,6 +1944,8 @@ export interface Api {
   /** Folder picker; `defaultPath` = the folder it opens in */
   dialogOpenFolder: (defaultPath?: string) => Promise<string | null>
   dialogLocateFile: () => Promise<string | null>
+  /** Opens the Windows print dialog for a page (plain HTML + CSS, no scripts) */
+  printHtml: (html: string, title?: string) => Promise<{ printed: boolean }>
   shellShowItemInFolder: (filePath: string) => Promise<void>
   warBreachSave: (record: WarBreachRecordInput) => Promise<{ id: string }>
   warBreachGetAll: () => Promise<WarBreachRecord[]>

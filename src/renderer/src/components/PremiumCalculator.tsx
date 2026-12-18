@@ -1,9 +1,12 @@
 import { useState, useMemo } from 'react'
-import { RotateCcw, Copy, Check } from 'lucide-react'
+import { RotateCcw, Copy, Check, FileSpreadsheet, Printer } from 'lucide-react'
 import { countDays, calcProRataPremium, discountGivenFromPayable } from '../utils/premiumCalc'
 import type { InstalmentRow } from '../utils/premiumCalc'
 import { StrMoneyInput } from './quotation-tabs/shared'
 import { Field } from './ui'
+import { useToast } from '../contexts/ToastContext'
+import { formatDateTime } from '../utils/dateUtils'
+import { getReportSettings } from '../services/ReportSettingsService'
 
 // ── Number to words ────────────────────────────────────────────────────────────
 const ONES = [
@@ -95,7 +98,25 @@ function fmt(n: number): string {
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+// One calculation step as shown on screen and written to the Excel file (the print leaves the
+// steps out). tone = the rgb triplet of the step's colour
+interface StepLine {
+  text: string
+  strong?: boolean
+  danger?: boolean
+  note?: { text: string; accent: boolean }
+}
+interface CalcStep {
+  title: string
+  tone: string
+  lines: StepLine[]
+}
+
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
 export default function PremiumCalculator(): React.JSX.Element {
+  const { showError, showSuccess } = useToast()
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [annualPremium, setAnnualPremium] = useState<string>('')
@@ -188,6 +209,307 @@ export default function PremiumCalculator(): React.JSX.Element {
     upccPct
   ])
 
+  const commissionOn = parseFloat(commissionPct) > 0
+
+  const steps = useMemo((): CalcStep[] => {
+    const c = calculation
+    if (!c) return []
+    const annual = parseFloat(annualPremium) || 0
+    const out: CalcStep[] = [
+      {
+        title: 'Calculate Number of Days',
+        tone: 'var(--accent-primary-rgb)',
+        lines: [
+          { text: `Calendar day difference = ${c.calendarDays} days` },
+          {
+            text: `Start time: ${c.startTime} | End time: ${c.endTime}`,
+            note: c.addedDay
+              ? { text: '→ end time > start time, +1 day', accent: true }
+              : { text: '→ no extra day added', accent: false }
+          },
+          { text: `Total days = ${c.days}`, strong: true }
+        ]
+      },
+      {
+        title: 'Calculate Pro-Rata Premium',
+        tone: '0, 255, 136',
+        lines: [
+          {
+            text: `(${c.days} × ${fmt(annual)}) / ${standardPeriod} = ${fmt(c.grossProRataPremium)}`
+          }
+        ]
+      }
+    ]
+    if (c.reclaimAmount > 0) {
+      const lines: StepLine[] = []
+      if (reclaimMode === 'pct' && c.technical > 0) {
+        const n = parseFloat(ncbPct) > 0
+        const u = parseFloat(upccPct) > 0
+        lines.push({
+          text: `Technical premium = ${fmt(annual)} / ${
+            n && u ? `((1 - ${ncbPct}%) × (1 - ${upccPct}%))` : `(1 - ${n ? ncbPct : upccPct}%)`
+          } = ${fmt(c.technical)}`
+        })
+        if (c.ncbAmount > 0)
+          lines.push({ text: `NCB = ${fmt(c.technical)} × ${ncbPct}% = ${fmt(c.ncbAmount)}` })
+        if (c.upccAmount > 0)
+          lines.push({
+            text: `UPCC = (${fmt(c.technical)} - ${fmt(c.ncbAmount)}) × ${upccPct}% = ${fmt(c.upccAmount)}`
+          })
+        if (c.ncbAmount > 0 && c.upccAmount > 0)
+          lines.push({
+            text: `Discount given = ${fmt(c.ncbAmount)} + ${fmt(c.upccAmount)} = ${fmt(c.reclaimAmount)}`
+          })
+      }
+      lines.push({
+        text: `${fmt(c.grossProRataPremium)} - ${fmt(c.reclaimAmount)} = ${fmt(c.proRataPremium)}`
+      })
+      if (c.proRataPremium < 0)
+        lines.push({ text: 'The reclaim is more than the pro-rata premium', danger: true })
+      out.push({ title: 'Reclaim NCB/UPCC', tone: '255, 77, 77', lines })
+    }
+    const purple = '150, 100, 255'
+    out.push(
+      {
+        title: 'Calculate Annual Instalment Amount',
+        tone: purple,
+        lines: [{ text: `${fmt(annual)} / ${numInstalments} = ${fmt(c.annualInstalment)}` }]
+      },
+      {
+        title: 'Full Instalments Covered',
+        tone: purple,
+        lines: [
+          {
+            text: `${fmt(c.proRataPremium)} / ${fmt(c.annualInstalment)} = ${(c.proRataPremium / c.annualInstalment).toFixed(4)}...`
+          },
+          { text: `Full instalments = ${c.fullInstalments}`, strong: true }
+        ]
+      },
+      {
+        title: 'First Instalment (Remainder)',
+        tone: purple,
+        lines: [
+          {
+            text: `${fmt(c.proRataPremium)} - (${fmt(c.annualInstalment)} × ${c.fullInstalments}) = ${fmt(c.proRataPremium)} - ${fmt(c.annualInstalment * c.fullInstalments)} = ${fmt(c.firstPremiumInstalment)}`
+          }
+        ]
+      }
+    )
+    if (commissionOn) {
+      const orange = '255, 165, 0'
+      out.push(
+        {
+          title: 'Calculate Pro-Rata Commission',
+          tone: orange,
+          lines: [
+            { text: `${fmt(c.proRataPremium)} × ${commissionPct}% = ${fmt(c.commissionTotal)}` }
+          ]
+        },
+        {
+          title: 'Annual Commission',
+          tone: orange,
+          lines: [{ text: `${fmt(annual)} × ${commissionPct}% = ${fmt(c.annualCommission)}` }]
+        },
+        {
+          title: 'Annual Commission per Instalment',
+          tone: orange,
+          lines: [
+            {
+              text: `${fmt(c.annualCommission)} / ${numInstalments} = ${fmt(c.annualCommissionInstalment)}`
+            }
+          ]
+        },
+        {
+          title: 'Commission Instalments Covered',
+          tone: orange,
+          lines: [{ text: `Same as the premium = ${c.fullInstalments} full instalments` }]
+        },
+        {
+          title: 'First Commission Instalment (Remainder)',
+          tone: orange,
+          lines: [
+            {
+              text: `${fmt(c.commissionTotal)} - (${fmt(c.annualCommissionInstalment)} × ${c.fullInstalments}) = ${fmt(c.commissionTotal)} - ${fmt(c.annualCommissionInstalment * c.fullInstalments)} = ${fmt(c.firstCommissionInstalment)}`
+            }
+          ]
+        }
+      )
+    }
+    return out
+  }, [
+    calculation,
+    annualPremium,
+    standardPeriod,
+    reclaimMode,
+    ncbPct,
+    upccPct,
+    numInstalments,
+    commissionOn,
+    commissionPct
+  ])
+
+  // The inputs and results as label / value pairs, shared by the Excel file and the print
+  const summaryRows = (): {
+    inputs: [string, string | number][]
+    results: [string, string | number][]
+  } => {
+    const c = calculation as CalcDetails
+    const inputs: [string, string | number][] = [
+      ['Start date & time', formatDateTime(startDate)],
+      ['End date & time', formatDateTime(endDate)],
+      ['Annual premium', parseFloat(annualPremium) || 0],
+      ['Standard period (days)', parseInt(standardPeriod) || 365],
+      ['Number of instalments', parseInt(numInstalments) || 1]
+    ]
+    if (commissionOn) inputs.push(['Commission', `${commissionPct}%`])
+    if (c.reclaimAmount > 0) {
+      if (reclaimMode === 'pct') {
+        if (parseFloat(ncbPct) > 0) inputs.push(['NCB reclaimed', `${ncbPct}%`])
+        if (parseFloat(upccPct) > 0) inputs.push(['UPCC reclaimed', `${upccPct}%`])
+      } else {
+        inputs.push(['NCB/UPCC reclaimed', parseFloat(reclaimValue) || 0])
+      }
+    }
+    const results: [string, string | number][] = [['Policy days', c.days]]
+    if (c.reclaimAmount > 0) {
+      results.push(['Pro-rata premium', c.grossProRataPremium])
+      results.push(['Less NCB/UPCC', -c.reclaimAmount])
+      results.push(['Pro-rata premium less NCB/UPCC', c.proRataPremium])
+    } else {
+      results.push(['Pro-rata premium', c.proRataPremium])
+    }
+    if (commissionOn) results.push(['Total commission', c.commissionTotal])
+    return { inputs, results }
+  }
+
+  const fileStamp = (): string => `${startDate.slice(0, 10)} to ${endDate.slice(0, 10)}`
+
+  const exportExcel = async (): Promise<void> => {
+    const c = calculation
+    if (!c) return
+    try {
+      const XLSX = await import('xlsx-js-style')
+      const { inputs, results } = summaryRows()
+      const money = '#,##0.00'
+      const bold = { font: { bold: true } }
+      const head = {
+        font: { bold: true, color: { rgb: 'FFFFFF' } },
+        fill: { fgColor: { rgb: '1F3A5F' } }
+      }
+      const aoa: (string | number)[][] = [['Pro-rata premium calculation'], []]
+      const styles: { r: number; c: number; s: object; z?: string }[] = [
+        { r: 0, c: 0, s: { font: { bold: true, sz: 14 } } }
+      ]
+      const section = (title: string, rows: [string, string | number][]): void => {
+        styles.push({ r: aoa.length, c: 0, s: head }, { r: aoa.length, c: 1, s: head })
+        aoa.push([title, ''])
+        for (const [label, value] of rows) {
+          if (typeof value === 'number' && !/days|period|instalments/i.test(label))
+            styles.push({ r: aoa.length, c: 1, s: {}, z: money })
+          aoa.push([label, value])
+        }
+        aoa.push([])
+      }
+      section('Inputs', inputs)
+      section('Results', results)
+      const hdr = ['#', 'Premium instalment', ...(commissionOn ? ['Commission instalment'] : [])]
+      hdr.forEach((_, i) => styles.push({ r: aoa.length, c: i, s: head }))
+      aoa.push(hdr)
+      for (const row of c.rows) {
+        styles.push({ r: aoa.length, c: 1, s: {}, z: money })
+        if (commissionOn) styles.push({ r: aoa.length, c: 2, s: {}, z: money })
+        aoa.push([row.number, row.premium, ...(commissionOn ? [row.commission] : [])])
+      }
+      hdr.forEach((_, i) =>
+        styles.push({ r: aoa.length, c: i, s: bold, z: i > 0 ? money : undefined })
+      )
+      aoa.push(['Total', c.proRataPremium, ...(commissionOn ? [c.commissionTotal] : [])])
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa)
+      for (const st of styles) {
+        const cell = ws[XLSX.utils.encode_cell({ r: st.r, c: st.c })]
+        if (!cell) continue
+        cell.s = { ...(cell.s || {}), ...st.s }
+        if (st.z) cell.z = st.z
+      }
+      ws['!cols'] = [{ wch: 34 }, { wch: 22 }, { wch: 22 }]
+
+      // The steps on their own sheet
+      const stepAoa: string[][] = [['Calculation steps'], []]
+      steps.forEach((st, i) => {
+        stepAoa.push([`Step ${i + 1}: ${st.title}`])
+        for (const l of st.lines) stepAoa.push([l.text + (l.note ? ` ${l.note.text}` : '')])
+        stepAoa.push([])
+      })
+      const ws2 = XLSX.utils.aoa_to_sheet(stepAoa)
+      ws2['A1'].s = { font: { bold: true, sz: 14 } }
+      stepAoa.forEach((r, i) => {
+        if (r[0]?.startsWith('Step ')) ws2[XLSX.utils.encode_cell({ r: i, c: 0 })].s = bold
+      })
+      ws2['!cols'] = [{ wch: 100 }]
+
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Pro-rata premium')
+      XLSX.utils.book_append_sheet(wb, ws2, 'Calculation steps')
+      XLSX.writeFile(wb, `Pro-rata premium ${fileStamp()}.xlsx`)
+      showSuccess('Exported to Excel')
+    } catch (err) {
+      showError(`Could not export to Excel: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // The print shows the inputs, the results and the instalments, without the steps
+  const printResult = async (): Promise<void> => {
+    const c = calculation
+    if (!c) return
+    try {
+      const settings = await getReportSettings()
+      const { inputs, results } = summaryRows()
+      const val = (label: string, v: string | number): string =>
+        typeof v === 'number' && !/days|period|instalments/i.test(label) ? fmt(v) : String(v)
+      const pairs = (rows: [string, string | number][]): string =>
+        rows
+          .map(
+            ([l, v]) =>
+              `<tr><td>${escapeHtml(l)}</td><td class="num">${escapeHtml(val(l, v))}</td></tr>`
+          )
+          .join('')
+      const instRows = c.rows
+        .map(
+          (r) =>
+            `<tr><td>${r.number}</td><td class="num">${fmt(r.premium)}</td>${commissionOn ? `<td class="num">${fmt(r.commission)}</td>` : ''}</tr>`
+        )
+        .join('')
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pro-rata premium calculation</title>
+<style>
+@page { size: A4; margin: 18mm 16mm; }
+body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #000; }
+.company { font-size: 9pt; color: #555; }
+h1 { font-size: 15pt; margin: 4px 0 2px; }
+.date { font-size: 9pt; color: #555; margin-bottom: 16px; }
+h2 { font-size: 11pt; margin: 18px 0 6px; border-bottom: 1px solid #999; padding-bottom: 3px; }
+table { border-collapse: collapse; width: 100%; }
+td, th { padding: 5px 8px; border-bottom: 1px solid #ddd; text-align: left; }
+th { background: #eee; font-weight: bold; }
+.pairs td:first-child { width: 55%; color: #333; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: none; }
+</style></head><body>
+<div class="company">${escapeHtml(settings.companyName || '')}</div>
+<h1>Pro-rata premium calculation</h1>
+<div class="date">Printed ${escapeHtml(formatDateTime(new Date()))}</div>
+<h2>Inputs</h2><table class="pairs">${pairs(inputs)}</table>
+<h2>Results</h2><table class="pairs">${pairs(results)}</table>
+<h2>Instalments</h2>
+<table><thead><tr><th>#</th><th class="num">Premium instalment</th>${commissionOn ? '<th class="num">Commission instalment</th>' : ''}</tr></thead>
+<tbody>${instRows}<tr class="total"><td>Total</td><td class="num">${fmt(c.proRataPremium)}</td>${commissionOn ? `<td class="num">${fmt(c.commissionTotal)}</td>` : ''}</tr></tbody></table>
+</body></html>`
+      await window.api.printHtml(html, 'Pro-rata premium calculation')
+    } catch (err) {
+      showError(`Could not print: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   const handleReset = (): void => {
     setStartDate('')
     setEndDate('')
@@ -214,9 +536,6 @@ export default function PremiumCalculator(): React.JSX.Element {
     marginBottom: '4px',
     fontFamily: 'inherit'
   }
-  // Steps after 2 are numbered as they show (the reclaim step only shows when used)
-  let stepNo = 2
-  const step = (): number => ++stepNo
   const stepVal: React.CSSProperties = { color: 'var(--text-primary)' }
   const stepHighlight: React.CSSProperties = {
     color: 'var(--text-primary)',
@@ -236,13 +555,33 @@ export default function PremiumCalculator(): React.JSX.Element {
             marginBottom: '20px'
           }}
         >
-          <button
-            onClick={handleReset}
-            className="btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
-          >
-            <RotateCcw size={14} /> Reset
-          </button>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={handleReset}
+              className="btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
+            >
+              <RotateCcw size={14} /> Reset
+            </button>
+            <button
+              onClick={() => void exportExcel()}
+              className="btn-secondary"
+              disabled={!calculation}
+              title="Inputs, results, instalments and the calculation steps"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
+            >
+              <FileSpreadsheet size={14} /> Excel
+            </button>
+            <button
+              onClick={() => void printResult()}
+              className="btn-primary"
+              disabled={!calculation}
+              title="Inputs, results and instalments (without the calculation steps)"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
+            >
+              <Printer size={14} /> Print
+            </button>
+          </div>
         </div>
 
         <div className="form-grid cols-2">
@@ -514,7 +853,7 @@ export default function PremiumCalculator(): React.JSX.Element {
                     <th scope="col" className="num">
                       Premium Instalment
                     </th>
-                    {parseFloat(commissionPct) > 0 && (
+                    {commissionOn && (
                       <th scope="col" className="num">
                         Commission Instalment
                       </th>
@@ -528,7 +867,7 @@ export default function PremiumCalculator(): React.JSX.Element {
                       <td className="num" style={{ fontWeight: '500' }}>
                         {fmt(row.premium)}
                       </td>
-                      {parseFloat(commissionPct) > 0 && (
+                      {commissionOn && (
                         <td className="num" style={{ fontWeight: '500' }}>
                           {fmt(row.commission)}
                         </td>
@@ -538,9 +877,7 @@ export default function PremiumCalculator(): React.JSX.Element {
                   <tr style={{ fontWeight: 600, background: 'var(--table-header-bg)' }}>
                     <td>Total</td>
                     <td className="num">{fmt(calculation.proRataPremium)}</td>
-                    {parseFloat(commissionPct) > 0 && (
-                      <td className="num">{fmt(calculation.commissionTotal)}</td>
-                    )}
+                    {commissionOn && <td className="num">{fmt(calculation.commissionTotal)}</td>}
                   </tr>
                 </tbody>
               </table>
@@ -561,162 +898,35 @@ export default function PremiumCalculator(): React.JSX.Element {
                 fontSize: '0.9rem'
               }}
             >
-              {/* Step 1: Days */}
-              <div style={stepStyle('var(--accent-primary-rgb)')}>
-                <div style={stepLabel}>Step 1: Calculate Number of Days</div>
-                <div style={stepVal}>Calendar day difference = {calculation.calendarDays} days</div>
-                <div style={stepVal}>
-                  Start time: {calculation.startTime} | End time: {calculation.endTime}
-                  {calculation.addedDay ? (
-                    <span style={{ color: 'var(--accent-primary)' }}>
-                      {' '}
-                      → end time {'>'} start time, +1 day
-                    </span>
-                  ) : (
-                    <span style={{ color: 'var(--text-secondary)' }}> → no extra day added</span>
-                  )}
-                </div>
-                <div style={stepHighlight}>Total days = {calculation.days}</div>
-              </div>
-
-              {/* Step 2: Pro-rata premium */}
-              <div style={stepStyle('0, 255, 136')}>
-                <div style={stepLabel}>Step 2: Calculate Pro-Rata Premium</div>
-                <div style={stepVal}>
-                  ({calculation.days} × {fmt(parseFloat(annualPremium))}) / {standardPeriod} ={' '}
-                  {fmt(calculation.grossProRataPremium)}
-                </div>
-              </div>
-
-              {/* Reclaim: the NCB/UPCC given is taken off the pro-rata premium */}
-              {calculation.reclaimAmount > 0 && (
-                <div style={stepStyle('255, 77, 77')}>
-                  <div style={stepLabel}>{`Step ${step()}: Reclaim NCB/UPCC`}</div>
-                  {reclaimMode === 'pct' && calculation.technical > 0 && (
-                    <>
-                      <div style={stepVal}>
-                        Technical premium = {fmt(parseFloat(annualPremium))} /{' '}
-                        {parseFloat(ncbPct) > 0 && parseFloat(upccPct) > 0
-                          ? `((1 - ${ncbPct}%) × (1 - ${upccPct}%))`
-                          : `(1 - ${parseFloat(ncbPct) > 0 ? ncbPct : upccPct}%)`}{' '}
-                        = {fmt(calculation.technical)}
-                      </div>
-                      {calculation.ncbAmount > 0 && (
-                        <div style={stepVal}>
-                          NCB = {fmt(calculation.technical)} × {ncbPct}% ={' '}
-                          {fmt(calculation.ncbAmount)}
-                        </div>
-                      )}
-                      {calculation.upccAmount > 0 && (
-                        <div style={stepVal}>
-                          UPCC = ({fmt(calculation.technical)} - {fmt(calculation.ncbAmount)}) ×{' '}
-                          {upccPct}% = {fmt(calculation.upccAmount)}
-                        </div>
-                      )}
-                      {calculation.ncbAmount > 0 && calculation.upccAmount > 0 && (
-                        <div style={stepVal}>
-                          Discount given = {fmt(calculation.ncbAmount)} +{' '}
-                          {fmt(calculation.upccAmount)} = {fmt(calculation.reclaimAmount)}
-                        </div>
-                      )}
-                    </>
-                  )}
-                  <div style={stepVal}>
-                    {fmt(calculation.grossProRataPremium)} - {fmt(calculation.reclaimAmount)} ={' '}
-                    {fmt(calculation.proRataPremium)}
-                  </div>
-                  {calculation.proRataPremium < 0 && (
-                    <div style={{ ...stepVal, color: 'var(--danger)' }}>
-                      The reclaim is more than the pro-rata premium
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Annual instalment */}
-              <div style={stepStyle('150, 100, 255')}>
-                <div style={stepLabel}>{`Step ${step()}: Calculate Annual Instalment Amount`}</div>
-                <div style={stepVal}>
-                  {fmt(parseFloat(annualPremium))} / {numInstalments} ={' '}
-                  {fmt(calculation.annualInstalment)}
-                </div>
-              </div>
-
-              {/* Step 4: Full instalments covered */}
-              <div style={stepStyle('150, 100, 255')}>
-                <div style={stepLabel}>{`Step ${step()}: Full Instalments Covered`}</div>
-                <div style={stepVal}>
-                  {fmt(calculation.proRataPremium)} / {fmt(calculation.annualInstalment)} ={' '}
-                  {(calculation.proRataPremium / calculation.annualInstalment).toFixed(4)}...
-                </div>
-                <div style={stepHighlight}>Full instalments = {calculation.fullInstalments}</div>
-              </div>
-
-              {/* Step 5: First instalment */}
-              <div style={stepStyle('150, 100, 255')}>
-                <div style={stepLabel}>{`Step ${step()}: First Instalment (Remainder)`}</div>
-                <div style={stepVal}>
-                  {fmt(calculation.proRataPremium)} - ({fmt(calculation.annualInstalment)} ×{' '}
-                  {calculation.fullInstalments}) = {fmt(calculation.proRataPremium)} -{' '}
-                  {fmt(calculation.annualInstalment * calculation.fullInstalments)} ={' '}
-                  {fmt(calculation.firstPremiumInstalment)}
-                </div>
-              </div>
-
-              {parseFloat(commissionPct) > 0 && (
-                <>
-                  {/* Step 6: Pro-rata commission */}
-                  <div style={stepStyle('255, 165, 0')}>
-                    <div style={stepLabel}>{`Step ${step()}: Calculate Pro-Rata Commission`}</div>
-                    <div style={stepVal}>
-                      {fmt(calculation.proRataPremium)} × {commissionPct}% ={' '}
-                      {fmt(calculation.commissionTotal)}
-                    </div>
-                  </div>
-
-                  {/* Step 7: Annual commission */}
-                  <div style={stepStyle('255, 165, 0')}>
-                    <div style={stepLabel}>{`Step ${step()}: Annual Commission`}</div>
-                    <div style={stepVal}>
-                      {fmt(parseFloat(annualPremium))} × {commissionPct}% ={' '}
-                      {fmt(calculation.annualCommission)}
-                    </div>
-                  </div>
-
-                  {/* Step 8: Annual commission per instalment */}
-                  <div style={stepStyle('255, 165, 0')}>
+              {steps.map((st, i) => (
+                <div key={st.title} style={stepStyle(st.tone)}>
+                  <div style={stepLabel}>{`Step ${i + 1}: ${st.title}`}</div>
+                  {st.lines.map((l, j) => (
                     <div
-                      style={stepLabel}
-                    >{`Step ${step()}: Annual Commission per Instalment`}</div>
-                    <div style={stepVal}>
-                      {fmt(calculation.annualCommission)} / {numInstalments} ={' '}
-                      {fmt(calculation.annualCommissionInstalment)}
+                      key={j}
+                      style={
+                        l.danger
+                          ? { ...stepVal, color: 'var(--danger)' }
+                          : l.strong
+                            ? stepHighlight
+                            : stepVal
+                      }
+                    >
+                      {l.text}
+                      {l.note && (
+                        <span
+                          style={{
+                            color: l.note.accent ? 'var(--accent-primary)' : 'var(--text-secondary)'
+                          }}
+                        >
+                          {' '}
+                          {l.note.text}
+                        </span>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Step 9: Commission instalments covered */}
-                  <div style={stepStyle('255, 165, 0')}>
-                    <div style={stepLabel}>{`Step ${step()}: Commission Instalments Covered`}</div>
-                    <div style={stepVal}>
-                      Same as the premium = {calculation.fullInstalments} full instalments
-                    </div>
-                  </div>
-
-                  {/* Step 10: First commission instalment */}
-                  <div style={stepStyle('255, 165, 0')}>
-                    <div style={stepLabel}>
-                      {`Step ${step()}: First Commission Instalment (Remainder)`}
-                    </div>
-                    <div style={stepVal}>
-                      {fmt(calculation.commissionTotal)} - (
-                      {fmt(calculation.annualCommissionInstalment)} × {calculation.fullInstalments})
-                      = {fmt(calculation.commissionTotal)} -{' '}
-                      {fmt(calculation.annualCommissionInstalment * calculation.fullInstalments)} ={' '}
-                      {fmt(calculation.firstCommissionInstalment)}
-                    </div>
-                  </div>
-                </>
-              )}
+                  ))}
+                </div>
+              ))}
             </div>
           </section>
         </>
