@@ -44,7 +44,14 @@ import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
 import type { DiscountGiven, GivenDiscount } from '../utils/premiumCalc'
-import { calcCancellation, cancellationWhen } from '../utils/cancellationCalc'
+import {
+  calcCancellation,
+  cancellationWhen,
+  reclaimSentence,
+  RECLAIM_BASIS_LABEL,
+  type CancellationResult,
+  type ReclaimBasis
+} from '../utils/cancellationCalc'
 import type {
   Entity,
   FlagState,
@@ -317,6 +324,7 @@ export default function PolicyDetail({
   // Cancel on date: the NCB/UPCC given can be reclaimed (taken off the return premium). Filled
   // from the quotation when the dialog opens; off by default (only some cancellations)
   const [cancelReclaim, setCancelReclaim] = useState(false)
+  const [cancelReclaimBasis, setCancelReclaimBasis] = useState<ReclaimBasis>('onRisk')
   const [cancelNcb, setCancelNcb] = useState<{ type: GivenDiscount['type']; value: string }>({
     type: 'pct',
     value: ''
@@ -341,6 +349,7 @@ export default function PolicyDetail({
       const ncbOn = !!q.ncbEnabled && !qv?.ncbExcluded
       const upccOn = !!q.upccEnabled && !qv?.upccExcluded
       setCancelReclaim(false)
+      setCancelReclaimBasis('onRisk')
       setCancelNcb(
         !ncbOn
           ? { type: 'pct', value: '' }
@@ -5513,6 +5522,8 @@ export default function PolicyDetail({
           // Pro-rata return before the NCB/UPCC reclaim, and the discount reclaimed
           let grossReturn = 0
           let given: DiscountGiven | null = null
+          let reclaimed = 0
+          let cancelRes: CancellationResult | null = null
           let returnInstalments: Array<{
             instalmentNumber: number
             dueDate: string
@@ -5552,7 +5563,11 @@ export default function PolicyDetail({
               cancelTime,
               commissionPct: commPct,
               reclaim: cancelReclaim
-                ? { ncb: asGiven(cancelNcb), upcc: asGiven(cancelUpcc) }
+                ? {
+                    ncb: asGiven(cancelNcb),
+                    upcc: asGiven(cancelUpcc),
+                    basis: cancelReclaimBasis
+                  }
                 : null,
               instalments: instalments.map((inst) => ({
                 instalmentNumber: inst.instalmentNumber,
@@ -5560,7 +5575,9 @@ export default function PolicyDetail({
               }))
             })
             if (res) {
+              cancelRes = res
               given = res.given
+              reclaimed = res.reclaimed
               grossReturn = res.grossReturn
               returnPremium = res.returnPremium
               returnCommission = res.returnCommission
@@ -5588,9 +5605,7 @@ export default function PolicyDetail({
             try {
               const content =
                 `<p>It is hereby agreed that the above-mentioned policy is cancelled effective ${cancellationWhen(effectiveDate, cancelMode === 'date' ? cancelTime : null)}.</p>` +
-                (given
-                  ? `<p>The No Claims Bonus / UPCC of ${currency} ${given.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} granted on this policy is reclaimed and deducted from the return premium.</p>`
-                  : '')
+                (cancelRes ? reclaimSentence(cancelRes, currency) : '')
               await window.api.endorsementCancelPolicy(policyId, {
                 effectiveDate: effectiveDate || new Date().toISOString().slice(0, 10),
                 endorsementContent: content,
@@ -5731,6 +5746,25 @@ export default function PolicyDetail({
                     Reclaim the NCB/UPCC given (taken off the return premium)
                   </label>
                   {cancelReclaim && (
+                    <div className="segmented" style={{ marginTop: '8px' }}>
+                      {(['onRisk', 'full'] as const).map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          className={cancelReclaimBasis === b ? 'active' : ''}
+                          onClick={() => setCancelReclaimBasis(b)}
+                          title={
+                            b === 'onRisk'
+                              ? 'The discount given x the days on risk / the policy days'
+                              : 'The whole discount given is taken off the return'
+                          }
+                        >
+                          {RECLAIM_BASIS_LABEL[b]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {cancelReclaim && (
                     <div className="form-grid cols-2" style={{ marginTop: '8px' }}>
                       {(
                         [
@@ -5790,7 +5824,7 @@ export default function PolicyDetail({
               {cancelMode === 'date' && given && grossReturn > 0 && returnPremium <= 0 && (
                 <div style={{ color: 'var(--danger)', fontSize: '0.82rem', marginBottom: '12px' }}>
                   The NCB/UPCC reclaimed ({currency}{' '}
-                  {given.total.toLocaleString('en-US', { minimumFractionDigits: 2 })}) is more than
+                  {reclaimed.toLocaleString('en-US', { minimumFractionDigits: 2 })}) is more than
                   the pro-rata return ({currency}{' '}
                   {grossReturn.toLocaleString('en-US', { minimumFractionDigits: 2 })})
                 </div>
@@ -5821,8 +5855,10 @@ export default function PolicyDetail({
                       Pro-rata return {currency}{' '}
                       {grossReturn.toLocaleString('en-US', { minimumFractionDigits: 2 })} less
                       NCB/UPCC reclaimed {currency}{' '}
-                      {given.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} (technical
-                      premium{' '}
+                      {reclaimed.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      {cancelRes?.reclaimBasis === 'onRisk' &&
+                        ` = ${given.total.toLocaleString('en-US', { minimumFractionDigits: 2 })} given x ${cancelRes.onRiskDays}/${cancelRes.totalDays} days on risk`}{' '}
+                      (technical premium{' '}
                       {given.technical.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       {given.ncbAmount > 0 &&
                         `, NCB ${given.ncbAmount.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}

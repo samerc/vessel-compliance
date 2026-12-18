@@ -3,12 +3,19 @@
  * 2026-12-02: the time of a sale must count): the time left from the cancellation to the expiry
  * over the policy's own period, both in days with decimals (an end at 23:59 = the end of that
  * day), less the NCB/UPCC reclaimed when the user chooses to. The premium split is the Pro-Rata
- * calculator's (calcProRataPremium). Used by the policy's Cancel Policy and by Vessel sold.
+ * calculator's (calcProRataPremium). Used by the policy's Cancel Policy, Vessel sold and the
+ * Pro-Rata calculator.
+ *
+ * Reclaim basis (user 2026-12-18, both offered, NCB and UPCC alike):
+ * - 'onRisk' (default, the office's way): the discount given x the days on risk / the policy's
+ *   days. The days not run are settled by the credit itself (on the premium paid)
+ * - 'full': the whole discount given is taken off the credit
  */
 import {
   calcProRataPremium,
   discountGivenFromPayable,
   distributeInstalments,
+  round2,
   type DiscountGiven,
   type GivenDiscount
 } from './premiumCalc'
@@ -24,9 +31,33 @@ export interface CancellationInput {
   cancelTime?: string | null
   commissionPct?: number
   /** null = nothing reclaimed */
-  reclaim?: { ncb: GivenDiscount | null; upcc: GivenDiscount | null } | null
+  reclaim?: {
+    ncb: GivenDiscount | null
+    upcc: GivenDiscount | null
+    basis?: ReclaimBasis
+  } | null
   /** The policy's instalment dates: the return is spread over them (bottom-fill) */
   instalments?: { instalmentNumber: number; dueDate: string }[]
+}
+
+export type ReclaimBasis = 'onRisk' | 'full'
+
+export const RECLAIM_BASIS_LABEL: Record<ReclaimBasis, string> = {
+  onRisk: 'For the period on risk',
+  full: 'The full discount'
+}
+
+/** The NCB/UPCC taken back: all of it, or its share for the days the vessel was on risk */
+export function reclaimedAmount(
+  givenTotal: number,
+  basis: ReclaimBasis,
+  onRiskDays: number,
+  totalDays: number
+): number {
+  if (!(givenTotal > 0)) return 0
+  if (basis === 'full') return round2(givenTotal)
+  if (!(totalDays > 0)) return 0
+  return round2((givenTotal * Math.max(0, Math.min(onRiskDays, totalDays))) / totalDays)
 }
 
 export interface CancellationResult {
@@ -35,7 +66,13 @@ export interface CancellationResult {
   remainingDays: number
   /** Pro-rata return before any reclaim */
   grossReturn: number
+  /** The whole discount given (technical premium, NCB, UPCC) */
   given: DiscountGiven | null
+  /** What is taken off the credit (= given.total on 'full', its on-risk share on 'onRisk') */
+  reclaimed: number
+  reclaimBasis: ReclaimBasis
+  /** Days the vessel was on risk (total - remaining) */
+  onRiskDays: number
   returnPremium: number
   returnCommission: number
   instalments: {
@@ -64,6 +101,18 @@ function endMinutes(date: string, time?: string | null): number {
 
 const days2 = (minutes: number): number => Math.round((minutes / 1440) * 100) / 100
 
+/**
+ * Days with decimals between two "YYYY-MM-DDTHH:MM" stamps, to the minute (an end at 23:59 =
+ * the end of that day). The Pro-Rata calculator counts this way since 2026-12-18
+ */
+export function daysBetween(startStamp: string, endStamp: string): number {
+  if (!startStamp || !endStamp) return 0
+  const start = minutesOf(atTime(startStamp, startStamp.slice(11, 16) || null))
+  const end = endMinutes(endStamp, endStamp.slice(11, 16) || null)
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return 0
+  return (end - start) / 1440
+}
+
 export function calcCancellation(i: CancellationInput): CancellationResult | null {
   if (!i.inceptionDate || !i.expiryDate || !i.cancelDate || !(i.annualPremium > 0)) return null
   const start = minutesOf(atTime(i.inceptionDate, i.inceptionTime))
@@ -77,19 +126,14 @@ export function calcCancellation(i: CancellationInput): CancellationResult | nul
   const total = totalMin / 1440
   const remaining = remainingMin / 1440
   let given: DiscountGiven | null = null
+  const reclaimBasis: ReclaimBasis = i.reclaim?.basis || 'onRisk'
   if (i.reclaim) {
     given = discountGivenFromPayable(i.annualPremium, i.reclaim.ncb, i.reclaim.upcc)
     if (given.total <= 0) given = null
   }
+  const reclaimed = given ? reclaimedAmount(given.total, reclaimBasis, total - remaining, total) : 0
   const commissionPct = i.commissionPct || 0
-  const calc = calcProRataPremium(
-    remaining,
-    i.annualPremium,
-    total,
-    1,
-    commissionPct,
-    given?.total || 0
-  )
+  const calc = calcProRataPremium(remaining, i.annualPremium, total, 1, commissionPct, reclaimed)
   const returnPremium = calc.proRataPremium
   const instalments =
     i.instalments && i.instalments.length > 0 && returnPremium > 0
@@ -100,6 +144,9 @@ export function calcCancellation(i: CancellationInput): CancellationResult | nul
     remainingDays: days2(remainingMin),
     grossReturn: calc.grossProRataPremium,
     given,
+    reclaimed,
+    reclaimBasis,
+    onRiskDays: days2(totalMin - remainingMin),
     returnPremium,
     returnCommission: calc.commissionTotal,
     instalments
@@ -131,4 +178,15 @@ export function cancellationWhen(date: string, time?: string | null): string {
   const d = new Date(`${date.slice(0, 10)}T12:00`)
   const day = d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
   return time ? `${day} at ${time.slice(0, 5)} hours` : day
+}
+
+/** The endorsement's sentence on the NCB/UPCC taken back */
+export function reclaimSentence(res: CancellationResult, currency: string): string {
+  if (!res.given || !(res.reclaimed > 0)) return ''
+  const m = (n: number): string =>
+    n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  if (res.reclaimBasis === 'full')
+    return `<p>The No Claims Bonus / UPCC of ${currency} ${m(res.given.total)} granted on this policy is reclaimed and deducted from the return premium.</p>`
+  const d = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  return `<p>The No Claims Bonus / UPCC of ${currency} ${m(res.given.total)} granted on this policy is reclaimed for the period on risk: ${currency} ${m(res.given.total)} x ${d(res.onRiskDays)}/${d(res.totalDays)} = ${currency} ${m(res.reclaimed)}, deducted from the return premium.</p>`
 }

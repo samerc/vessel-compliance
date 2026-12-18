@@ -26,6 +26,22 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'pro-rata-cancellation',
+    date: '2026-12-18',
+    items: [
+      {
+        tag: 'New',
+        text: 'Pro-Rata calculator: Excel export and Print, and "Fill from a policy" to work out a cancellation (expiry, premium, NCB/UPCC and commission are filled from the policy; what is missing is left to type). It now counts to the hour.',
+        featureId: 'calc-premium'
+      },
+      {
+        tag: 'New',
+        text: 'NCB/UPCC reclaimed on a cancellation: choose "For the period on risk" (the discount x the days on risk / the policy days) or "The full discount", in the calculator, Cancel Policy and Vessel sold.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'deductible-presets',
     date: '2026-12-10',
     items: [

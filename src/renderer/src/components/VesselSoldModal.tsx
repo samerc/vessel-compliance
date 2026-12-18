@@ -20,7 +20,10 @@ import {
   calcCancellation,
   cancellationWhen,
   parseGivenText,
-  type CancellationResult
+  reclaimSentence,
+  RECLAIM_BASIS_LABEL,
+  type CancellationResult,
+  type ReclaimBasis
 } from '../utils/cancellationCalc'
 
 interface NewOwnerRow {
@@ -45,6 +48,7 @@ interface DiscountField {
 interface PolicyChoice {
   action: SaleAction
   reclaim: boolean
+  reclaimBasis: ReclaimBasis
   ncb: DiscountField
   upcc: DiscountField
   instalments: { instalmentNumber: number; dueDate: string }[]
@@ -134,6 +138,7 @@ export default function VesselSoldModal({
         next[keyOf(pol)] = {
           action: ended ? 'leave' : pol.policyDocId ? 'advice' : 'quiet',
           reclaim: false,
+          reclaimBasis: 'onRisk',
           commission: Number(pol.commissionPercent) > 0 ? String(pol.commissionPercent) : '',
           ncb: asField(ncb),
           upcc: asField(upcc),
@@ -164,7 +169,9 @@ export default function VesselSoldModal({
       cancelDate: date,
       cancelTime: time,
       commissionPct: parseFloat(c.commission) || 0,
-      reclaim: c.reclaim ? { ncb: asGiven(c.ncb), upcc: asGiven(c.upcc) } : null,
+      reclaim: c.reclaim
+        ? { ncb: asGiven(c.ncb), upcc: asGiven(c.upcc), basis: c.reclaimBasis }
+        : null,
       instalments: c.action === 'advice' ? c.instalments : []
     })
   }
@@ -232,7 +239,12 @@ export default function VesselSoldModal({
           `Cancelled ${formatDate(date)} ${time}: vessel sold.` +
           (res
             ? ` Return premium ${cur} ${money(res.returnPremium)} (${daysText(res.remainingDays)}/${daysText(res.totalDays)} days` +
-              (res.given ? `, NCB/UPCC ${cur} ${money(res.given.total)} reclaimed` : '') +
+              (res.given
+                ? `, NCB/UPCC ${cur} ${money(res.reclaimed)} reclaimed` +
+                  (res.reclaimBasis === 'onRisk'
+                    ? ` for ${daysText(res.onRiskDays)} days on risk (of ${money(res.given.total)} given)`
+                    : '')
+                : '') +
               ').' +
               (parseFloat(c.commission) > 0
                 ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`
@@ -251,9 +263,7 @@ export default function VesselSoldModal({
           instalments: res?.instalments || [],
           endorsementContent:
             `<p>It is hereby agreed that, following the sale of the vessel, the above-mentioned policy is cancelled effective ${when}.</p>` +
-            (res?.given
-              ? `<p>The No Claims Bonus / UPCC of ${cur} ${money(res.given.total)} granted on this policy is reclaimed and deducted from the return premium.</p>`
-              : ''),
+            (res ? reclaimSentence(res, cur) : ''),
           note,
           label: `${p.typeName || 'Policy'} ${p.policyNumber || ''}`.trim()
         }
@@ -510,7 +520,12 @@ function SalePolicyCard({
             <div>
               {daysText(res.remainingDays)} of {daysText(res.totalDays)} days (to the hour): {cur}{' '}
               {money(res.grossReturn)}
-              {res.given && ` less NCB/UPCC ${cur} ${money(res.given.total)}`} ={' '}
+              {res.given &&
+                ` less NCB/UPCC ${cur} ${money(res.reclaimed)}` +
+                  (res.reclaimBasis === 'onRisk'
+                    ? ` (${money(res.given.total)} x ${daysText(res.onRiskDays)}/${daysText(res.totalDays)} days on risk)`
+                    : '')}{' '}
+              ={' '}
               <strong style={{ color: res.returnPremium <= 0 ? 'var(--danger)' : undefined }}>
                 return premium {cur} {money(res.returnPremium)}
               </strong>
@@ -575,6 +590,20 @@ function SalePolicyCard({
               />
               Reclaim the NCB/UPCC given (taken off the return premium)
             </label>
+          )}
+          {hasGiven && c.reclaim && (
+            <div className="segmented" style={{ marginTop: '6px' }}>
+              {(['onRisk', 'full'] as const).map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  className={c.reclaimBasis === b ? 'active' : ''}
+                  onClick={() => onChange({ reclaimBasis: b })}
+                >
+                  {RECLAIM_BASIS_LABEL[b]}
+                </button>
+              ))}
+            </div>
           )}
           {hasGiven && c.reclaim && (
             <div style={{ display: 'flex', gap: '16px', marginTop: '6px', flexWrap: 'wrap' }}>

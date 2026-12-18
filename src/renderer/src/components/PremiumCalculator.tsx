@@ -1,9 +1,15 @@
 import { useState, useMemo, useEffect } from 'react'
 import { RotateCcw, Copy, Check, FileSpreadsheet, Printer } from 'lucide-react'
-import { countDays, calcProRataPremium, discountGivenFromPayable } from '../utils/premiumCalc'
+import { calcProRataPremium, discountGivenFromPayable } from '../utils/premiumCalc'
 import type { GivenDiscount, InstalmentRow } from '../utils/premiumCalc'
 import type { SalePolicy, Vessel } from '../../../shared/types'
-import { parseGivenText } from '../utils/cancellationCalc'
+import {
+  daysBetween,
+  parseGivenText,
+  reclaimedAmount,
+  RECLAIM_BASIS_LABEL,
+  type ReclaimBasis
+} from '../utils/cancellationCalc'
 import { givenFromQuotation } from '../utils/givenFromQuotation'
 import { asArray } from '../utils/ipc'
 import { StrMoneyInput } from './quotation-tabs/shared'
@@ -76,13 +82,15 @@ function numberToText(n: number): string {
 }
 
 interface CalcDetails {
+  /** Days with decimals, to the minute (an end at 23:59 = the end of that day) */
   days: number
-  calendarDays: number
-  addedDay: boolean
-  startTime: string
-  endTime: string
   grossProRataPremium: number
+  /** What is taken off: all of the discount given, or its share for the days on risk */
   reclaimAmount: number
+  /** The whole NCB/UPCC given */
+  givenTotal: number
+  /** Standard period - days: the time on risk before the cancellation */
+  onRiskDays: number
   // % mode: the technical premium worked back from the annual (payable) premium
   technical: number
   ncbAmount: number
@@ -97,6 +105,9 @@ interface CalcDetails {
   firstCommissionInstalment: number
   rows: InstalmentRow[]
 }
+
+/** 232.5, 365 (days to 2 decimals, no trailing zeros) */
+const fmtDays = (n: number): string => String(Math.round(n * 100) / 100)
 
 function fmt(n: number): string {
   return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -130,6 +141,8 @@ export default function PremiumCalculator(): React.JSX.Element {
   // Cancellation: the NCB/UPCC given to the client is taken back from the pro-rata result
   const [reclaimOn, setReclaimOn] = useState(false)
   const [reclaimMode, setReclaimMode] = useState<'pct' | 'amount'>('pct')
+  // On risk = the discount x days on risk / period (the office's way); full = all of it
+  const [reclaimBasis, setReclaimBasis] = useState<ReclaimBasis>('onRisk')
   const [reclaimValue, setReclaimValue] = useState<string>('')
   const [ncbPct, setNcbPct] = useState<string>('')
   const [upccPct, setUpccPct] = useState<string>('')
@@ -189,13 +202,13 @@ export default function PremiumCalculator(): React.JSX.Element {
     }
     // Pro-rata over the policy's own period when its inception is known
     if (p.inceptionDate && p.expiryDate) {
-      const { days } = countDays(
+      const days = daysBetween(
         `${p.inceptionDate.slice(0, 10)}T${(p.inceptionTime || '12:00').slice(0, 5)}`,
         `${p.expiryDate.slice(0, 10)}T${(p.expiryTime || '12:00').slice(0, 5)}`
       )
       if (days > 0) {
-        setStandardPeriod(String(days))
-        filled.push(`period ${days} days`)
+        setStandardPeriod(fmtDays(days))
+        filled.push(`period ${fmtDays(days)} days`)
       }
     } else {
       setStandardPeriod('365')
@@ -272,9 +285,10 @@ export default function PremiumCalculator(): React.JSX.Element {
   }
 
   const calculation = useMemo((): CalcDetails | null => {
-    const { days, calendarDays, addedDay } = countDays(startDate, endDate)
+    // To the minute, like the Cancel Policy dialog (user 2026-12-18; was whole days)
+    const days = Math.round(daysBetween(startDate, endDate) * 100) / 100
     const annual = parseFloat(annualPremium) || 0
-    const period = parseInt(standardPeriod) || 365
+    const period = parseFloat(standardPeriod) || 365
     const instalments = parseInt(numInstalments) || 1
     const commission = parseFloat(commissionPct) || 0
 
@@ -282,24 +296,13 @@ export default function PremiumCalculator(): React.JSX.Element {
       return null
     }
 
-    const startObj = new Date(startDate)
-    const endObj = new Date(endDate)
-    const startTime =
-      startObj.getHours().toString().padStart(2, '0') +
-      ':' +
-      startObj.getMinutes().toString().padStart(2, '0')
-    const endTime =
-      endObj.getHours().toString().padStart(2, '0') +
-      ':' +
-      endObj.getMinutes().toString().padStart(2, '0')
-
     // The annual premium is the payable one. NCB is a % of the technical premium and UPCC a %
     // of what is left after NCB (as in quotations), so the technical premium is worked back:
     // technical = payable / ((1 - NCB%) x (1 - UPCC%)), and the discount given = NCB + UPCC
     let technical = 0
     let ncbAmount = 0
     let upccAmount = 0
-    let reclaim = 0
+    let givenTotal = 0
     if (reclaimOn && reclaimMode === 'pct') {
       const n = parseFloat(ncbPct) || 0
       const u = parseFloat(upccPct) || 0
@@ -310,19 +313,20 @@ export default function PremiumCalculator(): React.JSX.Element {
           { type: 'pct', value: u }
         )
         ;({ technical, ncbAmount, upccAmount } = given)
-        reclaim = given.total
+        givenTotal = given.total
       }
     } else if (reclaimOn) {
-      reclaim = parseFloat(reclaimValue) || 0
+      givenTotal = parseFloat(reclaimValue) || 0
     }
+    // The start is the cancellation and the end the expiry: on risk = the rest of the period
+    const onRiskDays = Math.max(0, Math.round((period - days) * 100) / 100)
+    const reclaim = reclaimedAmount(givenTotal, reclaimBasis, onRiskDays, period)
     const calc = calcProRataPremium(days, annual, period, instalments, commission, reclaim)
 
     return {
       days,
-      calendarDays,
-      addedDay,
-      startTime,
-      endTime,
+      givenTotal,
+      onRiskDays,
       technical,
       ncbAmount,
       upccAmount,
@@ -337,6 +341,7 @@ export default function PremiumCalculator(): React.JSX.Element {
     commissionPct,
     reclaimOn,
     reclaimMode,
+    reclaimBasis,
     reclaimValue,
     ncbPct,
     upccPct
@@ -353,14 +358,14 @@ export default function PremiumCalculator(): React.JSX.Element {
         title: 'Calculate Number of Days',
         tone: 'var(--accent-primary-rgb)',
         lines: [
-          { text: `Calendar day difference = ${c.calendarDays} days` },
           {
-            text: `Start time: ${c.startTime} | End time: ${c.endTime}`,
-            note: c.addedDay
-              ? { text: '→ end time > start time, +1 day', accent: true }
-              : { text: '→ no extra day added', accent: false }
+            text: `${formatDateTime(startDate)} to ${formatDateTime(endDate)}`,
+            note:
+              endDate.slice(11, 16) === '23:59'
+                ? { text: '→ to the minute, 23:59 = the end of that day', accent: true }
+                : { text: '→ to the minute (hours / 24)', accent: false }
           },
-          { text: `Total days = ${c.days}`, strong: true }
+          { text: `Total days = ${fmtDays(c.days)}`, strong: true }
         ]
       },
       {
@@ -368,7 +373,7 @@ export default function PremiumCalculator(): React.JSX.Element {
         tone: '0, 255, 136',
         lines: [
           {
-            text: `(${c.days} × ${fmt(annual)}) / ${standardPeriod} = ${fmt(c.grossProRataPremium)}`
+            text: `(${fmtDays(c.days)} × ${fmt(annual)}) / ${standardPeriod} = ${fmt(c.grossProRataPremium)}`
           }
         ]
       }
@@ -391,8 +396,21 @@ export default function PremiumCalculator(): React.JSX.Element {
           })
         if (c.ncbAmount > 0 && c.upccAmount > 0)
           lines.push({
-            text: `Discount given = ${fmt(c.ncbAmount)} + ${fmt(c.upccAmount)} = ${fmt(c.reclaimAmount)}`
+            text: `Discount given = ${fmt(c.ncbAmount)} + ${fmt(c.upccAmount)} = ${fmt(c.givenTotal)}`
           })
+      } else {
+        lines.push({ text: `Discount given = ${fmt(c.givenTotal)}` })
+      }
+      if (reclaimBasis === 'onRisk') {
+        lines.push({
+          text: `Days on risk = ${standardPeriod} - ${fmtDays(c.days)} = ${fmtDays(c.onRiskDays)}`
+        })
+        lines.push({
+          text: `Reclaimed for the period on risk = ${fmt(c.givenTotal)} × ${fmtDays(c.onRiskDays)} / ${standardPeriod} = ${fmt(c.reclaimAmount)}`,
+          strong: true
+        })
+      } else {
+        lines.push({ text: `Reclaimed in full = ${fmt(c.reclaimAmount)}`, strong: true })
       }
       lines.push({
         text: `${fmt(c.grossProRataPremium)} - ${fmt(c.reclaimAmount)} = ${fmt(c.proRataPremium)}`
@@ -471,6 +489,9 @@ export default function PremiumCalculator(): React.JSX.Element {
     return out
   }, [
     calculation,
+    startDate,
+    endDate,
+    reclaimBasis,
     annualPremium,
     standardPeriod,
     reclaimMode,
@@ -497,7 +518,7 @@ export default function PremiumCalculator(): React.JSX.Element {
       ['Start date & time', formatDateTime(startDate)],
       ['End date & time', formatDateTime(endDate)],
       ['Annual premium', parseFloat(annualPremium) || 0],
-      ['Standard period (days)', parseInt(standardPeriod) || 365],
+      ['Standard period (days)', parseFloat(standardPeriod) || 365],
       ['Number of instalments', parseInt(numInstalments) || 1]
     )
     if (commissionOn) inputs.push(['Commission', `${commissionPct}%`])
@@ -506,13 +527,18 @@ export default function PremiumCalculator(): React.JSX.Element {
         if (parseFloat(ncbPct) > 0) inputs.push(['NCB reclaimed', `${ncbPct}%`])
         if (parseFloat(upccPct) > 0) inputs.push(['UPCC reclaimed', `${upccPct}%`])
       } else {
-        inputs.push(['NCB/UPCC reclaimed', parseFloat(reclaimValue) || 0])
+        inputs.push(['NCB/UPCC given', parseFloat(reclaimValue) || 0])
       }
+      inputs.push(['Reclaim', RECLAIM_BASIS_LABEL[reclaimBasis]])
     }
     const results: [string, string | number][] = [['Policy days', c.days]]
     if (c.reclaimAmount > 0) {
       results.push(['Pro-rata premium', c.grossProRataPremium])
-      results.push(['Less NCB/UPCC', -c.reclaimAmount])
+      if (reclaimBasis === 'onRisk') {
+        results.push(['NCB/UPCC given', c.givenTotal])
+        results.push(['Days on risk', c.onRiskDays])
+      }
+      results.push(['Less NCB/UPCC reclaimed', -c.reclaimAmount])
       results.push(['Pro-rata premium less NCB/UPCC', c.proRataPremium])
     } else {
       results.push(['Pro-rata premium', c.proRataPremium])
@@ -658,6 +684,7 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
     setCommissionPct('0')
     setReclaimOn(false)
     setReclaimMode('pct')
+    setReclaimBasis('onRisk')
     setReclaimValue('')
     setNcbPct('')
     setUpccPct('')
@@ -849,7 +876,7 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
           </Field>
           <Field
             label="Reclaim NCB/UPCC"
-            hint="When cancelling: the discount given to the client is taken off the pro-rata result. The annual premium above is the payable one; NCB % is of the technical premium, UPCC % of what is left after NCB"
+            hint="When cancelling (start = the cancellation, end = the expiry): the discount given is taken off the credit, for the period on risk (discount x days on risk / period) or in full. The annual premium above is the payable one; NCB % is of the technical premium, UPCC % of what is left after NCB; Amount = the whole discount given"
             span={2}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -920,6 +947,18 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
                       aria-label="NCB/UPCC amount to reclaim"
                     />
                   )}
+                  <div className="segmented" title="How much of the discount given is taken back">
+                    {(['onRisk', 'full'] as const).map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        className={reclaimBasis === b ? 'active' : ''}
+                        onClick={() => setReclaimBasis(b)}
+                      >
+                        {RECLAIM_BASIS_LABEL[b]}
+                      </button>
+                    ))}
+                  </div>
                 </>
               )}
             </div>
