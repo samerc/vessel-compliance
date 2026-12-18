@@ -60,17 +60,19 @@ function Tile({
     <button
       type="button"
       className="vessel-tile"
+      title={detail ? `${label}: ${value}, ${detail}` : `${label}: ${value}`}
       onClick={onClick}
       disabled={!onClick}
       style={{
-        flex: '1 1 170px',
+        // Compact (user 2026-12-18): the five stay on one row in a window that is not maximised
+        flex: '1 1 130px',
         minWidth: 0,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
-        gap: '3px',
-        padding: '12px 14px',
-        borderRadius: '10px',
+        gap: '1px',
+        padding: '7px 11px',
+        borderRadius: '8px',
         border: '1px solid var(--glass-border-color)',
         background: 'var(--bg-secondary)',
         color: 'var(--text-primary)',
@@ -79,16 +81,26 @@ function Tile({
         cursor: onClick ? 'pointer' : 'default'
       }}
     >
-      <span style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+      <span style={{ fontSize: '0.7rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
         {label}
       </span>
-      <span style={{ fontSize: '1.1rem', fontWeight: 600, color: color ?? 'var(--text-primary)' }}>
+      <span
+        style={{
+          fontSize: '0.95rem',
+          fontWeight: 600,
+          color: color ?? 'var(--text-primary)',
+          maxWidth: '100%',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap'
+        }}
+      >
         {value}
       </span>
       {detail && (
         <span
           style={{
-            fontSize: '0.75rem',
+            fontSize: '0.7rem',
             color: 'var(--text-secondary)',
             maxWidth: '100%',
             overflow: 'hidden',
@@ -175,7 +187,7 @@ export default function VesselSummaryTiles({
     .join(', ')
 
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
       <Tile
         label="Documents"
         value={toFix > 0 ? `${toFix} to fix` : docs.expiring > 0 ? 'Expiring soon' : 'In order'}
