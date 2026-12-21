@@ -1517,6 +1517,7 @@ export default function PolicyDetail({
 
   const handleExportBundle = async (): Promise<void> => {
     setShowActionsMenu(false)
+    if (!(await confirmExport('documents'))) return
     setExportingBundle(true)
     try {
       const reportSettings = await getReportSettings()
@@ -1631,6 +1632,106 @@ export default function PolicyDetail({
       ? Math.round((policy.premiumAmount - commissionAmount) * 100) / 100
       : null
 
+  // What an export of this policy would get wrong (an unsigned, current policy: a signed one
+  // exports its frozen copy). 'info' items are shown but never stop an export.
+  const exportChecks: {
+    text: string
+    level: 'problem' | 'info'
+    action?: { label: string; run: () => void }
+  }[] = (() => {
+    if (isSigned || policy.status !== 'active') return []
+    const canEdit = hasPermission('policies:manage')
+    const edit = canEdit ? { label: 'Edit policy', run: () => enterEditMode() } : undefined
+    const list: typeof exportChecks = []
+    const period = {
+      inceptionDate: policy.inceptionDate || '',
+      inceptionTime: policy.inceptionTime,
+      expiryDate: policy.expiryDate || '',
+      expiryTime: policy.expiryTime
+    }
+    if (!policy.inceptionDate || !policy.expiryDate)
+      list.push({ text: 'The policy period is not complete', level: 'problem', action: edit })
+    else {
+      const bad = periodProblem(period, formatDate)
+      if (bad) list.push({ text: bad, level: 'problem', action: edit })
+    }
+    if (instalments.length === 0)
+      list.push({
+        text: 'No instalments: the debit advice shows no due date',
+        level: 'problem',
+        action: edit
+      })
+    else {
+      const bad = instalmentProblem(
+        instalments.map((i) => ({
+          dueDate: i.dueDate,
+          amount: Number(i.premiumAmount ?? i.amount) || 0
+        })),
+        period,
+        Number(policy.premiumAmount) || null,
+        formatDate
+      )
+      if (bad) list.push({ text: bad, level: 'problem', action: edit })
+    }
+    if (!policy.bankId)
+      list.push({
+        text: 'No bank: the debit advice has no payment details',
+        level: 'problem',
+        action: edit
+      })
+    const insured = addresses.filter(
+      (a) =>
+        (a.entityName || '').trim() && (a.role || '').toLowerCase().replace(/[\s/]/g, '') !== 'co'
+    )
+    if (insured.length === 0)
+      list.push({ text: 'No insured on the policy', level: 'problem', action: edit })
+    else if (policy.showAddresses) {
+      const noAddr = insured.filter((a) => !(a.addressText || '').trim())
+      if (noAddr.length > 0)
+        list.push({
+          text: `No address for ${[...new Set(noAddr.map((a) => a.entityName))].join(', ')}`,
+          level: 'problem',
+          action: edit
+        })
+    }
+    if (isPIType)
+      for (const bc of blueCards.filter((b) => b.status === 'active')) {
+        const missing: string[] = []
+        if (!(bc.portOfRegistry || '').trim()) missing.push('port of registry')
+        if (!(bc.ownerName || '').trim()) missing.push('owner')
+        if (bc.addressedToFlagId && !(bc.addressedToName || '').trim()) missing.push('addressee')
+        if (missing.length > 0)
+          list.push({
+            text: `${bc.cardType} blue card: no ${missing.join(', ')}`,
+            level: 'problem',
+            action: { label: 'Blue cards', run: () => setReadTab('blueCards') }
+          })
+      }
+    if (isDraftNumber)
+      list.push({
+        text: 'The policy number is still a draft: assign it before the policy goes out',
+        level: 'info',
+        action: canEdit
+          ? { label: 'Assign number', run: () => void handleAssignNumber() }
+          : undefined
+      })
+    return list
+  })()
+  // Asked before an export while something above would go out wrong
+  const confirmExport = async (what: string): Promise<boolean> => {
+    const problems = exportChecks.filter((c) => c.level === 'problem')
+    if (problems.length === 0) return true
+    return confirmDialog(
+      `${problems.map((c) => `• ${c.text}`).join('\n')}\n\nExport the ${what} anyway?`,
+      {
+        title: 'Check before exporting',
+        confirmLabel: 'Export anyway',
+        cancelLabel: 'Go back',
+        isDangerous: false
+      }
+    )
+  }
+
   // The office gives the number once the policy is reviewed; it stays editable until signed
   const handleAssignNumber = async (): Promise<void> => {
     if (assigningNumber) return
@@ -1738,6 +1839,7 @@ export default function PolicyDetail({
   }
 
   const handleExportPolicy = async (): Promise<void> => {
+    if (!(await confirmExport('policy'))) return
     setExportingPolicy(true)
     try {
       const { exportPolicyDocx } = await import('../services/PolicyExportService')
@@ -1752,6 +1854,7 @@ export default function PolicyDetail({
   }
 
   const handleExportPdfTC = async (): Promise<void> => {
+    if (!(await confirmExport('policy'))) return
     setExportingPdfTC(true)
     try {
       const { exportPolicyPdfWithTC } = await import('../services/PolicyExportService')
@@ -1775,6 +1878,7 @@ export default function PolicyDetail({
       )
       return
     }
+    if (!(await confirmExport('policy for signing'))) return
     setPdfBusy('Preparing the policy for signing. Please wait...')
     try {
       const { exportPolicyForSigning } = await import('../services/PolicyExportService')
@@ -1817,6 +1921,7 @@ export default function PolicyDetail({
   }
 
   const handleExportDA = async (): Promise<void> => {
+    if (!(await confirmExport('debit advice'))) return
     setExportingDA(true)
     try {
       const { exportDebitAdviceDocx } = await import('../services/PolicyExportService')
@@ -2434,6 +2539,62 @@ export default function PolicyDetail({
           )}
         </div>
       </div>
+
+      {/* Before an export: what would go out wrong */}
+      {!isEditing && exportChecks.length > 0 && (
+        <div
+          role="status"
+          style={{
+            ...cardStyle,
+            padding: '12px 16px',
+            borderLeft: `3px solid ${
+              exportChecks.some((c) => c.level === 'problem')
+                ? 'var(--warning)'
+                : 'var(--accent-primary)'
+            }`
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '0.85rem',
+              fontWeight: 700,
+              marginBottom: '6px'
+            }}
+          >
+            <AlertTriangle
+              size={15}
+              style={{
+                color: exportChecks.some((c) => c.level === 'problem')
+                  ? 'var(--warning)'
+                  : 'var(--accent-primary)'
+              }}
+            />
+            Check before exporting
+          </div>
+          <ul style={{ margin: 0, paddingLeft: '22px', fontSize: '0.83rem' }}>
+            {exportChecks.map((c, i) => (
+              <li key={i} style={{ padding: '2px 0' }}>
+                <span style={c.level === 'info' ? { color: 'var(--text-secondary)' } : undefined}>
+                  {c.text}
+                </span>
+                {c.action && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={c.action.run}
+                    style={{ marginLeft: '8px', padding: '0 6px' }}
+                  >
+                    {c.action.label}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* ─── EDIT MODE ─── */}
       {isEditing && (
