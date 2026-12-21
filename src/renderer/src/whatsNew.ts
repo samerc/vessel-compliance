@@ -26,6 +26,17 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'renewal-increase',
+    date: '2026-12-21',
+    items: [
+      {
+        tag: 'New',
+        text: 'Renewal premiums by %: beside each previous premium, type an increase (e.g. 5) and the premium is set to the previous one plus that %, rounded so the instalments are whole. Type the premium instead and the % follows. On a fleet, "Increase all vessels by" prices every vessel at once.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'pro-rata-cancellation',
     date: '2026-12-18',
     items: [

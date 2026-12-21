@@ -31,6 +31,13 @@ import {
 } from '../../../../shared/premium'
 import { cachedSetting, masterData } from './masterDataCache'
 import { htmlToPlainText } from '../../utils/htmlToDocx'
+import {
+  increasePercent,
+  roundPremium,
+  parsePercent,
+  formatPercent
+} from '../../utils/premiumIncrease'
+import { confirmDialog } from '../DialogHost'
 
 /** Sections an additional discount's wording can be placed in (besides its own section) */
 const DISCOUNT_PLACEMENTS = ['premium', 'ncb', 'upcc']
@@ -41,6 +48,69 @@ const DISCOUNT_FIELDS: PlaceholderItem[] = [
   { key: '{percentage}', label: 'Discount percentage', category: 'Discount' },
   { key: '{currency}', label: 'Premium currency', category: 'Discount' }
 ]
+
+/**
+ * The % of a premium over the previous one. Typing a % sets the premium (previous + %, rounded
+ * so the instalments are whole); typing the premium changes the % shown (2 decimals).
+ */
+function IncreaseInput({
+  previous,
+  current,
+  instalment,
+  onApply,
+  label
+}: {
+  previous: number | null | undefined
+  current: number | null | undefined
+  instalment: (premium: number) => number
+  onApply: (premium: number) => void
+  label: string
+}): React.JSX.Element {
+  const [draft, setDraft] = useState<string | null>(null)
+  const pct = increasePercent(previous, current)
+  const hasPrevious = !!previous && previous > 0
+  const commit = (): void => {
+    if (draft == null) return
+    const p = parsePercent(draft)
+    setDraft(null)
+    if (p == null || !hasPrevious) return
+    const next = roundPremium(previous! * (1 + p / 100), instalment)
+    if (next !== current) onApply(next)
+  }
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft ?? (pct != null ? formatPercent(pct) : '')}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') {
+            setDraft(null)
+            e.currentTarget.blur()
+          }
+        }}
+        disabled={!hasPrevious}
+        placeholder="%"
+        aria-label={`${label} increase %`}
+        title={
+          hasPrevious
+            ? 'Increase over the previous premium. Type a % to set the premium (rounded so the instalments are whole)'
+            : 'Fill the previous premium first'
+        }
+        style={{
+          width: '62px',
+          padding: '3px 5px',
+          textAlign: 'right',
+          fontSize: '0.76rem'
+        }}
+      />
+      <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>%</span>
+    </span>
+  )
+}
 
 /** Parse periodText to extract number of months. Returns null if unparseable. */
 function parsePeriodMonths(text: string | undefined): number | null {
@@ -456,6 +526,32 @@ export default function PremiumTab({
     !!quotation.isRenewal || qVessels.some((v) => v.previousPremium != null)
   const currency = quotation.premiumCurrency || 'USD'
 
+  // Single vessel table: the payable (after NCB / UPCC / discounts), its instalments under it
+  const payCell = (payable: number, tech: number): React.JSX.Element => (
+    <td className="num">
+      {hasDiscount && <div>{tech > 0 ? fmtAmt(payable) : '-'}</div>}
+      {numInst > 1 && tech > 0 && (
+        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+          {numInst} × {currency} {fmtAmt(payable / numInst)}
+        </div>
+      )}
+    </td>
+  )
+
+  // Previous IV premium + % -> the IV premium
+  const renderIvIncrease = (): React.JSX.Element => (
+    <IncreaseInput
+      label="IV premium"
+      previous={quotation.previousIvPremiumAmount}
+      current={quotation.ivPremiumAmount}
+      instalment={(t) => quotationIvPayable(t, quotation, qVessels, discounts) / numInst}
+      onApply={(n) => {
+        setQ((p) => ({ ...p, ivPremiumAmount: n }))
+        updateField('ivPremiumAmount', n)
+      }}
+    />
+  )
+
   // Hull renewal: the previous IV premium beside each IV premium input
   const renderPreviousIv = (): React.JSX.Element | null =>
     showPrevious ? (
@@ -472,8 +568,50 @@ export default function PremiumTab({
           style={{ width: '120px', fontSize: '0.78rem', color: 'var(--danger)' }}
           showZero
         />
+        {renderIvIncrease()}
       </div>
     ) : null
+
+  // Single vessel: the premium (or the annual premium of a pro-rata quotation) from previous + %
+  const renderMainIncrease = (annual: boolean): React.JSX.Element => (
+    <IncreaseInput
+      label="Premium"
+      previous={quotation.previousPremiumAmount}
+      current={annual ? quotation.annualPremiumAmount : quotation.premiumAmount}
+      instalment={(t) => instPlain(annual ? computeProRata(t) : t)}
+      onApply={(n) => {
+        if (annual) {
+          const proRata = computeProRata(n)
+          setQ((p) => ({ ...p, annualPremiumAmount: n, premiumAmount: proRata || undefined }))
+          updateField('annualPremiumAmount', n)
+          updateField('premiumAmount', proRata || null)
+        } else {
+          setQ((p) => ({ ...p, premiumAmount: n }))
+          updateField('premiumAmount', n)
+        }
+      }}
+    />
+  )
+
+  // War with P&I excess: a section premium from its previous + % (instalments of both sections)
+  const renderWarSectionIncrease = (
+    v: QuotationVessel,
+    section: 1 | 2,
+    shown: number,
+    other: number
+  ): React.JSX.Element => (
+    <IncreaseInput
+      label={`Section ${section}`}
+      previous={section === 1 ? v.previousSection1Premium : v.previousSection2Premium}
+      current={shown}
+      instalment={(t) => instFor(t + other, v)}
+      onApply={(n) => {
+        const field = section === 1 ? 'warSection1Premium' : 'warSection2Premium'
+        setQVessels((prev) => prev.map((qv) => (qv.id === v.id ? { ...qv, [field]: n } : qv)))
+        void window.api.updateQuotationVessel(v.id, { [field]: n })
+      }}
+    />
+  )
 
   const updateVesselPremium = async (
     vesselId: string,
@@ -495,6 +633,38 @@ export default function PremiumTab({
       setQ((p) => ({ ...p, premiumAmount: newTotal || undefined }))
       updateField('premiumAmount', newTotal || null)
     }
+  }
+
+  // Multi-vessel: every vessel with a previous premium priced at previous + the same %
+  const [increaseAll, setIncreaseAll] = useState('')
+  const applyIncreaseAll = async (): Promise<void> => {
+    const pct = parsePercent(increaseAll)
+    if (pct == null) return
+    const priced = qVessels.filter((v) => (v.previousPremium || 0) > 0)
+    const overwrite = priced.filter((v) => (v.premiumAmount || 0) > 0).length
+    if (
+      overwrite > 0 &&
+      !(await confirmDialog(
+        `Set the premium of ${priced.length} vessel${priced.length === 1 ? '' : 's'} to the previous premium ${formatPercent(pct)} %? The ${overwrite === 1 ? 'premium' : `${overwrite} premiums`} already typed will be replaced.`
+      ))
+    )
+      return
+    const updated = qVessels.map((v) =>
+      (v.previousPremium || 0) > 0
+        ? {
+            ...v,
+            premiumAmount: roundPremium(v.previousPremium! * (1 + pct / 100), (t) => instFor(t, v))
+          }
+        : v
+    )
+    setQVessels(updated)
+    for (const v of updated)
+      if ((v.previousPremium || 0) > 0)
+        await window.api.updateQuotationVessel(v.id, { premiumAmount: v.premiumAmount })
+    const total = updated.reduce((sum, v) => sum + (v.premiumAmount || 0), 0)
+    setQ((p) => ({ ...p, premiumAmount: total || undefined }))
+    updateField('premiumAmount', total || null)
+    setIncreaseAll('')
   }
 
   const updateInstalment = async (
@@ -789,7 +959,9 @@ export default function PremiumTab({
             gap: '10px',
             padding: '10px 14px',
             borderRadius: '8px',
-            border: '1px solid var(--table-border)'
+            border: '1px solid var(--table-border)',
+            flexWrap: 'wrap',
+            rowGap: '6px'
           }}
         >
           <label
@@ -1108,7 +1280,9 @@ export default function PremiumTab({
                     gap: '10px',
                     padding: '10px 14px',
                     borderRadius: '8px',
-                    border: '1px solid var(--table-border)'
+                    border: '1px solid var(--table-border)',
+                    flexWrap: 'wrap',
+                    rowGap: '6px'
                   }}
                 >
                   <label
@@ -1215,6 +1389,8 @@ export default function PremiumTab({
                           })}
                         </span>
                       )}
+                      {v.previousSection1Premium != null &&
+                        renderWarSectionIncrease(v, 1, s1Prem, s2Prem)}
                     </div>
                     <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                       <span
@@ -1256,6 +1432,8 @@ export default function PremiumTab({
                           })}
                         </span>
                       )}
+                      {v.previousSection2Premium != null &&
+                        renderWarSectionIncrease(v, 2, s2Prem, s1Prem)}
                     </div>
                   </div>
                 )
@@ -1374,7 +1552,9 @@ export default function PremiumTab({
                       gap: '10px',
                       padding: '10px 14px',
                       borderRadius: '8px',
-                      border: '1px solid var(--table-border)'
+                      border: '1px solid var(--table-border)',
+                      flexWrap: 'wrap',
+                      rowGap: '6px'
                     }}
                   >
                     <label
@@ -1435,6 +1615,7 @@ export default function PremiumTab({
                           style={{ width: '120px', fontSize: '0.78rem', color: 'var(--danger)' }}
                           showZero
                         />
+                        {renderMainIncrease(true)}
                       </div>
                     )}
                   </div>
@@ -1527,132 +1708,126 @@ export default function PremiumTab({
                 </>
               ) : (
                 <>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '10px 14px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--table-border)'
-                    }}
-                  >
-                    <label
-                      style={{
-                        fontSize: '0.82rem',
-                        fontWeight: 600,
-                        color: 'var(--text-primary)',
-                        minWidth: '140px'
-                      }}
-                    >
-                      {quotation.quotationTypeCode === 'H' && quotation.ivEnabled
-                        ? 'Section A (H&M)'
-                        : quotation.quotationTypeCode === 'H'
-                          ? 'H&M'
-                          : premiumLabel}
-                    </label>
-                    <MoneyInput
-                      value={quotation.premiumAmount}
-                      onChange={(val) => setQ((p) => ({ ...p, premiumAmount: val || undefined }))}
-                      onBlur={(val) => updateField('premiumAmount', val || null)}
-                      placeholder="Amount"
-                      style={{ flex: 1, maxWidth: '200px' }}
-                    />
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                      {currency} p.a.
-                    </span>
-                    {numInst > 1 && (quotation.premiumAmount || 0) > 0 && (
-                      <span
-                        style={{
-                          fontSize: '0.76rem',
-                          color: 'var(--text-secondary)',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        · {numInst} × {currency}{' '}
-                        {fmtAmt(
-                          (hasDiscount ? payablePremium : quotation.premiumAmount || 0) / numInst
+                  <div className="table-wrap" style={{ maxWidth: '760px' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th></th>
+                          <th className="num">
+                            {premiumLabel} ({currency} p.a.)
+                          </th>
+                          {showPrevious && (
+                            <th className="num" style={{ color: 'var(--danger)' }}>
+                              Previous
+                            </th>
+                          )}
+                          {showPrevious && <th className="num">Increase</th>}
+                          {(hasDiscount || numInst > 1) && (
+                            <th className="num">
+                              {hasDiscount ? `Payable (${currency})` : 'Instalments'}
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                            {quotation.quotationTypeCode === 'H' && quotation.ivEnabled
+                              ? 'Section A (H&M)'
+                              : quotation.quotationTypeCode === 'H'
+                                ? 'H&M'
+                                : premiumLabel}
+                          </td>
+                          <td className="num">
+                            <MoneyInput
+                              value={quotation.premiumAmount}
+                              onChange={(val) =>
+                                setQ((p) => ({ ...p, premiumAmount: val || undefined }))
+                              }
+                              onBlur={(val) => updateField('premiumAmount', val || null)}
+                              placeholder="Amount"
+                              aria-label={premiumLabel}
+                              style={{ width: '140px', padding: '3px 6px', textAlign: 'right' }}
+                            />
+                          </td>
+                          {showPrevious && (
+                            <td className="num">
+                              <MoneyInput
+                                value={quotation.previousPremiumAmount}
+                                onChange={(val) =>
+                                  setQ((p) => ({ ...p, previousPremiumAmount: val || undefined }))
+                                }
+                                onBlur={(val) => updateField('previousPremiumAmount', val || null)}
+                                placeholder="—"
+                                aria-label="Previous premium"
+                                style={{
+                                  width: '110px',
+                                  padding: '3px 6px',
+                                  textAlign: 'right',
+                                  fontSize: '0.78rem',
+                                  color: 'var(--danger)'
+                                }}
+                                showZero
+                              />
+                            </td>
+                          )}
+                          {showPrevious && <td className="num">{renderMainIncrease(false)}</td>}
+                          {(hasDiscount || numInst > 1) &&
+                            payCell(
+                              hasDiscount ? payablePremium : quotation.premiumAmount || 0,
+                              quotation.premiumAmount || 0
+                            )}
+                        </tr>
+                        {quotation.quotationTypeCode === 'H' && quotation.ivEnabled && (
+                          <tr>
+                            <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                              Section B (IV)
+                            </td>
+                            <td className="num">
+                              <MoneyInput
+                                value={quotation.ivPremiumAmount}
+                                onChange={(val) =>
+                                  setQ((p) => ({ ...p, ivPremiumAmount: val || undefined }))
+                                }
+                                onBlur={(val) => updateField('ivPremiumAmount', val || null)}
+                                placeholder="Amount"
+                                aria-label="IV premium"
+                                style={{ width: '140px', padding: '3px 6px', textAlign: 'right' }}
+                              />
+                            </td>
+                            {showPrevious && (
+                              <td className="num">
+                                <MoneyInput
+                                  value={quotation.previousIvPremiumAmount}
+                                  onChange={(val) =>
+                                    setQ((p) => ({
+                                      ...p,
+                                      previousIvPremiumAmount: val || undefined
+                                    }))
+                                  }
+                                  onBlur={(val) =>
+                                    updateField('previousIvPremiumAmount', val || null)
+                                  }
+                                  placeholder="—"
+                                  aria-label="Previous IV premium"
+                                  style={{
+                                    width: '110px',
+                                    padding: '3px 6px',
+                                    textAlign: 'right',
+                                    fontSize: '0.78rem',
+                                    color: 'var(--danger)'
+                                  }}
+                                  showZero
+                                />
+                              </td>
+                            )}
+                            {showPrevious && <td className="num">{renderIvIncrease()}</td>}
+                            {(hasDiscount || numInst > 1) && payCell(ivPayable, ivTechnical)}
+                          </tr>
                         )}
-                      </span>
-                    )}
-                    {showPrevious && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          marginLeft: 'auto'
-                        }}
-                      >
-                        <label
-                          style={{
-                            fontSize: '0.72rem',
-                            color: 'var(--danger)',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          Previous:
-                        </label>
-                        <MoneyInput
-                          value={quotation.previousPremiumAmount}
-                          onChange={(val) =>
-                            setQ((p) => ({ ...p, previousPremiumAmount: val || undefined }))
-                          }
-                          onBlur={(val) => updateField('previousPremiumAmount', val || null)}
-                          placeholder="—"
-                          style={{ width: '120px', fontSize: '0.78rem', color: 'var(--danger)' }}
-                          showZero
-                        />
-                      </div>
-                    )}
+                      </tbody>
+                    </table>
                   </div>
-                  {quotation.quotationTypeCode === 'H' && quotation.ivEnabled && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '10px',
-                        padding: '10px 14px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--table-border)'
-                      }}
-                    >
-                      <label
-                        style={{
-                          fontSize: '0.82rem',
-                          fontWeight: 600,
-                          color: 'var(--text-primary)',
-                          minWidth: '140px'
-                        }}
-                      >
-                        Section B (IV)
-                      </label>
-                      <MoneyInput
-                        value={quotation.ivPremiumAmount}
-                        onChange={(val) =>
-                          setQ((p) => ({ ...p, ivPremiumAmount: val || undefined }))
-                        }
-                        onBlur={(val) => updateField('ivPremiumAmount', val || null)}
-                        placeholder="Amount"
-                        style={{ flex: 1, maxWidth: '200px' }}
-                      />
-                      <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {currency} p.a.
-                      </span>
-                      {renderPreviousIv()}
-                      {numInst > 1 && ivTechnical > 0 && (
-                        <span
-                          style={{
-                            fontSize: '0.76rem',
-                            color: 'var(--text-secondary)',
-                            whiteSpace: 'nowrap'
-                          }}
-                        >
-                          · {numInst} × {currency} {fmtAmt(ivPayable / numInst)}
-                        </span>
-                      )}
-                    </div>
-                  )}
                   <button
                     onClick={() => {
                       // The current premium is annual — keep it as the annual figure and charge the pro-rata share
@@ -1856,6 +2031,8 @@ export default function PremiumTab({
                       })}
                     </span>
                   )}
+                  {v.previousSection1Premium != null &&
+                    renderWarSectionIncrease(v, 1, s1Prem, s2Prem)}
                 </div>
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <span
@@ -1897,6 +2074,8 @@ export default function PremiumTab({
                       })}
                     </span>
                   )}
+                  {v.previousSection2Premium != null &&
+                    renderWarSectionIncrease(v, 2, s2Prem, s1Prem)}
                 </div>
               </div>
             )
@@ -1917,237 +2096,99 @@ export default function PremiumTab({
         !(quotation.quotationTypeCode === 'W' && quotation.warExcessEnabled) &&
         (() => {
           return (
-            <div className="table-wrap" style={{ marginBottom: '16px', maxWidth: '700px' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Vessel</th>
-                    <th className="num">
-                      {premiumLabel} ({currency})
-                    </th>
-                    {showVesselPrevious && (
-                      <th className="num" style={{ color: 'var(--danger)' }}>
-                        Previous
+            <>
+              {showVesselPrevious && qVessels.some((v) => (v.previousPremium || 0) > 0) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    marginBottom: '8px',
+                    fontSize: '0.8rem'
+                  }}
+                >
+                  <label htmlFor="increase-all" style={{ color: 'var(--text-secondary)' }}>
+                    Increase all vessels by
+                  </label>
+                  <input
+                    id="increase-all"
+                    type="text"
+                    inputMode="decimal"
+                    value={increaseAll}
+                    onChange={(e) => setIncreaseAll(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void applyIncreaseAll()
+                    }}
+                    placeholder="e.g. 5"
+                    style={{ width: '70px', padding: '3px 6px', textAlign: 'right' }}
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>%</span>
+                  <button
+                    className="btn-secondary btn-sm"
+                    disabled={parsePercent(increaseAll) == null}
+                    onClick={() => void applyIncreaseAll()}
+                  >
+                    Apply
+                  </button>
+                </div>
+              )}
+              <div className="table-wrap" style={{ marginBottom: '16px', maxWidth: '760px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Vessel</th>
+                      <th className="num">
+                        {premiumLabel} ({currency})
                       </th>
-                    )}
-                    {hasDiscount && <th className="num">Payable ({currency})</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {qVessels.map((v) => {
-                    const vPrem = v.premiumAmount || 0
-                    const vPayable = vesselPayable(v)
-                    const toggleExclusion = async (
-                      field: 'ncbExcluded' | 'upccExcluded'
-                    ): Promise<void> => {
-                      const newVal = !v[field]
-                      setQVessels((prev) =>
-                        prev.map((pv) => (pv.id === v.id ? { ...pv, [field]: newVal } : pv))
-                      )
-                      await window.api.updateQuotationVessel(v.id, {
-                        [field]: newVal
-                      } as Partial<QuotationVessel>)
-                    }
-                    return (
-                      <tr key={v.id}>
-                        <td style={{ fontWeight: 600, textTransform: 'uppercase' }}>
-                          {v.name || v.vesselLabel}
-                        </td>
-                        <td className="num">
-                          <MoneyInput
-                            value={v.premiumAmount}
-                            onChange={(val) =>
-                              setQVessels((prev) =>
-                                prev.map((pv) =>
-                                  pv.id === v.id ? { ...pv, premiumAmount: val || undefined } : pv
-                                )
-                              )
-                            }
-                            onBlur={(val) => updateVesselPremium(v.id, val || null)}
-                            style={{ width: '130px', padding: '3px 6px', textAlign: 'right' }}
-                          />
-                          {numInst > 1 && vPrem > 0 && !hasDiscount && (
-                            <div
-                              style={{
-                                fontSize: '0.7rem',
-                                color: 'var(--text-secondary)',
-                                marginTop: '2px'
-                              }}
-                            >
-                              {numInst} × {currency} {fmtAmt(vPrem / numInst)}
-                            </div>
-                          )}
-                        </td>
-                        {showVesselPrevious && (
+                      {showVesselPrevious && (
+                        <th className="num" style={{ color: 'var(--danger)' }}>
+                          Previous
+                        </th>
+                      )}
+                      {showVesselPrevious && <th className="num">Increase</th>}
+                      {hasDiscount && <th className="num">Payable ({currency})</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {qVessels.map((v) => {
+                      const vPrem = v.premiumAmount || 0
+                      const vPayable = vesselPayable(v)
+                      const toggleExclusion = async (
+                        field: 'ncbExcluded' | 'upccExcluded'
+                      ): Promise<void> => {
+                        const newVal = !v[field]
+                        setQVessels((prev) =>
+                          prev.map((pv) => (pv.id === v.id ? { ...pv, [field]: newVal } : pv))
+                        )
+                        await window.api.updateQuotationVessel(v.id, {
+                          [field]: newVal
+                        } as Partial<QuotationVessel>)
+                      }
+                      return (
+                        <tr key={v.id}>
+                          <td
+                            style={{
+                              fontWeight: 600,
+                              textTransform: 'uppercase',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {v.name || v.vesselLabel}
+                          </td>
                           <td className="num">
                             <MoneyInput
-                              value={v.previousPremium}
+                              value={v.premiumAmount}
                               onChange={(val) =>
                                 setQVessels((prev) =>
                                   prev.map((pv) =>
-                                    pv.id === v.id
-                                      ? { ...pv, previousPremium: val || undefined }
-                                      : pv
+                                    pv.id === v.id ? { ...pv, premiumAmount: val || undefined } : pv
                                   )
                                 )
                               }
-                              onBlur={(val) =>
-                                updateVesselPremium(v.id, val || null, 'previousPremium')
-                              }
-                              placeholder="—"
-                              style={{
-                                width: '100px',
-                                padding: '3px 6px',
-                                textAlign: 'right',
-                                fontSize: '0.78rem',
-                                color: 'var(--danger)'
-                              }}
-                              showZero
+                              onBlur={(val) => updateVesselPremium(v.id, val || null)}
+                              style={{ width: '130px', padding: '3px 6px', textAlign: 'right' }}
                             />
-                          </td>
-                        )}
-                        {hasDiscount && (
-                          <td className="num">
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'flex-end',
-                                gap: '6px'
-                              }}
-                            >
-                              <span
-                                style={{
-                                  color:
-                                    (v.ncbExcluded && quotation.ncbEnabled) ||
-                                    (v.upccExcluded && quotation.upccEnabled)
-                                      ? 'var(--text-secondary)'
-                                      : 'var(--text-secondary)',
-                                  fontStyle:
-                                    (v.ncbExcluded && quotation.ncbEnabled) ||
-                                    (v.upccExcluded && quotation.upccEnabled)
-                                      ? 'italic'
-                                      : 'normal'
-                                }}
-                              >
-                                {vPrem > 0
-                                  ? vPayable.toLocaleString(undefined, {
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 2
-                                    })
-                                  : '-'}
-                              </span>
-                              {quotation.ncbEnabled && (
-                                <label
-                                  title={
-                                    v.ncbExcluded
-                                      ? 'NCB excluded — click to include'
-                                      : 'NCB applied — click to exclude'
-                                  }
-                                  style={{
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '2px',
-                                    fontSize: '0.68rem',
-                                    color: v.ncbExcluded
-                                      ? 'var(--danger)'
-                                      : 'var(--accent-primary)',
-                                    fontWeight: 600,
-                                    whiteSpace: 'nowrap'
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={!v.ncbExcluded}
-                                    onChange={() => toggleExclusion('ncbExcluded')}
-                                    style={{
-                                      width: '13px',
-                                      height: '13px',
-                                      accentColor: 'var(--accent-primary)'
-                                    }}
-                                  />
-                                  NCB
-                                </label>
-                              )}
-                              {quotation.upccEnabled && (
-                                <label
-                                  title={
-                                    v.upccExcluded
-                                      ? 'UPCC excluded — click to include'
-                                      : 'UPCC applied — click to exclude'
-                                  }
-                                  style={{
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '2px',
-                                    fontSize: '0.68rem',
-                                    color: v.upccExcluded
-                                      ? 'var(--danger)'
-                                      : 'var(--accent-primary)',
-                                    fontWeight: 600,
-                                    whiteSpace: 'nowrap'
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={!v.upccExcluded}
-                                    onChange={() => toggleExclusion('upccExcluded')}
-                                    style={{
-                                      width: '13px',
-                                      height: '13px',
-                                      accentColor: 'var(--accent-primary)'
-                                    }}
-                                  />
-                                  UPCC
-                                </label>
-                              )}
-                              {quotation.upccEnabled &&
-                                upccType === 'percentage' &&
-                                !v.upccExcluded && (
-                                  // This vessel's own UPCC rate; empty = the quotation's rate
-                                  <input
-                                    key={`${v.id}:${v.upccPercent ?? ''}`}
-                                    type="number"
-                                    step="any"
-                                    defaultValue={v.upccPercent ?? ''}
-                                    placeholder={`${quotation.upccDiscountPercent ?? 0}`}
-                                    title="UPCC rate for this vessel (%). Leave empty to use the quotation's rate"
-                                    onBlur={async (e) => {
-                                      const raw = e.target.value.trim()
-                                      const val = raw === '' ? null : parseFloat(raw)
-                                      if (val != null && (isNaN(val) || val < 0 || val > 100))
-                                        return
-                                      if (val === (v.upccPercent ?? null)) return
-                                      setQVessels((prev) =>
-                                        prev.map((pv) =>
-                                          pv.id === v.id ? { ...pv, upccPercent: val } : pv
-                                        )
-                                      )
-                                      await window.api.updateQuotationVessel(v.id, {
-                                        upccPercent: val
-                                      })
-                                    }}
-                                    style={{
-                                      width: '52px',
-                                      padding: '2px 4px',
-                                      fontSize: '0.72rem',
-                                      textAlign: 'right'
-                                    }}
-                                  />
-                                )}
-                              {quotation.upccEnabled &&
-                                upccType === 'percentage' &&
-                                !v.upccExcluded && (
-                                  <span
-                                    style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}
-                                  >
-                                    %
-                                  </span>
-                                )}
-                            </div>
-                            {numInst > 1 && vPrem > 0 && (
+                            {numInst > 1 && vPrem > 0 && !hasDiscount && (
                               <div
                                 style={{
                                   fontSize: '0.7rem',
@@ -2155,52 +2196,270 @@ export default function PremiumTab({
                                   marginTop: '2px'
                                 }}
                               >
-                                {numInst} × {currency} {fmtAmt(vPayable / numInst)}
+                                {numInst} × {currency} {fmtAmt(vPrem / numInst)}
                               </div>
                             )}
                           </td>
-                        )}
-                      </tr>
-                    )
-                  })}
-                  <tr style={{ fontWeight: 600, background: 'var(--table-header-bg)' }}>
-                    <td>Total</td>
-                    <td className="num">
-                      {technicalPremium > 0
-                        ? technicalPremium.toLocaleString(undefined, {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2
-                          })
-                        : '-'}
-                    </td>
-                    {showVesselPrevious && (
-                      <td className="num" style={{ color: 'var(--danger)' }}>
-                        {(() => {
-                          const tp = qVessels.reduce((s, v) => s + (v.previousPremium || 0), 0)
-                          return tp > 0
-                            ? tp.toLocaleString(undefined, {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2
-                              })
-                            : ''
-                        })()}
-                      </td>
-                    )}
-                    {hasDiscount && (
+                          {showVesselPrevious && (
+                            <td className="num">
+                              <MoneyInput
+                                value={v.previousPremium}
+                                onChange={(val) =>
+                                  setQVessels((prev) =>
+                                    prev.map((pv) =>
+                                      pv.id === v.id
+                                        ? { ...pv, previousPremium: val || undefined }
+                                        : pv
+                                    )
+                                  )
+                                }
+                                onBlur={(val) =>
+                                  updateVesselPremium(v.id, val || null, 'previousPremium')
+                                }
+                                placeholder="—"
+                                style={{
+                                  width: '100px',
+                                  padding: '3px 6px',
+                                  textAlign: 'right',
+                                  fontSize: '0.78rem',
+                                  color: 'var(--danger)'
+                                }}
+                                showZero
+                              />
+                            </td>
+                          )}
+                          {showVesselPrevious && (
+                            <td className="num">
+                              <IncreaseInput
+                                label={v.name || v.vesselLabel}
+                                previous={v.previousPremium}
+                                current={v.premiumAmount}
+                                instalment={(t) => instFor(t, v)}
+                                onApply={(n) => {
+                                  setQVessels((prev) =>
+                                    prev.map((pv) =>
+                                      pv.id === v.id ? { ...pv, premiumAmount: n } : pv
+                                    )
+                                  )
+                                  void updateVesselPremium(v.id, n)
+                                }}
+                              />
+                            </td>
+                          )}
+                          {hasDiscount && (
+                            <td className="num">
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                  gap: '6px'
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    color:
+                                      (v.ncbExcluded && quotation.ncbEnabled) ||
+                                      (v.upccExcluded && quotation.upccEnabled)
+                                        ? 'var(--text-secondary)'
+                                        : 'var(--text-secondary)',
+                                    fontStyle:
+                                      (v.ncbExcluded && quotation.ncbEnabled) ||
+                                      (v.upccExcluded && quotation.upccEnabled)
+                                        ? 'italic'
+                                        : 'normal'
+                                  }}
+                                >
+                                  {vPrem > 0
+                                    ? vPayable.toLocaleString(undefined, {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2
+                                      })
+                                    : '-'}
+                                </span>
+                                {quotation.ncbEnabled && (
+                                  <label
+                                    title={
+                                      v.ncbExcluded
+                                        ? 'NCB excluded — click to include'
+                                        : 'NCB applied — click to exclude'
+                                    }
+                                    style={{
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '2px',
+                                      fontSize: '0.68rem',
+                                      color: v.ncbExcluded
+                                        ? 'var(--danger)'
+                                        : 'var(--accent-primary)',
+                                      fontWeight: 600,
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={!v.ncbExcluded}
+                                      onChange={() => toggleExclusion('ncbExcluded')}
+                                      style={{
+                                        width: '13px',
+                                        height: '13px',
+                                        accentColor: 'var(--accent-primary)'
+                                      }}
+                                    />
+                                    NCB
+                                  </label>
+                                )}
+                                {quotation.upccEnabled && (
+                                  <label
+                                    title={
+                                      v.upccExcluded
+                                        ? 'UPCC excluded — click to include'
+                                        : 'UPCC applied — click to exclude'
+                                    }
+                                    style={{
+                                      cursor: 'pointer',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '2px',
+                                      fontSize: '0.68rem',
+                                      color: v.upccExcluded
+                                        ? 'var(--danger)'
+                                        : 'var(--accent-primary)',
+                                      fontWeight: 600,
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={!v.upccExcluded}
+                                      onChange={() => toggleExclusion('upccExcluded')}
+                                      style={{
+                                        width: '13px',
+                                        height: '13px',
+                                        accentColor: 'var(--accent-primary)'
+                                      }}
+                                    />
+                                    UPCC
+                                  </label>
+                                )}
+                                {quotation.upccEnabled &&
+                                  upccType === 'percentage' &&
+                                  !v.upccExcluded && (
+                                    // This vessel's own UPCC rate; empty = the quotation's rate
+                                    <input
+                                      key={`${v.id}:${v.upccPercent ?? ''}`}
+                                      type="number"
+                                      step="any"
+                                      defaultValue={v.upccPercent ?? ''}
+                                      placeholder={`${quotation.upccDiscountPercent ?? 0}`}
+                                      title="UPCC rate for this vessel (%). Leave empty to use the quotation's rate"
+                                      onBlur={async (e) => {
+                                        const raw = e.target.value.trim()
+                                        const val = raw === '' ? null : parseFloat(raw)
+                                        if (val != null && (isNaN(val) || val < 0 || val > 100))
+                                          return
+                                        if (val === (v.upccPercent ?? null)) return
+                                        setQVessels((prev) =>
+                                          prev.map((pv) =>
+                                            pv.id === v.id ? { ...pv, upccPercent: val } : pv
+                                          )
+                                        )
+                                        await window.api.updateQuotationVessel(v.id, {
+                                          upccPercent: val
+                                        })
+                                      }}
+                                      style={{
+                                        width: '52px',
+                                        padding: '2px 4px',
+                                        fontSize: '0.72rem',
+                                        textAlign: 'right'
+                                      }}
+                                    />
+                                  )}
+                                {quotation.upccEnabled &&
+                                  upccType === 'percentage' &&
+                                  !v.upccExcluded && (
+                                    <span
+                                      style={{
+                                        fontSize: '0.68rem',
+                                        color: 'var(--text-secondary)'
+                                      }}
+                                    >
+                                      %
+                                    </span>
+                                  )}
+                              </div>
+                              {numInst > 1 && vPrem > 0 && (
+                                <div
+                                  style={{
+                                    fontSize: '0.7rem',
+                                    color: 'var(--text-secondary)',
+                                    marginTop: '2px'
+                                  }}
+                                >
+                                  {numInst} × {currency} {fmtAmt(vPayable / numInst)}
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
+                    <tr style={{ fontWeight: 600, background: 'var(--table-header-bg)' }}>
+                      <td>Total</td>
                       <td className="num">
                         {technicalPremium > 0
-                          ? payablePremium.toLocaleString(undefined, {
+                          ? technicalPremium.toLocaleString(undefined, {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2
                             })
                           : '-'}
                       </td>
-                    )}
-                  </tr>
-                </tbody>
-              </table>
-              {/* Instalments input is above — no duplicate here */}
-            </div>
+                      {showVesselPrevious && (
+                        <td className="num" style={{ color: 'var(--danger)' }}>
+                          {(() => {
+                            const tp = qVessels.reduce((s, v) => s + (v.previousPremium || 0), 0)
+                            return tp > 0
+                              ? tp.toLocaleString(undefined, {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2
+                                })
+                              : ''
+                          })()}
+                        </td>
+                      )}
+                      {showVesselPrevious && (
+                        <td className="num" style={{ fontSize: '0.76rem' }}>
+                          {(() => {
+                            // The fleet's increase, over the vessels that have both premiums
+                            const both = qVessels.filter(
+                              (v) => (v.previousPremium || 0) > 0 && (v.premiumAmount || 0) > 0
+                            )
+                            const p = increasePercent(
+                              both.reduce((s, v) => s + (v.previousPremium || 0), 0),
+                              both.reduce((s, v) => s + (v.premiumAmount || 0), 0)
+                            )
+                            return p != null ? `${formatPercent(p)} %` : ''
+                          })()}
+                        </td>
+                      )}
+                      {hasDiscount && (
+                        <td className="num">
+                          {technicalPremium > 0
+                            ? payablePremium.toLocaleString(undefined, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2
+                              })
+                            : '-'}
+                        </td>
+                      )}
+                    </tr>
+                  </tbody>
+                </table>
+                {/* Instalments input is above — no duplicate here */}
+              </div>
+            </>
           )
         })()}
 

@@ -266,6 +266,38 @@ function safeJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
+// The % a premium is over the previous one (2 decimals; NULL when either is missing). Kept
+// in the *_increase_percent columns for reporting; refreshPremiumIncrease sets them again
+// after any change of the amounts. A pro-rata quotation compares its annual premium.
+const increasePct = (cur: string, prev: string): string =>
+  `CASE WHEN ${prev} > 0 AND ${cur} > 0 THEN LEAST(GREATEST(ROUND((${cur} / ${prev} - 1) * 100, 2), -9999999.99), 9999999.99) END`
+const INCREASE_SQL = {
+  quotation: (col: string): string =>
+    `${col} = ${increasePct('CASE WHEN is_pro_rata AND annual_premium_amount > 0 THEN annual_premium_amount ELSE premium_amount END', 'previous_premium_amount')}`,
+  quotationIv: (col: string): string =>
+    `${col} = ${increasePct('iv_premium_amount', 'previous_iv_premium_amount')}`,
+  vessel: [
+    `premium_increase_percent = ${increasePct('premium_amount', 'previous_premium')}`,
+    `section1_increase_percent = ${increasePct('war_section1_premium', 'previous_section1_premium')}`,
+    `section2_increase_percent = ${increasePct('war_section2_premium', 'previous_section2_premium')}`
+  ].join(', ')
+}
+
+// Fields (quotation or vessel) whose change moves an increase %
+const INCREASE_KEYS = [
+  'premiumAmount',
+  'annualPremiumAmount',
+  'isProRata',
+  'ivPremiumAmount',
+  'previousPremiumAmount',
+  'previousIvPremiumAmount',
+  'previousPremium',
+  'previousSection1Premium',
+  'previousSection2Premium',
+  'warSection1Premium',
+  'warSection2Premium'
+]
+
 // Content columns copied verbatim when a quotation is revised, duplicated or renewed.
 // One list for all three so a new quotation column cannot be forgotten in one of them.
 // (Identity/state columns - id, reference, date, status, title, revision, lock, snapshot,
@@ -5243,6 +5275,32 @@ export class MySQLAdapter {
         }
       } catch {
         /* idempotent migration: already applied or not applicable */
+      }
+      // Renewal increase: the % of the premium over the previous one, kept for later reporting
+      // (user 2026-12-21). Refreshed from the amounts by refreshPremiumIncrease.
+      try {
+        const [qiCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM quotations LIKE 'premium_increase_percent'"
+        )) as QueryRows
+        if ((qiCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE quotations ADD COLUMN premium_increase_percent DECIMAL(9,2) DEFAULT NULL, ADD COLUMN iv_premium_increase_percent DECIMAL(9,2) DEFAULT NULL'
+          )
+          await this.pool.query(
+            `UPDATE quotations SET ${INCREASE_SQL.quotation('premium_increase_percent')}, ${INCREASE_SQL.quotationIv('iv_premium_increase_percent')}`
+          )
+        }
+        const [viCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM quotation_vessels LIKE 'premium_increase_percent'"
+        )) as QueryRows
+        if ((viCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE quotation_vessels ADD COLUMN premium_increase_percent DECIMAL(9,2) DEFAULT NULL, ADD COLUMN section1_increase_percent DECIMAL(9,2) DEFAULT NULL, ADD COLUMN section2_increase_percent DECIMAL(9,2) DEFAULT NULL'
+          )
+          await this.pool.query(`UPDATE quotation_vessels SET ${INCREASE_SQL.vessel}`)
+        }
+      } catch (e) {
+        console.error('[Migration] premium increase %:', e)
       }
 
       try {
@@ -14468,6 +14526,7 @@ export class MySQLAdapter {
         ...vals,
         quotationId
       ])
+    await this.refreshPremiumIncrease(quotationId)
   }
 
   async getQuotationVessels(quotationId: string): Promise<QuotationVessel[]> {
@@ -14659,6 +14718,31 @@ export class MySQLAdapter {
       `UPDATE quotation_vessels SET ${fields.join(', ')} WHERE id = ?`,
       values
     )
+    if (INCREASE_KEYS.some((k) => k in data)) {
+      const [qr] = await this.pool.query<RowDataPacket[]>(
+        'SELECT quotation_id FROM quotation_vessels WHERE id = ?',
+        [id]
+      )
+      if (qr[0]) await this.refreshPremiumIncrease(String(qr[0].quotation_id))
+    }
+  }
+
+  /** Sets the stored increase % of a quotation and its vessels again from the amounts */
+  async refreshPremiumIncrease(quotationId: string): Promise<void> {
+    if (!this.pool) return
+    try {
+      await this.pool.execute(
+        `UPDATE quotation_vessels SET ${INCREASE_SQL.vessel} WHERE quotation_id = ?`,
+        [quotationId]
+      )
+      await this.pool.execute(
+        `UPDATE quotations SET ${INCREASE_SQL.quotation('premium_increase_percent')}, ${INCREASE_SQL.quotationIv('iv_premium_increase_percent')} WHERE id = ?`,
+        [quotationId]
+      )
+    } catch (e) {
+      // A report figure only: never fail the premium save over it
+      console.error('[refreshPremiumIncrease]', e)
+    }
   }
 
   // Keeps the per-vessel alternative premiums (fleet P&I / FD&D and hull grids) in step with the
@@ -16255,6 +16339,7 @@ export class MySQLAdapter {
       await this.fillRenewalPreviousPremiums(id).catch((e) =>
         console.error('[updateQuotation] previous premiums:', e)
       )
+    else if (INCREASE_KEYS.some((k) => k in updates)) await this.refreshPremiumIncrease(id)
   }
 
   private async updateQuotationFields(id: string, updates: Partial<Quotation>): Promise<void> {
@@ -17434,6 +17519,7 @@ export class MySQLAdapter {
       }
     }
     for (const [oldId, newAltId] of Object.entries(combinedAltMap)) itemIdMap[oldId] = newAltId
+    await this.refreshPremiumIncrease(newId)
     return itemIdMap
   }
 
@@ -17808,6 +17894,8 @@ export class MySQLAdapter {
             ])
         }
       }
+      // The renewal starts at the expiring premium: its increase % is 0 until it is priced
+      await this.refreshPremiumIncrease(newId)
 
       // 6. Copy current deductible amounts as previous values for renewal comparison
       await fk.execute(
