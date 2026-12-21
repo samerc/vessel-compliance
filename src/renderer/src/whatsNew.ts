@@ -27,8 +27,20 @@ export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
     update: 'renewal-increase',
-    date: '2026-12-21',
+    date: '2026-12-22',
     items: [
+      {
+        tag: 'New',
+        text: 'Check before exporting: a policy that is not signed yet lists what is still missing (an insured with no address, no bank, instalments that do not add up to the premium, a blue card with no port or addressee, a draft number) with a button to fix each, and the exports ask before going ahead.'
+      },
+      {
+        tag: 'Improved',
+        text: "A vessel's Policies tab shows each policy's period and whether it is a draft or signed, with Open policy to go straight to it. Its dates and number follow the policy, so they are changed on the policy."
+      },
+      {
+        tag: 'Improved',
+        text: 'Converting a quotation: each vessel starts from the end of its own current policy, the expiry follows the inception, and the quoted premium is shown beside the one on the policy with a button to use it.'
+      },
       {
         tag: 'New',
         text: 'Renewal premiums by %: beside each previous premium, type an increase (e.g. 5) and the premium is set to the previous one plus that %, rounded so the instalments are whole. Type the premium instead and the % follows. On a fleet, "Increase all vessels by" prices every vessel at once.'
