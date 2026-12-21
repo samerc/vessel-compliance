@@ -58,6 +58,40 @@ export function resolveEffectivePolicyExpiry(
 }
 
 /**
+ * Where a new policy of a cover starts for a vessel: the end of the policy the quotation renews
+ * (by number), else the end of the vessel's active record of the same cover (the latest one).
+ * A vessel with no record of the cover falls back to the P&I / Hull end (new business).
+ */
+export function resolveRenewalStart(
+  policies: VesselDynamicPolicy[],
+  policyTypeId: string | null | undefined,
+  renewedFromPolicyNumber?: string | null
+): string | undefined {
+  if (!policies || policies.length === 0) return undefined
+  const sameType = policyTypeId
+    ? policies.filter((p) => p.policyTypeId === policyTypeId && p.status !== 'cancelled')
+    : []
+  const norm = (s?: string | null): string =>
+    (s || '')
+      .replace(/\(RENEWED - PLEASE VERIFY\)/i, '')
+      .trim()
+      .toUpperCase()
+  if (renewedFromPolicyNumber && norm(renewedFromPolicyNumber)) {
+    const src = sameType.find((p) => norm(p.policyNumber) === norm(renewedFromPolicyNumber))
+    const d = src ? getEndDate(src) : undefined
+    if (d) return d
+  }
+  const activeEnds = sameType
+    .filter((p) => p.status === 'active')
+    .map(getEndDate)
+    .filter((d): d is string => !!d)
+    .sort()
+  if (activeEnds.length > 0) return activeEnds[activeEnds.length - 1]
+  if (sameType.length > 0) return undefined
+  return resolveEffectivePolicyExpiry(policies)
+}
+
+/**
  * Resolves the effective policy inception date (Inception Date).
  */
 export function resolveEffectivePolicyInception(

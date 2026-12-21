@@ -46,11 +46,12 @@ import {
   PremiumLolOption
 } from '../../../shared/premium'
 import { isIpcError } from '../utils/ipc'
-import { resolveEffectivePolicyExpiry } from '../utils/policyUtils'
+import { resolveRenewalStart } from '../utils/policyUtils'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
 import { captureQuotationBaseline } from '../utils/policyQuotationSync'
 import { formatDate } from '../utils/dateUtils'
+import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { MoneyInput } from './quotation-tabs/shared'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { TypeChip, Combobox } from './ui'
@@ -142,7 +143,8 @@ interface WizardData {
   commissionEnabled: boolean
   commissionPercent: number | ''
   bankId: string
-  exchangeRate: number
+  /** '' while the field is cleared to type a new rate */
+  exchangeRate: number | ''
   insuredByVessel: Record<string, InsuredRow[]> // vesselId → insured rows
   // Step 5
   blueCards: string[]
@@ -287,6 +289,50 @@ function seedPremiums(
   }
 }
 
+function quotationPeriodMonths(q: Quotation | null | undefined): number {
+  const m = Number(q?.proRataMonths)
+  return q?.isProRata && m > 0 ? m : 12
+}
+
+/** The converter's starting values (before the quotation is read) */
+const INITIAL_DATA: WizardData = {
+  selectedVesselIds: [],
+  selectedAltId: '',
+  inceptionDate: '',
+  inceptionTime: '12:00',
+  expiryDate: '',
+  expiryTime: '12:00',
+  timezone: 'Lebanon Standard Time',
+  totalPremium: 0,
+  vesselPremiums: {},
+  instalmentDates: [],
+  instalmentAmounts: [],
+  instalmentDays: [],
+  nonRefundableType: null,
+  nonRefundablePercent: 0,
+  outstandingPremiumEnabled: false,
+  outstandingPremiumText: '',
+  commissionEnabled: false,
+  commissionPercent: '',
+  bankId: '',
+  exchangeRate: 1,
+  insuredByVessel: {},
+  blueCards: [],
+  blueCardNone: false,
+  blueCardAddressedTo: {},
+  blueCardInception: '',
+  blueCardExpiry: '',
+  blueCardOwners: {},
+  selectedLolOptionId: '',
+  selectedAgreedValueOptionId: '',
+  sectionOrder: null,
+  qrEnabled: false,
+  selectedSubjectivityIds: [],
+  subjectivityDays: 7,
+  surveyWarrantyEdits: {},
+  policyFolders: {}
+}
+
 /** safeHandle returns `{ error: true, message }` instead of throwing; null when the call succeeded. */
 function ipcFailure(result: unknown): { message?: string } | null {
   if (result && typeof result === 'object' && 'error' in result && result.error) {
@@ -301,21 +347,60 @@ function instalmentDueDate(inception: string, daysFromInception: number): string
   return addMonthsISO(inception, Math.round(daysFromInception / 30))
 }
 
-/** When the inception date/time changed between `prev` and `next`: expiry = 1 year later at the
- *  same time (00:00 inception → 1 year minus 1 day at 23:59); a new inception date also
- *  recalculates the instalment due dates. */
-function applyInceptionChange(prev: WizardData, next: WizardData): WizardData {
+/** YYYY-MM-DD plus a number of days (local calendar, no time-zone shift) */
+function addDaysISO(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const dt = new Date(y, m - 1, d + days)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
+/** Days from one YYYY-MM-DD to another */
+function daysBetweenISO(from: string, to: string): number {
+  const [y1, m1, d1] = from.split('-').map(Number)
+  const [y2, m2, d2] = to.split('-').map(Number)
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000)
+}
+
+/** The usual expiry for an inception: `months` later at the same time (00:00 inception → the
+ *  day before at 23:59) */
+function defaultExpiry(
+  inceptionDate: string,
+  inceptionTime: string,
+  months: number
+): { expiryDate: string; expiryTime: string } {
+  const end = addMonthsISO(inceptionDate, months)
+  if (inceptionTime === '00:00') return { expiryDate: addDaysISO(end, -1), expiryTime: '23:59' }
+  return { expiryDate: end, expiryTime: inceptionTime }
+}
+
+/** When the inception date/time changed between `prev` and `next`: an expiry that followed the
+ *  inception (or was empty) becomes the usual one (`months` later, 12 or the pro-rata period);
+ *  an expiry typed by hand moves with the inception, so the period keeps its length. A new
+ *  inception date also recalculates the instalment due dates. */
+function applyInceptionChange(prev: WizardData, next: WizardData, months = 12): WizardData {
   if (!next.inceptionDate) return next
   let out = next
   if (next.inceptionDate !== prev.inceptionDate || next.inceptionTime !== prev.inceptionTime) {
-    const oneYear = addMonthsISO(next.inceptionDate, 12)
-    if (next.inceptionTime === '00:00') {
-      const [y, m, d] = oneYear.split('-').map(Number)
-      const exp = new Date(y, m - 1, d - 1)
-      const expiryDate = `${exp.getFullYear()}-${String(exp.getMonth() + 1).padStart(2, '0')}-${String(exp.getDate()).padStart(2, '0')}`
-      out = { ...out, expiryDate, expiryTime: '23:59' }
-    } else {
-      out = { ...out, expiryDate: oneYear, expiryTime: next.inceptionTime }
+    const expiryEdited = next.expiryDate !== prev.expiryDate || next.expiryTime !== prev.expiryTime
+    const prevDefault = prev.inceptionDate
+      ? defaultExpiry(prev.inceptionDate, prev.inceptionTime, months)
+      : null
+    const followed =
+      !prevDefault ||
+      !prev.expiryDate ||
+      (prev.expiryDate === prevDefault.expiryDate && prev.expiryTime === prevDefault.expiryTime)
+    if (expiryEdited) {
+      /* both changed in one update (a copied period): keep the expiry given */
+    } else if (followed) {
+      out = { ...out, ...defaultExpiry(next.inceptionDate, next.inceptionTime, months) }
+    } else if (next.inceptionDate !== prev.inceptionDate && prev.inceptionDate) {
+      out = {
+        ...out,
+        expiryDate: addDaysISO(
+          prev.expiryDate,
+          daysBetweenISO(prev.inceptionDate, next.inceptionDate)
+        )
+      }
     }
   }
   // Blue card dates that followed the policy period (or were empty) keep following it
@@ -383,43 +468,7 @@ export default function PolicySetupWizard({
   const [baseCurrency, setBaseCurrency] = useState('USD')
 
   // Wizard state
-  const [data, setData] = useState<WizardData>({
-    selectedVesselIds: [],
-    selectedAltId: '',
-    inceptionDate: '',
-    inceptionTime: '12:00',
-    expiryDate: '',
-    expiryTime: '12:00',
-    timezone: 'Lebanon Standard Time',
-    totalPremium: 0,
-    vesselPremiums: {},
-    instalmentDates: [],
-    instalmentAmounts: [],
-    instalmentDays: [],
-    nonRefundableType: null,
-    nonRefundablePercent: 0,
-    outstandingPremiumEnabled: false,
-    outstandingPremiumText: '',
-    commissionEnabled: false,
-    commissionPercent: '',
-    bankId: '',
-    exchangeRate: 1,
-    insuredByVessel: {},
-    blueCards: [],
-    blueCardNone: false,
-    blueCardAddressedTo: {},
-    blueCardInception: '',
-    blueCardExpiry: '',
-    blueCardOwners: {},
-    selectedLolOptionId: '',
-    selectedAgreedValueOptionId: '',
-    sectionOrder: null,
-    qrEnabled: false,
-    selectedSubjectivityIds: [],
-    subjectivityDays: 7,
-    surveyWarrantyEdits: {},
-    policyFolders: {}
-  })
+  const [data, setData] = useState<WizardData>(INITIAL_DATA)
   // The quotation's survey warranties (placeholders filled, policy wording)
   const [surveyItems, setSurveyItems] = useState<SurveyWarrantyItem[]>([])
 
@@ -443,6 +492,8 @@ export default function PolicySetupWizard({
   const [showSectionOrder, setShowSectionOrder] = useState(false)
 
   const isPI = quotation?.quotationTypeCode === 'P'
+  // The usual policy period: a pro-rata quotation's own number of months, else a year
+  const periodMonths = quotationPeriodMonths(quotation)
   const allAlts = useMemo(() => [...piAlts, ...hullAlts], [piAlts, hullAlts])
   const hasAlts = allAlts.length > 1
   const isMultiVessel = qVessels.length > 1
@@ -749,8 +800,11 @@ export default function PolicySetupWizard({
       // Payable premium per vessel being converted (skip vessels that already have a policy),
       // so a multi-vessel conversion gives every policy its own premium and instalments.
       const initialSelection = vessels
-        .map((v) => v.vesselId || v.id)
+        .map((v) => (v.vesselId || v.id) as string)
         .filter((id) => !alreadyConverted.includes(id))
+      // The quotation's instalment plan; none = the full premium due on inception
+      const instPlan: { daysFromInception: number }[] =
+        safeInstalments.length > 0 ? safeInstalments : [{ daysFromInception: 0 }]
       const seeded = seedPremiums(
         {
           quotation: quot,
@@ -765,35 +819,71 @@ export default function PolicySetupWizard({
         initialSelection,
         firstAltId,
         firstLolId,
-        safeInstalments.length
+        instPlan.length
       )
       const payable = seeded.totalPremium
-      let initDates: string[] = safeInstalments.map(() => '')
+      let initDates: string[] = instPlan.map(() => '')
       const initAmounts = seeded.instalmentAmounts
 
-      // Try to pre-fill inception/expiry from vessel's existing policy
-      let inception = ''
-      let expiry = ''
-      const withVessel = vessels.filter((v) => v.vesselId)
-      if (withVessel.length > 0) {
-        try {
-          const policies = await window.api.getVesselDynamicPolicies(withVessel[0].vesselId!)
-          const endDate = resolveEffectivePolicyExpiry(policies)
-          if (endDate) {
-            inception = endDate
-            // +1 year (string math, clamps 29 Feb → 28 Feb)
-            expiry = addMonthsISO(endDate, 12)
+      // Period: each vessel continues its own record of this cover (the policy the quotation
+      // renews, else its active one). The start most of the vessels share is the shared period;
+      // a vessel that starts on another day gets its own period.
+      const months = quotationPeriodMonths(quot)
+      const coverTypeId = quot.quotationTypeId || quot.policyTypeId || null
+      const startFor: Record<string, string> = {}
+      await Promise.all(
+        initialSelection.map(async (vid) => {
+          const qvRow = vessels.find((v) => (v.vesselId || v.id) === vid)
+          if (!qvRow?.vesselId) return
+          try {
+            const pols = await window.api.getVesselDynamicPolicies(qvRow.vesselId)
+            const d = resolveRenewalStart(
+              Array.isArray(pols) ? pols : [],
+              coverTypeId,
+              quot.renewedFromPolicyNumber
+            )
+            if (d) startFor[vid] = d
+          } catch {
+            /* typed by hand */
           }
-        } catch {
-          /* ignore */
-        }
+        })
+      )
+      const startCounts = new Map<string, number>()
+      for (const vid of initialSelection)
+        if (startFor[vid]) startCounts.set(startFor[vid], (startCounts.get(startFor[vid]) || 0) + 1)
+      let inception = ''
+      for (const vid of initialSelection) {
+        const d = startFor[vid]
+        if (d && (!inception || (startCounts.get(d) || 0) > (startCounts.get(inception) || 0)))
+          inception = d
       }
+      const firstExpiry = inception
+        ? defaultExpiry(inception, INITIAL_DATA.inceptionTime, months)
+        : null
+      const expiry = firstExpiry?.expiryDate || ''
 
       // Calculate instalment dates from inception if we have both
-      if (inception && safeInstalments.length > 0) {
-        initDates = safeInstalments.map((inst) =>
-          instalmentDueDate(inception, inst.daysFromInception)
-        )
+      if (inception) {
+        initDates = instPlan.map((inst) => instalmentDueDate(inception, inst.daysFromInception))
+      }
+      // A vessel of a multi-vessel conversion that starts on another day: its own period
+      const ownPeriods: Record<string, Partial<WizardData>> = {}
+      if (initialSelection.length > 1) {
+        for (const vid of initialSelection) {
+          const s = startFor[vid]
+          if (!s || s === inception) continue
+          ownPeriods[vid] = {
+            inceptionDate: s,
+            inceptionTime: INITIAL_DATA.inceptionTime,
+            ...defaultExpiry(s, INITIAL_DATA.inceptionTime, months),
+            timezone: INITIAL_DATA.timezone,
+            instalmentDays: instPlan.map((inst) => inst.daysFromInception),
+            instalmentDates: instPlan.map((inst) => instalmentDueDate(s, inst.daysFromInception)),
+            instalmentAmounts: splitInstalments(seeded.vesselPremiums[vid] || 0, instPlan.length),
+            nonRefundableType: (quot.nonRefundableType as WizardData['nonRefundableType']) || null,
+            nonRefundablePercent: quot.nonRefundablePercent || 0
+          }
+        }
       }
 
       // Resolve commission from hierarchy: customer override → policy type default
@@ -830,36 +920,41 @@ export default function PolicySetupWizard({
       }
 
       setData((prev) =>
-        applyInceptionChange(prev, {
-          ...prev,
-          // Don't pre-select vessels that already have a policy (avoids duplicate conversion)
-          selectedVesselIds: initialSelection,
-          selectedAltId: firstAltId,
-          selectedLolOptionId: firstLolId,
-          inceptionDate: inception,
-          expiryDate: expiry,
-          totalPremium: payable,
-          vesselPremiums: seeded.vesselPremiums,
-          instalmentDates: initDates,
-          instalmentAmounts: initAmounts,
-          instalmentDays: safeInstalments.map((inst) => inst.daysFromInception),
-          nonRefundableType: (quot.nonRefundableType as WizardData['nonRefundableType']) || null,
-          nonRefundablePercent: quot.nonRefundablePercent || 0,
-          // No broker on the business = no commission by default (can still be ticked by hand)
-          commissionEnabled:
-            quoteHasBroker(quot, allInsuredRows) &&
-            resolvedCommission !== '' &&
-            Number(resolvedCommission) > 0,
-          commissionPercent: resolvedCommission,
-          insuredByVessel,
-          outstandingPremiumEnabled: !!quot.outstandingPremiumEnabled,
-          outstandingPremiumText: htmlToPlainText(quot.outstandingPremiumText || ''),
-          blueCardInception: inception,
-          blueCardExpiry: expiry,
-          blueCardOwners: defaultBlueCardOwners,
-          qrEnabled: qrDefault,
-          policyFolders
-        })
+        applyInceptionChange(
+          prev,
+          {
+            ...prev,
+            // Don't pre-select vessels that already have a policy (avoids duplicate conversion)
+            selectedVesselIds: initialSelection,
+            selectedAltId: firstAltId,
+            selectedLolOptionId: firstLolId,
+            inceptionDate: inception,
+            expiryDate: expiry,
+            ...(firstExpiry ? { expiryTime: firstExpiry.expiryTime } : {}),
+            totalPremium: payable,
+            vesselPremiums: seeded.vesselPremiums,
+            instalmentDates: initDates,
+            instalmentAmounts: initAmounts,
+            instalmentDays: instPlan.map((inst) => inst.daysFromInception),
+            nonRefundableType: (quot.nonRefundableType as WizardData['nonRefundableType']) || null,
+            nonRefundablePercent: quot.nonRefundablePercent || 0,
+            // No broker on the business = no commission by default (can still be ticked by hand)
+            commissionEnabled:
+              quoteHasBroker(quot, allInsuredRows) &&
+              resolvedCommission !== '' &&
+              Number(resolvedCommission) > 0,
+            commissionPercent: resolvedCommission,
+            insuredByVessel,
+            outstandingPremiumEnabled: !!quot.outstandingPremiumEnabled,
+            outstandingPremiumText: htmlToPlainText(quot.outstandingPremiumText || ''),
+            blueCardInception: inception,
+            blueCardExpiry: expiry,
+            blueCardOwners: defaultBlueCardOwners,
+            qrEnabled: qrDefault,
+            policyFolders
+          },
+          months
+        )
       )
       // Vessel-scoped alternatives: a vessel the first alternative does not cover gets its own
       const vesselAlts: Record<string, Partial<WizardData>> = {}
@@ -871,8 +966,13 @@ export default function PolicySetupWizard({
         const own = allAltsLocal.find((a) => altCovers(a, v.id))
         if (own) vesselAlts[vid] = { selectedAltId: own.id }
       }
+      if (Object.keys(vesselAlts).length > 0 || Object.keys(ownPeriods).length > 0) {
+        const seededOverrides: Record<string, Partial<WizardData>> = {}
+        for (const vid of new Set([...Object.keys(vesselAlts), ...Object.keys(ownPeriods)]))
+          seededOverrides[vid] = { ...(ownPeriods[vid] || {}), ...(vesselAlts[vid] || {}) }
+        setOverrides(seededOverrides)
+      }
       if (Object.keys(vesselAlts).length > 0) {
-        setOverrides(vesselAlts)
         setData((prev) => {
           const vesselPremiums: Record<string, number> = Object.fromEntries(
             Object.entries(prev.vesselPremiums).map(([vid, amt]) => {
@@ -931,7 +1031,7 @@ export default function PolicySetupWizard({
   // (applied in the same update, see applyInceptionChange)
   const updateData = (partial: Partial<WizardData>): void => {
     setTouched(true)
-    setData((prev) => applyInceptionChange(prev, { ...prev, ...partial }))
+    setData((prev) => applyInceptionChange(prev, { ...prev, ...partial }, periodMonths))
   }
 
   // An edit made on the current scope: "All vessels" edits the shared values; a vessel's view
@@ -992,7 +1092,11 @@ export default function PolicySetupWizard({
       for (const k of Object.keys(own) as (keyof WizardData)[])
         for (const gk of VESSEL_GROUPS[GROUP_OF[k]!])
           if (!(gk in mine)) (mine as Record<string, unknown>)[gk] = before[gk]
-      const after = applyInceptionChange(before, { ...before, ...mine, ...own } as WizardData)
+      const after = applyInceptionChange(
+        before,
+        { ...before, ...mine, ...own } as WizardData,
+        periodMonths
+      )
       for (const gk of Object.keys(mine) as (keyof WizardData)[])
         (mine as Record<string, unknown>)[gk] = after[gk]
       return { ...prevAll, [vid]: mine }
@@ -1125,6 +1229,16 @@ export default function PolicySetupWizard({
     )
     return seeded
   }
+  // A vessel's payable premium as quoted, on the option it is converted with
+  const quotedPayableFor = (vid: string): number | null => {
+    const qv = qvOf(vid)
+    if (!qv || !quotation) return null
+    try {
+      return round2(payableFor(qv, altOf(vid), lolOf(vid)))
+    } catch {
+      return null
+    }
+  }
   const computePayable = (techPremium: number): number =>
     quotation ? computePayablePremium(techPremium, quotation, discounts) : techPremium
 
@@ -1230,12 +1344,28 @@ export default function PolicySetupWizard({
         if (!d.inceptionTime) return 'Inception time is required'
         if (!d.expiryTime) return 'Expiry time is required'
         if (!d.timezone.trim()) return 'Timezone is required'
+        {
+          const bad = periodProblem(d, formatDate)
+          if (bad) return bad
+        }
         if (d.totalPremium <= 0) return 'Premium must be greater than 0'
         return validateStep(2, d) // instalments are on the same step
       case 2: // Instalments
         if (d.instalmentDates.some((d) => !d)) return 'All instalment dates are required'
         if (d.instalmentAmounts.some((a) => !a || a <= 0))
           return 'All instalment amounts must be greater than 0'
+        {
+          const bad = instalmentProblem(
+            d.instalmentDates.map((dueDate, i) => ({
+              dueDate,
+              amount: d.instalmentAmounts[i] || 0
+            })),
+            d,
+            null,
+            formatDate
+          )
+          if (bad) return bad
+        }
         if (isMultiSelection) {
           const zero = d.selectedVesselIds.find((vid) => !(d.vesselPremiums[vid] > 0))
           if (zero) {
@@ -1254,6 +1384,10 @@ export default function PolicySetupWizard({
           return `Add the insured for ${(qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()}`
         }
         if (!d.bankId && banks.length > 0) return 'Please select a bank'
+        if (d.commissionEnabled && !(Number(d.commissionPercent) > 0))
+          return 'Enter the commission %, or untick "Include commission"'
+        if ((quotation?.premiumCurrency || 'USD') !== baseCurrency && !(Number(d.exchangeRate) > 0))
+          return `Enter the exchange rate (${quotation?.premiumCurrency || 'USD'} to ${baseCurrency})`
         return null
       }
       case 4: // Blue Cards
@@ -1880,6 +2014,7 @@ export default function PolicySetupWizard({
                   qVessels,
                   discounts
                 )}
+                quotedPayable={quotedPayableFor}
               />
             )}
 
@@ -2677,7 +2812,8 @@ function StepInstalments({
   isMultiSelection,
   onUpdateVesselPremium,
   computePayable,
-  ivPayable
+  ivPayable,
+  quotedPayable
 }: {
   data: WizardData
   quotation: Quotation
@@ -2694,6 +2830,8 @@ function StepInstalments({
   computePayable: (tech: number) => number
   /** IV after NCB, UPCC and discounts (a fixed amount comes off the hull premium only) */
   ivPayable: number
+  /** A vessel's payable premium as quoted (option chosen), to flag a premium typed differently */
+  quotedPayable: (vesselId: string) => number | null
 }): React.JSX.Element {
   const labelUpper: React.CSSProperties = {
     fontSize: '0.7rem',
@@ -2705,6 +2843,15 @@ function StepInstalments({
   }
   const count = data.instalmentDates.length
   const [copyOpen, setCopyOpen] = useState(false)
+  const cur = quotation?.premiumCurrency || 'USD'
+  const money = (n: number): string => n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  // The quoted payable when this premium differs from it (null = same, or nothing to compare)
+  const quotedDiff = (vid: string | undefined, amount: number): number | null => {
+    if (!vid) return null
+    const q = quotedPayable(vid)
+    if (q == null || !(q > 0) || Math.abs(q - (amount || 0)) < 0.01) return null
+    return q
+  }
 
   return (
     <div>
@@ -2782,6 +2929,20 @@ function StepInstalments({
                       }}
                       showZero
                     />
+                    {(() => {
+                      const q = quotedDiff(vid, data.vesselPremiums[vid])
+                      return q == null ? null : (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => onUpdateVesselPremium(vid, q)}
+                          title={`Quoted payable premium: ${money(q)} ${cur}. Click to use it.`}
+                          style={{ color: 'var(--warning)', padding: '2px 6px', flex: 'none' }}
+                        >
+                          quoted {money(q)}
+                        </button>
+                      )
+                    })()}
                   </div>
                 )
               })}
@@ -2830,8 +2991,45 @@ function StepInstalments({
               </span>
             </div>
             <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: '6px 0 0' }}>
-              Changing premium will recalculate instalment amounts
+              Changing the premium splits the instalments again; editing an instalment changes the
+              premium
             </p>
+            {(() => {
+              const q = quotedDiff(data.selectedVesselIds[0], data.totalPremium)
+              if (q == null) return null
+              const diff = Math.round((data.totalPremium - q) * 100) / 100
+              const only = data.selectedVesselIds[0]
+              return (
+                <p
+                  role="status"
+                  style={{
+                    fontSize: '0.75rem',
+                    color: 'var(--warning)',
+                    margin: '6px 0 0',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  Quoted payable: {money(q)} {cur} ({diff > 0 ? '+' : ''}
+                  {money(diff)} on this policy)
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() =>
+                      onUpdate({
+                        totalPremium: q,
+                        instalmentAmounts: splitInstalments(q, data.instalmentDates.length),
+                        ...(only ? { vesselPremiums: { [only]: q } } : {})
+                      })
+                    }
+                  >
+                    Use the quoted premium
+                  </button>
+                </p>
+              )
+            })()}
           </div>
         )}
         <div>
@@ -2840,7 +3038,7 @@ function StepInstalments({
             type="number"
             min={1}
             max={24}
-            value={count || 1}
+            value={count}
             onChange={(e) => onChangeCount(parseInt(e.target.value) || 1)}
             style={{ ...inputStyle, width: '120px', textAlign: 'right' }}
           />
@@ -3290,7 +3488,10 @@ function StepDetails({
         <input
           type="number"
           value={data.exchangeRate}
-          onChange={(e) => onUpdate({ exchangeRate: parseFloat(e.target.value) || 1 })}
+          onChange={(e) => {
+            const n = parseFloat(e.target.value)
+            onUpdate({ exchangeRate: e.target.value === '' || isNaN(n) ? '' : n })
+          }}
           min={0}
           step={0.000001}
           readOnly={sameAsBase}
@@ -3303,6 +3504,11 @@ function StepDetails({
         {sameAsBase && (
           <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: '4px 0 0' }}>
             Same as base currency — rate fixed at 1
+          </p>
+        )}
+        {!sameAsBase && Number(data.exchangeRate) === 1 && (
+          <p style={{ fontSize: '0.72rem', color: 'var(--warning)', margin: '4px 0 0' }}>
+            The rate is still 1: check it for {premiumCurrency}
           </p>
         )}
       </div>

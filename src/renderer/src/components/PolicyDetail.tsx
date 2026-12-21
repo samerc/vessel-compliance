@@ -82,6 +82,7 @@ import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { Modal, Field, Tabs } from './ui'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog } from './DialogHost'
+import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
 import { useUnsavedGuard, confirmLeave } from '../utils/useUnsavedGuard'
 import {
@@ -708,6 +709,39 @@ export default function PolicyDetail({
   // Save edited policy
   const handleSavePolicy = async (): Promise<void> => {
     if (!policy) return
+    const period = {
+      inceptionDate: editInception,
+      inceptionTime: editInceptionTime,
+      expiryDate: editExpiry,
+      expiryTime: editExpiryTime
+    }
+    if (!editInception || !editExpiry) {
+      showError('The inception and expiry dates are required')
+      return
+    }
+    const badPeriod = periodProblem(period, formatDate)
+    if (badPeriod) {
+      showError(badPeriod)
+      return
+    }
+    // Instalments outside the period, out of order or not adding up to the premium: shown, and
+    // saved only when meant
+    const badInstalments = instalmentProblem(
+      editInstalments.map((i) => ({ dueDate: i.dueDate, amount: i.premiumAmount })),
+      period,
+      Number(editPremium) || null,
+      formatDate
+    )
+    if (
+      badInstalments &&
+      !(await confirmDialog(`${badInstalments}.\n\nSave the policy anyway?`, {
+        title: 'Check the instalments',
+        confirmLabel: 'Save anyway',
+        cancelLabel: 'Go back',
+        isDangerous: false
+      }))
+    )
+      return
     setSaving(true)
     try {
       ok(
