@@ -126,6 +126,9 @@ export default function VesselSidePanel({
       aria-label="Notes and activity"
       style={{
         flex: '0 0 300px',
+        // A long activity line must wrap, never widen the panel
+        width: '300px',
+        minWidth: 0,
         position: 'sticky',
         top: '16px',
         display: 'flex',
@@ -256,12 +259,14 @@ export default function VesselSidePanel({
                 <span style={{ display: 'block' }}>{auditTitle(e)}</span>
                 {e.newValue && (
                   <span
+                    title={e.newValue}
                     style={{
-                      display: 'block',
-                      color: 'var(--text-secondary)',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
                       overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
+                      overflowWrap: 'anywhere',
+                      color: 'var(--text-secondary)'
                     }}
                   >
                     {e.newValue}
