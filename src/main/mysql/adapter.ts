@@ -17079,9 +17079,17 @@ export class MySQLAdapter {
       policyNumber,
       policyId
     ])
-    // The vessel's policy record still shows the draft number the conversion gave it
+    // Its earlier revisions (never signed: they still carry the same draft number) take the
+    // number too, so they stay one policy: deleting this revision brings the previous one back
+    if (row.policy_number && String(row.policy_number).startsWith('POL-DRAFT-'))
+      await this.pool.execute(
+        'UPDATE policy_documents SET policy_number = ? WHERE policy_number = ? AND id <> ?',
+        [policyNumber, row.policy_number, policyId]
+      )
+    // The vessel's policy record still shows the draft number the conversion gave it (or a
+    // number typed by hand, or a renewal "please verify" one): the policy's number is the one
     await this.pool.execute(
-      "UPDATE vessel_dynamic_policies SET policy_number = ? WHERE policy_document_id = ? AND (policy_number IS NULL OR policy_number = '' OR policy_number LIKE 'POL-DRAFT-%')",
+      'UPDATE vessel_dynamic_policies SET policy_number = ? WHERE policy_document_id = ?',
       [policyNumber, policyId]
     )
 
@@ -21530,7 +21538,31 @@ export class MySQLAdapter {
     }
     if (sets.length === 0) return
     vals.push(id)
+    // The vessel record linked to the policy follows a change of period or premium
+    const touchesVessel =
+      'inceptionDate' in fields || 'expiryDate' in fields || 'premiumAmount' in fields
+    let before: { inception: string; expiry: string; premium: number | null } | null = null
+    if (touchesVessel) {
+      const [bRows] = (await this.pool.query(
+        'SELECT inception_date, expiry_date, premium_amount FROM policy_documents WHERE id = ?',
+        [id]
+      )) as [RowDataPacket[], unknown]
+      const b = bRows[0]
+      if (b)
+        before = {
+          inception: MySQLAdapter.isoDay(b.inception_date),
+          expiry: MySQLAdapter.isoDay(b.expiry_date),
+          premium: b.premium_amount == null ? null : Number(b.premium_amount)
+        }
+    }
     await this.pool.execute(`UPDATE policy_documents SET ${sets.join(', ')} WHERE id = ?`, vals)
+    if (before) {
+      try {
+        await this.syncVesselPolicyFromPolicyEdit(id, before)
+      } catch (e) {
+        console.error('[updatePolicyDocument] vessel policy sync failed:', e)
+      }
+    }
     // A reset or re-capture of the frozen content (edit, blue-card edit, signing) also drops
     // the stored files, so the next export is built from the new content
     if ('exportSnapshot' in fields) await this.clearPolicyExportFiles(id)
@@ -21838,6 +21870,8 @@ export class MySQLAdapter {
     await this.pool.execute(`UPDATE policy_documents SET status = 'superseded' WHERE id = ?`, [
       policyId
     ])
+    // The vessel's policy record now follows the revision (edits, cancel, signing number)
+    await this.relinkVesselPolicies(policyId, newId)
 
     return newId
   }
@@ -21852,22 +21886,24 @@ export class MySQLAdapter {
     const deleted = (polRows as RowDataPacket[])[0]
     const quotationId = deleted?.quotation_id || null
 
-    // Undo what the conversion did to the vessel's policy records: remove the record it created,
-    // unlink one it updated, and make the record it expired active again
+    // Another revision of the same policy stays (the one before the deleted current revision,
+    // or the current one when an old revision goes): the vessel record moves to it. With no
+    // other revision, undo what the conversion did to the vessel's policy records.
     try {
-      const [made] = await this.pool.query(
-        'SELECT id FROM vessel_dynamic_policies WHERE policy_document_id = ? AND conversion_created = 1',
-        [id]
-      )
-      for (const r of made as RowDataPacket[]) await this.deleteVesselDynamicPolicy(r.id)
-      await this.pool.execute(
-        'UPDATE vessel_dynamic_policies SET policy_document_id = NULL WHERE policy_document_id = ?',
-        [id]
-      )
-      await this.pool.execute(
-        "UPDATE vessel_dynamic_policies SET status = 'active', expired_by_policy_document_id = NULL WHERE expired_by_policy_document_id = ? AND status = 'expired'",
-        [id]
-      )
+      let heir: string | null = null
+      if (deleted?.policy_number) {
+        const [hRows] = (await this.pool.query(
+          deleted.status === 'superseded'
+            ? `SELECT id FROM policy_documents WHERE policy_number = ? AND id <> ? AND status <> 'superseded'
+                ORDER BY revision_number DESC LIMIT 1`
+            : `SELECT id FROM policy_documents WHERE policy_number = ? AND id <> ? AND status = 'superseded'
+                ORDER BY revision_number DESC LIMIT 1`,
+          [deleted.policy_number, id]
+        )) as [RowDataPacket[], unknown]
+        heir = (hRows[0]?.id as string) || null
+      }
+      if (heir) await this.relinkVesselPolicies(id, heir)
+      else await this.revertVesselPoliciesForPolicy(id)
     } catch (e) {
       console.error('[deletePolicyDocument] vessel policy revert failed:', e)
     }
@@ -21946,6 +21982,231 @@ export class MySQLAdapter {
     }
   }
 
+  /** A number that only holds a place: empty, a draft number, or a renewal still to check */
+  private static PLACEHOLDER_POLICY_NUMBER_SQL(col: string): string {
+    return `(${col} IS NULL OR ${col} = '' OR ${col} LIKE 'POL-DRAFT-%' OR ${col} LIKE '%(RENEWED - PLEASE VERIFY)%')`
+  }
+
+  /** The inception, end and single premium fields of a policy type (found by name) */
+  private async vesselPolicyPeriodChars(policyTypeId: string): Promise<{
+    incChar?: { id: string }
+    endChar?: { id: string }
+    premChar?: { id: string }
+  }> {
+    const [charRows] = await this.pool!.query(
+      'SELECT id, name, field_type FROM policy_type_characteristics WHERE policy_type_id = ?',
+      [policyTypeId]
+    )
+    const chars = (charRows as RowDataPacket[]).map((c) => ({
+      id: c.id as string,
+      name: String(c.name).toLowerCase(),
+      type: String(c.field_type)
+    }))
+    return {
+      incChar: chars.find(
+        (c) => c.type === 'date' && (c.name.includes('inception') || c.name.includes('start'))
+      ),
+      endChar: chars.find(
+        (c) => c.type === 'date' && (c.name.includes('end') || c.name.includes('expir'))
+      ),
+      // Only a single premium field is filled (H&M / IV split premiums stay as typed)
+      premChar: chars.find(
+        (c) => c.type === 'amount' && (c.name === 'premium' || c.name === 'war premium')
+      )
+    }
+  }
+
+  private async setVesselPolicyValue(
+    vdpId: string,
+    charId: string | undefined,
+    field: 'value_date' | 'value_amount',
+    value: string | number,
+    onlyIfEmpty: boolean
+  ): Promise<void> {
+    if (!charId || value === '') return
+    const pool = this.pool!
+    const [cur] = await pool.query(
+      `SELECT id, ${field} AS v FROM vessel_policy_values WHERE policy_id = ? AND characteristic_id = ? LIMIT 1`,
+      [vdpId, charId]
+    )
+    const row = (cur as RowDataPacket[])[0]
+    if (row) {
+      if (onlyIfEmpty && row.v != null && row.v !== '') return
+      await pool.execute(`UPDATE vessel_policy_values SET ${field} = ? WHERE id = ?`, [
+        value,
+        row.id
+      ])
+    } else {
+      await pool.execute(
+        `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${field}) VALUES (?, ?, ?, ?)`,
+        [uuidv4(), vdpId, charId, value]
+      )
+    }
+  }
+
+  /** Copies a vessel policy record (row, values, assureds) and returns the step that restores it */
+  private async snapshotVesselPolicy(vdpId: string): Promise<() => Promise<void>> {
+    const pool = this.pool!
+    const [r] = (await pool.query(
+      `SELECT policy_document_id, status, currency, policy_number, customer_entity_id,
+              customer_type, broker_entity_id
+         FROM vessel_dynamic_policies WHERE id = ?`,
+      [vdpId]
+    )) as [RowDataPacket[], unknown]
+    const [vals] = (await pool.query('SELECT * FROM vessel_policy_values WHERE policy_id = ?', [
+      vdpId
+    ])) as [RowDataPacket[], unknown]
+    const [assd] = (await pool.query('SELECT * FROM vessel_policy_assureds WHERE policy_id = ?', [
+      vdpId
+    ])) as [RowDataPacket[], unknown]
+    const row = r[0]
+    const reinsert = async (table: string, rows: RowDataPacket[]): Promise<void> => {
+      await pool.execute(`DELETE FROM ${table} WHERE policy_id = ?`, [vdpId])
+      for (const x of rows) {
+        const cols = Object.keys(x)
+        await pool.execute(
+          `INSERT INTO ${table} (${cols.map((c) => `\`${c}\``).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          cols.map((c) => x[c])
+        )
+      }
+    }
+    return async () => {
+      if (!row) return
+      await pool.execute(
+        `UPDATE vessel_dynamic_policies
+            SET policy_document_id = ?, status = ?, currency = ?, policy_number = ?,
+                customer_entity_id = ?, customer_type = ?, broker_entity_id = ?
+          WHERE id = ?`,
+        [
+          row.policy_document_id,
+          row.status,
+          row.currency,
+          row.policy_number,
+          row.customer_entity_id,
+          row.customer_type,
+          row.broker_entity_id,
+          vdpId
+        ]
+      )
+      await reinsert('vessel_policy_values', vals)
+      await reinsert('vessel_policy_assureds', assd)
+    }
+  }
+
+  /**
+   * Undoes what a conversion did to the vessel's policy records: removes the record it created,
+   * unlinks one it updated, and makes the record it expired active again.
+   */
+  private async revertVesselPoliciesForPolicy(policyId: string): Promise<void> {
+    const pool = this.pool!
+    const [made] = await pool.query(
+      'SELECT id FROM vessel_dynamic_policies WHERE policy_document_id = ? AND conversion_created = 1',
+      [policyId]
+    )
+    for (const r of made as RowDataPacket[]) await this.deleteVesselDynamicPolicy(r.id)
+    await pool.execute(
+      'UPDATE vessel_dynamic_policies SET policy_document_id = NULL WHERE policy_document_id = ?',
+      [policyId]
+    )
+    await pool.execute(
+      "UPDATE vessel_dynamic_policies SET status = 'active', expired_by_policy_document_id = NULL WHERE expired_by_policy_document_id = ? AND status = 'expired'",
+      [policyId]
+    )
+  }
+
+  /** Moves the vessel policy links (record + the one it expired) from one policy to another */
+  private async relinkVesselPolicies(fromId: string, toId: string): Promise<void> {
+    const pool = this.pool!
+    await pool.execute(
+      'UPDATE vessel_dynamic_policies SET policy_document_id = ? WHERE policy_document_id = ?',
+      [toId, fromId]
+    )
+    await pool.execute(
+      'UPDATE vessel_dynamic_policies SET expired_by_policy_document_id = ? WHERE expired_by_policy_document_id = ?',
+      [toId, fromId]
+    )
+  }
+
+  /**
+   * After an edit of a policy's period or premium, the vessel record linked to it follows:
+   * new dates, the premium where it still showed the policy's old one (a premium typed on the
+   * vessel stays), and the earlier record of the type expires or comes back with the new start.
+   */
+  private async syncVesselPolicyFromPolicyEdit(
+    policyId: string,
+    before: { inception: string; expiry: string; premium: number | null }
+  ): Promise<void> {
+    const pool = this.pool!
+    const [pRows] = (await pool.query(
+      'SELECT inception_date, expiry_date, premium_amount, status FROM policy_documents WHERE id = ?',
+      [policyId]
+    )) as [RowDataPacket[], unknown]
+    const pol = pRows[0]
+    if (!pol || pol.status === 'superseded') return
+    const inception = MySQLAdapter.isoDay(pol.inception_date)
+    const expiry = MySQLAdapter.isoDay(pol.expiry_date)
+    const premium = pol.premium_amount == null ? null : Number(pol.premium_amount)
+    const [linked] = (await pool.query(
+      'SELECT id, vessel_id, policy_type_id, status FROM vessel_dynamic_policies WHERE policy_document_id = ?',
+      [policyId]
+    )) as [RowDataPacket[], unknown]
+    for (const l of linked) {
+      const { incChar, endChar, premChar } = await this.vesselPolicyPeriodChars(l.policy_type_id)
+      if (inception !== before.inception)
+        await this.setVesselPolicyValue(l.id, incChar?.id, 'value_date', inception, false)
+      if (expiry !== before.expiry)
+        await this.setVesselPolicyValue(l.id, endChar?.id, 'value_date', expiry, false)
+      if (premChar && premium != null && premium > 0 && premium !== before.premium) {
+        const [cur] = (await pool.query(
+          'SELECT value_amount FROM vessel_policy_values WHERE policy_id = ? AND characteristic_id = ? LIMIT 1',
+          [l.id, premChar.id]
+        )) as [RowDataPacket[], unknown]
+        const shown = cur[0]?.value_amount == null ? null : Number(cur[0].value_amount)
+        const followsPolicy =
+          shown == null ||
+          (before.premium != null && Math.abs(shown - Number(before.premium)) < 0.005)
+        if (followsPolicy)
+          await this.setVesselPolicyValue(l.id, premChar.id, 'value_amount', premium, false)
+      }
+      if (inception === before.inception || !inception || !endChar) continue
+      // The previous period ends when this one starts: re-check it against the new start
+      const [others] = (await pool.query(
+        `SELECT vdp.id, vdp.status, vdp.expired_by_policy_document_id AS expiredBy,
+                (SELECT value_date FROM vessel_policy_values WHERE policy_id = vdp.id AND characteristic_id = ? LIMIT 1) AS endd
+           FROM vessel_dynamic_policies vdp
+          WHERE vdp.vessel_id = ? AND vdp.policy_type_id = ? AND vdp.id <> ?
+            AND vdp.policy_document_id IS NULL`,
+        [endChar.id, l.vessel_id, l.policy_type_id, l.id]
+      )) as [RowDataPacket[], unknown]
+      for (const o of others) {
+        const end = o.endd ? MySQLAdapter.isoDay(o.endd) : ''
+        if (!end) continue
+        if (o.status === 'active' && end <= inception)
+          await pool.execute(
+            "UPDATE vessel_dynamic_policies SET status = 'expired', expired_by_policy_document_id = ? WHERE id = ?",
+            [policyId, o.id]
+          )
+        else if (o.status === 'expired' && o.expiredBy === policyId && end > inception)
+          await pool.execute(
+            "UPDATE vessel_dynamic_policies SET status = 'active', expired_by_policy_document_id = NULL WHERE id = ?",
+            [o.id]
+          )
+      }
+    }
+  }
+
+  /** YYYY-MM-DD of a DATE column (mysql2 may return a Date at local midnight, or a string) */
+  private static isoDay(v: unknown): string {
+    if (!v) return ''
+    if (v instanceof Date) {
+      const y = v.getFullYear()
+      const m = String(v.getMonth() + 1).padStart(2, '0')
+      const d = String(v.getDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    return String(v).slice(0, 10)
+  }
+
   /**
    * Brings the vessel's policy record (vessel_dynamic_policies) in line with a converted policy.
    * A record the user already entered for the same period is updated; otherwise one is created.
@@ -21963,30 +22224,15 @@ export class MySQLAdapter {
     currency: string
     customerEntityId: string | null
     customerType: string | null
+    /** Collects the steps that put a record back as it was, if the conversion then fails */
+    undo?: Array<() => Promise<void>>
   }): Promise<void> {
     if (!this.pool) return
     const pool = this.pool
+    const undo = p.undo
     const inception = String(p.inceptionDate || '').slice(0, 10)
     const expiry = String(p.expiryDate || '').slice(0, 10)
-    const [charRows] = await pool.query(
-      'SELECT id, name, field_type FROM policy_type_characteristics WHERE policy_type_id = ?',
-      [p.policyTypeId]
-    )
-    const chars = (charRows as RowDataPacket[]).map((c) => ({
-      id: c.id as string,
-      name: String(c.name).toLowerCase(),
-      type: String(c.field_type)
-    }))
-    const incChar = chars.find(
-      (c) => c.type === 'date' && (c.name.includes('inception') || c.name.includes('start'))
-    )
-    const endChar = chars.find(
-      (c) => c.type === 'date' && (c.name.includes('end') || c.name.includes('expir'))
-    )
-    // Only a single premium field is filled (H&M / IV split premiums stay as typed)
-    const premChar = chars.find(
-      (c) => c.type === 'amount' && (c.name === 'premium' || c.name === 'war premium')
-    )
+    const { incChar, endChar, premChar } = await this.vesselPolicyPeriodChars(p.policyTypeId)
 
     const [vdpRows] = await pool.query(
       `SELECT vdp.id, vdp.status, vdp.policy_document_id,
@@ -22018,10 +22264,13 @@ export class MySQLAdapter {
     let targetId: string
     if (target) {
       targetId = target.id
+      // A failed conversion puts the record the user entered back as it was
+      if (undo) undo.push(await this.snapshotVesselPolicy(targetId))
       await pool.execute(
         `UPDATE vessel_dynamic_policies
             SET policy_document_id = ?, status = 'active', currency = ?,
-                policy_number = COALESCE(NULLIF(policy_number, ''), ?),
+                policy_number = CASE WHEN ${MySQLAdapter.PLACEHOLDER_POLICY_NUMBER_SQL('policy_number')}
+                                     THEN ? ELSE policy_number END,
                 customer_entity_id = COALESCE(?, customer_entity_id),
                 customer_type = COALESCE(?, customer_type),
                 broker_entity_id = COALESCE(broker_entity_id, ?)
@@ -22058,45 +22307,39 @@ export class MySQLAdapter {
     }
 
     // Period from the policy; the premium only where none was typed
-    const setValue = async (
+    const setValue = (
       charId: string | undefined,
       field: 'value_date' | 'value_amount',
       value: string | number,
       onlyIfEmpty: boolean
-    ): Promise<void> => {
-      if (!charId || value === '') return
-      const [cur] = await pool.query(
-        `SELECT id, ${field} AS v FROM vessel_policy_values WHERE policy_id = ? AND characteristic_id = ? LIMIT 1`,
-        [targetId, charId]
-      )
-      const row = (cur as RowDataPacket[])[0]
-      if (row) {
-        if (onlyIfEmpty && row.v != null && row.v !== '') return
-        await pool.execute(`UPDATE vessel_policy_values SET ${field} = ? WHERE id = ?`, [
-          value,
-          row.id
-        ])
-      } else {
-        await pool.execute(
-          `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${field}) VALUES (?, ?, ?, ?)`,
-          [uuidv4(), targetId, charId, value]
-        )
-      }
-    }
+    ): Promise<void> => this.setVesselPolicyValue(targetId, charId, field, value, onlyIfEmpty)
     // A vessel with no assureds (a new record) takes the insured chosen in the converter
     const [hasAssured] = (await pool.query(
       'SELECT 1 FROM vessel_assureds WHERE vessel_id = ? LIMIT 1',
       [p.vesselId]
     )) as [RowDataPacket[], unknown]
-    if (hasAssured.length === 0)
-      await pool.execute(
-        `INSERT INTO vessel_assureds (id, vessel_id, entity_id, role, from_date)
-         SELECT UUID(), ?, a.entity_id, a.role, ?
-           FROM policy_doc_addresses a
+    if (hasAssured.length === 0) {
+      const [toAdd] = (await pool.query(
+        `SELECT a.entity_id, a.role FROM policy_doc_addresses a
           WHERE a.policy_doc_id = ? AND a.entity_id IS NOT NULL AND COALESCE(a.role, '') <> ''
-            AND ${MySQLAdapter.NOT_CARE_OF_SQL('a.role')}`,
-        [p.vesselId, inception || null, p.policyDocumentId]
-      )
+            AND ${MySQLAdapter.NOT_CARE_OF_SQL('a.role')}
+          ORDER BY a.\`order\``,
+        [p.policyDocumentId]
+      )) as [RowDataPacket[], unknown]
+      const added: string[] = []
+      for (const a of toAdd) {
+        const vaId = uuidv4()
+        await pool.execute(
+          'INSERT INTO vessel_assureds (id, vessel_id, entity_id, role, from_date) VALUES (?, ?, ?, ?, ?)',
+          [vaId, p.vesselId, a.entity_id, a.role, inception || null]
+        )
+        added.push(vaId)
+      }
+      if (undo && added.length)
+        undo.push(async () => {
+          await pool.query('DELETE FROM vessel_assureds WHERE id IN (?)', [added])
+        })
+    }
 
     // The insured chosen in the converter are this policy's assureds
     await pool.execute('DELETE FROM vessel_policy_assureds WHERE policy_id = ?', [targetId])
@@ -22136,11 +22379,13 @@ export class MySQLAdapter {
         [quotationId]
       )
       const existing = new Set((before as RowDataPacket[]).map((r) => r.id))
+      const undo: Array<() => Promise<void>> = []
       try {
-        return await this.convertQuotationToPolicyLocked(quotationId, options)
+        return await this.convertQuotationToPolicyLocked(quotationId, options, undo)
       } catch (e) {
         // Not atomic (many helper writes): remove any policy this failed run created so a
-        // retry does not leave half-built duplicate policies behind
+        // retry does not leave half-built duplicate policies behind, and put the vessels'
+        // policy records (and assureds it added) back as they were
         try {
           const [after] = await this.pool!.query(
             'SELECT id FROM policy_documents WHERE quotation_id = ?',
@@ -22149,6 +22394,14 @@ export class MySQLAdapter {
           const created = (after as RowDataPacket[])
             .map((r) => r.id)
             .filter((pid) => !existing.has(pid))
+          for (const step of undo.reverse()) {
+            try {
+              await step()
+            } catch (undoErr) {
+              console.error('[convert] vessel record restore failed:', undoErr)
+            }
+          }
+          for (const pid of created) await this.revertVesselPoliciesForPolicy(pid)
           await this.purgePolicyRows(created)
         } catch (cleanupErr) {
           console.error('[convert] cleanup after failure failed:', cleanupErr)
@@ -22262,7 +22515,8 @@ export class MySQLAdapter {
       premiumAmount?: number
       selectedLolOptionId?: string | null
       selectedAgreedValueOptionId?: string | null
-    }
+    },
+    undo?: Array<() => Promise<void>>
   ): Promise<ConvertedPolicy[]> {
     if (!this.pool) throw new Error('DB not connected')
 
@@ -22291,6 +22545,27 @@ export class MySQLAdapter {
         throw new Error(
           `${v?.name || 'A vessel'} has no vessel record. Link it to a vessel or create one first.`
         )
+    }
+
+    // A vessel converts once per quotation (a second click, two people at the same time, or a
+    // window left open would make a second policy for it)
+    const targetVesselIds = options.vesselIds.map(
+      (vid) => vessels.find((x) => x.vesselId === vid || x.id === vid)?.vesselId || vid
+    )
+    if (targetVesselIds.length > 0) {
+      const [dupRows] = (await this.pool.query(
+        'SELECT vessel_id, policy_number FROM policy_documents WHERE quotation_id = ? AND vessel_id IN (?)',
+        [quotationId, targetVesselIds]
+      )) as [RowDataPacket[], unknown]
+      if (dupRows.length > 0) {
+        const names = dupRows.map((d) => {
+          const v = vessels.find((x) => x.vesselId === d.vessel_id)
+          return `${v?.name || 'A vessel'} (${d.policy_number})`
+        })
+        throw new Error(
+          `Already converted from this quotation: ${[...new Set(names)].join(', ')}. Open the policy from Policies, or delete it there to convert again.`
+        )
+      }
     }
 
     for (const vid of options.vesselIds) {
@@ -22572,7 +22847,27 @@ export class MySQLAdapter {
             const bo = (b.role || '').toLowerCase().includes('registered owner') ? 0 : 1
             return ao - bo
           })
-          const owner = assureds[0]
+          let owner = assureds[0]
+          // A vessel with no assureds yet (they are added from this policy further on) takes
+          // the insured chosen in the converter: the Registered Owner, else the first one
+          if (!owner) {
+            const [pa] = (await this.pool.query(
+              `SELECT a.entity_id AS entityId, a.role AS role, NULL AS addressId, e.name AS name,
+                      a.address_text AS addressText
+                 FROM policy_doc_addresses a JOIN entities e ON e.id = a.entity_id
+                WHERE a.policy_doc_id = ? AND ${MySQLAdapter.NOT_CARE_OF_SQL('a.role')}
+                ORDER BY a.\`order\``,
+              [policyId]
+            )) as [RowDataPacket[], unknown]
+            owner =
+              pa.find((x) =>
+                String(x.role || '')
+                  .toLowerCase()
+                  .includes('registered owner')
+              ) || pa[0]
+            if (owner?.addressText && String(owner.addressText).trim())
+              ownerAddress = String(owner.addressText).trim()
+          }
           if (owner) {
             ownerEntityId = owner.entityId
             ownerName = owner.name
@@ -22583,7 +22878,7 @@ export class MySQLAdapter {
               ])
               addrRow = (r as RowDataPacket[])[0]
             }
-            if (!addrRow) {
+            if (!addrRow && !ownerAddress) {
               const [r2] = await this.pool.query(
                 'SELECT * FROM entity_addresses WHERE entity_id = ? ORDER BY created_at LIMIT 1',
                 [owner.entityId]
@@ -22707,7 +23002,8 @@ export class MySQLAdapter {
           premium: premiumAmount,
           currency: quotation.premiumCurrency || 'USD',
           customerEntityId: quotation.customerEntityId || null,
-          customerType: quotation.customerType || null
+          customerType: quotation.customerType || null,
+          undo
         })
       }
 
@@ -29074,21 +29370,39 @@ export class MySQLAdapter {
         policyDocId
       ])
 
-      // 6. Cancel matching vessel_dynamic_policies
-      // Find by vessel_id + quotation's policy type
+      // 6. Cancel the vessel's record of THIS policy (the one linked to it or to another
+      // revision of it). Other records of the type (an earlier year, another cover) stay.
       try {
-        const [qRows] = await conn.query('SELECT quotation_type_id FROM quotations WHERE id = ?', [
-          policy.quotation_id
-        ])
-        const qtId = (qRows as RowDataPacket[])[0]?.quotation_type_id
-        if (qtId) {
-          await conn.execute(
-            "UPDATE vessel_dynamic_policies SET status = 'cancelled' WHERE vessel_id = ? AND policy_type_id = ? AND status = 'active'",
-            [policy.vessel_id, qtId]
+        const [linkRes] = (await conn.execute(
+          `UPDATE vessel_dynamic_policies SET status = 'cancelled'
+            WHERE status = 'active' AND vessel_id = ?
+              AND policy_document_id IN (
+                SELECT id FROM policy_documents
+                 WHERE policy_number = (SELECT policy_number FROM policy_documents WHERE id = ?))`,
+          [policy.vessel_id, policyDocId]
+        )) as [ResultSetHeader, unknown]
+        if (linkRes.affectedRows === 0) {
+          // Not linked (a record typed by hand): only when it is the vessel's one active
+          // record of the type, so a guess never cancels the wrong year
+          const [qRows] = await conn.query(
+            'SELECT quotation_type_id FROM quotations WHERE id = ?',
+            [policy.quotation_id]
           )
+          const qtId = (qRows as RowDataPacket[])[0]?.quotation_type_id
+          if (qtId) {
+            const [act] = (await conn.query(
+              "SELECT id FROM vessel_dynamic_policies WHERE vessel_id = ? AND policy_type_id = ? AND status = 'active'",
+              [policy.vessel_id, qtId]
+            )) as [RowDataPacket[], unknown]
+            if (act.length === 1)
+              await conn.execute(
+                "UPDATE vessel_dynamic_policies SET status = 'cancelled', policy_document_id = ? WHERE id = ?",
+                [policyDocId, act[0].id]
+              )
+          }
         }
-      } catch {
-        /* best effort */
+      } catch (e) {
+        console.error('[cancelPolicy] vessel policy record not cancelled:', e)
       }
 
       // 7. Supersede blue cards (P&I only)
