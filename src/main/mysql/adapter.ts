@@ -20498,12 +20498,16 @@ export class MySQLAdapter {
                     vdp.customer_entity_id as customerEntityId, vdp.customer_type as customerType,
                     ce.name as customerName,
                     vdp.notes,
-                    vdp.created_at as createdAt, vdp.updated_at as updatedAt
+                    vdp.created_at as createdAt, vdp.updated_at as updatedAt,
+                    vdp.policy_document_id as policyDocumentId,
+                    pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
+                    (pdoc.signed_at IS NOT NULL) as linkedPolicySigned
              FROM vessel_dynamic_policies vdp
              LEFT JOIN policy_types pt ON vdp.policy_type_id = pt.id
              LEFT JOIN policy_type_conditions ptc ON vdp.condition_id = ptc.id
              LEFT JOIN entities e ON vdp.broker_entity_id = e.id
              LEFT JOIN entities ce ON vdp.customer_entity_id = ce.id
+             LEFT JOIN policy_documents pdoc ON pdoc.id = vdp.policy_document_id
              WHERE vdp.vessel_id = ?
              ORDER BY pt.order_index ASC, vdp.created_at DESC`,
       [vesselId]

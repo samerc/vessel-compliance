@@ -21,6 +21,7 @@ import {
   X,
   Shield,
   RefreshCcw,
+  ExternalLink,
   Users,
   MessageSquare,
   Search,
@@ -89,6 +90,7 @@ import { ok, asArray } from '../utils/ipc'
 import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
+import { addMonthsISO } from '../../../shared/premium'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
 type NullableVesselUpdate = { [K in keyof Vessel]?: Vessel[K] | null }
@@ -4468,7 +4470,6 @@ function DynamicPoliciesView({
   const [formNotes, setFormNotes] = useState('')
   const [formValues, setFormValues] = useState<Record<string, PolicyFormValue>>({})
   const [formAssureds, setFormAssureds] = useState<VesselPolicyAssured[]>([])
-  const modalRef = useRef<HTMLDivElement>(null)
 
   // Confirmation modal state
   const [confirmation, setConfirmation] = useState<{
@@ -4499,45 +4500,6 @@ function DynamicPoliciesView({
     void loadMeta()
   }, [])
 
-  // Focus trap for modal
-  useEffect(() => {
-    if (!showAddModal) return
-    const modal = modalRef.current
-    if (!modal) return
-    const dialog = (modal.closest('.modal-dialog') as HTMLElement | null) || modal
-
-    // Small timeout to allow render
-    setTimeout(() => {
-      const selector = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      const focusable = dialog.querySelectorAll<HTMLElement>(selector)
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      modal.querySelector<HTMLElement>(selector)?.focus()
-
-      const handleKeyDown = (e: KeyboardEvent): void => {
-        if (e.key === 'Escape') {
-          setShowAddModal(false)
-          return
-        }
-        if (e.key === 'Tab') {
-          if (e.shiftKey) {
-            if (document.activeElement === first) {
-              e.preventDefault()
-              last?.focus()
-            }
-          } else {
-            if (document.activeElement === last) {
-              e.preventDefault()
-              first?.focus()
-            }
-          }
-        }
-      }
-      document.addEventListener('keydown', handleKeyDown)
-      return () => document.removeEventListener('keydown', handleKeyDown)
-    }, 50)
-  }, [showAddModal])
-
   const toggleCollapse = (id: string): void => {
     setCollapsedPolicies((prev) => {
       const next = new Set(prev)
@@ -4545,6 +4507,27 @@ function DynamicPoliciesView({
       else next.add(id)
       return next
     })
+  }
+
+  // The policy (Policies page) a record follows, if any
+  const linkedOf = (p: VesselDynamicPolicy | undefined): VesselDynamicPolicy | null =>
+    p && p.policyDocumentId && p.linkedPolicyStatus ? p : null
+  const editingLinked = linkedOf(dynamicPolicies.find((x) => x.id === editingPolicyId))
+  const isPeriodChar = (name?: string): boolean =>
+    /inception|start|end|expir/i.test(name || '') && !/premium|amount/i.test(name || '')
+  const periodOf = (p: VesselDynamicPolicy): { inc?: string; end?: string } => ({
+    inc: p.values?.find(
+      (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
+    )?.valueDate,
+    end: p.values?.find(
+      (v) => v.fieldType === 'date' && /end|expir/i.test(v.characteristicName || '')
+    )?.valueDate
+  })
+  const openLinkedPolicy = (p: VesselDynamicPolicy): void => {
+    if (!p.policyDocumentId) return
+    window.dispatchEvent(
+      new CustomEvent('app-open-record', { detail: { type: 'policy', id: p.policyDocumentId } })
+    )
   }
 
   // Filter policies
@@ -4682,10 +4665,13 @@ function DynamicPoliciesView({
   }
 
   const handleDeletePolicy = (id: string): void => {
+    const linked = linkedOf(dynamicPolicies.find((x) => x.id === id))
     setConfirmation({
       show: true,
       title: 'Delete Policy',
-      message: 'Delete this policy? This cannot be undone.',
+      message: linked
+        ? `This record follows policy ${linked.linkedPolicyNumber || ''}. Deleting it here does not delete the policy, and the policy no longer updates this vessel. To undo a conversion, delete the policy on its page instead. Delete this record anyway?`
+        : 'Delete this policy? This cannot be undone.',
       isDangerous: true,
       onConfirm: async () => {
         setConfirmation((prev) => ({ ...prev, show: false }))
@@ -4697,10 +4683,13 @@ function DynamicPoliciesView({
   }
 
   const handleRenewPolicy = (p: VesselDynamicPolicy): void => {
+    const linked = linkedOf(p)
     setConfirmation({
       show: true,
       title: 'Renew Policy',
-      message: 'Renew this policy? A new copy will be created with incremented dates.',
+      message: linked
+        ? `This record follows policy ${linked.linkedPolicyNumber || ''}. A renewal is usually made from a renewal quotation (Renewals page): converting it adds next year's record by itself. Copy this record one year on by hand anyway?`
+        : 'Renew this policy? A new copy will be created with incremented dates.',
       onConfirm: async () => {
         setConfirmation((prev) => ({ ...prev, show: false }))
         try {
@@ -4718,7 +4707,8 @@ function DynamicPoliciesView({
           if (expiryChar && p.values) {
             const expiryVal = p.values.find((v) => v.characteristicId === expiryChar.id)
             if (expiryVal && expiryVal.valueDate) {
-              const todayStr = new Date().toISOString().split('T')[0]
+              const now = new Date()
+              const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
               if (expiryVal.valueDate <= todayStr) {
                 shouldExpire = true
               }
@@ -4735,12 +4725,9 @@ function DynamicPoliciesView({
           const policyTypeCharsAll = characteristics.filter(
             (c) => c.policyTypeId === p.policyTypeId
           )
-          const addOneYear = (iso: string): string => {
-            const parts = iso.split('-')
-            if (parts.length !== 3) return iso
-            const yr = parseInt(parts[0], 10) + 1
-            return `${yr}-${parts[1]}-${parts[2]}`
-          }
+          // 29 Feb becomes 28 Feb (a plain year + 1 made an invalid date)
+          const addOneYear = (iso: string): string =>
+            /^\d{4}-\d{2}-\d{2}/.test(iso) ? addMonthsISO(iso.slice(0, 10), 12) : iso
 
           // New inception = existing inception + 1 year — used for the new policy number's year
           const inceptionChar = policyTypeCharsAll.find((c) => {
@@ -4779,6 +4766,8 @@ function DynamicPoliciesView({
             status: 'active',
             currency: p.currency,
             brokerEntityId: p.brokerEntityId,
+            customerEntityId: p.customerEntityId,
+            customerType: p.customerType,
             notes: p.notes
           })
 
@@ -4932,6 +4921,29 @@ function DynamicPoliciesView({
                       </span>
                     ) : null
                   })()}
+                  {(() => {
+                    const { inc, end } = periodOf(p)
+                    return inc || end ? (
+                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        {formatDate(inc) || '?'} – {formatDate(end) || '?'}
+                      </span>
+                    ) : null
+                  })()}
+                  {linkedOf(p) && (
+                    <span
+                      title={`Follows policy ${p.linkedPolicyNumber || ''} (Policies page)`}
+                      style={{
+                        fontSize: '0.7rem',
+                        padding: '2px 8px',
+                        borderRadius: '10px',
+                        background: 'rgba(var(--accent-primary-rgb), 0.1)',
+                        color: 'var(--accent-primary)',
+                        fontWeight: 600
+                      }}
+                    >
+                      {p.linkedPolicySigned ? 'Signed policy' : 'Draft policy'}
+                    </span>
+                  )}
                   {p.conditionName && (
                     <span
                       style={{
@@ -5016,7 +5028,7 @@ function DynamicPoliciesView({
                                     ? 'Yes'
                                     : 'No'
                                   : v.fieldType === 'date'
-                                    ? v.valueDate || '-'
+                                    ? formatDate(v.valueDate) || '-'
                                     : v.valueText || '-'}
                             </div>
                           </div>
@@ -5042,6 +5054,22 @@ function DynamicPoliciesView({
                     )}
                     <PolicyAssuredList assureds={p.assureds} onAdd={() => openEditModal(p)} />
                     <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                      {linkedOf(p) && (
+                        <button
+                          onClick={() => openLinkedPolicy(p)}
+                          className="btn-secondary"
+                          title={`Open policy ${p.linkedPolicyNumber || ''}`}
+                          style={{
+                            fontSize: '0.8rem',
+                            padding: '4px 12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <ExternalLink size={14} /> Open policy
+                        </button>
+                      )}
                       <button
                         onClick={() => openEditModal(p)}
                         className="btn-secondary"
@@ -5115,7 +5143,17 @@ function DynamicPoliciesView({
             </>
           }
         >
-          <div ref={modalRef}>
+          <div>
+            {editingLinked && (
+              <p
+                className="field-hint"
+                role="note"
+                style={{ margin: '0 0 12px', fontSize: '0.8rem' }}
+              >
+                This record follows policy {editingLinked.linkedPolicyNumber || ''}: its number and
+                period come from the policy. Change them on the policy page.
+              </p>
+            )}
             <div className="form-grid cols-2">
               {!editingPolicyId && (
                 <Field label="Policy type" span="all">
@@ -5141,6 +5179,8 @@ function DynamicPoliciesView({
                   type="text"
                   value={formNumber}
                   onChange={(e) => setFormNumber(e.target.value)}
+                  readOnly={!!editingLinked}
+                  title={editingLinked ? 'From the policy' : undefined}
                 />
               </Field>
               <Field label="Status">
@@ -5305,6 +5345,10 @@ function DynamicPoliciesView({
                           value={(formValues[c.id] as string | number) || ''}
                           onChange={(e) =>
                             setFormValues((prev) => ({ ...prev, [c.id]: e.target.value }))
+                          }
+                          readOnly={!!editingLinked && isPeriodChar(c.name)}
+                          title={
+                            editingLinked && isPeriodChar(c.name) ? 'From the policy' : undefined
                           }
                           min="1900-01-01"
                           max="2100-12-31"

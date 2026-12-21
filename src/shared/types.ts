@@ -1819,6 +1819,11 @@ export interface VesselDynamicPolicy {
   updatedAt?: string
   values?: VesselPolicyValue[]
   assureds?: VesselPolicyAssured[]
+  /** The policy (Policies page) this record follows: its period, number and premium */
+  policyDocumentId?: string | null
+  linkedPolicyNumber?: string | null
+  linkedPolicyStatus?: string | null
+  linkedPolicySigned?: boolean | number | null
 }
 
 export interface VesselPolicyValue {
