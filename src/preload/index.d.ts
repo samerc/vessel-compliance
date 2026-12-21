@@ -256,7 +256,8 @@ export interface Api {
   addFleet: (fleet: Omit<Fleet, 'id'>) => Promise<Fleet>
   deleteFleet: (id: string) => Promise<void>
 
-  getVessels: () => Promise<Vessel[]>
+  /** All vessels, or only the ones with these ids */
+  getVessels: (ids?: string[]) => Promise<Vessel[]>
   getVesselsPaginated: (params: VesselQueryParams) => Promise<PaginatedResult<Vessel>>
   addVessel: (
     vessel: Omit<Vessel, 'id'>

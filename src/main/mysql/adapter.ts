@@ -7036,11 +7036,14 @@ export class MySQLAdapter {
   }
 
   // --- Vessels ---
-  async getVessels(): Promise<Vessel[]> {
+  async getVessels(ids?: string[] | null): Promise<Vessel[]> {
     if (!this.pool) return []
+    if (ids && ids.length === 0) return []
     try {
       const [rows] = await this.pool.query(
-        'SELECT v.id, v.name, v.imo_number as imoNumber, v.registry_number as registryNumber, v.fleet_id as fleetId, v.ofac_checked_at as ofacCheckedAt, v.ofac_match_found as ofacMatchFound, v.ofac_status as ofacStatus, v.is_active as isActive, v.customer_id as customerId, v.customer_type as customerType, v.policy_expiry_date as policyExpiryDate, v.notes, v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage, COALESCE(vt.name, v.vessel_type) as vesselType, v.vessel_type_id as vesselTypeId, v.classification_society as classificationSociety, v.call_sign as callSign FROM vessels v LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id'
+        'SELECT v.id, v.name, v.imo_number as imoNumber, v.registry_number as registryNumber, v.fleet_id as fleetId, v.ofac_checked_at as ofacCheckedAt, v.ofac_match_found as ofacMatchFound, v.ofac_status as ofacStatus, v.is_active as isActive, v.customer_id as customerId, v.customer_type as customerType, v.policy_expiry_date as policyExpiryDate, v.notes, v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage, COALESCE(vt.name, v.vessel_type) as vesselType, v.vessel_type_id as vesselTypeId, v.classification_society as classificationSociety, v.call_sign as callSign FROM vessels v LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id' +
+          (ids ? ' WHERE v.id IN (?)' : ''),
+        ids ? [ids] : []
       )
       return (rows as Row<Vessel>[]).map((r) => ({
         ...r,
@@ -7053,7 +7056,9 @@ export class MySQLAdapter {
     } catch {
       // Fallback if vessel_type_id column doesn't exist yet
       const [rows] = await this.pool.query(
-        'SELECT id, name, imo_number as imoNumber, registry_number as registryNumber, fleet_id as fleetId, ofac_checked_at as ofacCheckedAt, ofac_match_found as ofacMatchFound, ofac_status as ofacStatus, is_active as isActive, customer_id as customerId, customer_type as customerType, policy_expiry_date as policyExpiryDate, notes, flag_state_id as flagStateId, built_year as builtYear, rebuilt_year as rebuiltYear, gross_tonnage as grossTonnage, vessel_type as vesselType, classification_society as classificationSociety, call_sign as callSign FROM vessels'
+        'SELECT id, name, imo_number as imoNumber, registry_number as registryNumber, fleet_id as fleetId, ofac_checked_at as ofacCheckedAt, ofac_match_found as ofacMatchFound, ofac_status as ofacStatus, is_active as isActive, customer_id as customerId, customer_type as customerType, policy_expiry_date as policyExpiryDate, notes, flag_state_id as flagStateId, built_year as builtYear, rebuilt_year as rebuiltYear, gross_tonnage as grossTonnage, vessel_type as vesselType, classification_society as classificationSociety, call_sign as callSign FROM vessels' +
+          (ids ? ' WHERE id IN (?)' : ''),
+        ids ? [ids] : []
       )
       return (rows as Row<Vessel>[]).map((r) => ({
         ...r,

@@ -1292,6 +1292,35 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   if (!quotationOrNull) throw new Error('Quotation not found')
   const quotation: Quotation = quotationOrNull
 
+  // Reads that do not depend on the big batch below start now and run alongside it
+  const qid = policy.quotationId
+  const typeCode = quotation.quotationTypeCode
+  const qvRead = window.api.getQuotationVessels(qid)
+  // Only the vessels this export prints (the policy's and the quotation's), not every vessel
+  const vesselsRead = qvRead.then((qvs) =>
+    window.api.getVessels([
+      ...new Set(
+        [policy.vesselId, ...(Array.isArray(qvs) ? qvs.map((q) => q.vesselId) : [])].filter(
+          (x): x is string => !!x
+        )
+      )
+    ])
+  )
+  const soft = <T>(p: Promise<T>): Promise<T | null> => p.catch(() => null)
+  const piAltsRead = soft(
+    isPiLike(typeCode) ? window.api.piGetQuotationAlternatives(qid) : Promise.resolve([])
+  )
+  const lolRead = soft(isPiLike(typeCode) ? window.api.lolGetOptions(qid) : Promise.resolve([]))
+  const classSocRead = soft(window.api.getClassificationSocieties())
+  const discountsRead = soft(window.api.quotationDiscountGetByQuotation(qid))
+  const avpRead = soft(
+    typeCode === 'H'
+      ? window.api.hullGetAltVesselPremiums(qid)
+      : isPiLike(typeCode)
+        ? window.api.piGetAltVesselPremiums(qid)
+        : Promise.resolve([])
+  )
+
   const [
     instalments,
     addresses,
@@ -1341,8 +1370,8 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
     window.api.policyGetInstalments(policyId),
     window.api.policyGetAddresses(policyId),
     window.api.policyGetBlueCards(policyId),
-    window.api.getQuotationVessels(policy.quotationId),
-    window.api.getVessels(),
+    qvRead,
+    vesselsRead,
     window.api.getQuotationAssureds(policy.quotationId),
     window.api.getQuotationSubLimits(policy.quotationId),
     window.api.getQuotationClauses(policy.quotationId),
@@ -1437,24 +1466,34 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   const selectedWarrantyIds = [...new Set(safeWarrantyRows.map((r) => r.piWarrantyId))]
 
   // P&I and FD&D: alternatives and limit options
-  const piAlternativesRaw = isPiLike(quotation.quotationTypeCode)
-    ? await window.api.piGetQuotationAlternatives(policy.quotationId)
-    : []
+  const piAlternativesRaw = (await piAltsRead) || []
 
-  const lolOptionsRaw = isPiLike(quotation.quotationTypeCode)
-    ? await window.api.lolGetOptions(policy.quotationId)
-    : []
+  const lolOptionsRaw = (await lolRead) || []
 
   // Resolve IACS classification from junction table
   const vesselClassificationNames: Record<string, string> = {}
   const vesselIacsById: Record<string, boolean> = {}
   try {
-    const [classSocieties] = await Promise.all([window.api.getClassificationSocieties()])
+    const classSocieties = (await classSocRead) || []
     const safeQV = Array.isArray(quotationVessels) ? quotationVessels : []
+    // Each vessel's classes, read all at once
+    const classIdsByQv = new Map(
+      await Promise.all(
+        safeQV
+          .filter((qv) => qv.vesselId)
+          .map(
+            async (qv) =>
+              [
+                qv.id,
+                await window.api.getVesselClassifications(qv.vesselId!).catch(() => null)
+              ] as const
+          )
+      )
+    )
     for (const qv of safeQV) {
       if (!qv.vesselId) continue
       try {
-        const classIds = await window.api.getVesselClassifications(qv.vesselId)
+        const classIds = classIdsByQv.get(qv.id)
         if (Array.isArray(classIds) && classIds.length > 0) {
           // Sort IACS first
           const iacsIds = new Set(classSocieties.filter((s) => s.isIacs).map((s) => s.id))
@@ -1565,11 +1604,9 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   const subjectivitiesNil = selSubjIds != null && finalSubjectivities.length === 0
 
   let discounts: QuotationDiscount[] = []
-  try {
-    const dRes = await window.api.quotationDiscountGetByQuotation(policy.quotationId)
+  {
+    const dRes = await discountsRead
     if (Array.isArray(dRes)) discounts = dRes
-  } catch {
-    /* no extra discounts */
   }
 
   // Technical premium of this vessel for the chosen alternative / LOL option (same maths as
@@ -1579,10 +1616,7 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
     try {
       const altVesselPrems: Record<string, number> = {}
       if (quotation.quotationTypeCode === 'H' || isPiLike(quotation.quotationTypeCode)) {
-        const avp =
-          quotation.quotationTypeCode === 'H'
-            ? await window.api.hullGetAltVesselPremiums(policy.quotationId)
-            : await window.api.piGetAltVesselPremiums(policy.quotationId)
+        const avp = await avpRead
         for (const r of Array.isArray(avp) ? avp : []) {
           if (r.premiumAmount != null)
             altVesselPrems[`${r.alternativeId}:${r.quotationVesselId}`] = Number(r.premiumAmount)
@@ -1780,6 +1814,22 @@ export async function capturePolicyExportSnapshot(policyId: string): Promise<voi
  * Every export entry point uses this; before signing exports are never frozen.
  */
 async function loadFrozenExportData(policyId: string): Promise<PolicyExportData> {
+  if (!exportRunCache) return loadFrozenExportDataNow(policyId)
+  let run = exportRunCache.get(policyId)
+  if (!run) {
+    run = loadFrozenExportDataNow(policyId)
+    exportRunCache.set(policyId, run)
+    // A failed read is not kept: the next document of the run tries again
+    run.catch(() => exportRunCache?.delete(policyId))
+  }
+  return run
+}
+
+/** While "Export All" builds its documents, they share one read of the policy (each one read it
+ *  again: some 45 calls per document) */
+let exportRunCache: Map<string, Promise<PolicyExportData>> | null = null
+
+async function loadFrozenExportDataNow(policyId: string): Promise<PolicyExportData> {
   const data = await loadPolicyExportData(policyId)
   if (data.policy.signedAt && !data.policy.exportSnapshot) {
     try {
@@ -6843,7 +6893,19 @@ async function buildPolicyBundleZip(
   opts: { includeCA?: boolean; blueCards?: { data: BlueCardData; cardType: BlueCardType }[] }
 ): Promise<void> {
   const zip = new JSZip()
+  exportRunCache = new Map()
+  try {
+    await buildPolicyBundleFiles(zip, policyId, opts)
+  } finally {
+    exportRunCache = null
+  }
+}
 
+async function buildPolicyBundleFiles(
+  zip: JSZip,
+  policyId: string,
+  opts: { includeCA?: boolean; blueCards?: { data: BlueCardData; cardType: BlueCardType }[] }
+): Promise<void> {
   const pol = await capturePolicyDocxBuffer(policyId)
   // generatePolicyDocxBuffer returns fileName WITHOUT extension (the PDF path re-derives it)
   const polFileName = /\.docx$/i.test(pol.fileName) ? pol.fileName : `${pol.fileName}.docx`

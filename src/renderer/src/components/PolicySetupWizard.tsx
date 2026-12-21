@@ -723,13 +723,51 @@ export default function PolicySetupWizard({
       // vessel). A default taken from the first vessel put its owner on every vessel's cards.
       const defaultBlueCardOwners: Record<string, string> = {}
 
+      // The lookups below do not depend on each other: they all start now (they ran one after
+      // the other) and each step awaits only its own
+      const quotRead = q as Quotation
+      const soft = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null)
+      const lolAvRead = Promise.all([
+        window.api.lolGetOptions(quotationId),
+        window.api.hullGetAgreedValueOptions(quotationId)
+      ])
+      lolAvRead.catch(() => null)
+      const tzRead = soft(window.api.getSetting('policy_timezones'))
+      const baseCurRead = soft(window.api.getSetting('base_currency'))
+      const priceReads = Promise.all([
+        window.api.quotationDiscountGetByQuotation(quotationId),
+        quotRead.quotationTypeCode === 'H'
+          ? window.api.hullGetAltVesselPremiums(quotationId)
+          : isPiLike(quotRead.quotationTypeCode)
+            ? window.api.piGetAltVesselPremiums(quotationId)
+            : Promise.resolve([]),
+        quotRead.quotationTypeCode === 'W' ? window.api.warGetSettings() : Promise.resolve(null)
+      ])
+      priceReads.catch(() => null)
+      const vesselPoliciesRead = new Map(
+        vessels
+          .filter((v) => v.vesselId)
+          .map((v) => [
+            (v.vesselId || v.id) as string,
+            soft(window.api.getVesselDynamicPolicies(v.vesselId!))
+          ])
+      )
+      const commTypeId = quotRead.policyTypeId || quotRead.quotationTypeId
+      const commRead = commTypeId
+        ? soft(window.api.commissionResolve(quotRead.customerEntityId || null, commTypeId))
+        : Promise.resolve(null)
+      const foldersRead = soft(
+        window.api.policyGetVesselFolders(vessels.map((v) => (v.vesselId || v.id) as string))
+      )
+      const qrRead =
+        (quotRead.quotationTypeCode || '') === 'P'
+          ? soft(window.api.getSetting('qr_default_enabled'))
+          : Promise.resolve(null)
+
       // Load LOL options and agreed value options
       let safeLolOptions: typeof lolOptions = []
       try {
-        const [lolRes, avRes] = await Promise.all([
-          window.api.lolGetOptions(quotationId),
-          window.api.hullGetAgreedValueOptions(quotationId)
-        ])
+        const [lolRes, avRes] = await lolAvRead
         if (Array.isArray(lolRes)) {
           safeLolOptions = lolRes
           setLolOptions(lolRes)
@@ -741,7 +779,7 @@ export default function PolicySetupWizard({
 
       // Load custom timezones
       try {
-        const tzSetting = await window.api.getSetting('policy_timezones')
+        const tzSetting = await tzRead
         if (tzSetting) {
           const parsed = JSON.parse(tzSetting)
           if (Array.isArray(parsed) && parsed.length > 0) setTimezoneOptions(parsed)
@@ -752,7 +790,7 @@ export default function PolicySetupWizard({
 
       // Load base currency
       try {
-        const bcSetting = await window.api.getSetting('base_currency')
+        const bcSetting = await baseCurRead
         if (bcSetting) setBaseCurrency(bcSetting)
       } catch {
         /* use default USD */
@@ -764,15 +802,7 @@ export default function PolicySetupWizard({
       const safeAltVesselPrems: Record<string, number> = {}
       let safeWarDefaults: PremiumContext['warDefaults'] = undefined
       try {
-        const [discRes, avpRes, warRes] = await Promise.all([
-          window.api.quotationDiscountGetByQuotation(quotationId),
-          quot.quotationTypeCode === 'H'
-            ? window.api.hullGetAltVesselPremiums(quotationId)
-            : isPiLike(quot.quotationTypeCode)
-              ? window.api.piGetAltVesselPremiums(quotationId)
-              : Promise.resolve([]),
-          quot.quotationTypeCode === 'W' ? window.api.warGetSettings() : Promise.resolve(null)
-        ])
+        const [discRes, avpRes, warRes] = await priceReads
         if (Array.isArray(discRes)) safeDiscounts = discRes
         if (warRes && !isIpcError(warRes))
           safeWarDefaults = { rate: warRes.defaultRate, excessRate: warRes.defaultExcessRate }
@@ -836,7 +866,7 @@ export default function PolicySetupWizard({
           const qvRow = vessels.find((v) => (v.vesselId || v.id) === vid)
           if (!qvRow?.vesselId) return
           try {
-            const pols = await window.api.getVesselDynamicPolicies(qvRow.vesselId)
+            const pols = await vesselPoliciesRead.get(vid)
             const d = resolveRenewalStart(
               Array.isArray(pols) ? pols : [],
               coverTypeId,
@@ -888,36 +918,21 @@ export default function PolicySetupWizard({
 
       // Resolve commission from hierarchy: customer override → policy type default
       let resolvedCommission: number | '' = ''
-      try {
-        const customerId = quot.customerEntityId || null
-        const typeId = quot.policyTypeId || quot.quotationTypeId
-        if (typeId) {
-          const comm = await window.api.commissionResolve(customerId, typeId)
-          if (comm != null) resolvedCommission = comm
-        }
-      } catch (err) {
-        console.warn('[PolicyWizard] Commission resolve failed:', err)
+      {
+        const comm = await commRead
+        if (typeof comm === 'number') resolvedCommission = comm
       }
 
       // Each vessel's folder from its last conversion
       let policyFolders: Record<string, string> = {}
-      try {
-        const res = await window.api.policyGetVesselFolders(
-          vessels.map((v) => (v.vesselId || v.id) as string)
-        )
+      {
+        // none = chosen in the Review step
+        const res = await foldersRead
         if (res && !isIpcError(res)) policyFolders = res
-      } catch {
-        /* chosen in the Review step */
       }
 
       // QR default (P&I only) — settings toggle pre-fills the per-policy choice
-      let qrDefault = false
-      try {
-        const isPICode = (quot.quotationTypeCode || '') === 'P'
-        if (isPICode) qrDefault = (await window.api.getSetting('qr_default_enabled')) === 'true'
-      } catch {
-        /* default off */
-      }
+      const qrDefault = (await qrRead) === 'true'
 
       setData((prev) =>
         applyInceptionChange(
@@ -1653,6 +1668,12 @@ export default function PolicySetupWizard({
       const policies = Array.isArray(result) ? result : []
       // Each policy's year folder ({vessel folder}6, or 2026-2... when one holds a policy)
       const folderErrors: string[] = []
+      // The screening report PDF is built once, while the folders are set up
+      const screeningPdf = buildScreeningReportPdf(screening)
+        .then(async (b) => new Uint8Array(await b.arrayBuffer()))
+        .catch(() => null)
+      // One folder at a time: the year folder name (2026, 2026-2...) depends on what the
+      // vessel folder already holds, and two vessels may share a folder
       for (const p of policies) {
         const base = data.policyFolders[p.vesselId]
         if (!base) continue
@@ -1662,20 +1683,29 @@ export default function PolicySetupWizard({
           folderErrors.push((err instanceof Error && err.message) || base)
         }
       }
-      // What the quotation says now: a later change of it is offered on each policy
-      for (const p of policies) await captureQuotationBaseline(p.id).catch(() => null)
-      // The sanctions check goes into each policy folder with the policy
-      try {
-        const pdf = new Uint8Array(await (await buildScreeningReportPdf(screening)).arrayBuffer())
-        for (const p of policies)
-          await window.api
-            .policyWriteExportFile(p.id, pdf, screeningReportFileName(screening))
-            .catch(() => null)
-      } catch {
-        /* the screening stays on the policy; only the PDF copy is missing */
+      // Then every policy at the same time: the quotation as it is now (a later change of
+      // it is offered on the policy) and the sanctions check in the policy folder
+      await Promise.all(
+        policies.map(async (p) => {
+          await captureQuotationBaseline(p.id).catch(() => null)
+          const pdf = await screeningPdf
+          // none = the screening stays on the policy; only the PDF copy is missing
+          if (pdf)
+            await window.api
+              .policyWriteExportFile(p.id, pdf, screeningReportFileName(screening))
+              .catch(() => null)
+        })
+      )
+      const nameOfVessel = (vid: string): string => {
+        const qv = qVessels.find((v) => (v.vesselId || v.id) === vid)
+        return (qv?.name || qv?.vesselLabel || '').toUpperCase()
       }
       showSuccess(
-        `${policies.length} polic${policies.length === 1 ? 'y' : 'ies'} created successfully`
+        policies.length === 1
+          ? '1 policy created successfully'
+          : `${policies.length} policies created: ${policies
+              .map((p) => `${nameOfVessel(p.vesselId)} ${p.policyNumber}`.trim())
+              .join(', ')}. The first one is open; the others are on the Policies page.`
       )
       if (folderErrors.length > 0)
         showError(

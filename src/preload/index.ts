@@ -51,7 +51,7 @@ const api: Api = {
   addFleet: (fleet) => ipcRenderer.invoke('db:addFleet', fleet),
   deleteFleet: (id) => ipcRenderer.invoke('db:deleteFleet', id),
 
-  getVessels: () => ipcRenderer.invoke('db:getVessels'),
+  getVessels: (ids?: string[]) => ipcRenderer.invoke('db:getVessels', ids),
   getVesselsPaginated: (params) => ipcRenderer.invoke('db:getVesselsPaginated', params),
   addVessel: (vessel) => ipcRenderer.invoke('db:addVessel', vessel),
   updateVessel: (id, updates, nameChange) =>

@@ -1734,9 +1734,11 @@ app.whenReady().then(() => {
     return result
   })
 
-  safeHandle('db:getVessels', (event) => {
+  safeHandle('db:getVessels', (event, ids?: unknown) => {
     requireSession(event)
-    return db.getVessels()
+    // Only these vessels when a list of ids is given (exports), else all
+    const only = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : null
+    return db.getVessels(only)
   })
   safeHandle('db:getVesselsPaginated', (event, params: VesselQueryParams) => {
     requireSession(event)
