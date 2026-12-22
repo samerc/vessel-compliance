@@ -846,6 +846,18 @@ export default function QuotationEditor({
       warnings.push('Insured Value is not set')
     }
 
+    // NCB / UPCC ticked with no wording: the quotation prints the heading alone and the policy
+    // leaves the section out (no template starred in Settings, or the text was cleared)
+    const noWording = (t?: string | null): boolean =>
+      (t || '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/g, ' ')
+        .trim() === ''
+    if (quotation.ncbEnabled && noWording(quotation.ncbText))
+      warnings.push('NCB is ticked but has no wording (Premium tab)')
+    if (quotation.upccEnabled && noWording(quotation.upccText))
+      warnings.push('UPCC is ticked but has no wording (Premium tab)')
+
     warnings.push(...(await sanctionsWarnings(quotation.id, trigger)))
 
     return warnings
@@ -2190,7 +2202,7 @@ export default function QuotationEditor({
           >
             {exportWarnings.warnings.some((w) => w.startsWith('Sanctions:'))
               ? 'Please check the following before exporting.'
-              : 'The following required amount fields are empty. The export may be incomplete.'}
+              : 'The following is missing. The export may be incomplete.'}
           </p>
           <ul style={{ margin: 0, padding: '0 0 0 20px', listStyle: 'disc' }}>
             {exportWarnings.warnings.map((w, i) => (

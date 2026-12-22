@@ -39,7 +39,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'Improved',
-        text: 'A policy keeps its premium before discounts with the NCB and UPCC taken off; Policy Detail shows the breakdown, and the vessel record gets the premium before discounts.'
+        text: 'A policy keeps its premium before discounts with the NCB and UPCC taken off; Policy Detail shows the breakdown, and the vessel record of a P&I, FD&D or War policy gets the premium before discounts.'
       },
       {
         tag: 'New',
