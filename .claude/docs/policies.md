@@ -152,6 +152,20 @@ P&I insurance certificates:
 - **Export Policy (PDF + T&C)**: count (policy + T&C, `countOnly`), then the policy with that total + the T&C numbered after it, merged with `pdf-lib`
 - **Wet-ink signing** (PolicyDetail actions): "Export for Signing (PDF)" = the policy alone whose footer already counts the T&C pages; it stores `policy_documents.signing_pages` / `signing_total`. "Add T&C to Signed Scan..." = pick the scanned PDF (`tcScan:pick`, the main process remembers the path) -> `tcScan:append` (`appendTcToPdf`): scan + T&C numbered from the page after it with total scan + T&C. Asks first when the scan's page count differs from `signing_pages` or the policy was never exported for signing. Needs the default T&C to be a Word file (rich-text T&C: error message)
 
+### Signed scans (policies made outside the app, 2026-12-22)
+
+One scan = the signed set of one policy (policy, advices, blue cards, endorsements; war declarations are not signed). For vessel policy records NOT linked to a policy of the app (those use Sign / "Signed by hand..."); `scan:*` handlers refuse a linked record or one without a real number.
+
+- **Where**: vessel page -> Policies tab -> "Signed scan" on the record, or "Add and open signed scan" in Add Policy (`SignedScanModal`, lazy; pdf.js `pdfjs-dist` is a devDependency, bundled, kept at the version pdf-parse uses). Permission `policies:manage`
+- **Scan folder** per user (`users.scan_folder`, My Profile or on first use). One PDF opens at once, several are listed newest first
+- **Split**: scissors between pages, Join with above, then drag onto a type or pick it in the list. Every page needs a type or "Leave out" (confirmed at save). A JPEG 2000 scan may show no preview (no wasm under the CSP); splitting still works
+- **Types and names**: `app_settings.signed_scan_settings` (`src/shared/signedScan.ts`, edited in Policy Settings -> Signing & money -> Signed Scans): name pattern `{policy_number} - {vessel} - {type}`, types with a kind (document / policy = adds the T&C / endorsement = asks No. and subject, name `End. {number} - {subject}`) and the covers they are offered for
+- **T&C**: the default Word template of the cover is numbered after the policy pages ("Page 5 of 25"), total = policy pages + stored `page_count` (a different real count re-converts with the real total). The dialog says what total the signed pages must show. No template for the cover = policy saved alone; an html-only template is refused
+- **Folder** (`resolveSignedFolder`): asked once per vessel (`vessels.policy_folder`), then the year folder already holding a file of this number, else the one an app policy would get; remembered on the record (`vessel_dynamic_policies.signed_folder`). Existing names get " (2)", never overwritten
+- **Save** (`scan:save`): everything is built first, then written and read back; on a failure the written files are removed and the scan stays. The scan then goes to the Recycle Bin, unless it was replaced meanwhile. Activity log UPLOAD
+- **Word speed** (`convertViaWord`, all Word -> PDF exports): Word asks the default printer about every page, so a network printer made a 21 page T&C take 67 s. The Word session uses "Microsoft Print to PDF" (Windows default printer unchanged): 22 s, same text and layout
+- **Email** (not built, waits for the user's template): open a new classic Outlook mail through COM with the files attached and sections as tick boxes; no recipients, never sent by the app
+
 ### QR Verification
 
 - **Settings**: Configurable verification URL base in Policy Settings → QR tab

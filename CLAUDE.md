@@ -18,7 +18,7 @@ new area appears).
 | Area | File | Covers |
 |---|---|---|
 | Quotations | `.claude/docs/quotations.md` | types, editor tabs, premium / NCB / UPCC, warranties, subjectivities, hull / P&I / LOL alternatives, FD&D, cargo, war excess, standard texts, section order, exports, workflow, registry numbering, editing lock, recycle bin |
-| Policies | `.claude/docs/policies.md` | customer per policy, vessel policies + renewals page, converter wizard, policy / DA / CA exports, freezing and signed files, revisions, blue cards, signatures, T&C, QR, QuickBooks, commissions, war declaration, policy numbers |
+| Policies | `.claude/docs/policies.md` | customer per policy, vessel policies + renewals page, converter wizard, policy / DA / CA exports, freezing and signed files, revisions, blue cards, signatures, T&C, signed scans, QR, QuickBooks, commissions, war declaration, policy numbers |
 | Compliance | `.claude/docs/compliance.md` | sanctions engine + search process, SIC list and letter OCR, weekly checks and review, Compliance Center tabs, Sanctions Search / Check Report, data validation |
 | Vessels | `.claude/docs/vessels.md` | vessel detail and tabs, documents and the annual rule, document history, audit log, vessel list / filters / compare, surveys, warranties, fleets, analytics, Directory and entity documents, flag states, address book |
 | App | `.claude/docs/app.md` | auth, RBAC, theme, Home, Ctrl+K and the feature registry, Settings hub, notifications, activity log, templates, wiki, reports and calculators, table / panel UI patterns, column prefs, file path mapping, What's New, hot-updates |

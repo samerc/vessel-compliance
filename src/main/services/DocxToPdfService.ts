@@ -54,6 +54,13 @@ async function convertViaWord(docxPath: string, pdfPath: string): Promise<void> 
     '$word = New-Object -ComObject Word.Application',
     '$word.Visible = $false',
     'try {',
+    // Word asks the default printer about every page it writes: with a network printer a 21 page
+    // T&C took 67 s instead of 22. The local PDF printer is used for this Word session only (the
+    // last argument leaves the Windows default printer alone); a PC without it keeps the default.
+    '    try {',
+    '        $none = [Type]::Missing',
+    '        $word.WordBasic.FilePrintSetup("Microsoft Print to PDF", $none, $none, 1)',
+    '    } catch { }',
     '    $doc = $word.Documents.Open($InPath)',
     '    $doc.SaveAs2($OutPath, 17)',
     '    $doc.Close([ref]$false)',
@@ -78,7 +85,7 @@ async function convertViaWord(docxPath: string, pdfPath: string): Promise<void> 
         '-OutPath',
         absPdf
       ],
-      { timeout: 120000, windowsHide: true }
+      { timeout: 240000, windowsHide: true }
     )
   } finally {
     try {
@@ -624,7 +631,9 @@ export async function appendTcToPdf(
   outputDir: string,
   filePrefix: string,
   policyNumber?: string,
-  typeTitle?: string
+  typeTitle?: string,
+  /** The template's stored page count: saves the counting conversion (checked on the result) */
+  knownTcPages?: number
 ): Promise<{ pdfPath: string; tempFiles: string[]; scanPages: number; tcPages: number }> {
   const tempFiles: string[] = []
   try {
@@ -633,19 +642,25 @@ export async function appendTcToPdf(
     tempFiles.push(scanPath)
     const scanPages = await countPdfPages(scanPath)
     const fill: TcFill = { startPage: scanPages + 1, policyNumber, typeTitle }
-    const tcPages = await countTcPages(
-      tcDocxBuffer,
-      fill,
-      outputDir,
-      `${filePrefix}_tc_count`,
-      tempFiles
-    )
-    const tcPdf = await convertBuffer(
-      await prepareTcDocx(tcDocxBuffer, { ...fill, totalPages: scanPages + tcPages }),
-      outputDir,
-      `${filePrefix}_tc`,
-      tempFiles
-    )
+    let tcPages =
+      knownTcPages && knownTcPages > 0
+        ? knownTcPages
+        : await countTcPages(tcDocxBuffer, fill, outputDir, `${filePrefix}_tc_count`, tempFiles)
+    const convert = async (total: number, name: string): Promise<string> =>
+      convertBuffer(
+        await prepareTcDocx(tcDocxBuffer, { ...fill, totalPages: total }),
+        outputDir,
+        name,
+        tempFiles
+      )
+    let tcPdf = await convert(scanPages + tcPages, `${filePrefix}_tc`)
+    // This PC lays the T&C out on another number of pages than the stored count: the printed
+    // total must be the real one
+    const real = await countPdfPages(tcPdf)
+    if (real !== tcPages) {
+      tcPages = real
+      tcPdf = await convert(scanPages + tcPages, `${filePrefix}_tc2`)
+    }
     const merged = path.join(outputDir, `${filePrefix}.pdf`)
     await mergePdfs([scanPath, tcPdf], merged)
     tempFiles.push(merged)

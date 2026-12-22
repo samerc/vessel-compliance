@@ -22,8 +22,10 @@ import {
   LayoutList,
   Star,
   Eye,
-  Hash
+  Hash,
+  ScanLine
 } from 'lucide-react'
+import SignedScanSettingsTab from './SignedScanSettings'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
@@ -177,6 +179,7 @@ type PolicySettingsTab =
   | 'endorsements'
   | 'sectionOrder'
   | 'policyNumbers'
+  | 'signedScans'
 
 const CATEGORIES: { id: PolicySettingsCategory; label: string; color: string }[] = [
   { id: 'general', label: 'General', color: 'var(--accent-primary)' },
@@ -212,6 +215,7 @@ const CATEGORY_TABS: Record<
   ],
   signing: [
     { id: 'signatures', label: 'Signatures', icon: <PenTool size={15} /> },
+    { id: 'signedScans', label: 'Signed Scans', icon: <ScanLine size={15} /> },
     { id: 'qrVerification', label: 'QR Verification', icon: <QrCode size={15} /> },
     { id: 'banks', label: 'Banks', icon: <Landmark size={15} /> },
     { id: 'commissions', label: 'Commissions', icon: <Percent size={15} /> },
@@ -359,6 +363,9 @@ export default function PolicySettings(): React.JSX.Element {
         )}
         {activeTab === 'signatures' && (
           <SignaturesTab showSuccess={showSuccess} showError={showError} isLight={isLight} />
+        )}
+        {activeTab === 'signedScans' && (
+          <SignedScanSettingsTab showSuccess={showSuccess} showError={showError} />
         )}
         {activeTab === 'qrVerification' && <QrVerificationTab showSuccess={showSuccess} />}
         {activeTab === 'commissions' && (

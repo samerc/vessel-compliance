@@ -153,6 +153,17 @@ export const FEATURES: Feature[] = [
     keywords: 'drop drag outlook attachments downloads file documents rename move COR class inbox'
   },
   {
+    id: 'signed-scan',
+    title: 'Signed scan',
+    area: 'Fleet',
+    kind: 'view',
+    permission: 'policies:manage',
+    target: { tab: 'vessels' },
+    description:
+      'On a vessel, Policies tab: split the signed scan of a policy made outside the app into its documents, add the T&C, name the files and save them in the policy folder.',
+    keywords: 'scanner scan split pdf rename signed policy debit advice blue card endorsement terms'
+  },
+  {
     id: 'document-history',
     title: 'Earlier files of a document',
     area: 'Fleet',
@@ -338,7 +349,7 @@ export const FEATURES: Feature[] = [
     target: { tab: 'admin', sub: 'policySettings' },
     description:
       'Policy wording, banks, signatures, T&C, blue card texts, commissions, declaration and QR verification.',
-    keywords: 'banks signature terms conditions commission wording'
+    keywords: 'banks signature terms conditions commission wording signed scan file names'
   },
   {
     id: 'receipts',

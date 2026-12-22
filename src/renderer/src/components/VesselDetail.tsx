@@ -1,5 +1,5 @@
 import { imoWarning } from '../../../shared/vesselNumbers'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import {
   ArrowLeft,
   Eye,
@@ -34,8 +34,10 @@ import {
   Edit3,
   Loader2,
   Receipt,
-  History
+  History,
+  ScanLine
 } from 'lucide-react'
+import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import { useTheme } from '../contexts/ThemeContext'
 import { OfacService } from '../services/OfacService'
 import { useToast } from '../contexts/ToastContext'
@@ -4402,6 +4404,9 @@ function formatCurrency(value?: number, currency?: string): string {
 }
 
 /** One characteristic value in the policy add/edit form (shape depends on the field type) */
+// Loaded when opened: it brings the PDF reader
+const SignedScanModal = lazy(() => import('./SignedScanModal'))
+
 type PolicyFormValue = string | number | boolean | null | undefined
 
 function DynamicPoliciesView({
@@ -4428,6 +4433,9 @@ function DynamicPoliciesView({
   const [entities, setEntities] = useState<Entity[]>([])
   const [activeTypeTab, setActiveTypeTab] = useState<string>('current')
   const [collapsedPolicies, setCollapsedPolicies] = useState<Set<string>>(new Set())
+  const { hasPermission } = useAuth()
+  /** Vessel policy whose signed scan is being filed */
+  const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null)
 
@@ -4588,8 +4596,17 @@ function DynamicPoliciesView({
     setShowAddModal(true)
   }
 
-  const handleSavePolicy = async (): Promise<void> => {
+  const openSignedScan = (id: string, number: string | undefined): void => {
+    if (hasRealPolicyNumber(number)) setScanPolicyId(id)
+    else showError('Enter the policy number first: the signed files are named by it')
+  }
+
+  const handleSavePolicy = async (thenScan = false): Promise<void> => {
     if (!formTypeId) return
+    if (thenScan && !hasRealPolicyNumber(formNumber)) {
+      showError('Enter the policy number first: the signed files are named by it')
+      return
+    }
     const inverted = invertedAssuredDates(formAssureds)
     if (inverted) {
       showError(`${inverted.entityName}: the To date cannot be before the From date`)
@@ -4658,6 +4675,7 @@ function DynamicPoliciesView({
         }))
         await window.api.setVesselDynamicPolicyValues(newId, vals)
         showSuccess('Policy added')
+        if (thenScan) setScanPolicyId(newId)
       }
       setShowAddModal(false)
       onReload()
@@ -5087,6 +5105,16 @@ function DynamicPoliciesView({
                           <ExternalLink size={14} /> Open policy
                         </button>
                       )}
+                      {!linkedOf(p) && hasPermission('policies:manage') && (
+                        <button
+                          onClick={() => openSignedScan(p.id, p.policyNumber)}
+                          className="btn-secondary"
+                          title="Split the signed scan (policy, advices, blue cards, endorsements), name the files and save them in the policy folder"
+                          style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                        >
+                          <ScanLine size={14} /> Signed scan
+                        </button>
+                      )}
                       <button
                         onClick={() => openEditModal(p)}
                         className="btn-secondary"
@@ -5154,7 +5182,16 @@ function DynamicPoliciesView({
               <button onClick={() => setShowAddModal(false)} className="btn-secondary">
                 Cancel
               </button>
-              <button onClick={handleSavePolicy} className="btn-primary">
+              {!editingPolicyId && hasPermission('policies:manage') && (
+                <button
+                  onClick={() => void handleSavePolicy(true)}
+                  className="btn-secondary"
+                  title="Add the policy, then split and file its signed scan"
+                >
+                  <ScanLine size={16} /> Add and open signed scan
+                </button>
+              )}
+              <button onClick={() => void handleSavePolicy()} className="btn-primary">
                 {editingPolicyId ? 'Update' : 'Add'} Policy
               </button>
             </>
@@ -5462,6 +5499,11 @@ function DynamicPoliciesView({
           onConfirm={confirmation.onConfirm}
           onCancel={() => setConfirmation((prev) => ({ ...prev, show: false }))}
         />
+      )}
+      {scanPolicyId && (
+        <Suspense fallback={null}>
+          <SignedScanModal vesselPolicyId={scanPolicyId} onClose={() => setScanPolicyId(null)} />
+        </Suspense>
       )}
     </div>
   )

@@ -1,4 +1,10 @@
 import type { PremiumBreakdown } from '../shared/premium'
+import type {
+  ScanFile,
+  SignedScanRequest,
+  SignedScanResult,
+  SignedScanTarget
+} from '../shared/signedScan'
 import {
   ConversionVesselOverrides,
   RenewalPlan,
@@ -2584,6 +2590,19 @@ export interface Api {
   }) => Promise<
     { data: number[]; scanPages: number; tcPages: number } | { error: true; message: string }
   >
+
+  // Signed scans (a policy made outside the app). Reads may resolve with { error: true, message }
+  /** The logged-in user's scan folder */
+  scanGetFolder: () => Promise<string | null>
+  scanSetFolder: (folder: string | null) => Promise<void>
+  /** PDFs in the user's scan folder, newest first */
+  scanList: () => Promise<ScanFile[]>
+  scanRead: (scan: ScanFile) => Promise<Uint8Array>
+  /** Names, folder and T&C for a vessel's policy record */
+  scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) => Promise<SignedScanTarget>
+  /** Splits, names, adds the T&C, files everything, then removes the scan */
+  scanSave: (req: SignedScanRequest) => Promise<SignedScanResult>
+  scanOpenFolder: (vesselPolicyId: string) => Promise<void>
 }
 
 declare global {

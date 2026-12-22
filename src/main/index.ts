@@ -96,6 +96,29 @@ import type { SanctionsEntity } from './sanctions/SanctionsDatabase'
 import { normalizeText } from './sanctions/normalize'
 import type { ParsedDefect } from './workers/defectParser'
 import { findYearFolder, prepareYearFolder, writeIntoFolder } from './policyFolder'
+import {
+  assertPagesCovered,
+  buildParts,
+  listScans,
+  pdfPageCount,
+  resolveSignedFolder,
+  scanPath,
+  writeParts
+} from './services/SignedScanService'
+import {
+  SIGNED_SCAN_SETTINGS_KEY,
+  hasRealPolicyNumber,
+  parseSignedScanSettings,
+  signedScanFileName,
+  tcTypeTitle,
+  typesForCover
+} from '../shared/signedScan'
+import type {
+  ScanFile,
+  SignedScanRequest,
+  SignedScanResult,
+  SignedScanTarget
+} from '../shared/signedScan'
 import { screenParties, screeningAllows, screeningStatus } from './services/partyScreening'
 import Store from 'electron-store'
 import { createPool, type RowDataPacket } from 'mysql2/promise'
@@ -9483,6 +9506,218 @@ app.whenReady().then(() => {
       }
     }
   )
+
+  // ==================== Signed scans ====================
+  // One PDF from the user's scan folder, split by page into the signed documents of a policy made
+  // outside the app (a vessel policy record): named, completed with the T&C and filed. The
+  // renderer sends a file name, never a path: only files of the user's own scan folder are read.
+  const userScanFolder = async (userId: string): Promise<string> => {
+    const folder = await db.getUserScanFolder(userId)
+    if (!folder) throw new Error('Choose your scan folder first')
+    if (!existsSync(folder))
+      throw new Error(`Your scan folder ${folder} was not found: it was moved or is offline`)
+    return folder
+  }
+  const signedScanTarget = async (
+    vesselPolicyId: string,
+    chosenFolder?: string | null
+  ): Promise<{
+    record: NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>
+    place: { folder: string; base: string; exists: boolean } | null
+    placeError?: string
+  }> => {
+    const record = await db.getSignedScanRecord(String(vesselPolicyId))
+    if (!record) throw new Error('The policy was not found on the vessel')
+    if (record.policyDocumentId)
+      throw new Error('This policy was created in the app: use Sign on its policy page')
+    if (!hasRealPolicyNumber(record.policyNumber))
+      throw new Error(
+        'Enter the policy number on the vessel policy first: the files are named by it'
+      )
+    const year = new Date().getFullYear()
+    const open = (stored: string): string => normalize(resolveFilePath(stored))
+    try {
+      if (chosenFolder)
+        return {
+          record,
+          place: resolveSignedFolder(open(chosenFolder), record.policyNumber, year)
+        }
+      // The folder this policy's files already went to (an endorsement comes months later)
+      if (record.signedFolder && existsSync(open(record.signedFolder))) {
+        const folder = open(record.signedFolder)
+        return {
+          record,
+          place: {
+            folder,
+            base: record.vesselFolder ? open(record.vesselFolder) : dirname(folder),
+            exists: true
+          }
+        }
+      }
+      if (record.vesselFolder)
+        return {
+          record,
+          place: resolveSignedFolder(open(record.vesselFolder), record.policyNumber, year)
+        }
+      return { record, place: null }
+    } catch (err) {
+      return { record, place: null, placeError: (err as Error).message }
+    }
+  }
+  safeHandle('scan:getFolder', async (event) => {
+    const user = requireSession(event)
+    return db.getUserScanFolder(user.id)
+  })
+  safeHandle('scan:setFolder', async (event, folder: string | null) => {
+    const user = requireSession(event)
+    const dir = String(folder || '').trim()
+    if (dir && !(existsSync(dir) && statSync(dir).isDirectory()))
+      throw new Error(`The folder ${dir} was not found`)
+    await db.setUserScanFolder(user.id, dir || null)
+  })
+  safeHandle('scan:list', async (event) => {
+    const user = await requirePermission(event, 'policies:manage')
+    return listScans(await userScanFolder(user.id))
+  })
+  safeHandle('scan:read', async (event, scan: ScanFile) => {
+    const user = await requirePermission(event, 'policies:manage')
+    return new Uint8Array(readFileSync(scanPath(await userScanFolder(user.id), scan)))
+  })
+  safeHandle(
+    'scan:target',
+    async (
+      event,
+      vesselPolicyId: string,
+      chosenFolder?: string | null
+    ): Promise<SignedScanTarget> => {
+      await requirePermission(event, 'policies:manage')
+      const { record, place, placeError } = await signedScanTarget(vesselPolicyId, chosenFolder)
+      const tpl = await db.getDefaultTcTemplate(record.typeCode)
+      return {
+        policyNumber: record.policyNumber,
+        vesselName: record.vesselName,
+        typeCode: record.typeCode,
+        typeName: record.typeName,
+        folder: place?.folder || null,
+        folderExists: !!place?.exists,
+        folderError: placeError,
+        tc: !tpl ? 'none' : tpl.hasFile ? 'docx' : 'html'
+      }
+    }
+  )
+  safeHandle('scan:save', async (event, req: SignedScanRequest): Promise<SignedScanResult> => {
+    const user = await requirePermission(event, 'policies:manage')
+    const source = scanPath(await userScanFolder(user.id), req.scan)
+    const { record, place, placeError } = await signedScanTarget(
+      req.vesselPolicyId,
+      req.chosenFolder
+    )
+    if (!place) throw new Error(placeError || 'Choose the policy folder first')
+    const settings = parseSignedScanSettings(await db.getSetting(SIGNED_SCAN_SETTINGS_KEY))
+    const types = typesForCover(settings, record.typeCode)
+    const typeOf = (id: string): (typeof types)[number] => {
+      const t = types.find((x) => x.id === id)
+      if (!t) throw new Error('A document type was changed in the settings. Open the scan again.')
+      return t
+    }
+    if (!Array.isArray(req.parts) || !req.parts.length) throw new Error('Nothing to save')
+
+    const bytes = readFileSync(source)
+    const total = await pdfPageCount(bytes)
+    assertPagesCovered(
+      total,
+      req.parts.map((p) => p.pages),
+      req.leftOut || []
+    )
+
+    // The T&C of this cover goes behind the policy, numbered after its pages
+    let tc: { docx: Buffer; pageCount: number; policyNumber: string; typeTitle: string } | null =
+      null
+    if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy')) {
+      const tpl = await db.getDefaultTcTemplate(record.typeCode)
+      if (tpl) {
+        const docx = tpl.hasFile ? await db.getTcTemplateFileById(tpl.id) : null
+        if (!docx)
+          throw new Error(
+            'The T&C of this cover is written in the app. Adding it to a scan needs its Word file: upload it in Policy Settings, T&C Templates.'
+          )
+        tc = {
+          docx: docx as Buffer,
+          pageCount: Number(tpl.pageCount) || 0,
+          policyNumber: record.policyNumber,
+          typeTitle: tcTypeTitle(record.typeCode, record.typeName)
+        }
+      }
+    }
+    const built = await buildParts(
+      bytes,
+      req.parts.map((p) => {
+        const type = typeOf(p.typeId)
+        if (type.kind === 'endorsement' && !(p.endorsementNumber?.trim() && p.subject?.trim()))
+          throw new Error('Enter the number and the subject of the endorsement')
+        return {
+          fileName: signedScanFileName(settings, type, record, p),
+          pages: p.pages,
+          tc: type.kind === 'policy' ? tc : null
+        }
+      })
+    )
+
+    // Everything is ready: only now is something written
+    if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
+    const paths = await writeParts(place.folder, built)
+    await db.setSignedScanFolder(
+      req.vesselPolicyId,
+      record.vesselId,
+      canonicalizeFilePath(place.folder),
+      canonicalizeFilePath(place.base)
+    )
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UPLOAD',
+      module: 'Policies',
+      entityType: 'policy',
+      entityId: req.vesselPolicyId,
+      entityName: record.policyNumber,
+      details: `Filed the signed scan of ${record.policyNumber} (${record.vesselName}): ${paths.map((p) => basename(p)).join('; ')}`
+    }).catch(() => {})
+
+    // The files are saved and read back: the scan goes to the Recycle Bin (a network folder has
+    // none: deleted)
+    let scanDeleteError: string | undefined
+    try {
+      // The T&C conversion takes a while: a new scan saved under the same name is not ours
+      scanPath(dirname(source), req.scan)
+      await shell.trashItem(source)
+    } catch {
+      try {
+        unlinkSync(scanPath(dirname(source), req.scan))
+      } catch (err) {
+        scanDeleteError = (err as Error).message
+      }
+    }
+    return {
+      folder: place.folder,
+      files: paths.map((path, i) => ({
+        path,
+        name: basename(path),
+        pages: built[i].pages,
+        tcPages: built[i].tcPages
+      })),
+      scanDeleteError
+    }
+  })
+  safeHandle('scan:openFolder', async (event, vesselPolicyId: string) => {
+    requireSession(event)
+    const record = await db.getSignedScanRecord(String(vesselPolicyId))
+    if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
+    const folder = normalize(resolveFilePath(record.signedFolder))
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} was not found: it was moved, renamed or is offline`)
+    const err = await shell.openPath(folder)
+    if (err) throw new Error(err)
+  })
 
   // ==================== File Manager ====================
   // File Manager operations are confined to the configured root folder (local or its

@@ -1,4 +1,5 @@
 import { vesselNumber } from '../../../shared/vesselNumbers'
+import { tcTypeTitle } from '../../../shared/signedScan'
 import { saveFile, savePolicyFile } from '../utils/saveFile'
 import {
   Document,
@@ -5606,19 +5607,6 @@ export async function exportPolicyPdfWithTC(policyId: string): Promise<void> {
   } catch {
     /* non-critical */
   }
-}
-
-/** Type name for a T&C footer that has none of its own */
-function tcTypeTitle(typeCode: string, typeName?: string | null): string {
-  const map: Record<string, string> = {
-    P: 'P&I',
-    H: 'Hull',
-    W: 'War Risk',
-    F: 'FD&D',
-    L: 'Loss of Hire',
-    C: 'Cargo'
-  }
-  return map[typeCode] || typeName || 'Insurance'
 }
 
 /** Pages of the policy and of its Word T&C, as the PDF converter lays them out */

@@ -1,0 +1,179 @@
+// Signed scans: one scanned PDF holds a policy's signed documents. The user splits it by page,
+// gives each part a document type and the app names, completes (T&C) and files them.
+// Shared by the scanner window, its settings and the main process.
+
+/** What the app does with a part: add the T&C, ask an endorsement's number and subject, or only name it */
+export type SignedScanKind = 'policy' | 'endorsement' | 'document'
+
+export interface SignedScanType {
+  id: string
+  /** The {type} part of the file name; an endorsement's may hold {number} and {subject} */
+  name: string
+  kind: SignedScanKind
+  /** Policy type codes it is offered for (H, P, W...); empty = every cover */
+  covers: string[]
+}
+
+export interface SignedScanSettings {
+  /** File name: {policy_number}, {vessel}, {cover}, {type} */
+  pattern: string
+  types: SignedScanType[]
+}
+
+/** A PDF waiting in the user's scan folder; size + time tell a file replaced under the same name */
+export interface ScanFile {
+  name: string
+  size: number
+  modified: number
+}
+
+export interface SignedScanPart {
+  typeId: string
+  /** 0-based pages of the scan, in order */
+  pages: number[]
+  endorsementNumber?: string
+  subject?: string
+}
+
+export interface SignedScanRequest {
+  vesselPolicyId: string
+  scan: ScanFile
+  parts: SignedScanPart[]
+  /** Pages the user chose to leave out: every page must be in a part or here */
+  leftOut: number[]
+  /** A folder chosen by the user instead of the suggested one */
+  chosenFolder?: string | null
+}
+
+export interface SignedScanResult {
+  folder: string
+  files: { path: string; name: string; pages: number; tcPages: number }[]
+  /** The scan could not be deleted (the files are saved) */
+  scanDeleteError?: string
+}
+
+/** Where the files of a vessel's policy record go, and its T&C */
+export interface SignedScanTarget {
+  policyNumber: string
+  vesselName: string
+  typeCode: string
+  typeName: string
+  /** null = the vessel has no policy folder yet: the user chooses one */
+  folder: string | null
+  /** false = the folder is created when saving */
+  folderExists: boolean
+  folderError?: string
+  /** none = no T&C for this cover; html = written in the app (cannot be added to a scan) */
+  tc: 'none' | 'docx' | 'html'
+}
+
+export const SIGNED_SCAN_SETTINGS_KEY = 'signed_scan_settings'
+
+export const DEFAULT_SIGNED_SCAN_SETTINGS: SignedScanSettings = {
+  pattern: '{policy_number} - {vessel} - {type}',
+  types: [
+    { id: 'policy', name: 'Policy', kind: 'policy', covers: [] },
+    { id: 'debit', name: 'Debit Advice', kind: 'document', covers: [] },
+    { id: 'credit', name: 'Credit Advice', kind: 'document', covers: [] },
+    { id: 'bbc', name: 'Blue Card BBC', kind: 'document', covers: ['P'] },
+    { id: 'wrc', name: 'Blue Card WRC', kind: 'document', covers: ['P'] },
+    { id: 'mlc42', name: 'Blue Card MLC 4.2', kind: 'document', covers: ['P'] },
+    { id: 'mlc252', name: 'Blue Card MLC 2.5.2', kind: 'document', covers: ['P'] },
+    {
+      id: 'endorsement',
+      name: 'End. {number} - {subject}',
+      kind: 'endorsement',
+      covers: []
+    }
+  ]
+}
+
+export function parseSignedScanSettings(raw: string | null | undefined): SignedScanSettings {
+  if (!raw) return DEFAULT_SIGNED_SCAN_SETTINGS
+  try {
+    const p = JSON.parse(raw) as Partial<SignedScanSettings>
+    const types = (Array.isArray(p.types) ? p.types : [])
+      .filter((t) => t && t.id && typeof t.name === 'string' && t.name.trim())
+      .map((t) => ({
+        id: String(t.id),
+        name: t.name,
+        kind: t.kind === 'policy' || t.kind === 'endorsement' ? t.kind : ('document' as const),
+        covers: Array.isArray(t.covers) ? t.covers.map(String) : []
+      }))
+    return {
+      pattern:
+        typeof p.pattern === 'string' && p.pattern.includes('{type}')
+          ? p.pattern
+          : DEFAULT_SIGNED_SCAN_SETTINGS.pattern,
+      types: types.length ? types : DEFAULT_SIGNED_SCAN_SETTINGS.types
+    }
+  } catch {
+    return DEFAULT_SIGNED_SCAN_SETTINGS
+  }
+}
+
+export function typesForCover(settings: SignedScanSettings, code: string): SignedScanType[] {
+  return settings.types.filter((t) => !t.covers.length || t.covers.includes(code))
+}
+
+/** A type's name on screen: the endorsement's placeholders are not shown */
+export function signedScanTypeLabel(t: SignedScanType): string {
+  return t.kind === 'endorsement' ? 'Endorsement' : t.name
+}
+
+/** Characters Windows refuses in a file name become "-"; no double spaces, no dot at the end */
+export function safeFileName(s: string): string {
+  return (
+    s
+      .replace(/["<>|?*]+/g, '')
+      .replace(/\s*:\s*/g, ' - ')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[/\\\u0000-\u001f]+/g, '-')
+      .replace(/\s+/g, ' ')
+      .replace(/[. ]+$/, '')
+      .trim()
+  )
+}
+
+/** The file name (with .pdf) of one part */
+export function signedScanFileName(
+  settings: SignedScanSettings,
+  type: SignedScanType,
+  v: { policyNumber: string; vesselName: string; typeName: string },
+  part: { endorsementNumber?: string; subject?: string } = {}
+): string {
+  // Function replacers: a "$" in a subject is not a replacement pattern
+  const typeText = type.name
+    .replace(/\{number\}/gi, () => (part.endorsementNumber || '').trim())
+    .replace(/\{subject\}/gi, () => (part.subject || '').trim())
+  const values: Record<string, string> = {
+    policy_number: v.policyNumber,
+    vessel: v.vesselName,
+    cover: v.typeName,
+    type: typeText
+  }
+  const name = settings.pattern.replace(
+    /\{(policy_number|vessel|cover|type)\}/gi,
+    (_m, k: string) => values[k.toLowerCase()] || ''
+  )
+  return `${safeFileName(name)}.pdf`
+}
+
+/** A record with no real number yet cannot name its files */
+export function hasRealPolicyNumber(n: string | null | undefined): boolean {
+  const s = String(n || '').trim()
+  return !!s && !/^POL-DRAFT-/i.test(s) && !/RENEWED - PLEASE VERIFY/i.test(s)
+}
+
+/** Type name for a T&C footer that has none of its own */
+export function tcTypeTitle(typeCode: string, typeName?: string | null): string {
+  const map: Record<string, string> = {
+    P: 'P&I',
+    H: 'Hull',
+    W: 'War Risk',
+    F: 'FD&D',
+    L: 'Loss of Hire',
+    C: 'Cargo'
+  }
+  return map[typeCode] || typeName || 'Insurance'
+}

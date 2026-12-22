@@ -5910,6 +5910,21 @@ export class MySQLAdapter {
         if ((vpfCol as RowDataPacket[]).length === 0) {
           await this.pool.query('ALTER TABLE vessels ADD COLUMN policy_folder VARCHAR(1024) NULL')
         }
+        // Signed scans: the folder of a record's signed files, and each user's scan folder
+        const [ssfCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'signed_folder'"
+        )) as QueryRows
+        if ((ssfCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE vessel_dynamic_policies ADD COLUMN signed_folder VARCHAR(1024) NULL'
+          )
+        }
+        const [usfCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM users LIKE 'scan_folder'"
+        )) as QueryRows
+        if ((usfCol as RowDataPacket[]).length === 0) {
+          await this.pool.query('ALTER TABLE users ADD COLUMN scan_folder VARCHAR(1024) NULL')
+        }
       } catch {
         /* idempotent migration: already applied or not applicable */
       }
@@ -17080,6 +17095,77 @@ export class MySQLAdapter {
           SET v.policy_folder = ? WHERE pd.id = ?`,
       [vesselFolder, policyId]
     )
+  }
+
+  // ---- Signed scans (SignedScanService) ----
+
+  /** The folder a user's scanner saves to, as that user sees it (not mapped) */
+  async getUserScanFolder(userId: string): Promise<string | null> {
+    if (!this.pool) throw new Error('DB not connected')
+    const [rows] = (await this.pool.query('SELECT scan_folder FROM users WHERE id = ?', [
+      userId
+    ])) as [RowDataPacket[], unknown]
+    return (rows[0]?.scan_folder as string) || null
+  }
+
+  async setUserScanFolder(userId: string, folder: string | null): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.pool.execute('UPDATE users SET scan_folder = ? WHERE id = ?', [folder, userId])
+  }
+
+  /** What a signed scan needs from the vessel's policy record */
+  async getSignedScanRecord(vesselPolicyId: string): Promise<{
+    vesselId: string
+    vesselName: string
+    policyNumber: string
+    typeCode: string
+    typeName: string
+    policyDocumentId: string | null
+    signedFolder: string | null
+    vesselFolder: string | null
+  } | null> {
+    if (!this.pool) throw new Error('DB not connected')
+    const [rows] = (await this.pool.query(
+      `SELECT v.id AS vesselId, v.name AS vesselName, vdp.policy_number AS policyNumber,
+              pt.code AS typeCode, pt.name AS typeName, pd.id AS policyDocumentId,
+              vdp.signed_folder AS signedFolder, v.policy_folder AS vesselFolder
+         FROM vessel_dynamic_policies vdp
+         JOIN vessels v ON v.id = vdp.vessel_id
+         JOIN policy_types pt ON pt.id = vdp.policy_type_id
+         LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id
+        WHERE vdp.id = ?`,
+      [vesselPolicyId]
+    )) as [RowDataPacket[], unknown]
+    const r = rows[0]
+    if (!r) return null
+    return {
+      vesselId: r.vesselId,
+      vesselName: r.vesselName || '',
+      policyNumber: String(r.policyNumber || '').trim(),
+      typeCode: r.typeCode || '',
+      typeName: r.typeName || '',
+      policyDocumentId: r.policyDocumentId || null,
+      signedFolder: r.signedFolder || null,
+      vesselFolder: r.vesselFolder || null
+    }
+  }
+
+  /** Remembers the record's folder, and the vessel's for its next policy */
+  async setSignedScanFolder(
+    vesselPolicyId: string,
+    vesselId: string,
+    folder: string,
+    vesselFolder: string
+  ): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.pool.execute('UPDATE vessel_dynamic_policies SET signed_folder = ? WHERE id = ?', [
+      folder,
+      vesselPolicyId
+    ])
+    await this.pool.execute('UPDATE vessels SET policy_folder = ? WHERE id = ?', [
+      vesselFolder,
+      vesselId
+    ])
   }
 
   /** vesselId -> the folder chosen at its last conversion */

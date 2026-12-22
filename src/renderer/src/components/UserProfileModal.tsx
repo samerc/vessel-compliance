@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { Key, User as UserIcon, Shield, Loader2 } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { FolderOpen, Key, User as UserIcon, Shield, Loader2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { Modal, Field } from './ui'
@@ -9,13 +9,32 @@ interface UserProfileModalProps {
 }
 
 export default function UserProfileModal({ onClose }: UserProfileModalProps): React.JSX.Element {
-  const { user, changePassword } = useAuth()
+  const { user, changePassword, hasPermission } = useAuth()
   const { showSuccess, showError } = useToast()
 
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [changingPassword, setChangingPassword] = useState(false)
+
+  // The folder this user's scanner saves to (Signed scan on the vessel page reads it)
+  const [scanFolder, setScanFolder] = useState('')
+  useEffect(() => {
+    void window.api.scanGetFolder().then((f) => {
+      if (typeof f === 'string') setScanFolder(f)
+    })
+  }, [])
+  const chooseScanFolder = async (): Promise<void> => {
+    const dir = await window.api.dialogOpenFolder(scanFolder || undefined)
+    if (!dir || typeof dir !== 'string') return
+    try {
+      await window.api.scanSetFolder(dir)
+      setScanFolder(dir)
+      showSuccess('Scan folder saved')
+    } catch (error) {
+      showError((error instanceof Error && error.message) || 'Failed to save the scan folder')
+    }
+  }
 
   const handlePasswordChange = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -92,6 +111,27 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps): Re
           </div>
         </div>
       </div>
+
+      {hasPermission('policies:manage') && (
+        <div className="form-section">
+          <h4 className="form-section-title">Scan folder</h4>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span
+              className="muted"
+              style={{ flex: 1, fontSize: '0.82rem', overflowWrap: 'anywhere' }}
+            >
+              {scanFolder || 'Not set. The folder your scanner saves signed policies to.'}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => void chooseScanFolder()}
+            >
+              <FolderOpen size={14} /> {scanFolder ? 'Change' : 'Choose'}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="form-section">
         <h4 className="form-section-title">Change password</h4>

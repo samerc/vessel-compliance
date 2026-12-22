@@ -1015,7 +1015,7 @@ function App(): React.JSX.Element {
                   }}
                   className="hover-effect"
                 >
-                  <KeyRound size={14} /> Change Password
+                  <KeyRound size={14} /> My Profile
                 </button>
                 <div
                   style={{

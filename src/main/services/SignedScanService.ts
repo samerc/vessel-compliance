@@ -1,0 +1,168 @@
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs'
+import { tmpdir } from 'os'
+import { basename, dirname, join, normalize } from 'path'
+import { PDFDocument } from 'pdf-lib'
+import { findYearFolder, writeIntoFolder } from '../policyFolder'
+import { appendTcToPdf, countPdfPages, removeTempFiles } from './DocxToPdfService'
+import { safeFileName } from '../../shared/signedScan'
+import type { ScanFile } from '../../shared/signedScan'
+
+/** The PDFs in a scan folder, newest first */
+export function listScans(folder: string): ScanFile[] {
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.pdf$/i.test(e.name))
+    .flatMap((e) => {
+      try {
+        const st = statSync(join(folder, e.name))
+        return [{ name: e.name, size: st.size, modified: Math.round(st.mtimeMs) }]
+      } catch {
+        return [] // removed meanwhile
+      }
+    })
+    .sort((a, b) => b.modified - a.modified)
+}
+
+/** The scan's path; refuses a name outside the folder and a file that is gone or was replaced */
+export function scanPath(folder: string, scan: ScanFile): string {
+  if (!scan?.name || basename(scan.name) !== scan.name || !/\.pdf$/i.test(scan.name))
+    throw new Error('Invalid scan name')
+  const p = join(folder, scan.name)
+  if (!existsSync(p)) throw new Error(`${scan.name} is no longer in the scan folder`)
+  const st = statSync(p)
+  if (st.size !== scan.size || Math.round(st.mtimeMs) !== scan.modified)
+    throw new Error(`${scan.name} was changed since it was opened. Retrieve it again.`)
+  return p
+}
+
+const YEAR_FOLDER_RE = /^(?:19|20)\d\d(?:-\d+)?$/
+
+function holdsNumber(dir: string, number: string): boolean {
+  const n = safeFileName(number).toLowerCase()
+  if (!n) return false
+  try {
+    return readdirSync(dir, { withFileTypes: true }).some((e) => {
+      const f = e.name.toLowerCase()
+      return e.isFile() && f.startsWith(n) && !/[a-z0-9]/.test(f.charAt(n.length))
+    })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The folder of a policy made outside the app, from the vessel's folder (`base`): the one that
+ * already holds a file of this policy number (its Word file), else the year folder a policy
+ * created in the app would get. A year folder chosen by the user is used as it is.
+ */
+export function resolveSignedFolder(
+  chosen: string,
+  policyNumber: string,
+  year: number
+): { folder: string; base: string; exists: boolean } {
+  const dir = normalize(chosen).replace(/[\\/]+$/, '')
+  if (YEAR_FOLDER_RE.test(basename(dir))) {
+    if (!existsSync(dir)) throw new Error(`The folder ${dir} was not found`)
+    return { folder: dir, base: dirname(dir), exists: true }
+  }
+  if (existsSync(dir)) {
+    const years = readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && YEAR_FOLDER_RE.test(e.name))
+      .map((e) => join(dir, e.name))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    const own = [...years, dir].find((d) => holdsNumber(d, policyNumber))
+    if (own) return { folder: own, base: dir, exists: true }
+  }
+  const { folder, exists } = findYearFolder(dir, year)
+  return { folder, base: dir, exists }
+}
+
+export async function pdfPageCount(data: Buffer): Promise<number> {
+  try {
+    return (await PDFDocument.load(data)).getPageCount()
+  } catch (err) {
+    throw new Error(
+      'The scan could not be read: it is protected, damaged or still being written by the scanner.',
+      { cause: err }
+    )
+  }
+}
+
+/** Every page of the scan is in exactly one part or left out */
+export function assertPagesCovered(total: number, parts: number[][], leftOut: number[]): void {
+  const all = [...parts.flat(), ...leftOut]
+  if (
+    all.some((p) => !Number.isInteger(p) || p < 0 || p >= total) ||
+    new Set(all).size !== all.length ||
+    all.length !== total ||
+    parts.some((p) => p.length === 0)
+  )
+    throw new Error('Some pages of the scan have no document type. Check the split and try again.')
+}
+
+export interface BuiltPart {
+  fileName: string
+  data: Uint8Array
+  pages: number
+  tcPages: number
+}
+
+/** Splits the scan and adds the T&C behind the parts that have one. Nothing is written yet. */
+export async function buildParts(
+  scan: Buffer,
+  parts: {
+    fileName: string
+    pages: number[]
+    tc?: { docx: Buffer; pageCount: number; policyNumber: string; typeTitle: string } | null
+  }[]
+): Promise<BuiltPart[]> {
+  const src = await PDFDocument.load(scan)
+  const out: BuiltPart[] = []
+  for (const [i, part] of parts.entries()) {
+    const pdf = await PDFDocument.create()
+    for (const page of await pdf.copyPages(src, part.pages)) pdf.addPage(page)
+    let data = await pdf.save()
+    let tcPages = 0
+    if (part.tc) {
+      const r = await appendTcToPdf(
+        Buffer.from(data),
+        part.tc.docx,
+        tmpdir(),
+        `signed_scan_${process.pid}_${Date.now()}_${i}`,
+        part.tc.policyNumber,
+        part.tc.typeTitle,
+        part.tc.pageCount
+      )
+      try {
+        data = new Uint8Array(readFileSync(r.pdfPath))
+        tcPages = r.tcPages
+      } finally {
+        removeTempFiles(r.tempFiles)
+      }
+    }
+    out.push({ fileName: part.fileName, data, pages: part.pages.length, tcPages })
+  }
+  return out
+}
+
+/** Writes the files and reads each one back; on any failure the ones already written are removed */
+export async function writeParts(folder: string, built: BuiltPart[]): Promise<string[]> {
+  const written: string[] = []
+  try {
+    for (const b of built) {
+      const p = writeIntoFolder(folder, b.fileName, b.data)
+      written.push(p)
+      if ((await countPdfPages(p)) !== b.pages + b.tcPages)
+        throw new Error(`${basename(p)} was not saved completely`)
+    }
+    return written
+  } catch (err) {
+    for (const p of written) {
+      try {
+        unlinkSync(p)
+      } catch {
+        /* left behind: the error below is what matters */
+      }
+    }
+    throw err
+  }
+}

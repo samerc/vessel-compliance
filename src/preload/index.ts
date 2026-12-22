@@ -1670,7 +1670,17 @@ const api: Api = {
     filePrefix: string
     policyNumber?: string
     policyTypeTitle?: string
-  }) => ipcRenderer.invoke('tcScan:append', data)
+  }) => ipcRenderer.invoke('tcScan:append', data),
+
+  // Signed scans (a policy made outside the app)
+  scanGetFolder: () => ipcRenderer.invoke('scan:getFolder'),
+  scanSetFolder: (folder: string | null) => ipcRenderer.invoke('scan:setFolder', folder),
+  scanList: () => ipcRenderer.invoke('scan:list'),
+  scanRead: (scan) => ipcRenderer.invoke('scan:read', scan),
+  scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) =>
+    ipcRenderer.invoke('scan:target', vesselPolicyId, chosenFolder),
+  scanSave: (req) => ipcRenderer.invoke('scan:save', req),
+  scanOpenFolder: (vesselPolicyId: string) => ipcRenderer.invoke('scan:openFolder', vesselPolicyId)
 }
 
 // Expose curated API to renderer via context bridge

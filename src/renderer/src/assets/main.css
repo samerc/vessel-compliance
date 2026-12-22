@@ -1590,3 +1590,130 @@ tr.drag-row-drop-before > td {
 tr.drag-row-drop-after > td {
   box-shadow: inset 0 -3px 0 var(--accent-primary);
 }
+
+/* Signed scan: pages split into documents (left), document types to drop them on (right) */
+.scan-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 18px;
+  align-items: start;
+}
+.scan-types {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scan-part {
+  border: 1px solid var(--table-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--bg-card);
+}
+.scan-part.dragging {
+  opacity: 0.5;
+}
+.scan-drag {
+  cursor: grab;
+}
+.scan-part header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.scan-part header select {
+  margin-left: auto;
+  width: 200px;
+}
+.scan-end {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.scan-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 0;
+}
+.scan-thumb-wrap {
+  display: flex;
+  align-items: center;
+  margin-right: 4px;
+}
+.scan-thumb {
+  padding: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  cursor: zoom-in;
+}
+.scan-thumb span {
+  display: block;
+  padding: 3px 0;
+}
+.scan-thumb:hover {
+  border-color: var(--accent-primary);
+}
+.scan-cut {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 5px;
+  margin-right: 4px;
+  border: 1px dashed transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.scan-cut:hover,
+.scan-cut:focus-visible {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--accent-tint);
+}
+.scan-type {
+  border: 1px dashed var(--input-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.scan-type.over {
+  border-color: var(--accent-primary);
+  background: var(--accent-tint-strong);
+}
+.scan-type-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.scan-type-file {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.scan-note {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+  color: var(--info);
+}
+.scan-folder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+}
+@media (max-width: 900px) {
+  .scan-layout {
+    grid-template-columns: 1fr;
+  }
+}

@@ -203,5 +203,5 @@ cover type and the awkward cases.
 
 ## To-do outside the plan
 
-- **Signing when policies launch**: SETTLED 2026-12-22. Policies signed outside the app are recorded with "Signed by hand..." and the scan (user: "it's enough"); the user has another scanning idea to discuss.
+- **Signing when policies launch**: SETTLED 2026-12-22. Policies signed outside the app are recorded with "Signed by hand..." and the scan (user: "it's enough"); the scanning idea = Signed scans, BUILT 2026-12-22 for policies made outside the app (see policies.md); its email step waits for the user's template.
 - **Signed-policy lock**: BUILT 2026-12-22 (see policies.md "Signed = locked, in the backend too").

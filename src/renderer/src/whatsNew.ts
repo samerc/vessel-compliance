@@ -31,6 +31,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         tag: 'New',
+        text: 'Signed scan (vessel page, Policies tab, for policies made outside the app): retrieve the signed set from your scan folder, split it, drag each document onto its type, and save everything at once. The files are named and put in the policy folder, and the T&C are added behind the policy with the page numbers continuing. Document types and file names are set in Policy Settings, Signed Scans; your scan folder in My Profile.',
+        featureId: 'signed-scan'
+      },
+      {
+        tag: 'New',
         text: "Renew dialog: renew one vessel or several of its fleet together. Each vessel comes in with last year's terms: from its policy, or from its vessel record and last quotation (the record wins where they differ, and the dialog shows where). It shows last year's premium before and after NCB / UPCC, asks which alternative was taken, and pro-rata vessels renew for a full year. Vessels from different quotations keep their own deductibles and conditions."
       },
       {
