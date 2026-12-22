@@ -1443,6 +1443,8 @@ const api: Api = {
   policyUpdate: (id: string, fields) => ipcRenderer.invoke('policy:update', id, fields),
   policyAssignNumber: (id: string) => ipcRenderer.invoke('policy:assignNumber', id),
   policySignByHand: (id: string) => ipcRenderer.invoke('policy:signByHand', id),
+  policyUnlockSigned: (id: string, reason: string) =>
+    ipcRenderer.invoke('policy:unlockSigned', id, reason),
   policySetInstalments: (policyId: string, instalments) =>
     ipcRenderer.invoke('policy:setInstalments', policyId, instalments),
   policySetAddresses: (policyId: string, addresses) =>

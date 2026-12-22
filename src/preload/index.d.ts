@@ -2148,6 +2148,8 @@ export interface Api {
   policyUpdate: (id: string, fields: Record<string, unknown>) => Promise<void>
   policyAssignNumber: (id: string) => Promise<{ success: true; policyNumber: string }>
   policySignByHand: (id: string) => Promise<{ success: true; policyNumber: string }>
+  /** Admin only: a signed policy back to unsigned (reason logged) */
+  policyUnlockSigned: (id: string, reason: string) => Promise<{ success: true }>
   policySetInstalments: (
     policyId: string,
     instalments: {

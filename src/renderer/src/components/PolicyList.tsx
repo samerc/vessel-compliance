@@ -642,19 +642,21 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                       </td>
                     )}
                     <td style={{ textAlign: 'right' }}>
-                      {visibleSet.has('actions') && hasPermission('policies:manage') && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setDeleteConfirm({ show: true, policy: p })
-                          }}
-                          className="btn-ghost btn-icon btn-sm"
-                          style={{ color: 'var(--danger)' }}
-                          title="Delete policy"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      )}
+                      {visibleSet.has('actions') &&
+                        hasPermission('policies:manage') &&
+                        !p.signedAt && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setDeleteConfirm({ show: true, policy: p })
+                            }}
+                            className="btn-ghost btn-icon btn-sm"
+                            style={{ color: 'var(--danger)' }}
+                            title="Delete policy"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
                     </td>
                   </tr>
                 )

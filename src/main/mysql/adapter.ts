@@ -20394,7 +20394,7 @@ export class MySQLAdapter {
                     pd.timezone, pd.premium_amount as premiumAmount,
                     pd.commission_percent as commissionPercent,
                     pd.created_at as createdAt,
-                    pd.exported_at as exportedAt,
+                    pd.exported_at as exportedAt, pd.signed_at as signedAt,
                     v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
                     COALESCE(ce.name, q.co_name, e.name) as customerName,
                     qt.code as quotationTypeCode, qt.name as quotationTypeName,
@@ -28206,6 +28206,24 @@ export class MySQLAdapter {
     )
     // Files stored before this signing do not carry the signature
     await this.clearPolicyExportFiles(policyId)
+  }
+
+  /**
+   * Admin unlock of a signed policy (signed by mistake): back to unsigned, so it can be edited
+   * again; the frozen exports and the files stored at signing are dropped. Returns false when
+   * the policy was not signed.
+   */
+  async unlockSignedPolicy(policyId: string): Promise<boolean> {
+    if (!this.pool) return false
+    const [res] = (await this.pool.execute(
+      `UPDATE policy_documents
+          SET signed_by = NULL, signed_at = NULL, signed_method = NULL, export_snapshot = NULL
+        WHERE id = ? AND signed_at IS NOT NULL`,
+      [policyId]
+    )) as [ResultSetHeader, unknown]
+    if (!res.affectedRows) return false
+    await this.clearPolicyExportFiles(policyId)
+    return true
   }
 
   async getPolicySignature(

@@ -51,6 +51,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'Improved',
+        text: 'A signed policy (in the app or by hand) can no longer be edited or deleted: changes go through an endorsement or a new revision. An administrator can unlock a policy signed by mistake, giving a reason that goes into the activity log.'
+      },
+      {
+        tag: 'Improved',
         text: "Creating a Hull policy fills the vessel record's empty fields from the quotation: H&M and IV values, deductible, AMD, General Average, NCB / UPCC, coverage code (e.g. 280) and, when there is no IV, the H&M premium before discounts. What was already typed on the record stays."
       },
       {

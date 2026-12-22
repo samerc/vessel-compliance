@@ -30,7 +30,8 @@ import {
   PenTool,
   LayoutList,
   CalendarDays,
-  FolderOpen
+  FolderOpen,
+  Unlock
 } from 'lucide-react'
 import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import { createPortal } from 'react-dom'
@@ -89,7 +90,7 @@ import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { Modal, Field, Tabs } from './ui'
 import RenewDialog from './RenewDialog'
 import { ScreeningBadge } from './ScreeningPanel'
-import { confirmDialog, alertDialog } from './DialogHost'
+import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
 import { useUnsavedGuard, confirmLeave } from '../utils/useUnsavedGuard'
@@ -542,7 +543,7 @@ export default function PolicyDetail({
   >([])
 
   const { showError, showSuccess } = useToast()
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const { theme } = useTheme()
   const isLight = theme === 'light' || theme === 'aurora'
 
@@ -1805,6 +1806,26 @@ export default function PolicyDetail({
     }
   }
 
+  // Admin only: a policy signed by mistake goes back to unsigned (the reason is logged)
+  const handleUnlockSigned = async (): Promise<void> => {
+    if (!policy) return
+    const reason = await promptDialog(
+      `Unlock signed policy ${policy.policyNumber}? It goes back to unsigned: it can be edited again, the frozen exports are dropped and it must be signed again. A signed policy is normally changed with an endorsement or a new revision.\n\nReason for unlocking:`
+    )
+    if (reason == null) return
+    if (!reason.trim()) {
+      showError('Give the reason for unlocking')
+      return
+    }
+    try {
+      await window.api.policyUnlockSigned(policyId, reason.trim())
+      showSuccess('Policy unlocked')
+      await loadData()
+    } catch (err) {
+      showError(errMessage(err, 'Failed to unlock the policy'))
+    }
+  }
+
   // Signed in wet ink: the scan gets the T&C added (saved in the policy folder), then the
   // policy is recorded as signed and locked
   const handleSignByHand = async (): Promise<void> => {
@@ -2231,6 +2252,15 @@ export default function PolicyDetail({
               {policy.signedAt && ` · ${formatDateShort(policy.signedAt)}`}
             </span>
           )}
+          {isSigned && user?.role === 'admin' && (
+            <button
+              className="btn-ghost btn-sm"
+              onClick={() => void handleUnlockSigned()}
+              title="Administrator: put a policy signed by mistake back to unsigned (reason required)"
+            >
+              <Unlock size={14} /> Unlock
+            </button>
+          )}
 
           {/* Exports frozen badge */}
           {isSigned && policy.exportSnapshot && (
@@ -2530,7 +2560,7 @@ export default function PolicyDetail({
                 document.body
               )}
           </div>
-          {hasPermission('policies:manage') && (
+          {hasPermission('policies:manage') && !isSigned && (
             <button
               onClick={() =>
                 setConfirmation({

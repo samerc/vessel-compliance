@@ -6384,11 +6384,31 @@ app.whenReady().then(() => {
 
   // Bookkeeping writes, not user edits: left out of the activity log
   const QUIET_POLICY_FIELDS = new Set(['exportSnapshot', 'exportedAt', 'quotationBaseline'])
+  // A signed policy (in the app or by hand) is locked: changes go through an endorsement or a
+  // new revision. Only the bookkeeping the exports write after signing still passes.
+  const SIGNED_POLICY_WRITABLE = new Set([
+    'exportSnapshot',
+    'exportedAt',
+    'quotationBaseline',
+    'signingPages',
+    'signingTotal'
+  ])
+  const SIGNED_LOCK_MESSAGE =
+    'This policy is signed and locked. Change it with an endorsement or a new revision (an administrator can unlock it).'
+  const assertPolicyNotSigned = async (policyId: string): Promise<void> => {
+    const p = await db.getPolicyDocumentById(String(policyId))
+    if (p?.signedAt) throw new Error(SIGNED_LOCK_MESSAGE)
+  }
   safeHandle(
     'policy:update',
     async (event, id: string, fields: Parameters<typeof db.updatePolicyDocument>[1]) => {
       const user = await requirePermission(event, 'policies:manage')
       const before = await db.getPolicyDocumentById(id).catch(() => null)
+      if (
+        before?.signedAt &&
+        Object.keys(fields).some((k) => fields[k] !== undefined && !SIGNED_POLICY_WRITABLE.has(k))
+      )
+        throw new Error(SIGNED_LOCK_MESSAGE)
       const result = await db.updatePolicyDocument(id, fields)
       try {
         const changedKeys = Object.keys(fields).filter((k) => fields[k] !== undefined)
@@ -6431,6 +6451,7 @@ app.whenReady().then(() => {
     'policy:setInstalments',
     async (event, policyId: string, instalments: Parameters<typeof db.setPolicyInstalments>[1]) => {
       await requirePermission(event, 'policies:manage')
+      await assertPolicyNotSigned(policyId)
       return db.setPolicyInstalments(policyId, instalments)
     }
   )
@@ -6438,6 +6459,7 @@ app.whenReady().then(() => {
     'policy:setAddresses',
     async (event, policyId: string, addresses: Parameters<typeof db.setPolicyAddresses>[1]) => {
       await requirePermission(event, 'policies:manage')
+      await assertPolicyNotSigned(policyId)
       return db.setPolicyAddresses(policyId, addresses)
     }
   )
@@ -6448,7 +6470,34 @@ app.whenReady().then(() => {
   })
   safeHandle('policy:delete', async (event, id: string) => {
     await requirePermission(event, 'policies:manage')
+    const p = await db.getPolicyDocumentById(String(id))
+    if (p?.signedAt)
+      throw new Error(
+        'A signed policy cannot be deleted. Cancel it, or ask an administrator to unlock it first.'
+      )
     return db.deletePolicyDocument(id)
+  })
+  // Admin only: a policy signed by mistake goes back to unsigned (reason in the activity log)
+  safeHandle('policy:unlockSigned', async (event, policyId: string, reason: string) => {
+    const user = requireSession(event)
+    if (user.role !== 'admin') throw new Error('Only an administrator can unlock a signed policy')
+    const why = String(reason || '').trim()
+    if (!why) throw new Error('Give the reason for unlocking')
+    const before = await db.getPolicyDocumentById(String(policyId))
+    if (!before) throw new Error('Policy not found')
+    if (!(await db.unlockSignedPolicy(String(policyId))))
+      throw new Error('This policy is not signed')
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UNLOCK',
+      module: 'Policies',
+      entityType: 'policy_document',
+      entityId: String(policyId),
+      entityName: before.policyNumber,
+      details: `Unlocked signed policy ${before.policyNumber} (was ${before.signedMethod === 'hand' ? 'signed by hand' : 'signed in the app'} by ${before.signedByName || 'unknown'}). Reason: ${why.slice(0, 500)}`
+    }).catch(() => {})
+    return { success: true }
   })
 
   safeHandle(

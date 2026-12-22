@@ -2775,6 +2775,8 @@ export interface PolicyListRow {
   /** The quotation premium currency */
   currency: string
   fleetName: string | null
+  /** Signed (in the app or by hand): locked, no delete */
+  signedAt?: string | null
 }
 
 /** A full policy document with its vessel, quotation and bank details (policy:getById) */
