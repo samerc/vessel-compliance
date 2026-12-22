@@ -84,7 +84,7 @@ export default function SignedScanSettingsTab({
           label="File name"
           span="all"
           htmlFor="scan-pattern"
-          hint="Fields: {policy_number}, {vessel}, {cover}, {type}"
+          hint="Fields: {policy_number}, {vessel}, {cover}, {type}. Keep {policy_number} first: the app recognises the folder of a policy by it."
         >
           <input
             id="scan-pattern"

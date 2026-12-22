@@ -9621,6 +9621,9 @@ app.whenReady().then(() => {
       return t
     }
     if (!Array.isArray(req.parts) || !req.parts.length) throw new Error('Nothing to save')
+    // Two policies in one scan would each get the T&C with its own page total
+    if (req.parts.filter((p) => typeOf(p.typeId).kind === 'policy').length > 1)
+      throw new Error('A scan can hold one policy only: check the document types')
 
     const bytes = readFileSync(source)
     const total = await pdfPageCount(bytes)

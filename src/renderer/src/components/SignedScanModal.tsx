@@ -378,8 +378,22 @@ export default function SignedScanModal({
 
   const kept = parts.filter((p) => p.type)
   const leftOut = parts.filter((p) => p.typeId === LEFT_OUT)
-  const policyPart = kept.find((p) => p.type?.kind === 'policy')
-  const names = kept.map((p) => nameOf(p).toLowerCase())
+  const pagesOf = (p: Part): number[] =>
+    Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)
+  const rangesOf = (ps: Part[]): string =>
+    ps.map((p) => pageRange(p.start + 1, p.end + 1)).join(', ')
+  // Parts with the same file name are one document: a blank page scanned in its middle is cut out
+  const byName = (ps: Part[]): Part[][] => {
+    const m = new Map<string, Part[]>()
+    for (const p of ps) {
+      const k = nameOf(p).toLowerCase()
+      m.set(k, [...(m.get(k) || []), p])
+    }
+    return [...m.values()]
+  }
+  const docs = byName(kept)
+  const policyParts = kept.filter((p) => p.type?.kind === 'policy')
+  const policyPart = policyParts[0]
   const problem = !target
     ? ''
     : parts.some((p) => !p.typeId)
@@ -389,8 +403,9 @@ export default function SignedScanModal({
           .join(', ')}.`
       : kept.some((p) => p.type?.kind === 'endorsement' && !(p.number.trim() && p.subject.trim()))
         ? 'Enter the number and the subject of the endorsement.'
-        : new Set(names).size !== names.length
-          ? 'Two documents have the same name: check their types.'
+        : docs.filter((d) => d[0].type?.kind === 'policy').length > 1 ||
+            docs.some((d) => new Set(d.map((p) => p.typeId)).size > 1)
+          ? 'Two different document types give the same file or are both the policy: check the types.'
           : kept.length === 0
             ? 'Nothing to save: every page is left out.'
             : policyPart && target.tc === 'html'
@@ -424,18 +439,16 @@ export default function SignedScanModal({
         ? 'Adding the T&C and saving. This can take a minute...'
         : 'Saving...'
     )
-    const pagesOf = (p: Part): number[] =>
-      Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)
     try {
       const r = ok(
         await window.api.scanSave({
           vesselPolicyId,
           scan,
-          parts: kept.map((p) => ({
-            typeId: p.typeId,
-            pages: pagesOf(p),
-            endorsementNumber: p.number,
-            subject: p.subject
+          parts: docs.map((d) => ({
+            typeId: d[0].typeId,
+            pages: d.flatMap(pagesOf),
+            endorsementNumber: d[0].number,
+            subject: d[0].subject
           })),
           leftOut: leftOut.flatMap(pagesOf),
           chosenFolder
@@ -498,10 +511,13 @@ export default function SignedScanModal({
           {mine.length > 0 && t && <Check size={14} color="var(--success)" />}
           {t ? signedScanTypeLabel(t) : 'Leave out (blank page)'}
         </div>
-        {mine.map((p) => (
-          <div key={p.start} className="scan-type-file">
-            {t ? nameOf(p) : ''}{' '}
-            <span className="muted">({pageRange(p.start + 1, p.end + 1)})</span>
+        {(t ? byName(mine) : mine.length ? [mine] : []).map((d) => (
+          <div key={d[0].start} className="scan-type-file">
+            {t ? nameOf(d[0]) : ''}{' '}
+            <span className="muted">
+              ({rangesOf(d)}
+              {t && d.length > 1 ? ', joined into one file' : ''})
+            </span>
           </div>
         ))}
       </div>
@@ -638,11 +654,17 @@ export default function SignedScanModal({
           {policyPart && target.tc === 'docx' && (
             <p className="scan-note" role="status">
               {(() => {
-                const n = policyPart.end - policyPart.start + 1
+                const n = policyParts.flatMap(pagesOf).length
                 return tcPages
                   ? `Policy pages 1 to ${n}, T&C pages ${n + 1} to ${n + tcPages}. The signed pages must say "of ${n + tcPages}".`
                   : `The T&C is added from page ${n + 1}. Counting its pages...`
               })()}
+            </p>
+          )}
+          {policyPart && target.tc === 'none' && (
+            <p className="scan-note" role="status">
+              No T&amp;C will be added: {target.typeName} has no T&amp;C template. Upload its Word
+              file in Policy Settings, T&amp;C Templates.
             </p>
           )}
           <div className="scan-folder">
