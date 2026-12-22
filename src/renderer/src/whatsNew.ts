@@ -35,7 +35,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'A vessel can have its own NCB rate in a fleet quotation (beside the NCB tick in the Premium tab); the export words it, e.g. "10% (5% for WHITE SHARK)".'
+        text: 'A vessel can have its own NCB rate in a fleet quotation (beside the NCB tick in the Premium tab); the export words it, e.g. "10% (5% for one vessel)" naming the vessel.'
       },
       {
         tag: 'Improved',

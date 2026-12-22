@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RefreshCw, AlertTriangle, Ban, ExternalLink } from 'lucide-react'
 import { Modal, Spinner, Badge } from './ui'
 import { useToast } from '../contexts/ToastContext'
+import { confirmDialog } from './DialogHost'
 import type { RenewalChoice, RenewalPlan, RenewalVesselPlan } from '../../../shared/types'
 
 interface Props {
@@ -86,6 +87,19 @@ export default function RenewDialog({
     setChoices((all) => ({ ...all, [id]: { ...all[id], ...c } }))
 
   const create = async (): Promise<void> => {
+    // No second renewal by mistake
+    const existing = (plan?.candidates || []).filter(
+      (c) => ticked.includes(c.vesselId) && c.existingRenewal
+    )
+    if (
+      existing.length &&
+      !(await confirmDialog(
+        `A renewal quotation exists already for ${existing
+          .map((c) => `${c.name} (${c.existingRenewal!.ref})`)
+          .join(', ')}. Create another one anyway?`
+      ))
+    )
+      return
     setCreating(true)
     try {
       const res = await window.api.renewalCreate({

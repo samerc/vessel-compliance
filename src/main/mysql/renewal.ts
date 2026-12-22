@@ -688,7 +688,15 @@ export class RenewalEngine {
         // Pro-rata last year: the record holds the part-year charge; the renewal is a full year
         let rMain = recMain
         let rIv = recIv
-        if (src.annualFactor !== 1 && rMain != null && !near(rMain, quoted.main)) {
+        // (only when it is nearer the part-year charge than the annual figure: a different annual
+        // premium is not doubled)
+        const charged = src.annualFactor ? quoted.main / src.annualFactor : quoted.main
+        if (
+          src.annualFactor !== 1 &&
+          rMain != null &&
+          !near(rMain, quoted.main) &&
+          Math.abs(rMain - charged) < Math.abs(rMain - quoted.main)
+        ) {
           rMain = round2(rMain * src.annualFactor)
           rIv = rIv != null ? round2(rIv * src.annualFactor) : null
           plan.premiumNote = `Pro-rata last year: the record’s ${money(recMain)} is for part of the year, the full year is ${money(rMain)}`
@@ -969,8 +977,14 @@ export class RenewalEngine {
       }
       await fk.done()
     }
-    await this.rebuildAssureds(newId)
-    await this.db.refreshPremiumIncrease(newId)
+    try {
+      await this.rebuildAssureds(newId)
+      await this.db.refreshPremiumIncrease(newId)
+    } catch (e) {
+      // No half-built renewal left behind
+      await this.db.purgeQuotationRows(newId).catch(() => undefined)
+      throw e
+    }
     return newId
   }
 
@@ -1882,6 +1896,10 @@ export class RenewalEngine {
           'UPDATE quotations SET premium_amount = ?, previous_premium_amount = ? WHERE id = ?',
           [round2(total), round2(total), q.id]
         )
+    } catch (e) {
+      await fk.done()
+      await this.db.purgeQuotationRows(q.id).catch(() => undefined)
+      throw e
     } finally {
       await fk.done()
     }

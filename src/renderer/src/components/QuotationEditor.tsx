@@ -1,3 +1,4 @@
+import { hullClausesPerVesselOnly } from '../../../shared/premium'
 import { useState, useEffect, useRef, useEffectEvent, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -804,7 +805,8 @@ export default function QuotationEditor({
       try {
         const hullAlts = await window.api.hullGetQuotationAlternatives(quotation.id)
         const safeAlts = Array.isArray(hullAlts) ? hullAlts : []
-        if (safeAlts.length > 1) {
+        // Vessels with only their own clause wording are priced per vessel, not per clause
+        if (safeAlts.length > 1 && !hullClausesPerVesselOnly(safeAlts)) {
           for (const alt of safeAlts) {
             if (alt.premiumAmount == null || alt.premiumAmount === 0) {
               const label = alt.label || `Alternative ${safeAlts.indexOf(alt) + 1}`

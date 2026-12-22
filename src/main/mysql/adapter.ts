@@ -23142,8 +23142,11 @@ export class MySQLAdapter {
                  SELECT q2.id FROM quotations q2
                  JOIN quotation_vessels qv2 ON qv2.quotation_id = q2.id AND qv2.vessel_id = vdp.vessel_id
                  WHERE q2.quotation_type_id = vdp.policy_type_id AND q2.deleted_at IS NULL
-                   AND q2.quotation_date >= DATE_SUB(vpv.value_date, INTERVAL 4 MONTH)
-                 ORDER BY q2.quotation_date DESC, q2.created_at DESC LIMIT 1)
+                   AND (qv2.renews_vdp_id = vdp.id
+                     OR (q2.quotation_date >= DATE_SUB(vpv.value_date, INTERVAL 6 MONTH)
+                         AND q2.id <> COALESCE((SELECT pdx.quotation_id FROM policy_documents pdx
+                                                 WHERE pdx.id = vdp.policy_document_id), '')))
+                 ORDER BY qv2.renews_vdp_id = vdp.id DESC, q2.quotation_date DESC, q2.created_at DESC LIMIT 1)
              LEFT JOIN quotation_workflow_steps rws ON rws.id = rq.workflow_step_id
              LEFT JOIN policy_documents rpd ON rpd.id = vdp.expired_by_policy_document_id
              WHERE v.is_active = TRUE
