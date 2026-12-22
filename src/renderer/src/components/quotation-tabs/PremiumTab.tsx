@@ -493,13 +493,15 @@ export default function PremiumTab({
       ? qVessels.reduce((sum, v) => sum + (v.premiumAmount || 0), 0)
       : quotation.premiumAmount || 0
 
-  // A vessel can have its own UPCC rate (empty = the quotation's)
+  // A vessel can have its own UPCC and NCB rates (empty = the quotation's)
   const vUpccPct = (v: (typeof qVessels)[0]): number =>
     quotation.upccEnabled ? (v.upccPercent ?? upccPct) : 0
+  const vNcbPct = (v: (typeof qVessels)[0]): number =>
+    quotation.ncbEnabled ? (v.ncbPercent ?? ncbPct) : 0
   // Per-vessel payable respecting NCB/UPCC exclusion flags
   const vesselPayable = (v: (typeof qVessels)[0]): number => {
     const tech = v.premiumAmount || 0
-    const nd = v.ncbExcluded ? 0 : ncbType === 'amount' ? ncbFixedAmt : (tech * ncbPct) / 100
+    const nd = v.ncbExcluded ? 0 : ncbType === 'amount' ? ncbFixedAmt : (tech * vNcbPct(v)) / 100
     const an = tech - nd
     const ud = v.upccExcluded ? 0 : upccType === 'amount' ? upccFixedAmt : (an * vUpccPct(v)) / 100
     return applyExtraDiscounts(an - ud)
@@ -692,7 +694,7 @@ export default function PremiumTab({
   const perVesselAlts = isMultiVessel && !hullAlternatives.some((a) => a.vesselScopeId)
   // Payable (after NCB/UPCC) for an arbitrary technical amount + vessel exclusion flags
   const payableFor = (tech: number, v: (typeof qVessels)[0]): number => {
-    const nd = v.ncbExcluded ? 0 : ncbType === 'amount' ? ncbFixedAmt : (tech * ncbPct) / 100
+    const nd = v.ncbExcluded ? 0 : ncbType === 'amount' ? ncbFixedAmt : (tech * vNcbPct(v)) / 100
     const an = tech - nd
     const ud = v.upccExcluded ? 0 : upccType === 'amount' ? upccFixedAmt : (an * vUpccPct(v)) / 100
     return applyExtraDiscounts(an - ud)
@@ -2248,16 +2250,21 @@ export default function PremiumTab({
                           )}
                           {hasDiscount && (
                             <td className="num">
+                              {/* Payable on the first line, the vessel's NCB / UPCC under it */}
                               <div
                                 style={{
                                   display: 'flex',
+                                  flexWrap: 'wrap',
                                   alignItems: 'center',
                                   justifyContent: 'flex-end',
-                                  gap: '6px'
+                                  columnGap: '6px',
+                                  rowGap: '2px'
                                 }}
                               >
                                 <span
                                   style={{
+                                    flexBasis: '100%',
+                                    textAlign: 'right',
                                     color:
                                       (v.ncbExcluded && quotation.ncbEnabled) ||
                                       (v.upccExcluded && quotation.upccEnabled)
@@ -2277,118 +2284,181 @@ export default function PremiumTab({
                                       })
                                     : '-'}
                                 </span>
-                                {quotation.ncbEnabled && (
-                                  <label
-                                    title={
-                                      v.ncbExcluded
-                                        ? 'NCB excluded — click to include'
-                                        : 'NCB applied — click to exclude'
-                                    }
-                                    style={{
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '2px',
-                                      fontSize: '0.68rem',
-                                      color: v.ncbExcluded
-                                        ? 'var(--danger)'
-                                        : 'var(--accent-primary)',
-                                      fontWeight: 600,
-                                      whiteSpace: 'nowrap'
-                                    }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={!v.ncbExcluded}
-                                      onChange={() => toggleExclusion('ncbExcluded')}
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  {quotation.ncbEnabled && (
+                                    <label
+                                      title={
+                                        v.ncbExcluded
+                                          ? 'NCB excluded — click to include'
+                                          : 'NCB applied — click to exclude'
+                                      }
                                       style={{
-                                        width: '13px',
-                                        height: '13px',
-                                        accentColor: 'var(--accent-primary)'
-                                      }}
-                                    />
-                                    NCB
-                                  </label>
-                                )}
-                                {quotation.upccEnabled && (
-                                  <label
-                                    title={
-                                      v.upccExcluded
-                                        ? 'UPCC excluded — click to include'
-                                        : 'UPCC applied — click to exclude'
-                                    }
-                                    style={{
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: '2px',
-                                      fontSize: '0.68rem',
-                                      color: v.upccExcluded
-                                        ? 'var(--danger)'
-                                        : 'var(--accent-primary)',
-                                      fontWeight: 600,
-                                      whiteSpace: 'nowrap'
-                                    }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={!v.upccExcluded}
-                                      onChange={() => toggleExclusion('upccExcluded')}
-                                      style={{
-                                        width: '13px',
-                                        height: '13px',
-                                        accentColor: 'var(--accent-primary)'
-                                      }}
-                                    />
-                                    UPCC
-                                  </label>
-                                )}
-                                {quotation.upccEnabled &&
-                                  upccType === 'percentage' &&
-                                  !v.upccExcluded && (
-                                    // This vessel's own UPCC rate; empty = the quotation's rate
-                                    <input
-                                      key={`${v.id}:${v.upccPercent ?? ''}`}
-                                      type="number"
-                                      step="any"
-                                      defaultValue={v.upccPercent ?? ''}
-                                      placeholder={`${quotation.upccDiscountPercent ?? 0}`}
-                                      title="UPCC rate for this vessel (%). Leave empty to use the quotation's rate"
-                                      onBlur={async (e) => {
-                                        const raw = e.target.value.trim()
-                                        const val = raw === '' ? null : parseFloat(raw)
-                                        if (val != null && (isNaN(val) || val < 0 || val > 100))
-                                          return
-                                        if (val === (v.upccPercent ?? null)) return
-                                        setQVessels((prev) =>
-                                          prev.map((pv) =>
-                                            pv.id === v.id ? { ...pv, upccPercent: val } : pv
-                                          )
-                                        )
-                                        await window.api.updateQuotationVessel(v.id, {
-                                          upccPercent: val
-                                        })
-                                      }}
-                                      style={{
-                                        width: '52px',
-                                        padding: '2px 4px',
-                                        fontSize: '0.72rem',
-                                        textAlign: 'right'
-                                      }}
-                                    />
-                                  )}
-                                {quotation.upccEnabled &&
-                                  upccType === 'percentage' &&
-                                  !v.upccExcluded && (
-                                    <span
-                                      style={{
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '2px',
                                         fontSize: '0.68rem',
-                                        color: 'var(--text-secondary)'
+                                        color: v.ncbExcluded
+                                          ? 'var(--danger)'
+                                          : 'var(--accent-primary)',
+                                        fontWeight: 600,
+                                        whiteSpace: 'nowrap'
                                       }}
                                     >
-                                      %
-                                    </span>
+                                      <input
+                                        type="checkbox"
+                                        checked={!v.ncbExcluded}
+                                        onChange={() => toggleExclusion('ncbExcluded')}
+                                        style={{
+                                          width: '13px',
+                                          height: '13px',
+                                          accentColor: 'var(--accent-primary)'
+                                        }}
+                                      />
+                                      NCB
+                                    </label>
                                   )}
+                                  {quotation.ncbEnabled &&
+                                    ncbType === 'percentage' &&
+                                    !v.ncbExcluded && (
+                                      // This vessel's own NCB rate; empty = the quotation's rate
+                                      <>
+                                        <input
+                                          key={`${v.id}:ncb:${v.ncbPercent ?? ''}`}
+                                          type="number"
+                                          step="any"
+                                          defaultValue={v.ncbPercent ?? ''}
+                                          placeholder={`${quotation.ncbDiscountPercent ?? 0}`}
+                                          title="NCB rate for this vessel (%). Leave empty to use the quotation's rate"
+                                          aria-label={`NCB rate for ${v.name || v.vesselLabel}`}
+                                          onBlur={async (e) => {
+                                            const raw = e.target.value.trim()
+                                            const val = raw === '' ? null : parseFloat(raw)
+                                            if (val != null && (isNaN(val) || val < 0 || val > 100))
+                                              return
+                                            if (val === (v.ncbPercent ?? null)) return
+                                            setQVessels((prev) =>
+                                              prev.map((pv) =>
+                                                pv.id === v.id ? { ...pv, ncbPercent: val } : pv
+                                              )
+                                            )
+                                            await window.api.updateQuotationVessel(v.id, {
+                                              ncbPercent: val
+                                            })
+                                          }}
+                                          style={{
+                                            width: '52px',
+                                            padding: '2px 4px',
+                                            fontSize: '0.72rem',
+                                            textAlign: 'right'
+                                          }}
+                                        />
+                                        <span
+                                          style={{
+                                            fontSize: '0.68rem',
+                                            color: 'var(--text-secondary)'
+                                          }}
+                                        >
+                                          %
+                                        </span>
+                                      </>
+                                    )}
+                                </span>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  {quotation.upccEnabled && (
+                                    <label
+                                      title={
+                                        v.upccExcluded
+                                          ? 'UPCC excluded — click to include'
+                                          : 'UPCC applied — click to exclude'
+                                      }
+                                      style={{
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '2px',
+                                        fontSize: '0.68rem',
+                                        color: v.upccExcluded
+                                          ? 'var(--danger)'
+                                          : 'var(--accent-primary)',
+                                        fontWeight: 600,
+                                        whiteSpace: 'nowrap'
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={!v.upccExcluded}
+                                        onChange={() => toggleExclusion('upccExcluded')}
+                                        style={{
+                                          width: '13px',
+                                          height: '13px',
+                                          accentColor: 'var(--accent-primary)'
+                                        }}
+                                      />
+                                      UPCC
+                                    </label>
+                                  )}
+                                  {quotation.upccEnabled &&
+                                    upccType === 'percentage' &&
+                                    !v.upccExcluded && (
+                                      // This vessel's own UPCC rate; empty = the quotation's rate
+                                      <input
+                                        key={`${v.id}:${v.upccPercent ?? ''}`}
+                                        type="number"
+                                        step="any"
+                                        defaultValue={v.upccPercent ?? ''}
+                                        placeholder={`${quotation.upccDiscountPercent ?? 0}`}
+                                        title="UPCC rate for this vessel (%). Leave empty to use the quotation's rate"
+                                        onBlur={async (e) => {
+                                          const raw = e.target.value.trim()
+                                          const val = raw === '' ? null : parseFloat(raw)
+                                          if (val != null && (isNaN(val) || val < 0 || val > 100))
+                                            return
+                                          if (val === (v.upccPercent ?? null)) return
+                                          setQVessels((prev) =>
+                                            prev.map((pv) =>
+                                              pv.id === v.id ? { ...pv, upccPercent: val } : pv
+                                            )
+                                          )
+                                          await window.api.updateQuotationVessel(v.id, {
+                                            upccPercent: val
+                                          })
+                                        }}
+                                        style={{
+                                          width: '52px',
+                                          padding: '2px 4px',
+                                          fontSize: '0.72rem',
+                                          textAlign: 'right'
+                                        }}
+                                      />
+                                    )}
+                                  {quotation.upccEnabled &&
+                                    upccType === 'percentage' &&
+                                    !v.upccExcluded && (
+                                      <span
+                                        style={{
+                                          fontSize: '0.68rem',
+                                          color: 'var(--text-secondary)'
+                                        }}
+                                      >
+                                        %
+                                      </span>
+                                    )}
+                                </span>
                               </div>
                               {numInst > 1 && vPrem > 0 && (
                                 <div

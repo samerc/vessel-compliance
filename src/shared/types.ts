@@ -1549,6 +1549,8 @@ export interface QuotationVessel {
   upccExcluded?: boolean
   /** This vessel's own UPCC rate (null = the quotation's rate) */
   upccPercent?: number | null
+  /** This vessel's own NCB rate (null = the quotation's rate) */
+  ncbPercent?: number | null
 }
 
 export interface QuotationSubLimit {

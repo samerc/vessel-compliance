@@ -4732,7 +4732,8 @@ async function buildPolicyDocx(
     let ncbText = data.quotation.ncbText
     // {ncb_amount} follows the discount TYPE (mirrors the quotation export): a fixed amount
     // for amount-type, "X%" for percentage-type — a stale value of the other type is ignored.
-    const ncbPct = data.quotation.ncbDiscountPercent
+    // This vessel's own NCB rate when it has one
+    const ncbPct = data.vessel?.ncbPercent ?? data.quotation.ncbDiscountPercent
     const ncbAmt = data.quotation.ncbDiscountAmount
     const ncbIsAmount = data.quotation.ncbDiscountType === 'amount'
     if (ncbPct != null) ncbText = ncbText.replace(/\{ncb_percent\}/g, String(ncbPct))

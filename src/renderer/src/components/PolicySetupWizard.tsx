@@ -42,6 +42,7 @@ import {
   round2,
   vesselTechnical,
   upccPercentText,
+  ncbPercentText,
   premiumBreakdown,
   PremiumBreakdown,
   PremiumContext,
@@ -2652,7 +2653,7 @@ function StepVesselAlternative({
                     fontWeight: 600
                   }}
                 >
-                  NCB {quotation.ncbDiscountPercent}%
+                  NCB {ncbPercentText(quotation, qVessels)}
                 </span>
               )}
               {quotation.upccEnabled && (

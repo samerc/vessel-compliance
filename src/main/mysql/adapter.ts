@@ -6253,6 +6253,14 @@ export class MySQLAdapter {
         await this.pool.query(
           'ALTER TABLE quotation_vessels ADD COLUMN upcc_percent DECIMAL(6,3) NULL DEFAULT NULL'
         )
+      // Migration: quotation_vessels.ncb_percent (a vessel's own NCB rate; NULL = quotation's)
+      const [qvNcbCol] = await this.pool.query(
+        "SHOW COLUMNS FROM quotation_vessels LIKE 'ncb_percent'"
+      )
+      if ((qvNcbCol as RowDataPacket[]).length === 0)
+        await this.pool.query(
+          'ALTER TABLE quotation_vessels ADD COLUMN ncb_percent DECIMAL(6,3) NULL DEFAULT NULL'
+        )
 
       // Migration: quotations.show_addresses (print the insureds' and broker's addresses)
       const [qsaCol] = await this.pool.query("SHOW COLUMNS FROM quotations LIKE 'show_addresses'")
@@ -14577,7 +14585,7 @@ export class MySQLAdapter {
                     qv.war_excess_amount as warExcessAmount, qv.war_section1_premium as warSection1Premium, qv.war_section2_premium as warSection2Premium,
                     qv.previous_premium as previousPremium, qv.previous_section1_premium as previousSection1Premium, qv.previous_section2_premium as previousSection2Premium,
                     qv.ncb_excluded as ncbExcluded, qv.upcc_excluded as upccExcluded,
-                    qv.upcc_percent as upccPercent
+                    qv.upcc_percent as upccPercent, qv.ncb_percent as ncbPercent
              FROM quotation_vessels qv
              LEFT JOIN vessels v ON qv.vessel_id = v.id
              LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
@@ -14605,7 +14613,8 @@ export class MySQLAdapter {
         r.ncbExcluded !== 0 && r.ncbExcluded !== false && r.ncbExcluded != null ? true : false,
       upccExcluded:
         r.upccExcluded !== 0 && r.upccExcluded !== false && r.upccExcluded != null ? true : false,
-      upccPercent: r.upccPercent != null ? Number(r.upccPercent) : null
+      upccPercent: r.upccPercent != null ? Number(r.upccPercent) : null,
+      ncbPercent: r.ncbPercent != null ? Number(r.ncbPercent) : null
     }))
   }
 
@@ -14701,6 +14710,7 @@ export class MySQLAdapter {
       ncbExcluded: boolean
       upccExcluded: boolean
       upccPercent: number | null
+      ncbPercent: number | null
     }>
   ): Promise<void> {
     if (!this.pool) return
@@ -14732,7 +14742,8 @@ export class MySQLAdapter {
       previousSection2Premium: 'previous_section2_premium',
       ncbExcluded: 'ncb_excluded',
       upccExcluded: 'upcc_excluded',
-      upccPercent: 'upcc_percent'
+      upccPercent: 'upcc_percent',
+      ncbPercent: 'ncb_percent'
     }
     for (const [key, col] of Object.entries(colMap)) {
       if (key in data) {
@@ -16576,7 +16587,7 @@ export class MySQLAdapter {
           )
           for (const r of rows as RowDataPacket[]) {
             await this.pool.execute(
-              'INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, ncb_excluded, upcc_excluded, upcc_percent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, ncb_excluded, upcc_excluded, upcc_percent, ncb_percent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
               [
                 uuidv4(),
                 targetQuotationId,
@@ -16594,7 +16605,8 @@ export class MySQLAdapter {
                 r.call_sign,
                 r.ncb_excluded || 0,
                 r.upcc_excluded || 0,
-                r.upcc_percent ?? null
+                r.upcc_percent ?? null,
+                r.ncb_percent ?? null
               ]
             )
           }
@@ -17166,8 +17178,8 @@ export class MySQLAdapter {
       const newVId = uuidv4()
       vesselIdMap[v.id] = newVId
       await this.pool.execute(
-        `INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, premium_amount, agreed_value, iv_value, agreed_value_currency, war_excess_amount, war_section1_premium, war_section2_premium, previous_premium, previous_section1_premium, previous_section2_premium, ncb_excluded, upcc_excluded, upcc_percent)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, premium_amount, agreed_value, iv_value, agreed_value_currency, war_excess_amount, war_section1_premium, war_section2_premium, previous_premium, previous_section1_premium, previous_section2_premium, ncb_excluded, upcc_excluded, upcc_percent, ncb_percent)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           newVId,
           newId,
@@ -17195,7 +17207,8 @@ export class MySQLAdapter {
           v.previous_section2_premium,
           v.ncb_excluded || 0,
           v.upcc_excluded || 0,
-          v.upcc_percent ?? null
+          v.upcc_percent ?? null,
+          v.ncb_percent ?? null
         ]
       )
     }

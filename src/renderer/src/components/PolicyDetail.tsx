@@ -77,6 +77,7 @@ import type {
 import {
   splitInstalments,
   upccPercentFor,
+  ncbPercentFor,
   breakdownForNewPayable,
   type PremiumBreakdown
 } from '../../../shared/premium'
@@ -360,6 +361,8 @@ export default function PolicyDetail({
   // Cancel dialog: the NCB/UPCC this vessel was given, from the quotation
   const cancelQuotationId = showCancelModal ? policy?.quotationId : undefined
   const cancelVesselId = policy?.vesselId
+  // What the policy stored at conversion wins over the quotation (premium edited since)
+  const cancelBreakdown = showCancelModal ? policy?.premiumBreakdown || null : null
   useEffect(() => {
     if (!cancelQuotationId) return
     let stale = false
@@ -379,7 +382,7 @@ export default function PolicyDetail({
           ? { type: 'pct', value: '' }
           : q.ncbDiscountType === 'amount'
             ? { type: 'amount', value: String(q.ncbDiscountAmount || '') }
-            : { type: 'pct', value: String(q.ncbDiscountPercent || '') }
+            : { type: 'pct', value: String(ncbPercentFor(q, qv) || '') }
       )
       setCancelUpcc(
         !upccOn
@@ -388,12 +391,29 @@ export default function PolicyDetail({
             ? { type: 'amount', value: String(q.upccDiscountAmount || '') }
             : { type: 'pct', value: String(upccPercentFor(q, qv) || '') }
       )
+      if (cancelBreakdown) {
+        const b = cancelBreakdown
+        setCancelNcb(
+          b.ncbPercent != null
+            ? { type: 'pct', value: String(b.ncbPercent || '') }
+            : b.ncbAmount
+              ? { type: 'amount', value: String(b.ncbAmount) }
+              : { type: 'pct', value: '' }
+        )
+        setCancelUpcc(
+          b.upccPercent != null
+            ? { type: 'pct', value: String(b.upccPercent || '') }
+            : b.upccAmount
+              ? { type: 'amount', value: String(b.upccAmount) }
+              : { type: 'pct', value: '' }
+        )
+      }
     }
     void load()
     return () => {
       stale = true
     }
-  }, [cancelQuotationId, cancelVesselId])
+  }, [cancelQuotationId, cancelVesselId, cancelBreakdown])
 
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false)

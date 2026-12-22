@@ -365,8 +365,8 @@ export async function exportPolicyToQuickBooks(policyId: string): Promise<void> 
       ? quotation.ncbDiscountAmount
         ? formatWithCommas(quotation.ncbDiscountAmount)
         : '--'
-      : quotation?.ncbDiscountPercent
-        ? `${quotation.ncbDiscountPercent}%`
+      : (qVessel?.ncbPercent ?? quotation?.ncbDiscountPercent)
+        ? `${qVessel?.ncbPercent ?? quotation?.ncbDiscountPercent}%`
         : '--'
 
   // Gross adjusted premium (after NCB/UPCC/extra discounts, honouring per-vessel exclusions)

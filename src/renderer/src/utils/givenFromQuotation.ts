@@ -1,4 +1,4 @@
-import { upccPercentFor } from '../../../shared/premium'
+import { ncbPercentFor, upccPercentFor } from '../../../shared/premium'
 import { asArray } from './ipc'
 import type { GivenDiscount } from './premiumCalc'
 
@@ -18,7 +18,7 @@ export async function givenFromQuotation(
       q.ncbEnabled && !qv?.ncbExcluded
         ? q.ncbDiscountType === 'amount'
           ? { type: 'amount', value: Number(q.ncbDiscountAmount) || 0 }
-          : { type: 'pct', value: Number(q.ncbDiscountPercent) || 0 }
+          : { type: 'pct', value: ncbPercentFor(q, qv) }
         : null,
     upcc:
       q.upccEnabled && !qv?.upccExcluded

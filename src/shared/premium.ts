@@ -40,6 +40,16 @@ export interface VesselDiscountFlags {
   upccExcluded?: boolean | null
   /** This vessel's own UPCC rate (null = the quotation's rate) */
   upccPercent?: number | null
+  /** This vessel's own NCB rate (null = the quotation's rate) */
+  ncbPercent?: number | null
+}
+
+/** The NCB rate that applies to a vessel: its own rate, else the quotation's. */
+export function ncbPercentFor(
+  q: PremiumDiscountSource,
+  vessel?: VesselDiscountFlags | null
+): number {
+  return Number(vessel?.ncbPercent ?? q.ncbDiscountPercent) || 0
 }
 
 /** The UPCC rate that applies to a vessel: its own rate, else the quotation's. */
@@ -70,6 +80,24 @@ export function upccPercentText(
   return `${pctStr(base)} (${parts.join(', ')})`
 }
 
+/** {ncb_percent} as printed: the quotation's rate, then any vessel with its own rate, e.g.
+ *  "10% (5% for SAND WEAVER)". Vessels excluded from NCB are left out. */
+export function ncbPercentText(
+  q: PremiumDiscountSource,
+  vessels: (VesselDiscountFlags & { name?: string; vesselLabel?: string })[] = []
+): string {
+  const base = Number(q.ncbDiscountPercent) || 0
+  const byRate = new Map<number, string[]>()
+  for (const v of vessels) {
+    if (v.ncbExcluded || v.ncbPercent == null || Number(v.ncbPercent) === base) continue
+    const r = Number(v.ncbPercent)
+    byRate.set(r, [...(byRate.get(r) || []), (v.name || v.vesselLabel || '').toUpperCase()])
+  }
+  if (byRate.size === 0) return pctStr(base)
+  const parts = [...byRate].map(([r, names]) => `${pctStr(r)} for ${names.join(' and ')}`)
+  return `${pctStr(base)} (${parts.join(', ')})`
+}
+
 export const round2 = (n: number): number => Math.round((n || 0) * 100) / 100
 
 /** True when any discount (NCB, UPCC or an extra discount) changes the payable premium. */
@@ -91,7 +119,7 @@ export function computePayablePremium(
     ? 0
     : q.ncbDiscountType === 'amount'
       ? Number(q.ncbDiscountAmount) || 0
-      : (t * (Number(q.ncbDiscountPercent) || 0)) / 100
+      : (t * ncbPercentFor(q, vessel)) / 100
   const afterNcb = t - ncbDed
   const upccDed = !upccOn
     ? 0
@@ -117,7 +145,7 @@ export function ivPayablePremium(
 ): number {
   let r = Number(iv) || 0
   if (q.ncbEnabled && !vessel?.ncbExcluded && q.ncbDiscountType !== 'amount')
-    r -= (r * (Number(q.ncbDiscountPercent) || 0)) / 100
+    r -= (r * ncbPercentFor(q, vessel)) / 100
   if (q.upccEnabled && !vessel?.upccExcluded && q.upccDiscountType !== 'amount')
     r -= (r * upccPercentFor(q, vessel)) / 100
   for (const d of deductedDiscounts(extra)) {
@@ -329,7 +357,7 @@ export function premiumBreakdown(
   const t = Number(tech) || 0
   const ncbOn = !!q.ncbEnabled && !vessel?.ncbExcluded
   const upccOn = !!q.upccEnabled && !vessel?.upccExcluded
-  const ncbPct = ncbOn && q.ncbDiscountType !== 'amount' ? Number(q.ncbDiscountPercent) || 0 : null
+  const ncbPct = ncbOn && q.ncbDiscountType !== 'amount' ? ncbPercentFor(q, vessel) : null
   const ncbAmount = !ncbOn
     ? 0
     : ncbPct != null

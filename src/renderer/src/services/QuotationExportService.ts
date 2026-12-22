@@ -108,7 +108,9 @@ import {
   quotationIvPayable,
   round2,
   upccPercentFor,
-  upccPercentText
+  upccPercentText,
+  ncbPercentFor,
+  ncbPercentText
 } from '../../../shared/premium'
 
 /**
@@ -4391,7 +4393,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
         ? 0
         : wNcbType === 'amount'
           ? wNcbFixedAmt
-          : (tech * wNcbPct) / 100
+          : (tech * (wq.ncbEnabled ? ncbPercentFor(wq, vessel) : 0)) / 100
       const afterNcb = tech - ncbDed
       // A vessel can have its own UPCC rate
       const upccDed = vessel?.upccExcluded
@@ -5411,7 +5413,8 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
       const wTechPrem = wq.premiumAmount || 0
       const wNcbAmt = wNcbType === 'amount' ? wNcbFixedAmt : (wTechPrem * wNcbPct) / 100
       const wNcbAmtStr = formatCurrency(wNcbAmt, wq.premiumCurrency)
-      const wNcbPctStr = `${wNcbPct}%`
+      // Vessels with their own rate are named: "10% (5% for SAND WEAVER)"
+      const wNcbPctStr = ncbPercentText(wq, data.quotationVessels)
       const wNcbDisplay = wNcbType === 'amount' ? wNcbAmtStr : wNcbPctStr
       if (wq.ncbText) {
         const resolved = wq.ncbText
