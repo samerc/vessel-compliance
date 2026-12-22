@@ -538,6 +538,58 @@ export class RenewalEngine {
     return out
   }
 
+  /**
+   * The figures a converted policy's vessel record takes from its quotation (the conversion
+   * writes them only into empty fields). Record field name -> amount or text.
+   */
+  async recordFieldsFromQuotation(p: {
+    quotationId: string
+    vesselId: string
+    altId?: string | null
+    lolOptionId?: string | null
+    avOptionId?: string | null
+  }): Promise<{
+    amounts: Record<string, number>
+    texts: Record<string, string>
+    ncb: number | null
+    upcc: number | null
+    hasIv: boolean
+  }> {
+    const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false }
+    const src = await this.loadSource(p.quotationId)
+    if (!src) return empty
+    const q = src.q
+    const qv =
+      src.vessels.find((v) => v.vesselId === p.vesselId) ||
+      (src.vessels.length === 1 ? src.vessels[0] : null)
+    const vals = await this.quotedValues(src, qv)
+    // The option the policy was converted from wins over the quotation's main figures
+    const hullAlt = p.altId ? src.hullAlts.find((a) => a.id === p.altId) : undefined
+    const piAlt = p.altId ? src.piAlts.find((a) => a.id === p.altId) : undefined
+    const lol = p.lolOptionId ? src.lolOptions.find((o) => o.id === p.lolOptionId) : undefined
+    const av = p.avOptionId ? src.avOptions.find((o) => o.id === p.avOptionId) : undefined
+    const value = num(av?.amount) ?? num(hullAlt?.agreedValue)
+    if (value != null) vals['H&M Value'] = vals['Sum Insured'] = value
+    const limit = num(lol?.amount) ?? num(piAlt?.lolAmount)
+    if (limit != null) vals['Limit of Liability'] = limit
+    const hasIv = !!q.ivEnabled && (num(q.ivPremiumAmount) != null || num(vals['IV Value']) != null)
+    if (!q.ivEnabled) vals['IV Value'] = null
+
+    const amounts: Record<string, number> = {}
+    for (const [k, v] of Object.entries(vals)) if (v != null && v > 0) amounts[k] = v
+    const texts: Record<string, string> = {}
+    if (q.quotationTypeCode === 'H') {
+      const clauseId = hullAlt?.hullClauseId || q.hullClauseId
+      if (clauseId) {
+        const [c] = await this.rows('SELECT code FROM hull_clauses WHERE id = ?', [clauseId])
+        const m = /^\s*(\d+)/.exec(String(c?.code || ''))
+        if (m) texts['Coverage Code'] = m[1]
+      }
+    }
+    const r = this.quotedRates(src, qv)
+    return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv }
+  }
+
   // ── Preview ────────────────────────────────────────────────────────────────────────
 
   private async work(

@@ -234,6 +234,7 @@ import {
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
+import { RenewalEngine } from './renewal'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -21643,7 +21644,7 @@ export class MySQLAdapter {
   private async setVesselPolicyValue(
     vdpId: string,
     charId: string | undefined,
-    field: 'value_date' | 'value_amount',
+    field: 'value_date' | 'value_amount' | 'value_text',
     value: string | number,
     onlyIfEmpty: boolean
   ): Promise<void> {
@@ -21877,6 +21878,14 @@ export class MySQLAdapter {
     currency: string
     customerEntityId: string | null
     customerType: string | null
+    /** The quotation and the option converted, for the record's figures (empty fields only) */
+    quotationId?: string
+    altId?: string | null
+    lolOptionId?: string | null
+    avOptionId?: string | null
+    /** The policy's NCB / UPCC rates (win over the quotation's; undefined = no breakdown) */
+    ncbPercent?: number | null
+    upccPercent?: number | null
     /** Collects the steps that put a record back as it was, if the conversion then fails */
     undo?: Array<() => Promise<void>>
   }): Promise<void> {
@@ -21962,7 +21971,7 @@ export class MySQLAdapter {
     // Period from the policy; the premium only where none was typed
     const setValue = (
       charId: string | undefined,
-      field: 'value_date' | 'value_amount',
+      field: 'value_date' | 'value_amount' | 'value_text',
       value: string | number,
       onlyIfEmpty: boolean
     ): Promise<void> => this.setVesselPolicyValue(targetId, charId, field, value, onlyIfEmpty)
@@ -22008,6 +22017,7 @@ export class MySQLAdapter {
     await setValue(incChar?.id, 'value_date', inception, false)
     await setValue(endChar?.id, 'value_date', expiry, false)
     if (p.premium > 0) await setValue(premChar?.id, 'value_amount', p.premium, true)
+    if (p.quotationId) await this.fillVesselPolicyFromQuotation(p, setValue)
 
     // The previous period ends when this one starts: it is marked renewed by this policy, and
     // stays open until its end date has passed (closeRenewedVesselPolicies closes it then)
@@ -22016,6 +22026,67 @@ export class MySQLAdapter {
       for (const r of existing) {
         if (r.id === targetId || r.status !== 'active' || !r.end || r.end > inception) continue
         await this.markVesselPolicyRenewed(r.id, p.policyDocumentId, r.end < today)
+      }
+    }
+  }
+
+  /**
+   * The record's other figures from the quotation, only where the field is empty (what the user
+   * typed stays): values, limit, deductible, AMD, GA, NCB / UPCC, Hull coverage code, and the
+   * H&M premium when there is no IV (with IV the split is left to the user).
+   */
+  private async fillVesselPolicyFromQuotation(
+    p: {
+      vesselId: string
+      policyTypeId: string
+      premium: number
+      quotationId?: string
+      altId?: string | null
+      lolOptionId?: string | null
+      avOptionId?: string | null
+      ncbPercent?: number | null
+      upccPercent?: number | null
+    },
+    setValue: (
+      charId: string | undefined,
+      field: 'value_date' | 'value_amount' | 'value_text',
+      value: string | number,
+      onlyIfEmpty: boolean
+    ) => Promise<void>
+  ): Promise<void> {
+    if (!p.quotationId) return
+    const f = await new RenewalEngine(this).recordFieldsFromQuotation({
+      quotationId: p.quotationId,
+      vesselId: p.vesselId,
+      altId: p.altId,
+      lolOptionId: p.lolOptionId,
+      avOptionId: p.avOptionId
+    })
+    const amounts: Record<string, number> = { ...f.amounts }
+    if (!f.hasIv && p.premium > 0) amounts['H&M Premium'] = p.premium
+    const texts: Record<string, string> = { ...f.texts }
+    const pct = (n: number): string => `${Math.round(n * 100) / 100}%`
+    // A policy with a premium breakdown has the final rates (none = none)
+    const ncb = p.ncbPercent !== undefined ? p.ncbPercent : f.ncb
+    const upcc = p.upccPercent !== undefined ? p.upccPercent : f.upcc
+    if (ncb != null && ncb > 0) texts['NCB'] = pct(ncb)
+    if (upcc != null && upcc > 0) texts['UPCC'] = pct(upcc)
+
+    const [charRows] = (await this.pool!.query(
+      'SELECT id, name, field_type FROM policy_type_characteristics WHERE policy_type_id = ?',
+      [p.policyTypeId]
+    )) as [RowDataPacket[], unknown]
+    for (const c of charRows) {
+      const name = String(c.name).trim().toLowerCase()
+      const type = String(c.field_type)
+      // The premium field the conversion already fills is skipped here
+      if (name === 'premium' || name === 'war premium') continue
+      if (type === 'amount') {
+        const k = Object.keys(amounts).find((n) => n.toLowerCase() === name)
+        if (k) await setValue(c.id, 'value_amount', amounts[k], true)
+      } else if (type === 'text') {
+        const k = Object.keys(texts).find((n) => n.toLowerCase() === name)
+        if (k) await setValue(c.id, 'value_text', texts[k], true)
       }
     }
   }
@@ -22751,6 +22822,12 @@ export class MySQLAdapter {
           currency: quotation.premiumCurrency || 'USD',
           customerEntityId: quotation.customerEntityId || null,
           customerType: quotation.customerType || null,
+          quotationId,
+          altId: o.selectedAlternativeId || null,
+          lolOptionId: o.selectedLolOptionId || null,
+          avOptionId: o.selectedAgreedValueOptionId || null,
+          ncbPercent: breakdown ? breakdown.ncbPercent : undefined,
+          upccPercent: breakdown ? breakdown.upccPercent : undefined,
           undo
         })
       }
