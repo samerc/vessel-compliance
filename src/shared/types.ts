@@ -1551,6 +1551,14 @@ export interface QuotationVessel {
   upccPercent?: number | null
   /** This vessel's own NCB rate (null = the quotation's rate) */
   ncbPercent?: number | null
+  /** A renewal: the vessel policy record / app policy this vessel renews */
+  renewsVdpId?: string | null
+  renewsPolicyDocumentId?: string | null
+  /** A renewal: last year's NCB / UPCC rates and payable premium (previousPremium = before
+   *  discounts), shown as "Last year: ..." in the Premium tab */
+  previousNcbPercent?: number | null
+  previousUpccPercent?: number | null
+  previousPayable?: number | null
 }
 
 export interface QuotationSubLimit {
@@ -2767,6 +2775,8 @@ export interface PolicyListRow {
 export interface PolicyDocument {
   id: string
   quotationId: string
+  /** The cover (quotation type) of its quotation */
+  quotationTypeId?: string
   vesselId: string
   policyNumber: string
   status: string
@@ -3212,4 +3222,76 @@ export interface ConversionVesselOverrides {
   blueCardOwners?: Record<string, string>
   selectedSubjectivityIds?: string[] | null
   subjectivityDays?: number | null
+}
+
+// ── Renewal quotations (one Renew dialog; main/mysql/renewal.ts) ─────────────────────
+
+/** What the user picked for one vessel in the Renew dialog */
+export interface RenewalChoice {
+  /** The alternative that was taken last year (when the quotation had several) */
+  altId?: string | null
+  /** true = take the record's premium as it stands, even when it looks like the payable */
+  recordPremiumAsIs?: boolean
+}
+
+export interface RenewalRequest {
+  policyTypeId: string
+  /** The vessel Renew was clicked on: its quotation is the base */
+  clickedVesselId: string
+  /** The ticked vessels (preview: empty = only the clicked one) */
+  vesselIds: string[]
+  choices?: Record<string, RenewalChoice>
+}
+
+export interface RenewalDifference {
+  label: string
+  record: string
+  quotation: string
+}
+
+/** One vessel of the Renew dialog and where its renewal comes from */
+export interface RenewalVesselPlan {
+  vesselId: string
+  name: string
+  imo: string | null
+  /** policy = a policy converted in the app; record = a filled-in record + its last quotation;
+   *  blank = no quotation to start from */
+  source: 'policy' | 'record' | 'blank'
+  policyId: string | null
+  policyNumber: string | null
+  vdpId: string | null
+  /** The cover it renews ends on (new period starts) */
+  endDate: string | null
+  sourceQuotationId: string | null
+  sourceQuotationRef: string | null
+  currency: string | null
+  /** A renewal quotation already made for it: opened instead of making another */
+  existingRenewal: { id: string; ref: string } | null
+  /** Last year's alternatives (asked when 2 or more) and the one used */
+  alternatives: { id: string; label: string; premium: number | null }[]
+  altId: string | null
+  /** Last year's premium: before discounts, NCB / UPCC rates (null = none) and payable */
+  premium: {
+    technical: number
+    ncbPercent: number | null
+    upccPercent: number | null
+    payable: number
+  } | null
+  /** How the premium was read, e.g. the record held the payable */
+  premiumNote: string | null
+  /** The record premium looked like the payable: the quoted one is used (switchable) */
+  payableDetected: boolean
+  /** Record and quotation disagree (the record wins) */
+  differences: RenewalDifference[]
+  /** Not a cover of this type on the vessel (fleet vessels with nothing to renew) */
+  note: string | null
+}
+
+export interface RenewalPlan {
+  candidates: RenewalVesselPlan[]
+  /** Quotation-level values that differ between the ticked vessels' quotations */
+  warnings: string[]
+  /** Stops the renewal (e.g. different currencies) */
+  blockers: string[]
+  periodText: string
 }

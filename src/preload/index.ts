@@ -1461,9 +1461,8 @@ const api: Api = {
     ipcRenderer.invoke('policy:convertFromQuotation', quotationId, options),
   policyFindActiveForVessel: (vesselId: string, quotationTypeCode: string) =>
     ipcRenderer.invoke('policy:findActiveForVessel', vesselId, quotationTypeCode),
-  policyRenew: (policyId: string) => ipcRenderer.invoke('policy:renew', policyId),
-  policyRenewFleet: (vesselIds: string[], quotationTypeCode: string) =>
-    ipcRenderer.invoke('policy:renewFleet', vesselIds, quotationTypeCode),
+  renewalPreview: (req) => ipcRenderer.invoke('renewal:preview', req),
+  renewalCreate: (req) => ipcRenderer.invoke('renewal:create', req),
   policySign: (policyId: string) => ipcRenderer.invoke('policy:sign', policyId),
   policyGetSignature: (policyId: string) => ipcRenderer.invoke('policy:getSignature', policyId),
   policyGetExportFile: (policyId: string, docKey: string) =>

@@ -86,6 +86,7 @@ import { isPiLike } from '../../../shared/quotationTypes'
 import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { Modal, Field, Tabs } from './ui'
+import RenewDialog from './RenewDialog'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog } from './DialogHost'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
@@ -331,7 +332,8 @@ export default function PolicyDetail({
     onConfirm: () => void
     isDangerous?: boolean
   }>({ show: false, title: '', message: '', onConfirm: () => {} })
-  const [, setRenewing] = useState(false)
+  // Renew dialog (this vessel, and others of its fleet / quotation if wanted)
+  const [showRenew, setShowRenew] = useState(false)
   const [signing, setSigning] = useState(false)
   const [showSignModal, setShowSignModal] = useState(false)
   // Changes of the quotation since the policy was made / last updated from it (unsigned only)
@@ -2339,27 +2341,7 @@ export default function PolicyDetail({
                       <button
                         onClick={() => {
                           setShowActionsMenu(false)
-                          setConfirmation({
-                            show: true,
-                            title: 'Create Renewal Quotation?',
-                            message:
-                              'Create a new quotation pre-filled from this policy? The period will be advanced by one year.',
-                            onConfirm: async () => {
-                              setConfirmation((prev) => ({ ...prev, show: false }))
-                              setRenewing(true)
-                              try {
-                                const result = ok(await window.api.policyRenew(policyId))
-                                if (result?.quotationId) {
-                                  showSuccess('Renewal quotation created')
-                                  onNavigateToQuotation?.(result.quotationId)
-                                } else showError('Failed to create renewal')
-                              } catch (err) {
-                                showError(errMessage(err, 'Failed'))
-                              } finally {
-                                setRenewing(false)
-                              }
-                            }
-                          })
+                          setShowRenew(true)
                         }}
                         style={{ ...actionItemStyle, color: 'var(--success)' }}
                         className="hover-effect"
@@ -5770,6 +5752,16 @@ export default function PolicyDetail({
         })()}
 
       {/* Cancel Policy Modal */}
+      {showRenew && policy && (
+        <RenewDialog
+          vesselId={policy.vesselId}
+          policyTypeId={policy.quotationTypeId || ''}
+          coverName={policy.quotationTypeName || undefined}
+          onClose={() => setShowRenew(false)}
+          onOpenQuotation={(id) => onNavigateToQuotation?.(id)}
+        />
+      )}
+
       {showCancelModal &&
         policy &&
         (() => {

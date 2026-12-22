@@ -52,8 +52,6 @@ export const LEGACY_ERROR_VALUE_CHANNELS: ReadonlySet<string> = new Set([
   'notifications:markRead',
   'pi:addAdditionalClause',
   'pi:addQuotationAlternative',
-  'policy:renew',
-  'policy:renewFleet',
   'policy:sign',
   'quotation:bulkDelete',
   'quotation:heartbeat',

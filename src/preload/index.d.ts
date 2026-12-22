@@ -1,6 +1,8 @@
 import type { PremiumBreakdown } from '../shared/premium'
 import {
   ConversionVesselOverrides,
+  RenewalPlan,
+  RenewalRequest,
   DocumentType,
   DocumentHistoryEntry,
   Fleet,
@@ -2232,11 +2234,9 @@ export interface Api {
     }
   ) => Promise<ConvertedPolicy[]>
   policyFindActiveForVessel: (vesselId: string, quotationTypeCode: string) => Promise<string | null>
-  policyRenew: (policyId: string) => Promise<{ quotationId: string }>
-  policyRenewFleet: (
-    vesselIds: string[],
-    quotationTypeCode: string
-  ) => Promise<{ quotationId: string }>
+  /** Renew dialog: where each vessel's renewal comes from (main/mysql/renewal.ts) */
+  renewalPreview: (req: RenewalRequest) => Promise<RenewalPlan>
+  renewalCreate: (req: RenewalRequest) => Promise<{ quotationId: string }>
   policySign: (policyId: string) => Promise<{ success: boolean }>
   policyGetSignature: (policyId: string) => Promise<{
     imageData: number[]

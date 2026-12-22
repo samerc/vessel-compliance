@@ -31,6 +31,18 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         tag: 'New',
+        text: "Renew dialog: renew one vessel or several of its fleet together. Each vessel comes in with last year's terms: from its policy, or from its vessel record and last quotation (the record wins where they differ, and the dialog shows where). It shows last year's premium before and after NCB / UPCC, asks which alternative was taken, and pro-rata vessels renew for a full year. Vessels from different quotations keep their own deductibles and conditions."
+      },
+      {
+        tag: 'New',
+        text: 'A vessel can have its own NCB rate in a fleet quotation (beside the NCB tick in the Premium tab); the export words it, e.g. "10% (5% for WHITE SHARK)".'
+      },
+      {
+        tag: 'Improved',
+        text: 'A policy keeps its premium before discounts with the NCB and UPCC taken off; Policy Detail shows the breakdown, and the vessel record gets the premium before discounts.'
+      },
+      {
+        tag: 'New',
         text: 'Check before exporting: a policy that is not signed yet lists what is still missing (an insured with no address, no bank, instalments that do not add up to the premium, a blue card with no port or addressee, a draft number) with a button to fix each, and the exports ask before going ahead.'
       },
       {

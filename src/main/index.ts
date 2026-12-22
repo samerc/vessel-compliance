@@ -10,6 +10,7 @@ import type {
   Entity,
   EntityAddress,
   EntityDocumentType,
+  RenewalRequest,
   EntityQueryParams,
   EntityUBO,
   Fleet,
@@ -80,6 +81,7 @@ import {
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { db } from './mysql/adapter'
+import { RenewalEngine } from './mysql/renewal'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -6457,48 +6459,34 @@ app.whenReady().then(() => {
     }
   )
 
-  safeHandle('policy:renew', async (event, policyId: string) => {
-    const user = await requirePermission(event, 'quotations:create')
-    const quotationId = await db.renewPolicy(policyId, user.id)
-    db.logActivity({
-      userId: user.id,
-      username: user.username,
-      action: 'RENEW',
-      module: 'Policies',
-      details: `Created renewal quotation from policy ${policyId}`
-    })
-    // Resolve policy number for notification
-    let policyNumber = policyId
-    try {
-      const [pnRows] = await db.pool!.query<RowDataPacket[]>(
-        'SELECT policy_number FROM policy_documents WHERE id = ?',
-        [policyId]
-      )
-      if (pnRows.length > 0 && pnRows[0].policy_number) policyNumber = pnRows[0].policy_number
-    } catch {
-      /* use policyId */
-    }
-    db.notifyGroupsForEvent(
-      'policy_renewed',
-      `Policy ${policyNumber} renewed`,
-      'A renewal quotation has been created',
-      'policy',
-      policyId,
-      user.id
-    ).catch(() => {})
-    return { quotationId }
+  // Renewal quotations: one engine for every Renew button (main/mysql/renewal.ts). A new
+  // engine per call: it keeps per-call state.
+  safeHandle('renewal:preview', async (event, req: RenewalRequest) => {
+    requireSession(event)
+    return new RenewalEngine(db).preview(req)
   })
 
-  safeHandle('policy:renewFleet', async (event, vesselIds: string[], quotationTypeCode: string) => {
+  safeHandle('renewal:create', async (event, req: RenewalRequest) => {
     const user = await requirePermission(event, 'quotations:create')
-    const quotationId = await db.renewFleetPolicies(vesselIds, quotationTypeCode, user.id)
+    const quotationId = await new RenewalEngine(db).create(req, user.id)
+    const q = await db.getQuotation(quotationId)
+    const n = req.vesselIds?.length || 1
     db.logActivity({
       userId: user.id,
       username: user.username,
       action: 'RENEW',
-      module: 'Policies',
-      details: `Created fleet renewal quotation for ${vesselIds.length} vessels`
+      module: 'Quotations',
+      details: `Created renewal quotation ${q?.referenceNumber || quotationId} for ${n} vessel${n === 1 ? '' : 's'}`
     })
+    if (q?.renewedFromPolicyId)
+      db.notifyGroupsForEvent(
+        'policy_renewed',
+        `Policy ${q.renewedFromPolicyNumber || q.renewedFromPolicyId} renewed`,
+        'A renewal quotation has been created',
+        'policy',
+        q.renewedFromPolicyId,
+        user.id
+      ).catch(() => {})
     return { quotationId }
   })
 

@@ -232,9 +232,8 @@ import {
   ConversionVesselOverrides
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
-import { addMonthsISO, breakdownForNewPayable } from '../../shared/premium'
+import { breakdownForNewPayable } from '../../shared/premium'
 import type { PremiumBreakdown } from '../../shared/premium'
-import { renewalPeriodText } from '../../shared/renewal'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
 import {
@@ -304,7 +303,7 @@ const INCREASE_KEYS = [
 // One list for all three so a new quotation column cannot be forgotten in one of them.
 // (Identity/state columns - id, reference, date, status, title, revision, lock, snapshot,
 // created_by - are set by each caller.)
-const QUOTATION_CONTENT_COLS = [
+export const QUOTATION_CONTENT_COLS = [
   'quotation_type_id',
   'policy_type_id',
   'vessel_id',
@@ -487,7 +486,8 @@ export class MySQLAdapter {
   // fkOff() pins ONE connection: checks off, run the block's statements on it, then done()
   // turns checks back on and releases it (a connection that cannot be reset is destroyed,
   // never returned to the pool). Always call done() in a finally.
-  private async fkOff(): Promise<{
+  /** (public for the renewal engine, renewal.ts) */
+  async fkOff(): Promise<{
     query: PoolConnection['query']
     execute: PoolConnection['execute']
     done: () => Promise<void>
@@ -6253,6 +6253,23 @@ export class MySQLAdapter {
         await this.pool.query(
           'ALTER TABLE quotation_vessels ADD COLUMN upcc_percent DECIMAL(6,3) NULL DEFAULT NULL'
         )
+      // Migration: renewal links + last year's discounts per renewed vessel (2026-12-22)
+      try {
+        const [qvRenCol] = await this.pool.query(
+          "SHOW COLUMNS FROM quotation_vessels LIKE 'renews_vdp_id'"
+        )
+        if ((qvRenCol as RowDataPacket[]).length === 0)
+          await this.pool.query(
+            `ALTER TABLE quotation_vessels
+               ADD COLUMN renews_vdp_id VARCHAR(36) NULL DEFAULT NULL,
+               ADD COLUMN renews_policy_document_id VARCHAR(36) NULL DEFAULT NULL,
+               ADD COLUMN previous_ncb_percent DECIMAL(6,3) NULL DEFAULT NULL,
+               ADD COLUMN previous_upcc_percent DECIMAL(6,3) NULL DEFAULT NULL,
+               ADD COLUMN previous_payable DECIMAL(15,2) NULL DEFAULT NULL`
+          )
+      } catch (e) {
+        console.error('[migration] quotation_vessels renewal links:', e)
+      }
       // Migration: quotation_vessels.ncb_percent (a vessel's own NCB rate; NULL = quotation's)
       const [qvNcbCol] = await this.pool.query(
         "SHOW COLUMNS FROM quotation_vessels LIKE 'ncb_percent'"
@@ -14585,7 +14602,10 @@ export class MySQLAdapter {
                     qv.war_excess_amount as warExcessAmount, qv.war_section1_premium as warSection1Premium, qv.war_section2_premium as warSection2Premium,
                     qv.previous_premium as previousPremium, qv.previous_section1_premium as previousSection1Premium, qv.previous_section2_premium as previousSection2Premium,
                     qv.ncb_excluded as ncbExcluded, qv.upcc_excluded as upccExcluded,
-                    qv.upcc_percent as upccPercent, qv.ncb_percent as ncbPercent
+                    qv.upcc_percent as upccPercent, qv.ncb_percent as ncbPercent,
+                    qv.renews_vdp_id as renewsVdpId, qv.renews_policy_document_id as renewsPolicyDocumentId,
+                    qv.previous_ncb_percent as previousNcbPercent,
+                    qv.previous_upcc_percent as previousUpccPercent, qv.previous_payable as previousPayable
              FROM quotation_vessels qv
              LEFT JOIN vessels v ON qv.vessel_id = v.id
              LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
@@ -14614,7 +14634,10 @@ export class MySQLAdapter {
       upccExcluded:
         r.upccExcluded !== 0 && r.upccExcluded !== false && r.upccExcluded != null ? true : false,
       upccPercent: r.upccPercent != null ? Number(r.upccPercent) : null,
-      ncbPercent: r.ncbPercent != null ? Number(r.ncbPercent) : null
+      ncbPercent: r.ncbPercent != null ? Number(r.ncbPercent) : null,
+      previousNcbPercent: r.previousNcbPercent != null ? Number(r.previousNcbPercent) : null,
+      previousUpccPercent: r.previousUpccPercent != null ? Number(r.previousUpccPercent) : null,
+      previousPayable: r.previousPayable != null ? Number(r.previousPayable) : null
     }))
   }
 
@@ -16077,7 +16100,7 @@ export class MySQLAdapter {
   }
 
   /** Find the lowest available DRAFT-{code}-XXXX number (fills gaps from deleted drafts) */
-  private async nextDraftRef(typeCode?: string): Promise<string> {
+  async nextDraftRef(typeCode?: string): Promise<string> {
     if (!this.pool) return typeCode ? `DRAFT-${typeCode}-0001` : 'DRAFT-0001'
     const prefix = typeCode ? `DRAFT-${typeCode}-` : 'DRAFT-'
     const [draftRows] = await this.pool.query(
@@ -16790,7 +16813,7 @@ export class MySQLAdapter {
   // FK cascade, so deleting only the quotations row left orphans behind. Tables are discovered
   // from the schema (any quotation_id column) so new child tables are included automatically.
   // policy_documents are never touched here (callers refuse when policies exist).
-  private async purgeQuotationRows(id: string): Promise<void> {
+  async purgeQuotationRows(id: string): Promise<void> {
     if (!this.pool) return
     const [tables] = await this.pool.query(`
             SELECT TABLE_NAME AS t FROM information_schema.COLUMNS
@@ -17161,10 +17184,7 @@ export class MySQLAdapter {
   /** Deep-clone all junction tables from sourceId to newId, remapping vessel/alternative IDs */
   /** Copies every quotation item to newId; returns old id -> new id for the items a policy
    *  points at (alternatives, subjectivities, LOL and agreed-value options) */
-  private async cloneQuotationJunctions(
-    sourceId: string,
-    newId: string
-  ): Promise<Record<string, string>> {
+  async cloneQuotationJunctions(sourceId: string, newId: string): Promise<Record<string, string>> {
     if (!this.pool) return {}
     const itemIdMap: Record<string, string> = {}
 
@@ -17177,6 +17197,7 @@ export class MySQLAdapter {
     for (const v of srcVessels as RowDataPacket[]) {
       const newVId = uuidv4()
       vesselIdMap[v.id] = newVId
+      itemIdMap[v.id] = newVId
       await this.pool.execute(
         `INSERT INTO quotation_vessels (id, quotation_id, vessel_id, vessel_label, order_index, name, imo_number, built_year, rebuilt_year, gross_tonnage, flag, vessel_type, classification, call_sign, premium_amount, agreed_value, iv_value, agreed_value_currency, war_excess_amount, war_section1_premium, war_section2_premium, previous_premium, previous_section1_premium, previous_section2_premium, ncb_excluded, upcc_excluded, upcc_percent, ncb_percent)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -17422,7 +17443,7 @@ export class MySQLAdapter {
       },
       {
         table: 'quotation_hull_additional_conditions',
-        cols: 'quotation_id, hull_additional_condition_id, text_override, order_index, vessel_scope, alternative_id'
+        cols: 'quotation_id, hull_additional_condition_id, text_override, order_index, vessel_scope, alternative_id, amount'
       },
       {
         table: 'quotation_hull_custom_conditions',
@@ -17815,479 +17836,6 @@ export class MySQLAdapter {
     }
 
     return (await this.getQuotation(newId))!
-  }
-
-  async renewPolicy(policyId: string, createdBy: string): Promise<string> {
-    if (!this.pool) throw new Error('DB not connected')
-
-    // 1. Load policy document
-    const policy = await this.getPolicyDocumentById(policyId)
-    if (!policy) throw new Error('Policy not found')
-
-    // 2. Load the linked quotation (full record)
-    const source = await this.getQuotation(policy.quotationId)
-    if (!source) throw new Error('Linked quotation not found')
-
-    const newId = uuidv4()
-
-    // Auto-generate new draft reference number (fills gaps from deleted drafts)
-    const newRef = await this.nextDraftRef(source.quotationTypeCode)
-
-    // Calculate new period: add 1 year to inception/expiry (string math, no timezone
-    // shift; 29 Feb clamps to 28 Feb)
-    const addOneYear = (dateStr: string): string => addMonthsISO(String(dateStr).slice(0, 10), 12)
-
-    // The renewal starts when the policy ends (12 months, the editor's wording)
-    let newPeriodText = source.periodText || null
-    if (policy.expiryDate) newPeriodText = renewalPeriodText(policy.expiryDate)
-    else if (policy.inceptionDate)
-      newPeriodText = renewalPeriodText(addOneYear(policy.inceptionDate))
-
-    const fk = await this.fkOff()
-    try {
-      // 3. Clone the main quotation row (same content columns as a revision). The renewal
-      //    overrides period/is_renewal and records the expiring premium as previous. A renewal
-      //    always shows the outstanding premium notice (the source may be a new-vessel quote).
-      const renewCols = QUOTATION_CONTENT_COLS.filter(
-        (c) =>
-          c !== 'period_text' &&
-          c !== 'is_renewal' &&
-          c !== 'previous_premium_amount' &&
-          c !== 'previous_iv_premium_amount' &&
-          c !== 'outstanding_premium_enabled'
-      )
-      await fk.execute(
-        `
-                INSERT INTO quotations (
-                    id, reference_number, quotation_date, status, title, period_text, is_renewal,
-                    revision_number, revision_group_id, is_locked, export_snapshot, created_by,
-                    renewed_from_policy_id, renewed_from_policy_number, previous_premium_amount,
-                    previous_iv_premium_amount, outstanding_premium_enabled,
-                    ${renewCols.join(', ')}
-                )
-                SELECT
-                    ?, ?, CURDATE(), 'draft', NULL, ?, TRUE,
-                    0, ?, FALSE, NULL, ?,
-                    ?, ?, premium_amount,
-                    iv_premium_amount, TRUE,
-                    ${renewCols.join(', ')}
-                FROM quotations WHERE id = ?
-            `,
-        [
-          newId,
-          newRef,
-          newPeriodText,
-          newId,
-          createdBy,
-          policyId,
-          policy.policyNumber || null,
-          source.id
-        ]
-      )
-
-      // 4. Clone all junction tables (a failed clone removes the half-built renewal)
-      try {
-        await this.cloneQuotationJunctions(source.id, newId)
-      } catch (e) {
-        try {
-          await this.purgeQuotationRows(newId)
-        } catch {
-          /* best effort */
-        }
-        throw e
-      }
-
-      // 5. Copy current per-vessel premiums as previous values for renewal comparison
-      await fk.execute(
-        `UPDATE quotation_vessels SET
-                    previous_premium = premium_amount,
-                    previous_section1_premium = war_section1_premium,
-                    previous_section2_premium = war_section2_premium
-                 WHERE quotation_id = ?`,
-        [newId]
-      )
-
-      // 5b. Fleet P&I / FD&D priced per vessel: a vessel's previous premium is its price under
-      //     the alternative the policy was issued on (the vessel row itself holds none)
-      if (policy.selectedAlternativeId) {
-        const [cellRows] = await fk.query(
-          `SELECT qv.vessel_id, qv.order_index, p.premium_amount
-             FROM quotation_pi_alt_vessel_premiums p
-             JOIN quotation_vessels qv ON qv.id = p.quotation_vessel_id
-            WHERE p.alternative_id = ?`,
-          [policy.selectedAlternativeId]
-        )
-        const cells = cellRows as RowDataPacket[]
-        if (cells.length) {
-          const [newRows] = await fk.query(
-            'SELECT id, vessel_id, order_index FROM quotation_vessels WHERE quotation_id = ?',
-            [newId]
-          )
-          let total = 0
-          for (const nv of newRows as RowDataPacket[]) {
-            const cell =
-              cells.find((c) => nv.vessel_id && c.vessel_id === nv.vessel_id) ||
-              cells.find((c) => !nv.vessel_id && c.order_index === nv.order_index)
-            if (!cell || cell.premium_amount == null) continue
-            total += Number(cell.premium_amount) || 0
-            await fk.execute('UPDATE quotation_vessels SET previous_premium = ? WHERE id = ?', [
-              cell.premium_amount,
-              nv.id
-            ])
-          }
-          if (total)
-            await fk.execute('UPDATE quotations SET previous_premium_amount = ? WHERE id = ?', [
-              total,
-              newId
-            ])
-        }
-      }
-      // The renewal starts at the expiring premium: its increase % is 0 until it is priced
-      await this.refreshPremiumIncrease(newId)
-
-      // 6. Copy current deductible amounts as previous values for renewal comparison
-      await fk.execute(
-        `UPDATE quotation_deductibles SET
-                    previous_amount = amount,
-                    previous_secondary_amount = secondary_amount
-                 WHERE quotation_id = ?`,
-        [newId]
-      )
-
-      // 7. Refresh vessel details from current DB data
-      const [qVessels] = await fk.query(
-        'SELECT id, vessel_id FROM quotation_vessels WHERE quotation_id = ?',
-        [newId]
-      )
-      for (const qv of qVessels as RowDataPacket[]) {
-        if (!qv.vessel_id) continue
-        const [vRows] = await fk.query(
-          'SELECT name, imo_number, registry_number, built_year, rebuilt_year, gross_tonnage, flag_state_id, vessel_type, classification_society, call_sign FROM vessels WHERE id = ?',
-          [qv.vessel_id]
-        )
-        const v = (vRows as RowDataPacket[])[0]
-        if (!v) continue
-        // Resolve flag name
-        let flagName = v.flag_state_id || ''
-        if (v.flag_state_id) {
-          const [fRows] = await fk.query('SELECT name FROM flag_states WHERE id = ?', [
-            v.flag_state_id
-          ])
-          if ((fRows as RowDataPacket[]).length > 0) flagName = (fRows as RowDataPacket[])[0].name
-        }
-        // Resolve classification name
-        let className = v.classification_society || ''
-        if (v.classification_society) {
-          const [cRows] = await fk.query('SELECT name FROM classification_societies WHERE id = ?', [
-            v.classification_society
-          ])
-          if ((cRows as RowDataPacket[]).length > 0) className = (cRows as RowDataPacket[])[0].name
-        }
-        await fk.execute(
-          `UPDATE quotation_vessels SET name = ?, imo_number = ?, registry_number = ?, built_year = ?, rebuilt_year = ?, gross_tonnage = ?, flag = ?, vessel_type = ?, classification = ?, call_sign = ? WHERE id = ?`,
-          [
-            v.name,
-            v.imo_number,
-            v.registry_number,
-            v.built_year,
-            v.rebuilt_year,
-            v.gross_tonnage,
-            flagName,
-            v.vessel_type,
-            className,
-            v.call_sign,
-            qv.id
-          ]
-        )
-      }
-    } finally {
-      await fk.done()
-    }
-
-    return newId
-  }
-
-  async renewFleetPolicies(
-    vesselIds: string[],
-    quotationTypeCode: string,
-    createdBy: string
-  ): Promise<string> {
-    if (!this.pool || vesselIds.length === 0) throw new Error('No vessels provided')
-
-    // Find active policy documents for each vessel
-    const policyMap: Map<string, string> = new Map() // vesselId → policyDocId
-    const quotationMap: Map<string, string> = new Map() // vesselId → sourceQuotationId
-    for (const vid of vesselIds) {
-      const policyDocId = await this.findActivePolicyDocForVessel(vid, quotationTypeCode)
-      if (policyDocId) {
-        const policy = await this.getPolicyDocumentById(policyDocId)
-        if (policy?.quotationId) {
-          policyMap.set(vid, policyDocId)
-          quotationMap.set(vid, policy.quotationId)
-        }
-      }
-    }
-
-    // Determine primary vessel (first one with a policy, or first vessel)
-    const primaryVesselId = vesselIds.find((vid) => policyMap.has(vid)) || vesselIds[0]
-    let newQuotationId: string
-
-    if (policyMap.has(primaryVesselId)) {
-      // Clone primary policy → creates base quotation with full coverage
-      newQuotationId = await this.renewPolicy(policyMap.get(primaryVesselId)!, createdBy)
-    } else {
-      // No policies at all → create blank quotation
-      const quotationTypes = await this.getQuotationTypes()
-      const qt =
-        quotationTypes.find((t) => t.id === quotationTypeCode) ||
-        quotationTypes.find((t) => t.code === quotationTypeCode) ||
-        quotationTypes[0]
-      const q = await this.addQuotation({
-        quotationTypeId: qt?.id,
-        isRenewal: true,
-        createdBy
-      })
-      newQuotationId = q.id
-    }
-
-    // Load the new quotation's current vessels
-    const existingVessels = await this.getQuotationVessels(newQuotationId)
-    const existingVesselDbIds = new Set(existingVessels.map((v) => v.vesselId).filter(Boolean))
-
-    // Add remaining fleet vessels that aren't already in the quotation
-    const flagStates = await this.getFlagStates()
-    let vesselOrder = existingVessels.length
-    for (const vid of vesselIds) {
-      if (existingVesselDbIds.has(vid)) continue
-      const [vRows] = await this.pool.query('SELECT * FROM vessels WHERE id = ?', [vid])
-      const v = (vRows as RowDataPacket[])[0]
-      if (!v) continue
-      // Resolve flag name
-      let flagName = ''
-      if (v.flag_state_id) {
-        const fs = flagStates.find((f) => f.id === v.flag_state_id)
-        flagName = fs?.name || ''
-      }
-      // Resolve classification name
-      let className = v.classification_society || ''
-      if (v.classification_society) {
-        const [cRows] = await this.pool.query(
-          'SELECT name FROM classification_societies WHERE id = ?',
-          [v.classification_society]
-        )
-        if ((cRows as RowDataPacket[]).length > 0) className = (cRows as RowDataPacket[])[0].name
-      }
-      await this.addQuotationVessel({
-        quotationId: newQuotationId,
-        vesselId: vid,
-        vesselLabel: `V${vesselOrder + 1}`,
-        order: vesselOrder,
-        name: v.name,
-        imoNumber: v.imo_number,
-        builtYear: v.built_year,
-        rebuiltYear: v.rebuilt_year,
-        grossTonnage: v.gross_tonnage,
-        flag: flagName,
-        vesselType: v.vessel_type_id
-          ? await (async () => {
-              const [vtRows] = await this.pool!.query(
-                'SELECT name FROM vessel_types WHERE id = ?',
-                [v.vessel_type_id]
-              )
-              return (vtRows as RowDataPacket[])[0]?.name || v.vessel_type
-            })()
-          : v.vessel_type,
-        classification: className,
-        callSign: v.call_sign
-      })
-      vesselOrder++
-    }
-
-    // Reload all quotation vessels to get their IDs for scope mapping
-    const allQVessels = await this.getQuotationVessels(newQuotationId)
-    const vesselIdToQvId = new Map<string, string>() // DB vesselId → quotation_vessel.id
-    for (const qv of allQVessels) {
-      if (qv.vesselId) vesselIdToQvId.set(qv.vesselId, qv.id)
-    }
-
-    // Role order from settings — used to add assureds in Registered Owners → Managers → … order
-    const fleetAssuredRoles = await this.getAssuredRoles()
-    const fleetRoleOrder = new Map(
-      (Array.isArray(fleetAssuredRoles) ? fleetAssuredRoles : []).map((r, idx: number) => [
-        r.name?.toLowerCase(),
-        r.order ?? idx
-      ])
-    )
-    const sortByRole = (list: VesselAssured[]): VesselAssured[] =>
-      [...list].sort(
-        (a, b) =>
-          (fleetRoleOrder.get(a.role?.toLowerCase()) ?? 999) -
-          (fleetRoleOrder.get(b.role?.toLowerCase()) ?? 999)
-      )
-
-    // For each non-primary vessel that has a source policy, merge its premium/value/warranties.
-    // Assureds are NOT merged here — copying them from source quotations cross-contaminates
-    // (a multi-vessel source carries every vessel's assureds) and misses registry changes.
-    // They are rebuilt authoritatively from each vessel's registry after this loop.
-    const primarySourceQId = quotationMap.get(primaryVesselId) || null
-    for (const vid of vesselIds) {
-      if (vid === primaryVesselId) continue
-      const sourceQId = quotationMap.get(vid)
-      if (!sourceQId) continue // no source policy → nothing to merge
-      // Same source quotation as the primary → already fully cloned by renewPolicy
-      // (premiums, values, warranties). Merging again would duplicate custom warranties.
-      if (sourceQId === primarySourceQId && existingVesselDbIds.has(vid)) continue
-
-      // Merge from source quotation
-      const sourceQ = await this.getQuotation(sourceQId)
-      if (!sourceQ) continue
-
-      // This vessel's own row in the source quotation — a fleet source quotation's
-      // premium_amount is the FLEET total, so per-vessel figures must come from here.
-      const sourceQVs = await this.getQuotationVessels(sourceQId)
-      const srcQv =
-        sourceQVs.find((v) => v.vesselId === vid) || (sourceQVs.length === 1 ? sourceQVs[0] : null)
-      // Priced per vessel under P&I / FD&D alternatives: the cell of the alternative its
-      // policy was issued on
-      let gridPremium: number | null = null
-      const srcPolicyId = policyMap.get(vid)
-      const srcPolicy = srcPolicyId ? await this.getPolicyDocumentById(srcPolicyId) : null
-      if (srcQv && srcPolicy?.selectedAlternativeId) {
-        const [gRows] = await this.pool.query(
-          'SELECT premium_amount FROM quotation_pi_alt_vessel_premiums WHERE alternative_id = ? AND quotation_vessel_id = ?',
-          [srcPolicy.selectedAlternativeId, srcQv.id]
-        )
-        const g = (gRows as RowDataPacket[])[0]?.premium_amount
-        if (g != null) gridPremium = Number(g)
-      }
-      // DECIMAL columns arrive as strings ("0.00" is truthy): compare as a number
-      const rawPremium =
-        gridPremium ??
-        srcQv?.premiumAmount ??
-        (sourceQVs.length <= 1 ? sourceQ.premiumAmount : null) ??
-        null
-      const vesselPremium = rawPremium != null ? Number(rawPremium) || null : null
-      const vesselAgreed =
-        srcQv?.agreedValue ?? (sourceQVs.length <= 1 ? sourceQ.agreedValue : null) ?? null
-      const vesselIv = srcQv?.ivValue ?? (sourceQVs.length <= 1 ? sourceQ.ivValue : null) ?? null
-
-      // Merge per-vessel premium (also the renewal comparison's previous premium)
-      const qvId = vesselIdToQvId.get(vid)
-      if (qvId && vesselPremium) {
-        await this.pool.execute(
-          'UPDATE quotation_vessels SET premium_amount = ?, previous_premium = ? WHERE id = ?',
-          [vesselPremium, vesselPremium, qvId]
-        )
-      }
-
-      // Merge per-vessel agreed value
-      if (qvId && vesselAgreed) {
-        await this.pool.execute('UPDATE quotation_vessels SET agreed_value = ? WHERE id = ?', [
-          vesselAgreed,
-          qvId
-        ])
-      }
-      if (qvId && vesselIv) {
-        await this.pool.execute('UPDATE quotation_vessels SET iv_value = ? WHERE id = ?', [
-          vesselIv,
-          qvId
-        ])
-      }
-
-      // Merge warranties (add any not already in the quotation, with vessel scope)
-      const sourceWarranties = await this.getQuotationWarranties(sourceQId)
-      const existingWarranties = await this.getQuotationWarranties(newQuotationId)
-      const existingWarrantyIds = new Set(existingWarranties.map((w) => w.piWarrantyId))
-      let warrantyOrder = existingWarranties.length
-      for (const sw of sourceWarranties) {
-        if (!existingWarrantyIds.has(sw.piWarrantyId)) {
-          // Add with vessel scope pointing to this vessel
-          const vesselScope = qvId ? JSON.stringify([qvId]) : null
-          await this.pool.execute(
-            'INSERT INTO quotation_warranties (id, quotation_id, pi_warranty_id, order_index, vessel_scope, alternative_id) VALUES (?, ?, ?, ?, ?, ?)',
-            [uuidv4(), newQuotationId, sw.piWarrantyId, warrantyOrder++, vesselScope, null]
-          )
-          existingWarrantyIds.add(sw.piWarrantyId)
-        }
-      }
-
-      // Merge custom warranties (skip text already present — fleet renewals often share them)
-      const sourceCustomWarranties = await this.getQuotationCustomWarranties(sourceQId)
-      const existingCustom = await this.getQuotationCustomWarranties(newQuotationId)
-      const existingCustomTexts = new Set(existingCustom.map((w) => (w.text || '').trim()))
-      const fk = await this.fkOff()
-      try {
-        for (const cw of sourceCustomWarranties) {
-          const cwText = (cw.text || '').trim()
-          if (existingCustomTexts.has(cwText)) continue
-          existingCustomTexts.add(cwText)
-          const vesselScope = qvId ? JSON.stringify([qvId]) : null
-          await fk.execute(
-            'INSERT INTO quotation_custom_warranties (id, quotation_id, text, order_index, vessel_scope) VALUES (?, ?, ?, ?, ?)',
-            [uuidv4(), newQuotationId, cw.text, 0, vesselScope]
-          )
-        }
-      } finally {
-        await fk.done()
-      }
-    }
-
-    // ── Assureds: rebuild authoritatively from each vessel's current registry ──
-    // The clone (primary) and any source-quotation copies can cross-contaminate — a
-    // multi-vessel source quotation carries every vessel's assureds — or miss owners
-    // added to the registry since the last quotation. Rebuild deterministically so each
-    // vessel gets exactly its own registry assureds, labeled to that vessel, deduped
-    // per vessel. Mirrors how VesselTab populates assureds when a vessel is added.
-    await this.pool.execute('DELETE FROM quotation_assureds WHERE quotation_id = ?', [
-      newQuotationId
-    ])
-    await this.pool.execute('DELETE FROM quotation_assured_groups WHERE quotation_id = ?', [
-      newQuotationId
-    ])
-    const fleetEntities = await this.getEntities()
-    const fleetEntityById = new Map(
-      (Array.isArray(fleetEntities) ? fleetEntities : []).map((e) => [e.id, e])
-    )
-    const isMultiVessel = allQVessels.length > 1
-    let fleetAssuredOrder = 0
-    let brokerCoName: string | null = null
-    for (const qv of allQVessels) {
-      if (!qv.vesselId) continue
-      const vLabel = qv.vesselLabel
-      const seenForVessel = new Set<string>()
-      const vassureds = await this.getVesselAssureds(qv.vesselId)
-      for (const va of sortByRole(Array.isArray(vassureds) ? vassureds : [])) {
-        // c/o role → quotation-level broker (coName), not an assured
-        if (va.role && va.role.toLowerCase().replace(/[^a-z]/g, '') === 'co') {
-          if (!brokerCoName) {
-            const ce = fleetEntityById.get(va.entityId)
-            if (ce) brokerCoName = ce.name
-          }
-          continue
-        }
-        // Dedup by entity + role: the same entity can be assured on the same vessel
-        // under multiple roles (e.g. Commercial Managers AND Financial Managers).
-        const dedupKey = `${va.entityId || ''}:${(va.role || '').toLowerCase()}`
-        if (va.entityId && seenForVessel.has(dedupKey)) continue
-        const entity = fleetEntityById.get(va.entityId)
-        if (!entity) continue
-        await this.addQuotationAssured({
-          quotationId: newQuotationId,
-          entityId: va.entityId,
-          name: entity.name,
-          role: va.role || undefined,
-          vesselLabel: isMultiVessel ? vLabel : undefined,
-          order: fleetAssuredOrder++
-        })
-        if (va.entityId) seenForVessel.add(dedupKey)
-      }
-    }
-    if (brokerCoName) {
-      const curQ = await this.getQuotation(newQuotationId)
-      if (curQ && !curQ.coName) await this.updateQuotation(newQuotationId, { coName: brokerCoName })
-    }
-
-    return newQuotationId
   }
 
   async getQuotationRevisionCount(revisionGroupId: string): Promise<number> {
@@ -21198,7 +20746,7 @@ export class MySQLAdapter {
     if (!this.pool) return null
     const [rows] = await this.pool.query(
       `
-            SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName,
+            SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName, qt.id as quotationTypeId,
                    q.reference_number as quotationReference, q.premium_currency as premiumCurrency,
                    v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, v.vessel_type as vesselType,
                    v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage,

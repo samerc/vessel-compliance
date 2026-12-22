@@ -863,6 +863,21 @@ export default function PremiumTab({
       </div>
     )
   }
+  // A renewal of one vessel: last year's discounts and payable under the previous premium
+  const lastYear = qVessels.length === 1 ? qVessels[0] : null
+  const lastYearLine =
+    lastYear &&
+    (lastYear.previousNcbPercent != null || lastYear.previousUpccPercent != null) &&
+    lastYear.previousPayable != null ? (
+      <span
+        title="Last year: premium before discounts, NCB / UPCC, payable"
+        style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}
+      >
+        {lastYear.previousNcbPercent != null && `− NCB ${Number(lastYear.previousNcbPercent)}% `}
+        {lastYear.previousUpccPercent != null && `− UPCC ${Number(lastYear.previousUpccPercent)}% `}
+        = {fmtAmt(Number(lastYear.previousPayable))}
+      </span>
+    ) : null
 
   // Fleet P&I / FD&D with alternatives: a premium per vessel under each alternative
   const renderPiAltPremiums = (): React.JSX.Element => (
@@ -1617,6 +1632,7 @@ export default function PremiumTab({
                           style={{ width: '120px', fontSize: '0.78rem', color: 'var(--danger)' }}
                           showZero
                         />
+                        {lastYearLine}
                         {renderMainIncrease(true)}
                       </div>
                     )}
@@ -1771,6 +1787,9 @@ export default function PremiumTab({
                                 }}
                                 showZero
                               />
+                              {lastYearLine && (
+                                <div style={{ marginTop: '2px' }}>{lastYearLine}</div>
+                              )}
                             </td>
                           )}
                           {showPrevious && <td className="num">{renderMainIncrease(false)}</td>}
@@ -2228,6 +2247,25 @@ export default function PremiumTab({
                                 }}
                                 showZero
                               />
+                              {/* A renewal: last year's discounts and payable (office view only) */}
+                              {(v.previousNcbPercent != null || v.previousUpccPercent != null) &&
+                                v.previousPayable != null && (
+                                  <div
+                                    title="Last year: premium before discounts, NCB / UPCC, payable"
+                                    style={{
+                                      fontSize: '0.7rem',
+                                      color: 'var(--text-secondary)',
+                                      marginTop: '2px',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    {v.previousNcbPercent != null &&
+                                      `− NCB ${Number(v.previousNcbPercent)}% `}
+                                    {v.previousUpccPercent != null &&
+                                      `− UPCC ${Number(v.previousUpccPercent)}% `}
+                                    = {fmtAmt(Number(v.previousPayable))}
+                                  </div>
+                                )}
                             </td>
                           )}
                           {showVesselPrevious && (

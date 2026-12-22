@@ -22,21 +22,13 @@ import {
 } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
-import { useToast } from '../contexts/ToastContext'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
 import { PageHeader, Modal } from './ui'
-import { ok, isIpcError } from '../utils/ipc'
-import { localTodayISO, renewalPeriodText } from '../../../shared/renewal'
-import type {
-  PolicyRenewalRow,
-  PolicyRenewalNote,
-  RenewalStatusType,
-  Quotation,
-  Vessel
-} from '../../../shared/types'
+import RenewDialog from './RenewDialog'
+import type { PolicyRenewalRow, PolicyRenewalNote, RenewalStatusType } from '../../../shared/types'
 
 interface PolicyRenewalsProps {
   onNavigateToVessel?: (vesselId: string) => void
@@ -182,7 +174,6 @@ export default function PolicyRenewals({
 }: PolicyRenewalsProps): React.JSX.Element {
   const { theme } = useTheme()
   const { user, hasPermission } = useAuth()
-  const { showSuccess, showError } = useToast()
   const canManage = hasPermission('renewals:manage')
   const canNotes = hasPermission('renewals:notes') || canManage
   const isLight = theme === 'light' || theme === 'aurora'
@@ -272,22 +263,8 @@ export default function PolicyRenewals({
   // Quotation sent date editing
   const [editingQuotDate, setEditingQuotDate] = useState<Record<string, string>>({})
 
-  // Renew dropdown
-  const [renewMenuId, setRenewMenuId] = useState<string | null>(null)
-  const renewBtnRefs = useRef<Record<string, HTMLButtonElement>>({})
-  const [renewMenuPos, setRenewMenuPos] = useState<{ top: number; right: number } | null>(null)
-  const [renewLoading, setRenewLoading] = useState<string | null>(null)
-
-  // Close renew dropdown on outside click (use timeout to avoid closing on the same click that opened)
-  useEffect(() => {
-    if (!renewMenuId) return
-    const handler = (): void => setRenewMenuId(null)
-    const timer = setTimeout(() => document.addEventListener('mousedown', handler), 10)
-    return () => {
-      clearTimeout(timer)
-      document.removeEventListener('mousedown', handler)
-    }
-  }, [renewMenuId])
+  // Renew dialog (one or more vessels of the clicked row's cover)
+  const [renewRow, setRenewRow] = useState<RenewalRow | null>(null)
 
   // Column preferences
   const RENEWAL_COLUMNS: ColumnDef[] = useMemo(
@@ -519,154 +496,6 @@ export default function PolicyRenewals({
         }
       })
     )
-  }
-
-  const handleRenew = async (row: RenewalRow, includeFleet: boolean): Promise<void> => {
-    setRenewMenuId(null)
-    setRenewMenuPos(null)
-    setRenewLoading(row.id)
-    try {
-      // The record's policy type is the quotation type (same list): never guess it from the
-      // name, FD&D and Cargo used to turn into P&I
-      const quotationTypes = await window.api.getQuotationTypes()
-      const quotationType = quotationTypes.find((qt) => qt.id === row.policyTypeId)
-      if (!quotationType)
-        throw new Error(`No quotation type for ${row.policyTypeName || 'this cover'}`)
-      const qtCode = quotationType.id
-
-      // Fleet renewal: merge policy data from all fleet vessels into one quotation
-      if (includeFleet) {
-        const allVessels = await window.api.getVessels()
-        const primaryVessel = allVessels.find((v) => v.id === row.vesselId)
-        const primaryFleetId = primaryVessel?.fleetId
-        if (primaryFleetId) {
-          const fleetVessels = allVessels.filter((v) => v.isActive && v.fleetId === primaryFleetId)
-          const fleetVesselIds = fleetVessels.map((v) => v.id)
-          const result = await window.api.policyRenewFleet(fleetVesselIds, qtCode)
-          if (result && !isIpcError(result) && result.quotationId) {
-            showSuccess(`Fleet renewal quotation created with ${fleetVessels.length} vessels`)
-            onCreateRenewalQuotation?.(result.quotationId)
-            return
-          }
-        }
-      }
-
-      // Try to find an active policy document for this vessel → use policyRenew (clones everything)
-      if (!includeFleet) {
-        const policyDocId = await window.api.policyFindActiveForVessel(row.vesselId, qtCode)
-        if (policyDocId) {
-          const result = await window.api.policyRenew(policyDocId)
-          if (result && !isIpcError(result) && result.quotationId) {
-            showSuccess(`Renewal quotation created from existing policy`)
-            onCreateRenewalQuotation?.(result.quotationId)
-            return
-          }
-        }
-      }
-
-      // Create quotation
-      const q = ok(
-        await window.api.addQuotation({
-          quotationTypeId: quotationType.id,
-          policyTypeId: row.policyTypeId,
-          isRenewal: true,
-          periodText: renewalPeriodText(row.endDate),
-          quotationDate: localTodayISO(),
-          createdBy: user?.username
-        } as Partial<Quotation>)
-      )
-      if (!q || isIpcError(q)) throw new Error('Failed to create quotation')
-
-      // Get vessels and flag states for populating vessel data
-      const allVessels = await window.api.getVessels()
-      const flagStates = await window.api.getFlagStates()
-      const primaryVessel = allVessels.find((v) => v.id === row.vesselId)
-      const primaryFleetId = primaryVessel?.fleetId
-
-      // Determine which vessels to add
-      let vesselsToAdd: Vessel[] = []
-      if (includeFleet && primaryFleetId) {
-        vesselsToAdd = allVessels.filter((v) => v.isActive && v.fleetId === primaryFleetId)
-      } else {
-        vesselsToAdd = primaryVessel ? [primaryVessel] : []
-      }
-
-      // Add vessel(s) to quotation
-      for (let i = 0; i < vesselsToAdd.length; i++) {
-        const v = vesselsToAdd[i]
-        const flagName = v.flagStateId
-          ? flagStates.find((f) => f.id === v.flagStateId)?.name || ''
-          : ''
-        await window.api.addQuotationVessel({
-          quotationId: q.id,
-          vesselId: v.id,
-          vesselLabel: `V${i + 1}`,
-          order: i,
-          name: v.name,
-          imoNumber: v.imoNumber,
-          registryNumber: v.registryNumber || undefined,
-          builtYear: v.builtYear,
-          grossTonnage: v.grossTonnage,
-          flag: flagName,
-          vesselType: v.vesselType,
-          classification: v.classificationSociety,
-          callSign: v.callSign
-        })
-      }
-
-      // Auto-load vessel assureds for each vessel
-      const allEntities = await window.api.getEntities()
-      const assuredRoles = await window.api.getAssuredRoles()
-      const roleOrder = new Map(
-        (Array.isArray(assuredRoles) ? assuredRoles : []).map((r, idx: number) => [
-          r.name?.toLowerCase(),
-          r.order ?? idx
-        ])
-      )
-      const existingEntityIds = new Set<string>()
-      let assuredOrder = 0
-      for (let i = 0; i < vesselsToAdd.length; i++) {
-        const v = vesselsToAdd[i]
-        const vLabel = `V${i + 1}`
-        try {
-          const vassureds = await window.api.getVesselAssureds(v.id)
-          const toAdd = (Array.isArray(vassureds) ? vassureds : [])
-            .filter((va) => !existingEntityIds.has(va.entityId))
-            .sort(
-              (a, b) =>
-                (roleOrder.get(a.role?.toLowerCase()) ?? 999) -
-                (roleOrder.get(b.role?.toLowerCase()) ?? 999)
-            )
-          for (const va of toAdd) {
-            const entity = allEntities.find((e) => e.id === va.entityId)
-            if (!entity) continue
-            // c/o role → set as broker
-            if (va.role && va.role.toLowerCase().replace(/[^a-z]/g, '') === 'co') {
-              if (!q.coName) ok(await window.api.updateQuotation(q.id, { coName: entity.name }))
-              continue
-            }
-            await window.api.addQuotationAssured({
-              quotationId: q.id,
-              entityId: va.entityId,
-              name: entity.name,
-              role: va.role || undefined,
-              vesselLabel: vesselsToAdd.length > 1 ? vLabel : undefined,
-              order: assuredOrder++
-            })
-            existingEntityIds.add(va.entityId)
-          }
-        } catch {
-          /* best-effort: a vessel whose assureds fail to load is skipped */
-        }
-      }
-
-      showSuccess(`Renewal quotation ${q.referenceNumber || 'draft'} created`)
-      onCreateRenewalQuotation?.(q.id)
-    } catch (err) {
-      showError((err instanceof Error && err.message) || 'Failed to create renewal quotation')
-    } finally {
-      setRenewLoading(null)
-    }
   }
 
   const handleResizeStart = (colIdx: number, e: React.MouseEvent): void => {
@@ -1225,9 +1054,6 @@ export default function PolicyRenewals({
             {/* Renew */}
             {hasPermission('quotations:create') && (
               <button
-                ref={(el) => {
-                  if (r.id && el) renewBtnRefs.current[r.id] = el
-                }}
                 onClick={(e) => {
                   e.stopPropagation()
                   // A renewal quotation exists already: open it instead of making a second one
@@ -1235,26 +1061,8 @@ export default function PolicyRenewals({
                     onCreateRenewalQuotation?.(r.renewalQuotationId)
                     return
                   }
-                  if (!r.fleetName) {
-                    handleRenew(r, false)
-                  } else {
-                    if (renewMenuId === r.id) {
-                      setRenewMenuId(null)
-                      setRenewMenuPos(null)
-                    } else {
-                      const btn = renewBtnRefs.current[r.id]
-                      if (btn) {
-                        const rect = btn.getBoundingClientRect()
-                        setRenewMenuPos({
-                          top: rect.bottom + 4,
-                          right: window.innerWidth - rect.right
-                        })
-                      }
-                      setRenewMenuId(r.id)
-                    }
-                  }
+                  setRenewRow(r)
                 }}
-                disabled={renewLoading === r.id}
                 style={{
                   padding: '6px 9px',
                   background: 'transparent',
@@ -1280,13 +1088,7 @@ export default function PolicyRenewals({
                   e.currentTarget.style.background = 'transparent'
                 }}
               >
-                <RefreshCw
-                  size={14}
-                  style={
-                    renewLoading === r.id ? { animation: 'spin 1s linear infinite' } : undefined
-                  }
-                />
-                {r.fleetName && <ChevronDownIcon size={10} />}
+                <RefreshCw size={14} />
               </button>
             )}
             {/* View */}
@@ -2222,59 +2024,15 @@ export default function PolicyRenewals({
         </div>
       )}
 
-      {/* Renew dropdown (fixed position, rendered outside table to avoid clipping) */}
-      {renewMenuId &&
-        renewMenuPos &&
-        (() => {
-          const row = renewals.find((r) => r.id === renewMenuId)
-          if (!row) return null
-          return (
-            <div
-              onMouseDown={(e) => e.stopPropagation()}
-              style={{
-                position: 'fixed',
-                top: renewMenuPos.top,
-                right: renewMenuPos.right,
-                background: 'var(--bg-primary)',
-                border: '1px solid var(--glass-border-color)',
-                borderRadius: '8px',
-                padding: '4px',
-                minWidth: '200px',
-                zIndex: 9999,
-                boxShadow: '0 8px 24px rgba(0,0,0,0.3)'
-              }}
-            >
-              <div
-                onClick={() => handleRenew(row, false)}
-                style={{
-                  padding: '10px 14px',
-                  cursor: 'pointer',
-                  borderRadius: '6px',
-                  fontSize: '0.85rem',
-                  color: 'var(--text-primary)'
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--row-hover)')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                Renew Vessel Only
-              </div>
-              <div
-                onClick={() => handleRenew(row, true)}
-                style={{
-                  padding: '10px 14px',
-                  cursor: 'pointer',
-                  borderRadius: '6px',
-                  fontSize: '0.85rem',
-                  color: 'var(--text-primary)'
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--row-hover)')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                Renew Fleet ({row.fleetName})
-              </div>
-            </div>
-          )
-        })()}
+      {renewRow && (
+        <RenewDialog
+          vesselId={renewRow.vesselId}
+          policyTypeId={renewRow.policyTypeId}
+          coverName={renewRow.policyTypeName || undefined}
+          onClose={() => setRenewRow(null)}
+          onOpenQuotation={(id) => onCreateRenewalQuotation?.(id)}
+        />
+      )}
 
       {/* Renewal Notes modal */}
       {notesModal && (
