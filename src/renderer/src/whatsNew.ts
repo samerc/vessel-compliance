@@ -51,6 +51,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'Improved',
+        text: "Creating a Hull policy fills the vessel record's empty fields from the quotation: H&M and IV values, deductible, AMD, General Average, NCB / UPCC, coverage code (e.g. 280) and, when there is no IV, the H&M premium before discounts. What was already typed on the record stays."
+      },
+      {
+        tag: 'Improved',
         text: 'A policy keeps its premium before discounts with the NCB and UPCC taken off; Policy Detail shows the breakdown, and the vessel record of a P&I, FD&D or War policy gets the premium before discounts.'
       },
       {

@@ -21797,6 +21797,23 @@ export class MySQLAdapter {
         if (followsPolicy)
           await this.setVesselPolicyValue(l.id, premChar.id, 'value_amount', premium, false)
       }
+      // Hull: the H&M premium the conversion filled follows too, only while it still shows the
+      // old policy premium (a typed one, or an H&M / IV split, stays)
+      if (premium != null && premium > 0 && before.premium != null && premium !== before.premium) {
+        const [hm] = (await pool.query(
+          `SELECT v.id, v.value_amount FROM vessel_policy_values v
+             JOIN policy_type_characteristics c ON c.id = v.characteristic_id
+            WHERE v.policy_id = ? AND c.field_type = 'amount' AND LOWER(TRIM(c.name)) = 'h&m premium'
+            LIMIT 1`,
+          [l.id]
+        )) as [RowDataPacket[], unknown]
+        const shown = hm[0]?.value_amount == null ? null : Number(hm[0].value_amount)
+        if (shown != null && Math.abs(shown - Number(before.premium)) < 0.005)
+          await pool.execute('UPDATE vessel_policy_values SET value_amount = ? WHERE id = ?', [
+            premium,
+            hm[0].id
+          ])
+      }
       if (inception === before.inception || !inception || !endChar) continue
       // The previous period ends when this one starts: re-check it against the new start
       const [others] = (await pool.query(
@@ -21881,7 +21898,6 @@ export class MySQLAdapter {
     /** The quotation and the option converted, for the record's figures (empty fields only) */
     quotationId?: string
     altId?: string | null
-    lolOptionId?: string | null
     avOptionId?: string | null
     /** The policy's NCB / UPCC rates (win over the quotation's; undefined = no breakdown) */
     ncbPercent?: number | null
@@ -22042,7 +22058,6 @@ export class MySQLAdapter {
       premium: number
       quotationId?: string
       altId?: string | null
-      lolOptionId?: string | null
       avOptionId?: string | null
       ncbPercent?: number | null
       upccPercent?: number | null
@@ -22059,16 +22074,18 @@ export class MySQLAdapter {
       quotationId: p.quotationId,
       vesselId: p.vesselId,
       altId: p.altId,
-      lolOptionId: p.lolOptionId,
       avOptionId: p.avOptionId
     })
     const amounts: Record<string, number> = { ...f.amounts }
-    if (!f.hasIv && p.premium > 0) amounts['H&M Premium'] = p.premium
     const texts: Record<string, string> = { ...f.texts }
     const pct = (n: number): string => `${Math.round(n * 100) / 100}%`
-    // A policy with a premium breakdown has the final rates (none = none)
-    const ncb = p.ncbPercent !== undefined ? p.ncbPercent : f.ncb
-    const upcc = p.upccPercent !== undefined ? p.upccPercent : f.upcc
+    // A policy with a premium breakdown has the final rates (none = none) and its premium is
+    // the one before discounts; without one the premium is the payable
+    const hasBreakdown = p.ncbPercent !== undefined
+    const ncb = hasBreakdown ? (p.ncbPercent ?? null) : f.ncb
+    const upcc = hasBreakdown ? (p.upccPercent ?? null) : f.upcc
+    const beforeDiscounts = hasBreakdown || (ncb == null && upcc == null)
+    if (!f.hasIv && p.premium > 0 && beforeDiscounts) amounts['H&M Premium'] = p.premium
     if (ncb != null && ncb > 0) texts['NCB'] = pct(ncb)
     if (upcc != null && upcc > 0) texts['UPCC'] = pct(upcc)
 
@@ -22824,7 +22841,6 @@ export class MySQLAdapter {
           customerType: quotation.customerType || null,
           quotationId,
           altId: o.selectedAlternativeId || null,
-          lolOptionId: o.selectedLolOptionId || null,
           avOptionId: o.selectedAgreedValueOptionId || null,
           ncbPercent: breakdown ? breakdown.ncbPercent : undefined,
           upccPercent: breakdown ? breakdown.upccPercent : undefined,

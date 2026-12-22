@@ -492,7 +492,9 @@ export class RenewalEngine {
   /** The quotation's figures for this vessel that a record also holds */
   private async quotedValues(
     src: SourceQuotation,
-    qv: QuotationVessel | null
+    qv: QuotationVessel | null,
+    /** A converted policy: only the conditions it prints (its clause, its alternative) */
+    printed?: { clauseId: string | null; altId: string | null }
   ): Promise<Record<string, number | null>> {
     const q = src.q
     const single = src.vessels.length <= 1
@@ -505,13 +507,21 @@ export class RenewalEngine {
         num(q.limitOfLiabilityAmount)
     }
     if (q.quotationTypeCode === 'H') {
-      const conds = await this.rows(
-        `SELECT qc.amount, qc.vessel_amounts, qc.vessel_scope, hc.text
+      let conds = await this.rows(
+        `SELECT qc.amount, qc.vessel_amounts, qc.vessel_scope, qc.alternative_id, hc.text,
+                hc.hull_clause_id
            FROM quotation_hull_conditions qc
            JOIN hull_clause_conditions hc ON hc.id = qc.hull_condition_id
           WHERE qc.quotation_id = ?`,
         [q.id]
       )
+      if (printed) {
+        // As the policy export: the clause's own conditions, the alternative's first
+        conds = conds
+          .filter((c) => !!printed.clauseId && c.hull_clause_id === printed.clauseId)
+          .filter((c) => !c.alternative_id || c.alternative_id === printed.altId)
+          .sort((a, b) => (b.alternative_id ? 1 : 0) - (a.alternative_id ? 1 : 0))
+      }
       const pick = (re: RegExp): number | null => {
         for (const c of conds) {
           if (!re.test(String(c.text || ''))) continue
@@ -523,12 +533,27 @@ export class RenewalEngine {
       }
       out['Deductible'] = pick(/^\s*(<p>)?\s*Deductible of/i)
       out['AMD'] = pick(/^\s*(<p>)?\s*Additional Machinery Deductible/i)
-      const ga = await this.rows(
-        `SELECT qa.amount, qa.vessel_scope FROM quotation_hull_additional_conditions qa
+      let ga = await this.rows(
+        `SELECT qa.amount, qa.vessel_scope, qa.alternative_id,
+                (SELECT GROUP_CONCAT(x.hull_clause_id) FROM hull_additional_condition_clauses x
+                  WHERE x.additional_condition_id = h.id) AS clauses
+           FROM quotation_hull_additional_conditions qa
            JOIN hull_additional_conditions h ON h.id = qa.hull_additional_condition_id
           WHERE qa.quotation_id = ? AND (h.id = ? OR h.title = 'GA clause')`,
         [q.id, GA_CONDITION_ID]
       )
+      if (printed) {
+        // Linked to other clauses only = not printed; the alternative's row first
+        ga = ga
+          .filter((r) => {
+            const linked = String(r.clauses || '')
+              .split(',')
+              .filter(Boolean)
+            return !linked.length || (!!printed.clauseId && linked.includes(printed.clauseId))
+          })
+          .filter((r) => !r.alternative_id || r.alternative_id === printed.altId)
+          .sort((a, b) => (b.alternative_id ? 1 : 0) - (a.alternative_id ? 1 : 0))
+      }
       const g = ga.find((r) => {
         const s = parseScope(r.vessel_scope)
         return !qv || !s.length || s.includes(qv.id)
@@ -546,7 +571,6 @@ export class RenewalEngine {
     quotationId: string
     vesselId: string
     altId?: string | null
-    lolOptionId?: string | null
     avOptionId?: string | null
   }): Promise<{
     amounts: Record<string, number>
@@ -557,34 +581,35 @@ export class RenewalEngine {
   }> {
     const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false }
     const src = await this.loadSource(p.quotationId)
-    if (!src) return empty
+    // Hull only for now (user 2026-12-22)
+    if (!src || src.q.quotationTypeCode !== 'H') return empty
     const q = src.q
     const qv =
       src.vessels.find((v) => v.vesselId === p.vesselId) ||
       (src.vessels.length === 1 ? src.vessels[0] : null)
-    const vals = await this.quotedValues(src, qv)
+    // The clause the policy prints, as the export picks it: the alternative converted, else the
+    // vessel's only alternative, else the quotation's clause (several, none chosen = unknown)
+    const vesselAlts = src.hullAlts.filter((a) => !a.vesselScopeId || a.vesselScopeId === qv?.id)
+    const hullAlt =
+      (p.altId ? src.hullAlts.find((a) => a.id === p.altId) : undefined) ||
+      (vesselAlts.length === 1 ? vesselAlts[0] : undefined)
+    const clauseId =
+      hullAlt?.hullClauseId || (vesselAlts.length > 1 ? null : q.hullClauseId) || null
+    const vals = await this.quotedValues(src, qv, { clauseId, altId: hullAlt?.id || null })
     // The option the policy was converted from wins over the quotation's main figures
-    const hullAlt = p.altId ? src.hullAlts.find((a) => a.id === p.altId) : undefined
-    const piAlt = p.altId ? src.piAlts.find((a) => a.id === p.altId) : undefined
-    const lol = p.lolOptionId ? src.lolOptions.find((o) => o.id === p.lolOptionId) : undefined
     const av = p.avOptionId ? src.avOptions.find((o) => o.id === p.avOptionId) : undefined
     const value = num(av?.amount) ?? num(hullAlt?.agreedValue)
-    if (value != null) vals['H&M Value'] = vals['Sum Insured'] = value
-    const limit = num(lol?.amount) ?? num(piAlt?.lolAmount)
-    if (limit != null) vals['Limit of Liability'] = limit
+    if (value != null) vals['H&M Value'] = value
     const hasIv = !!q.ivEnabled && (num(q.ivPremiumAmount) != null || num(vals['IV Value']) != null)
     if (!q.ivEnabled) vals['IV Value'] = null
 
     const amounts: Record<string, number> = {}
     for (const [k, v] of Object.entries(vals)) if (v != null && v > 0) amounts[k] = v
     const texts: Record<string, string> = {}
-    if (q.quotationTypeCode === 'H') {
-      const clauseId = hullAlt?.hullClauseId || q.hullClauseId
-      if (clauseId) {
-        const [c] = await this.rows('SELECT code FROM hull_clauses WHERE id = ?', [clauseId])
-        const m = /^\s*(\d+)/.exec(String(c?.code || ''))
-        if (m) texts['Coverage Code'] = m[1]
-      }
+    if (clauseId) {
+      const [c] = await this.rows('SELECT code FROM hull_clauses WHERE id = ?', [clauseId])
+      const m = /^\s*(\d+)/.exec(String(c?.code || ''))
+      if (m) texts['Coverage Code'] = m[1]
     }
     const r = this.quotedRates(src, qv)
     return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv }
