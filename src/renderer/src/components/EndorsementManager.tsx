@@ -36,6 +36,29 @@ import {
   distributeInstalments as distributeInstalmentsFn
 } from '../utils/premiumCalc'
 import { StrMoneyInput } from './quotation-tabs/shared'
+import { confirmDialog } from './DialogHost'
+import { localTodayISO } from '../../../shared/renewal'
+
+/** A new endorsement's date: today on this computer, kept inside the policy period (a policy
+ *  that has not started yet takes effect from its inception) */
+function defaultEffectiveDate(inception?: string, expiry?: string): string {
+  const today = localTodayISO()
+  const inc = (inception || '').slice(0, 10)
+  const exp = (expiry || '').slice(0, 10)
+  if (inc && today < inc) return inc
+  if (exp && today > exp) return exp
+  return today
+}
+
+/** Rich-text content with nothing to read (empty, or only empty paragraphs) */
+function isBlankHtml(html: string): boolean {
+  return (
+    (html || '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .trim() === ''
+  )
+}
 
 interface EndorsementManagerProps {
   policyDocId: string
@@ -79,7 +102,9 @@ const PARTY_ROLES = ['Registered Owners', 'Managers', 'Operators', 'Co-Assured',
 
 const EMPTY_EDIT: EditState = {
   id: null,
-  effectiveDate: new Date().toISOString().slice(0, 10),
+  // Set when the form opens (defaultEffectiveDate): a module-level date would stay at the day
+  // the app was started
+  effectiveDate: '',
   affectsDebitAdvice: false,
   isProRata: false,
   annualPremium: '',
@@ -226,6 +251,7 @@ export default function EndorsementManager({
       await window.api.endorsementNextNumber(policyDocId)
       const newEdit = {
         ...EMPTY_EDIT,
+        effectiveDate: defaultEffectiveDate(policyData?.inceptionDate, policyData?.expiryDate),
         premiumCurrency: premiumCurrency || 'USD',
         sections: ENDORSEMENT_PRESET_SECTIONS.map((s, i) => ({
           sectionKey: s.key,
@@ -344,6 +370,25 @@ export default function EndorsementManager({
     if (enabledSections.length === 0) {
       showError('At least one section must be enabled')
       return
+    }
+    // A ticked section with no text prints its heading alone on the endorsement
+    const blank = enabledSections.filter((s) => isBlankHtml(s.content))
+    if (blank.length > 0) {
+      showError(
+        `Write the text of ${blank.map((s) => s.sectionTitle).join(', ')} or untick ${blank.length > 1 ? 'them' : 'it'}`
+      )
+      return
+    }
+    // A date outside the policy period also skews the pro-rata premium and the DA period
+    const inc = (policyData?.inceptionDate || '').slice(0, 10)
+    const exp = (policyData?.expiryDate || '').slice(0, 10)
+    const eff = editState.effectiveDate.slice(0, 10)
+    if ((inc && eff < inc) || (exp && eff > exp)) {
+      const ok = await confirmDialog(
+        `The effective date ${formatDateShort(eff)} is outside the policy period (${formatDateShort(inc)} to ${formatDateShort(exp)}).\n\nSave the endorsement anyway?`,
+        { title: 'Effective date', confirmLabel: 'Save anyway', isDangerous: false }
+      )
+      if (!ok) return
     }
     setSaving(true)
     try {
