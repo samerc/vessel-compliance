@@ -42,6 +42,8 @@ import {
   round2,
   vesselTechnical,
   upccPercentText,
+  premiumBreakdown,
+  PremiumBreakdown,
   PremiumContext,
   PremiumLolOption
 } from '../../../shared/premium'
@@ -1537,15 +1539,36 @@ export default function PolicySetupWizard({
       // Each vessel gets its own policy → its own premium + instalment split. A single vessel
       // keeps the instalment amounts exactly as edited in the wizard.
       const instCount = data.instalmentDates.length
-      const perVessel: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> = {}
+      const perVessel: Record<
+        string,
+        { premiumAmount: number; instalmentAmounts: number[]; breakdown: PremiumBreakdown | null }
+      > = {}
       for (const vid of data.selectedVesselIds) {
         const v = viewFor(vid)
         const prem = isMultiSelection ? data.vesselPremiums[vid] || 0 : data.totalPremium || 0
+        // The premium taken apart with the quotation's discounts on the vessel's option (the
+        // server moves it to a typed payable, rates kept), so the policy keeps its technical
+        // premium, NCB and UPCC
+        const qv = qvOf(vid)
+        let breakdown: PremiumBreakdown | null = null
+        if (qv && quotation) {
+          try {
+            breakdown = premiumBreakdown(
+              vesselTechnical(premiumCtx(), qv, altOf(vid), lolOf(vid)),
+              quotation,
+              discounts,
+              qv
+            )
+          } catch {
+            breakdown = null
+          }
+        }
         perVessel[vid] = {
           premiumAmount: prem,
           instalmentAmounts: isMultiSelection
             ? v.instalmentAmounts
-            : data.instalmentAmounts.slice(0, instCount)
+            : data.instalmentAmounts.slice(0, instCount),
+          breakdown
         }
       }
       // A multi-vessel conversion sends every vessel's full set of its own values (the server

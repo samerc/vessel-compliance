@@ -74,7 +74,12 @@ import type {
   EntityAddress,
   ReceiptPolicySummary
 } from '../../../shared/types'
-import { splitInstalments, upccPercentFor } from '../../../shared/premium'
+import {
+  splitInstalments,
+  upccPercentFor,
+  breakdownForNewPayable,
+  type PremiumBreakdown
+} from '../../../shared/premium'
 import { ok, asArray } from '../utils/ipc'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
@@ -207,6 +212,24 @@ const typeColors: Record<string, { bg: string; text: string; lightText: string }
   P: { bg: 'rgba(100, 100, 255, 0.12)', text: '#6464ff', lightText: '#4a4adf' },
   H: { bg: 'rgba(255, 100, 200, 0.12)', text: '#ff64c8', lightText: '#c84a9a' },
   W: { bg: 'rgba(255, 176, 32, 0.12)', text: '#ffb020', lightText: '#b07a10' }
+}
+
+/** "USD 102,000.00 - NCB 5% (5,100.00) - UPCC 10% (9,690.00)": the premium before discounts
+ *  and what was taken off; null when nothing was */
+function breakdownText(b: PremiumBreakdown | null | undefined, currency?: string): string | null {
+  if (!b || !(b.ncbAmount || b.upccAmount || b.otherDiscount)) return null
+  const amt = (n: number): string => formatAmount(n, currency).replace(/^[A-Z]{3}\s*/, '')
+  const parts = [formatAmount(b.technical, currency)]
+  if (b.ncbAmount)
+    parts.push(
+      `NCB${b.ncbPercent != null ? ` ${Number(b.ncbPercent)}%` : ''} (${amt(b.ncbAmount)})`
+    )
+  if (b.upccAmount)
+    parts.push(
+      `UPCC${b.upccPercent != null ? ` ${Number(b.upccPercent)}%` : ''} (${amt(b.upccAmount)})`
+    )
+  if (b.otherDiscount) parts.push(`other discounts (${amt(b.otherDiscount)})`)
+  return parts.join(' − ')
 }
 
 function formatAmount(amount?: number | null, currency?: string): string {
@@ -3075,7 +3098,22 @@ export default function PolicyDetail({
               </div>
 
               <div className="form-grid cols-3" style={{ marginBottom: '20px' }}>
-                <Field label="Premium amount">
+                <Field
+                  label="Premium amount"
+                  hint={
+                    policy.premiumBreakdown && editPremium > 0
+                      ? (() => {
+                          const t = breakdownText(
+                            breakdownForNewPayable(policy.premiumBreakdown, editPremium),
+                            policy.premiumCurrency
+                          )
+                          return t
+                            ? `Payable, after ${t.split(' − ').slice(1).join(', ')}. Before discounts: ${t.split(' − ')[0]}`
+                            : undefined
+                        })()
+                      : undefined
+                  }
+                >
                   <MoneyInput
                     value={editPremium}
                     onChange={(v) => {
@@ -4272,6 +4310,14 @@ export default function PolicyDetail({
                         {formatAmount(policy.premiumAmount, policy.premiumCurrency)}
                       </div>
                     </div>
+                    {breakdownText(policy.premiumBreakdown, policy.premiumCurrency) && (
+                      <div>
+                        <div style={labelStyle}>Before discounts</div>
+                        <div style={valueStyle}>
+                          {breakdownText(policy.premiumBreakdown, policy.premiumCurrency)}
+                        </div>
+                      </div>
+                    )}
                     {policy.perAnnumPremium != null && (
                       <div>
                         <div style={labelStyle}>Per annum premium</div>

@@ -1,3 +1,4 @@
+import type { PremiumBreakdown } from './premium'
 export interface FileNode {
   name: string
   path: string
@@ -2795,6 +2796,10 @@ export interface PolicyDocument {
   hideBroker: boolean
   /** Year folder the exports are saved in without asking (converter); null = Save dialog */
   exportFolder?: string | null
+  /** The premium taken apart (stored at conversion since 2026-12-22, kept in step when the
+   *  premium is edited): technical - NCB - UPCC - other discounts = premiumAmount. null on
+   *  older policies */
+  premiumBreakdown?: PremiumBreakdown | null
   /** Printed for signing: the policy's pages and the total (policy + T&C) shown in its footer */
   signingPages?: number | null
   signingTotal?: number | null

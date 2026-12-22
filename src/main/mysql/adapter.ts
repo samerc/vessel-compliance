@@ -232,7 +232,8 @@ import {
   ConversionVesselOverrides
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
-import { addMonthsISO } from '../../shared/premium'
+import { addMonthsISO, breakdownForNewPayable } from '../../shared/premium'
+import type { PremiumBreakdown } from '../../shared/premium'
 import { renewalPeriodText } from '../../shared/renewal'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -5867,6 +5868,27 @@ export class MySQLAdapter {
         }
       } catch {
         /* idempotent migration: already applied or not applicable */
+      }
+
+      // The premium taken apart on the policy (technical - NCB - UPCC - other = payable), so
+      // renewals and the vessel record read it from the policy itself (2026-12-22)
+      try {
+        const [pbCols] = (await this.pool.query(
+          "SHOW COLUMNS FROM policy_documents LIKE 'technical_premium'"
+        )) as QueryRows
+        if ((pbCols as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            `ALTER TABLE policy_documents
+               ADD COLUMN technical_premium DECIMAL(15,2) NULL,
+               ADD COLUMN ncb_percent DECIMAL(9,4) NULL,
+               ADD COLUMN ncb_amount DECIMAL(15,2) NULL,
+               ADD COLUMN upcc_percent DECIMAL(9,4) NULL,
+               ADD COLUMN upcc_amount DECIMAL(15,2) NULL,
+               ADD COLUMN other_discount_amount DECIMAL(15,2) NULL`
+          )
+        }
+      } catch (e) {
+        console.error('[migration] policy premium breakdown:', e)
       }
 
       // Policy folders: the year folder a policy's exports are saved in, and the vessel's
@@ -21202,6 +21224,7 @@ export class MySQLAdapter {
       qrEnabled: r.qr_enabled == null ? null : Boolean(r.qr_enabled),
       hideBroker: Boolean(r.hide_broker),
       exportFolder: r.export_folder ?? null,
+      premiumBreakdown: MySQLAdapter.breakdownOfRow(r),
       signingPages: r.signing_pages == null ? null : Number(r.signing_pages),
       signingTotal: r.signing_total == null ? null : Number(r.signing_total),
       proRata: Boolean(r.pro_rata),
@@ -21556,16 +21579,28 @@ export class MySQLAdapter {
     let before: { inception: string; expiry: string; premium: number | null } | null = null
     if (touchesVessel) {
       const [bRows] = (await this.pool.query(
-        'SELECT inception_date, expiry_date, premium_amount FROM policy_documents WHERE id = ?',
+        `SELECT inception_date, expiry_date, premium_amount, technical_premium, ncb_percent,
+                ncb_amount, upcc_percent, upcc_amount, other_discount_amount
+           FROM policy_documents WHERE id = ?`,
         [id]
       )) as [RowDataPacket[], unknown]
       const b = bRows[0]
-      if (b)
+      if (b) {
         before = {
           inception: MySQLAdapter.isoDay(b.inception_date),
           expiry: MySQLAdapter.isoDay(b.expiry_date),
-          premium: b.premium_amount == null ? null : Number(b.premium_amount)
+          premium: MySQLAdapter.recordPremiumOfRow(b)
         }
+        // A new payable premium keeps the stored discounts: the technical premium is worked
+        // back (rates kept), so the breakdown still adds up
+        const old = MySQLAdapter.breakdownOfRow(b)
+        const newPayable = fields.premiumAmount == null ? null : Number(fields.premiumAmount)
+        if (old && newPayable != null && Math.abs(newPayable - old.payable) >= 0.01) {
+          const nb = breakdownForNewPayable(old, newPayable)
+          sets.push('technical_premium = ?', 'ncb_amount = ?', 'upcc_amount = ?')
+          vals.splice(vals.length - 1, 0, nb.technical, nb.ncbAmount, nb.upccAmount)
+        }
+      }
     }
     await this.pool.execute(`UPDATE policy_documents SET ${sets.join(', ')} WHERE id = ?`, vals)
     if (before) {
@@ -21807,7 +21842,13 @@ export class MySQLAdapter {
               n.exchange_rate = o.exchange_rate,
               n.upcc_title = o.upcc_title,
               n.survey_warranty_texts = o.survey_warranty_texts,
-              n.export_folder = o.export_folder
+              n.export_folder = o.export_folder,
+              n.technical_premium = o.technical_premium,
+              n.ncb_percent = o.ncb_percent,
+              n.ncb_amount = o.ncb_amount,
+              n.upcc_percent = o.upcc_percent,
+              n.upcc_amount = o.upcc_amount,
+              n.other_discount_amount = o.other_discount_amount
         WHERE n.id = ?`,
       [policyId, newId]
     )
@@ -22150,14 +22191,15 @@ export class MySQLAdapter {
   ): Promise<void> {
     const pool = this.pool!
     const [pRows] = (await pool.query(
-      'SELECT inception_date, expiry_date, premium_amount, status FROM policy_documents WHERE id = ?',
+      'SELECT inception_date, expiry_date, premium_amount, technical_premium, status FROM policy_documents WHERE id = ?',
       [policyId]
     )) as [RowDataPacket[], unknown]
     const pol = pRows[0]
     if (!pol || pol.status === 'superseded') return
     const inception = MySQLAdapter.isoDay(pol.inception_date)
     const expiry = MySQLAdapter.isoDay(pol.expiry_date)
-    const premium = pol.premium_amount == null ? null : Number(pol.premium_amount)
+    // before NCB / UPCC, as the register holds it
+    const premium = MySQLAdapter.recordPremiumOfRow(pol)
     const [linked] = (await pool.query(
       'SELECT id, vessel_id, policy_type_id, status FROM vessel_dynamic_policies WHERE policy_document_id = ?',
       [policyId]
@@ -22205,6 +22247,31 @@ export class MySQLAdapter {
           )
       }
     }
+  }
+
+  /** A policy row's stored premium breakdown (null before 2026-12-22 / legacy conversions) */
+  private static breakdownOfRow(
+    r: RowDataPacket | Record<string, unknown>
+  ): PremiumBreakdown | null {
+    if (r.technical_premium == null) return null
+    const n = (v: unknown): number => Number(v) || 0
+    return {
+      technical: n(r.technical_premium),
+      ncbPercent: r.ncb_percent == null ? null : n(r.ncb_percent),
+      ncbAmount: n(r.ncb_amount),
+      upccPercent: r.upcc_percent == null ? null : n(r.upcc_percent),
+      upccAmount: n(r.upcc_amount),
+      otherDiscount: n(r.other_discount_amount),
+      payable: n(r.premium_amount)
+    }
+  }
+
+  /** The premium a vessel record holds: before NCB/UPCC (the register's rule), so the policy's
+   *  technical premium when it has one, else its payable */
+  private static recordPremiumOfRow(r: RowDataPacket | Record<string, unknown>): number | null {
+    const b = MySQLAdapter.breakdownOfRow(r)
+    if (b) return b.technical
+    return r.premium_amount == null ? null : Number(r.premium_amount)
   }
 
   /** YYYY-MM-DD of a DATE column (mysql2 may return a Date at local midnight, or a string) */
@@ -22520,7 +22587,10 @@ export class MySQLAdapter {
       surveyWarrantyTexts?: Record<string, { id: string; text: string }[]> | null
       // Per-vessel payable premium + instalment amounts (same dates as `instalments`).
       // Each vessel becomes its own policy, so each needs its own figures.
-      perVessel?: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> | null
+      perVessel?: Record<
+        string,
+        { premiumAmount: number; instalmentAmounts: number[]; breakdown?: PremiumBreakdown | null }
+      > | null
       /** A vessel's own converter choices, keyed like perVessel (each vessel = its own policy) */
       vesselOverrides?: Record<string, ConversionVesselOverrides> | null
       // Explicit payable premium and selected LOL / agreed-value options from the wizard
@@ -22627,6 +22697,11 @@ export class MySQLAdapter {
           (instalmentSum > 0
             ? instalmentSum
             : vessel?.premiumAmount || quotation.premiumAmount || 0)
+      // The converter's breakdown of this payable premium (it knows the option and discounts);
+      // one that does not add up to the payable is moved to it (rates kept)
+      let breakdown: PremiumBreakdown | null = pv?.breakdown || null
+      if (breakdown && Math.abs(breakdown.payable - premiumAmount) >= 0.01)
+        breakdown = breakdownForNewPayable(breakdown, premiumAmount)
 
       await this.pool.execute(
         `
@@ -22637,8 +22712,10 @@ export class MySQLAdapter {
                     section_order, selected_lol_option_id, selected_agreed_value_option_id,
                     outstanding_premium_enabled, outstanding_premium_text,
                     non_refundable_type, non_refundable_percent, qr_enabled, opening_clause,
-                    selected_subjectivity_ids, subjectivity_days, survey_warranty_texts)
-                VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    selected_subjectivity_ids, subjectivity_days, survey_warranty_texts,
+                    technical_premium, ncb_percent, ncb_amount, upcc_percent, upcc_amount,
+                    other_discount_amount)
+                VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `,
         [
           policyId,
@@ -22669,7 +22746,13 @@ export class MySQLAdapter {
           o.selectedSubjectivityIds != null ? JSON.stringify(o.selectedSubjectivityIds) : null,
           o.subjectivityDays ?? 7,
           // keyed by the converter's vessel id (same key as vesselIds)
-          o.surveyWarrantyTexts?.[vid] ? JSON.stringify(o.surveyWarrantyTexts[vid]) : null
+          o.surveyWarrantyTexts?.[vid] ? JSON.stringify(o.surveyWarrantyTexts[vid]) : null,
+          breakdown ? breakdown.technical : null,
+          breakdown ? breakdown.ncbPercent : null,
+          breakdown ? breakdown.ncbAmount : null,
+          breakdown ? breakdown.upccPercent : null,
+          breakdown ? breakdown.upccAmount : null,
+          breakdown ? breakdown.otherDiscount : null
         ]
       )
 
@@ -23011,7 +23094,8 @@ export class MySQLAdapter {
           policyNumber,
           inceptionDate: o.inceptionDate,
           expiryDate: o.expiryDate,
-          premium: premiumAmount,
+          // the register holds the premium before NCB / UPCC
+          premium: breakdown ? breakdown.technical : premiumAmount,
           currency: quotation.premiumCurrency || 'USD',
           customerEntityId: quotation.customerEntityId || null,
           customerType: quotation.customerType || null,

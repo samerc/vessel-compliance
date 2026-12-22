@@ -266,3 +266,131 @@ export function vesselTechnical(
   if (q.ivEnabled && q.ivPremiumAmount) tech += share(q.ivPremiumAmount)
   return round2(tech)
 }
+
+export interface GivenDiscount {
+  /** 'pct' = a percent, 'amount' = a fixed amount */
+  type: 'pct' | 'amount'
+  value: number
+}
+
+export interface DiscountGiven {
+  technical: number
+  ncbAmount: number
+  upccAmount: number
+  total: number
+}
+
+/**
+ * The NCB/UPCC a client was given, worked back from the PAYABLE premium. As in quotations, NCB
+ * is a percent of the technical premium and UPCC a percent of what is left after NCB (either
+ * can be a fixed amount instead): payable = (technical x (1 - NCB%) - NCB amount) x
+ * (1 - UPCC%) - UPCC amount. Used to reclaim the discount when a policy is cancelled.
+ */
+export function discountGivenFromPayable(
+  payable: number,
+  ncb: GivenDiscount | null,
+  upcc: GivenDiscount | null
+): DiscountGiven {
+  const pct = (d: GivenDiscount | null): number =>
+    d?.type === 'pct' ? Math.min(Math.max(d.value || 0, 0), 99.99) / 100 : 0
+  const amt = (d: GivenDiscount | null): number =>
+    d?.type === 'amount' ? Math.max(d.value || 0, 0) : 0
+  const n = pct(ncb)
+  const u = pct(upcc)
+  const technical = round2(((payable + amt(upcc)) / (1 - u) + amt(ncb)) / (1 - n))
+  const ncbAmount = ncb?.type === 'amount' ? round2(amt(ncb)) : round2(technical * n)
+  const upccAmount =
+    upcc?.type === 'amount' ? round2(amt(upcc)) : round2((technical - ncbAmount) * u)
+  return { technical, ncbAmount, upccAmount, total: round2(ncbAmount + upccAmount) }
+}
+
+/** A premium taken apart: technical - NCB - UPCC - other quotation discounts = payable. What a
+ *  converted policy stores (policy_documents.technical_premium...) and a renewal shows */
+export interface PremiumBreakdown {
+  technical: number
+  /** null = a fixed amount (or no NCB) */
+  ncbPercent: number | null
+  ncbAmount: number
+  upccPercent: number | null
+  upccAmount: number
+  /** The quotation's extra discounts, as one amount */
+  otherDiscount: number
+  payable: number
+}
+
+/** How the quotation's discounts take a technical premium down to the payable one (the same
+ *  steps as computePayablePremium) */
+export function premiumBreakdown(
+  tech: number,
+  q: PremiumDiscountSource,
+  extra: ExtraDiscount[] = [],
+  vessel?: VesselDiscountFlags | null
+): PremiumBreakdown {
+  const t = Number(tech) || 0
+  const ncbOn = !!q.ncbEnabled && !vessel?.ncbExcluded
+  const upccOn = !!q.upccEnabled && !vessel?.upccExcluded
+  const ncbPct = ncbOn && q.ncbDiscountType !== 'amount' ? Number(q.ncbDiscountPercent) || 0 : null
+  const ncbAmount = !ncbOn
+    ? 0
+    : ncbPct != null
+      ? round2((t * ncbPct) / 100)
+      : round2(Number(q.ncbDiscountAmount) || 0)
+  const upccPct = upccOn && q.upccDiscountType !== 'amount' ? upccPercentFor(q, vessel) : null
+  const upccAmount = !upccOn
+    ? 0
+    : upccPct != null
+      ? round2(((t - ncbAmount) * upccPct) / 100)
+      : round2(Number(q.upccDiscountAmount) || 0)
+  const payable = computePayablePremium(t, q, extra, vessel)
+  return {
+    technical: round2(t),
+    ncbPercent: ncbOn ? ncbPct : null,
+    ncbAmount,
+    upccPercent: upccOn ? upccPct : null,
+    upccAmount,
+    otherDiscount: round2(t - ncbAmount - upccAmount - payable),
+    payable
+  }
+}
+
+/** The technical premium that gives this payable with the quotation's discounts (the payable is
+ *  a straight line of the technical, so two points solve it). Used when the payable premium on a
+ *  policy is typed instead of taken from the quotation */
+export function technicalForPayable(
+  payable: number,
+  q: PremiumDiscountSource,
+  extra: ExtraDiscount[] = [],
+  vessel?: VesselDiscountFlags | null
+): number {
+  const big = 1_000_000
+  const f0 = computePayablePremium(0, q, extra, vessel)
+  const f1 = computePayablePremium(big, q, extra, vessel)
+  const slope = (f1 - f0) / big
+  if (!(slope > 0)) return round2(payable)
+  return round2((payable - f0) / slope)
+}
+
+/** A stored breakdown moved to a new payable (premium edited on the policy): the rates stay,
+ *  fixed amounts stay, the technical premium is worked back */
+export function breakdownForNewPayable(b: PremiumBreakdown, payable: number): PremiumBreakdown {
+  const given = discountGivenFromPayable(
+    payable + (b.otherDiscount || 0),
+    b.ncbPercent != null
+      ? { type: 'pct', value: b.ncbPercent }
+      : b.ncbAmount
+        ? { type: 'amount', value: b.ncbAmount }
+        : null,
+    b.upccPercent != null
+      ? { type: 'pct', value: b.upccPercent }
+      : b.upccAmount
+        ? { type: 'amount', value: b.upccAmount }
+        : null
+  )
+  return {
+    ...b,
+    technical: given.technical,
+    ncbAmount: given.ncbAmount,
+    upccAmount: given.upccAmount,
+    payable: round2(payable)
+  }
+}

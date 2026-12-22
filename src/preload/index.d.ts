@@ -1,3 +1,4 @@
+import type { PremiumBreakdown } from '../shared/premium'
 import {
   ConversionVesselOverrides,
   DocumentType,
@@ -2222,7 +2223,10 @@ export interface Api {
       selectedSubjectivityIds?: string[] | null
       subjectivityDays?: number | null
       surveyWarrantyTexts?: Record<string, { id: string; text: string }[]> | null
-      perVessel?: Record<string, { premiumAmount: number; instalmentAmounts: number[] }> | null
+      perVessel?: Record<
+        string,
+        { premiumAmount: number; instalmentAmounts: number[]; breakdown?: PremiumBreakdown | null }
+      > | null
       /** A vessel's own choices over the shared ones (multi-vessel conversion) */
       vesselOverrides?: Record<string, ConversionVesselOverrides> | null
     }
