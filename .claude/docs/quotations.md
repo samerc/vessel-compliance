@@ -353,6 +353,7 @@ Excel registry file for quotation numbering and logging:
 - **Year sheets**: Auto-created when year changes
 - **Fallback**: DB counter used if no registry path configured
 - **File locked**: Approval fails with error if Excel is open
+- **Saved, then hung** (2026-12-22): Excel can save the row and then hang on closing until the PowerShell script times out (30 s). `assignRegistryNumber` then re-reads the year sheet (`registryHasReference`): when the row with its reference is there, the number is kept and the approval goes on; only a row that is really missing fails the approval. Before, the approval failed, the row stayed in the register with no quotation, and the retry took the next serial
 - **Write method**: Uses Excel COM via PowerShell to preserve tables/formulas/formatting. Falls back to `xlsx-js-style` if Excel is not installed. Reads still use `xlsx-js-style`. Everything is async (Excel COM takes seconds and the file is on a share; a sync call froze the app), reads parse only the current year's sheet, and the CANCELLED mark takes the same named lock as approvals (`vc_quotation_registry`)
 - **IPC**: `quotationRegistry:getPath`, `quotationRegistry:setPath`, `quotationRegistry:browse`
 - **Service**: `src/main/services/QuotationRegistryService.ts`

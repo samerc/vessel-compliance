@@ -318,13 +318,34 @@ export async function assignRegistryNumber(
     broker: data.broker || ''
   }
 
-  if (await checkExcelCom()) {
-    await appendRowViaCom(filePath, sheetName, values)
-  } else {
-    await appendRowViaXlsx(filePath, sheetName, values)
+  try {
+    if (await checkExcelCom()) {
+      await appendRowViaCom(filePath, sheetName, values)
+    } else {
+      await appendRowViaXlsx(filePath, sheetName, values)
+    }
+  } catch (err) {
+    // Excel can save the row and then hang on closing until the script times out: the number
+    // is taken in the register, so the quotation must get it (a retry would leave this row
+    // behind with no quotation and hand out the next number)
+    if (await registryHasReference(filePath, reference).catch(() => false))
+      return { reference, serial: nextSerial }
+    throw err
   }
 
   return { reference, serial: nextSerial }
+}
+
+/** Whether the register's year sheet already holds a row with this reference */
+export async function registryHasReference(filePath: string, reference: string): Promise<boolean> {
+  if (!existsSync(filePath)) return false
+  const { ws } = await getYearSheetReadOnly(filePath)
+  const range = XLSX.utils.decode_range(ws['!ref'] || 'A1')
+  for (let r = 1; r <= range.e.r; r++) {
+    const cell = ws[XLSX.utils.encode_cell({ r, c: 4 })]
+    if (cell && String(cell.v).trim() === reference) return true
+  }
+  return false
 }
 
 /** Read the last serial number without writing (for preview) */
