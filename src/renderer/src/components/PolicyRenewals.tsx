@@ -29,6 +29,7 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
 import { PageHeader, Modal } from './ui'
 import { ok, isIpcError } from '../utils/ipc'
+import { localTodayISO, renewalPeriodText } from '../../../shared/renewal'
 import type {
   PolicyRenewalRow,
   PolicyRenewalNote,
@@ -525,17 +526,13 @@ export default function PolicyRenewals({
     setRenewMenuPos(null)
     setRenewLoading(row.id)
     try {
-      // Determine quotation type from policy type name
+      // The record's policy type is the quotation type (same list): never guess it from the
+      // name, FD&D and Cargo used to turn into P&I
       const quotationTypes = await window.api.getQuotationTypes()
-      const policyTypeName = (row.policyTypeName || '').toLowerCase()
-      let qtCode = 'P' // default P&I
-      if (policyTypeName.includes('hull') || policyTypeName.includes('h&m')) qtCode = 'H'
-      else if (policyTypeName.includes('war')) qtCode = 'W'
-      else if (policyTypeName.includes('fdd')) qtCode = 'F'
-      else if (policyTypeName.includes('loss of hire') || policyTypeName.includes('loh'))
-        qtCode = 'L'
-      const quotationType = quotationTypes.find((qt) => qt.code === qtCode) || quotationTypes[0]
-      if (!quotationType) throw new Error('No quotation types configured')
+      const quotationType = quotationTypes.find((qt) => qt.id === row.policyTypeId)
+      if (!quotationType)
+        throw new Error(`No quotation type for ${row.policyTypeName || 'this cover'}`)
+      const qtCode = quotationType.id
 
       // Fleet renewal: merge policy data from all fleet vessels into one quotation
       if (includeFleet) {
@@ -567,20 +564,14 @@ export default function PolicyRenewals({
         }
       }
 
-      // Calculate new period
-      const endDate = row.endDate
-      const newInception = endDate // new inception = old expiry
-      const inceptionDate = new Date(newInception + 'T00:00:00')
-      const periodText = `12 months from ${inceptionDate.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })}`
-
       // Create quotation
       const q = ok(
         await window.api.addQuotation({
           quotationTypeId: quotationType.id,
           policyTypeId: row.policyTypeId,
           isRenewal: true,
-          periodText,
-          quotationDate: new Date().toISOString().split('T')[0],
+          periodText: renewalPeriodText(row.endDate),
+          quotationDate: localTodayISO(),
           createdBy: user?.username
         } as Partial<Quotation>)
       )

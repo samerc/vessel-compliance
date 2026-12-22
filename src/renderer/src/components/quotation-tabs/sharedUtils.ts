@@ -20,25 +20,7 @@ export const ALT_COLORS = ['#00aac8', '#6464ff', '#ff64c8', '#ffb020', '#44cc88'
 
 export { fmtMoney, parseMoney } from '../ui/money'
 
-export function fmtNiceDate(iso: string): string {
-  if (!iso) return iso
-  const [y, m, d] = iso.split('-').map(Number)
-  const months = [
-    'January',
-    'February',
-    'March',
-    'April',
-    'May',
-    'June',
-    'July',
-    'August',
-    'September',
-    'October',
-    'November',
-    'December'
-  ]
-  return `${months[m - 1]} ${d}, ${y}`
-}
+export { fmtNiceDate } from '../../../../shared/renewal'
 
 /** A vessel type is a livestock carrier: code MLV, or "livestock" in its name or description */
 export function isLivestockType(

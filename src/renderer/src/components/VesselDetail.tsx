@@ -1080,7 +1080,9 @@ export default function VesselDetail({
             ? policyTypes.find((t) => t.id === p.policyTypeId)
             : null
           const code = pt?.code || ''
-          const policyDocId = await window.api.policyFindActiveForVessel(vessel.id, code)
+          const policyDocId =
+            p.policyDocumentId ||
+            (await window.api.policyFindActiveForVessel(vessel.id, p.policyTypeId))
           if (policyDocId) {
             const nextNum = await window.api.endorsementNextNumber(policyDocId)
             policies.push({

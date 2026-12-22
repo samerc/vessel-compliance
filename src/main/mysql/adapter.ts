@@ -233,6 +233,7 @@ import {
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
 import { addMonthsISO } from '../../shared/premium'
+import { renewalPeriodText } from '../../shared/renewal'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
 import {
@@ -17801,12 +17802,11 @@ export class MySQLAdapter {
     // shift; 29 Feb clamps to 28 Feb)
     const addOneYear = (dateStr: string): string => addMonthsISO(String(dateStr).slice(0, 10), 12)
 
+    // The renewal starts when the policy ends (12 months, the editor's wording)
     let newPeriodText = source.periodText || null
-    if (policy.inceptionDate && policy.expiryDate) {
-      const newInception = addOneYear(policy.inceptionDate)
-      const newExpiry = addOneYear(policy.expiryDate)
-      newPeriodText = `${newInception} to ${newExpiry}`
-    }
+    if (policy.expiryDate) newPeriodText = renewalPeriodText(policy.expiryDate)
+    else if (policy.inceptionDate)
+      newPeriodText = renewalPeriodText(addOneYear(policy.inceptionDate))
 
     const fk = await this.fkOff()
     try {
@@ -18003,7 +18003,10 @@ export class MySQLAdapter {
     } else {
       // No policies at all → create blank quotation
       const quotationTypes = await this.getQuotationTypes()
-      const qt = quotationTypes.find((t) => t.code === quotationTypeCode) || quotationTypes[0]
+      const qt =
+        quotationTypes.find((t) => t.id === quotationTypeCode) ||
+        quotationTypes.find((t) => t.code === quotationTypeCode) ||
+        quotationTypes[0]
       const q = await this.addQuotation({
         quotationTypeId: qt?.id,
         isRenewal: true,
@@ -21137,20 +21140,20 @@ export class MySQLAdapter {
     await this.pool.execute('DELETE FROM receipts WHERE id = ?', [id])
   }
 
-  async findActivePolicyDocForVessel(
-    vesselId: string,
-    quotationTypeCode: string
-  ): Promise<string | null> {
+  /** The vessel's latest active policy of a cover. `typeKey` = the policy type id (preferred: two
+   *  types can share a code, e.g. Cargo) or, for older callers, its code */
+  async findActivePolicyDocForVessel(vesselId: string, typeKey: string): Promise<string | null> {
     if (!this.pool) return null
+    const byId = typeKey.length > 3
     const [rows] = await this.pool.query(
       `
             SELECT pd.id FROM policy_documents pd
             JOIN quotations q ON pd.quotation_id = q.id
             JOIN policy_types qt ON q.quotation_type_id = qt.id
-            WHERE pd.vessel_id = ? AND qt.code = ? AND pd.status = 'active'
+            WHERE pd.vessel_id = ? AND ${byId ? 'qt.id' : 'qt.code'} = ? AND pd.status = 'active'
             ORDER BY pd.created_at DESC LIMIT 1
         `,
-      [vesselId, quotationTypeCode]
+      [vesselId, typeKey]
     )
     return (rows as RowDataPacket[])[0]?.id || null
   }
