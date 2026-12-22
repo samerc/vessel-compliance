@@ -233,6 +233,7 @@ import {
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
+import { localTodayISO } from '../../shared/renewal'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -9476,6 +9477,8 @@ export class MySQLAdapter {
               DATE_FORMAT(pd.inception_date, '%Y-%m-%d') AS inceptionDate, pd.inception_time AS inceptionTime,
               DATE_FORMAT(pd.expiry_date, '%Y-%m-%d') AS expiryDate, pd.expiry_time AS expiryTime,
               pd.premium_amount AS premium, pd.commission_percent AS commissionPercent,
+              pd.non_refundable_type AS nonRefundableType,
+              pd.non_refundable_percent AS nonRefundablePercent,
               q.premium_currency AS currency, q.quotation_type_id AS typeId,
               pt.code AS typeCode, pt.name AS typeName,
               q.customer_type AS customerType, ce.name AS brokerName
@@ -9498,7 +9501,9 @@ export class MySQLAdapter {
     const num = (x: unknown): number | null =>
       x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x)
     const time = (x: unknown): string | null => (x ? String(x).slice(0, 5) : null)
-    const used = new Set<string>()
+    // A policy linked to a row belongs to that row only (a renewed row still running next to
+    // its renewal must not take the renewal's policy as its own)
+    const used = new Set<string>(vdp.map((r) => r.docId).filter(Boolean))
     const out: SalePolicy[] = []
     for (const r of vdp) {
       const mine = vals.filter((v) => v.policyId === r.id)
@@ -9537,6 +9542,8 @@ export class MySQLAdapter {
         quotationId: doc?.quotationId || null,
         ncbText: val('NCB')?.t ?? null,
         upccText: val('UPCC')?.t ?? null,
+        nonRefundableType: doc?.nonRefundableType ?? null,
+        nonRefundablePercent: doc ? num(doc.nonRefundablePercent) : null,
         viaBroker: (doc?.customerType || r.customerType) === 'broker',
         brokerName: r.brokerName || doc?.brokerName || null,
         commissionRates: ratesOf(r.typeId || doc?.typeId)
@@ -20092,13 +20099,16 @@ export class MySQLAdapter {
                     vdp.created_at as createdAt, vdp.updated_at as updatedAt,
                     vdp.policy_document_id as policyDocumentId,
                     pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
-                    (pdoc.signed_at IS NOT NULL) as linkedPolicySigned
+                    (pdoc.signed_at IS NOT NULL) as linkedPolicySigned,
+                    vdp.expired_by_policy_document_id as renewedByPolicyId,
+                    rpdoc.policy_number as renewedByPolicyNumber
              FROM vessel_dynamic_policies vdp
              LEFT JOIN policy_types pt ON vdp.policy_type_id = pt.id
              LEFT JOIN policy_type_conditions ptc ON vdp.condition_id = ptc.id
              LEFT JOIN entities e ON vdp.broker_entity_id = e.id
              LEFT JOIN entities ce ON vdp.customer_entity_id = ce.id
              LEFT JOIN policy_documents pdoc ON pdoc.id = vdp.policy_document_id
+             LEFT JOIN policy_documents rpdoc ON rpdoc.id = vdp.expired_by_policy_document_id
              WHERE vdp.vessel_id = ?
              ORDER BY pt.order_index ASC, vdp.created_at DESC`,
       [vesselId]
@@ -21722,8 +21732,11 @@ export class MySQLAdapter {
       'UPDATE vessel_dynamic_policies SET policy_document_id = NULL WHERE policy_document_id = ?',
       [policyId]
     )
+    // The record it renewed: no longer renewed (and open again if it had been closed)
     await pool.execute(
-      "UPDATE vessel_dynamic_policies SET status = 'active', expired_by_policy_document_id = NULL WHERE expired_by_policy_document_id = ? AND status = 'expired'",
+      `UPDATE vessel_dynamic_policies
+          SET status = IF(status = 'expired', 'active', status), expired_by_policy_document_id = NULL
+        WHERE expired_by_policy_document_id = ?`,
       [policyId]
     )
   }
@@ -21793,17 +21806,17 @@ export class MySQLAdapter {
             AND vdp.policy_document_id IS NULL`,
         [endChar.id, l.vessel_id, l.policy_type_id, l.id]
       )) as [RowDataPacket[], unknown]
+      const today = localTodayISO()
       for (const o of others) {
         const end = o.endd ? MySQLAdapter.isoDay(o.endd) : ''
         if (!end) continue
-        if (o.status === 'active' && end <= inception)
+        if (o.status === 'active' && end <= inception && o.expiredBy !== policyId)
+          await this.markVesselPolicyRenewed(o.id, policyId, end < today)
+        else if (o.expiredBy === policyId && end > inception)
           await pool.execute(
-            "UPDATE vessel_dynamic_policies SET status = 'expired', expired_by_policy_document_id = ? WHERE id = ?",
-            [policyId, o.id]
-          )
-        else if (o.status === 'expired' && o.expiredBy === policyId && end > inception)
-          await pool.execute(
-            "UPDATE vessel_dynamic_policies SET status = 'active', expired_by_policy_document_id = NULL WHERE id = ?",
+            `UPDATE vessel_dynamic_policies
+                SET status = IF(status = 'expired', 'active', status), expired_by_policy_document_id = NULL
+              WHERE id = ?`,
             [o.id]
           )
       }
@@ -21850,8 +21863,8 @@ export class MySQLAdapter {
   /**
    * Brings the vessel's policy record (vessel_dynamic_policies) in line with a converted policy.
    * A record the user already entered for the same period is updated; otherwise one is created.
-   * Earlier active records of the type that end by the new inception are marked expired (they
-   * stay active until the renewal is converted). deletePolicyDocument undoes all of it.
+   * Earlier active records of the type that end by the new inception are marked renewed by it
+   * and stay open until their end date has passed. deletePolicyDocument undoes all of it.
    */
   private async syncVesselPolicyFromConversion(p: {
     vesselId: string
@@ -21996,16 +22009,94 @@ export class MySQLAdapter {
     await setValue(endChar?.id, 'value_date', expiry, false)
     if (p.premium > 0) await setValue(premChar?.id, 'value_amount', p.premium, true)
 
-    // The previous period ends when this one starts
+    // The previous period ends when this one starts: it is marked renewed by this policy, and
+    // stays open until its end date has passed (closeRenewedVesselPolicies closes it then)
     if (inception) {
+      const today = localTodayISO()
       for (const r of existing) {
         if (r.id === targetId || r.status !== 'active' || !r.end || r.end > inception) continue
-        await pool.execute(
-          "UPDATE vessel_dynamic_policies SET status = 'expired', expired_by_policy_document_id = ? WHERE id = ?",
-          [p.policyDocumentId, r.id]
-        )
+        await this.markVesselPolicyRenewed(r.id, p.policyDocumentId, r.end < today)
       }
     }
+  }
+
+  /** A record renewed by a policy: linked to it, and closed only once its own end has passed */
+  private async markVesselPolicyRenewed(
+    vdpId: string,
+    policyId: string,
+    ended: boolean
+  ): Promise<void> {
+    await this.pool!.execute(
+      `UPDATE vessel_dynamic_policies
+          SET expired_by_policy_document_id = ?, status = IF(?, 'expired', status)
+        WHERE id = ?`,
+      [policyId, ended ? 1 : 0, vdpId]
+    )
+  }
+
+  /** SQL of a vessel record's end date (alias = the vessel_dynamic_policies alias) */
+  private static vdpEndSql(alias: string): string {
+    return `(SELECT vpv_e.value_date FROM vessel_policy_values vpv_e
+               JOIN policy_type_characteristics c_e ON c_e.id = vpv_e.characteristic_id
+              WHERE vpv_e.policy_id = ${alias}.id AND c_e.field_type = 'date'
+                AND (LOWER(c_e.name) LIKE '%end%' OR LOWER(c_e.name) LIKE '%expir%')
+                AND vpv_e.value_date IS NOT NULL AND vpv_e.value_date <> ''
+              ORDER BY vpv_e.value_date DESC LIMIT 1)`
+  }
+
+  /**
+   * Closes (status expired) the records renewed by a policy once their end date has passed.
+   * Runs at start and every few hours (DailyAlertScheduler), whatever the alert settings.
+   */
+  async closeRenewedVesselPolicies(): Promise<number> {
+    if (!this.pool) return 0
+    const [res] = (await this.pool.execute(
+      `UPDATE vessel_dynamic_policies vdp
+          SET vdp.status = 'expired'
+        WHERE vdp.status = 'active' AND vdp.expired_by_policy_document_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM policy_documents pd
+                       WHERE pd.id = vdp.expired_by_policy_document_id AND pd.status <> 'cancelled')
+          AND ${MySQLAdapter.vdpEndSql('vdp')} < ?`,
+      [localTodayISO()]
+    )) as [ResultSetHeader, unknown]
+    return res.affectedRows || 0
+  }
+
+  /**
+   * Covers that end in [from, to] with no next record of the same cover for the vessel (one that
+   * ends later, not cancelled): the daily "cover ended with no renewal" notice
+   */
+  async getCoversEndedWithoutRenewal(
+    from: string,
+    to: string
+  ): Promise<
+    { id: string; vesselId: string; vesselName: string; typeName: string; endDate: string }[]
+  > {
+    if (!this.pool) return []
+    const end = MySQLAdapter.vdpEndSql('vdp')
+    const [rows] = await this.pool.query(
+      `SELECT * FROM (
+         SELECT vdp.id, vdp.vessel_id AS vesselId, v.name AS vesselName, pt.name AS typeName,
+                vdp.policy_type_id AS typeId, ${end} AS endDate
+           FROM vessel_dynamic_policies vdp
+           JOIN vessels v ON v.id = vdp.vessel_id AND v.is_active = TRUE
+           JOIN policy_types pt ON pt.id = vdp.policy_type_id
+          WHERE vdp.status = 'active') x
+        WHERE x.endDate BETWEEN ? AND ?
+          AND NOT EXISTS (
+            SELECT 1 FROM vessel_dynamic_policies o
+             WHERE o.vessel_id = x.vesselId AND o.policy_type_id = x.typeId AND o.id <> x.id
+               AND COALESCE(o.status, '') <> 'cancelled' AND ${MySQLAdapter.vdpEndSql('o')} > x.endDate)
+        ORDER BY x.endDate, x.vesselName`,
+      [from, to]
+    )
+    return (rows as RowDataPacket[]).map((r) => ({
+      id: r.id,
+      vesselId: r.vesselId,
+      vesselName: r.vesselName,
+      typeName: r.typeName,
+      endDate: MySQLAdapter.isoDay(r.endDate)
+    }))
   }
 
   async convertQuotationToPolicy(
@@ -22890,6 +22981,7 @@ export class MySQLAdapter {
              JOIN vessel_policy_values vpv ON vpv.policy_id = vdp.id
              JOIN policy_type_characteristics ptc ON vpv.characteristic_id = ptc.id
              WHERE vdp.status = 'active'
+               AND vdp.expired_by_policy_document_id IS NULL
                AND ptc.field_type = 'date'
                AND LOWER(ptc.name) LIKE '%end%'
                AND vpv.value_date IS NOT NULL
@@ -23020,7 +23112,7 @@ export class MySQLAdapter {
          JOIN policy_types pt ON pt.id = vdp.policy_type_id
          JOIN vessel_policy_values vpv ON vpv.policy_id = vdp.id
          JOIN policy_type_characteristics ptc ON ptc.id = vpv.characteristic_id
-        WHERE vdp.status = 'active' AND ptc.field_type = 'date'
+        WHERE vdp.status = 'active' AND vdp.expired_by_policy_document_id IS NULL AND ptc.field_type = 'date'
           AND LOWER(ptc.name) LIKE '%end%' AND vpv.value_date IS NOT NULL AND vpv.value_date <> ''
           AND vpv.value_date BETWEEN DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 30 DAY), '%Y-%m-%d')
                                  AND DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 30 DAY), '%Y-%m-%d')`
@@ -23056,7 +23148,7 @@ export class MySQLAdapter {
          JOIN policy_types pt ON pt.id = vdp.policy_type_id
          JOIN vessel_policy_values vpv ON vpv.policy_id = vdp.id
          JOIN policy_type_characteristics ptc ON ptc.id = vpv.characteristic_id
-        WHERE vdp.status = 'active' AND ptc.field_type = 'date'
+        WHERE vdp.status = 'active' AND vdp.expired_by_policy_document_id IS NULL AND ptc.field_type = 'date'
           AND LOWER(ptc.name) LIKE '%end date%' AND vpv.value_date IS NOT NULL AND vpv.value_date <> ''`
     )
     const rank = (t: string): number =>
@@ -23087,6 +23179,7 @@ export class MySQLAdapter {
              JOIN vessel_policy_values vpv ON vpv.policy_id = vdp.id
              JOIN policy_type_characteristics ptc ON vpv.characteristic_id = ptc.id
              WHERE vdp.status = 'active'
+               AND vdp.expired_by_policy_document_id IS NULL
                AND v.is_active = TRUE
                AND ptc.field_type = 'date'
                AND LOWER(ptc.name) LIKE '%end%'
@@ -23188,7 +23281,7 @@ export class MySQLAdapter {
              LEFT JOIN entities ce ON vdp.customer_entity_id = ce.id
              LEFT JOIN fleets f ON v.fleet_id = f.id
              LEFT JOIN renewal_status_types rst ON vdp.renewal_status_id = rst.id
-             WHERE v.is_active = TRUE AND vdp.status = 'active'
+             WHERE v.is_active = TRUE AND vdp.status = 'active' AND vdp.expired_by_policy_document_id IS NULL
                AND ptc.field_type = 'date'
                AND LOWER(ptc.name) LIKE '%end%'
                AND vpv.value_date IS NOT NULL
@@ -29063,6 +29156,23 @@ export class MySQLAdapter {
         }
       } catch (e) {
         console.error('[cancelPolicy] vessel policy record not cancelled:', e)
+      }
+
+      // 6b. The record this policy renewed, when it has not ended yet: no longer renewed, so it
+      // stays the vessel's cover (and the end-of-cover notice can warn there is no renewal)
+      try {
+        await conn.execute(
+          `UPDATE vessel_dynamic_policies vdp
+              SET vdp.status = IF(vdp.status = 'expired', 'active', vdp.status),
+                  vdp.expired_by_policy_document_id = NULL
+            WHERE vdp.expired_by_policy_document_id IN (
+                    SELECT id FROM policy_documents
+                     WHERE id = ? OR policy_number = (SELECT policy_number FROM policy_documents WHERE id = ?))
+              AND COALESCE(${MySQLAdapter.vdpEndSql('vdp')}, '9999-12-31') >= ?`,
+          [policyDocId, policyDocId, localTodayISO()]
+        )
+      } catch (e) {
+        console.error('[cancelPolicy] renewed record not released:', e)
       }
 
       // 7. Supersede blue cards (P&I only)

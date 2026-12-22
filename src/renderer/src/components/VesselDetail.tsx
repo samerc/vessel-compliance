@@ -4946,6 +4946,21 @@ function DynamicPoliciesView({
                       {p.linkedPolicySigned ? 'Signed policy' : 'Draft policy'}
                     </span>
                   )}
+                  {p.status === 'active' && p.renewedByPolicyId && (
+                    <span
+                      title="Renewed by this policy. The record stays current until its end date, then closes by itself."
+                      style={{
+                        fontSize: '0.7rem',
+                        padding: '2px 8px',
+                        borderRadius: '10px',
+                        background: 'rgba(34, 197, 94, 0.12)',
+                        color: 'var(--success)',
+                        fontWeight: 600
+                      }}
+                    >
+                      Renewed{p.renewedByPolicyNumber ? `: ${p.renewedByPolicyNumber}` : ''}
+                    </span>
+                  )}
                   {p.conditionName && (
                     <span
                       style={{

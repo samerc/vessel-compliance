@@ -46,6 +46,7 @@ import EndorsementManager from './EndorsementManager'
 import type { DiscountGiven, GivenDiscount } from '../utils/premiumCalc'
 import {
   calcCancellation,
+  nonRefundablePart,
   cancellationWhen,
   reclaimSentence,
   RECLAIM_BASIS_LABEL,
@@ -351,6 +352,8 @@ export default function PolicyDetail({
   // Cancel on date: the NCB/UPCC given can be reclaimed (taken off the return premium). Filled
   // from the quotation when the dialog opens; off by default (only some cancellations)
   const [cancelReclaim, setCancelReclaim] = useState(false)
+  // An exception: the non-refundable part of the premium is refunded too (off by default)
+  const [cancelRefundNR, setCancelRefundNR] = useState(false)
   const [cancelReclaimBasis, setCancelReclaimBasis] = useState<ReclaimBasis>('onRisk')
   const [cancelNcb, setCancelNcb] = useState<{ type: GivenDiscount['type']; value: string }>({
     type: 'pct',
@@ -2354,6 +2357,7 @@ export default function PolicyDetail({
                       <button
                         onClick={() => {
                           setShowActionsMenu(false)
+                          setCancelRefundNR(false)
                           setShowCancelModal(true)
                         }}
                         style={{ ...actionItemStyle, color: 'var(--danger)' }}
@@ -5784,7 +5788,23 @@ export default function PolicyDetail({
             commissionAmount: number
           }> = []
 
+          // The non-refundable part of the premium is not returned unless the user makes an
+          // exception (user 2026-12-22)
+          const nrPart = nonRefundablePart(
+            Number(policy.premiumAmount) || 0,
+            instalments.map((inst) => ({
+              instalmentNumber: inst.instalmentNumber,
+              premiumAmount: Number(inst.premiumAmount || inst.amount || 0),
+              isNonRefundable: !!inst.isNonRefundable
+            })),
+            policy.nonRefundableType,
+            policy.nonRefundablePercent
+          )
+          const nrApplied = nrPart && !cancelRefundNR ? nrPart : null
+          let nrHeld = 0
+
           if (cancelMode === 'instalment' && instalments.length > 0) {
+            const nrNums = new Set(nrApplied?.instalmentNumbers || [])
             returnInstalments = instalments
               .filter((inst) => inst.instalmentNumber > cancelAfterInstalment)
               .map((inst) => {
@@ -5797,8 +5817,31 @@ export default function PolicyDetail({
                   commissionAmount: comm
                 }
               })
+            const before = returnInstalments.reduce((s, i) => s + i.premiumAmount, 0)
+            returnInstalments = returnInstalments.filter((i) => !nrNums.has(i.instalmentNumber))
+            // A percentage non-refundable: the return stops at the premium less that part
+            if (nrApplied && nrNums.size === 0) {
+              let over =
+                returnInstalments.reduce((s, i) => s + i.premiumAmount, 0) -
+                Math.max(0, (Number(policy.premiumAmount) || 0) - nrApplied.amount)
+              returnInstalments = returnInstalments
+                .map((i) => {
+                  if (over <= 0.005) return i
+                  const cut = Math.min(i.premiumAmount, over)
+                  over -= cut
+                  const prem = Math.round((i.premiumAmount - cut) * 100) / 100
+                  const ratio = i.premiumAmount > 0 ? prem / i.premiumAmount : 0
+                  return {
+                    ...i,
+                    premiumAmount: prem,
+                    commissionAmount: Math.round(i.commissionAmount * ratio * 100) / 100
+                  }
+                })
+                .filter((i) => i.premiumAmount > 0)
+            }
             returnPremium = returnInstalments.reduce((s, i) => s + i.premiumAmount, 0)
             returnCommission = returnInstalments.reduce((s, i) => s + i.commissionAmount, 0)
+            nrHeld = Math.round((before - returnPremium) * 100) / 100
           } else if (cancelMode === 'date' && cancelDate && policy.premiumAmount) {
             // The Pro-Rata calculator's maths over the policy's own period, with the times
             // (shared with Vessel sold)
@@ -5825,10 +5868,12 @@ export default function PolicyDetail({
               instalments: instalments.map((inst) => ({
                 instalmentNumber: inst.instalmentNumber,
                 dueDate: inst.dueDate
-              }))
+              })),
+              nonRefundable: nrApplied
             })
             if (res) {
               cancelRes = res
+              nrHeld = res.nonRefundableHeld
               given = res.given
               reclaimed = res.reclaimed
               grossReturn = res.grossReturn
@@ -5846,7 +5891,7 @@ export default function PolicyDetail({
               : cancelDate
 
           const confirmCancel = async (): Promise<void> => {
-            if (returnPremium <= 0 && cancelMode === 'date') {
+            if (returnPremium <= 0 && cancelMode === 'date' && !(nrHeld > 0)) {
               showError(
                 given && grossReturn > 0
                   ? 'The NCB/UPCC reclaimed is more than the return premium'
@@ -6074,14 +6119,42 @@ export default function PolicyDetail({
                 </div>
               )}
 
-              {cancelMode === 'date' && given && grossReturn > 0 && returnPremium <= 0 && (
-                <div style={{ color: 'var(--danger)', fontSize: '0.82rem', marginBottom: '12px' }}>
-                  The NCB/UPCC reclaimed ({currency}{' '}
-                  {reclaimed.toLocaleString('en-US', { minimumFractionDigits: 2 })}) is more than
-                  the pro-rata return ({currency}{' '}
-                  {grossReturn.toLocaleString('en-US', { minimumFractionDigits: 2 })})
+              {nrPart && (
+                <div style={{ marginBottom: '12px', fontSize: '0.82rem' }}>
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    Non-refundable: {nrPart.label} ({currency}{' '}
+                    {nrPart.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}).
+                    {nrHeld > 0 &&
+                      ` ${currency} ${nrHeld.toLocaleString('en-US', { minimumFractionDigits: 2 })} is not returned.`}
+                    {!cancelRefundNR && nrHeld > 0 && returnPremium <= 0 && ' Nothing is returned.'}
+                  </div>
+                  <label
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={cancelRefundNR}
+                      onChange={(e) => setCancelRefundNR(e.target.checked)}
+                    />
+                    Refund the non-refundable part too (exception)
+                  </label>
                 </div>
               )}
+
+              {cancelMode === 'date' &&
+                given &&
+                grossReturn > 0 &&
+                returnPremium <= 0 &&
+                !(nrHeld > 0) && (
+                  <div
+                    style={{ color: 'var(--danger)', fontSize: '0.82rem', marginBottom: '12px' }}
+                  >
+                    The NCB/UPCC reclaimed ({currency}{' '}
+                    {reclaimed.toLocaleString('en-US', { minimumFractionDigits: 2 })}) is more than
+                    the pro-rata return ({currency}{' '}
+                    {grossReturn.toLocaleString('en-US', { minimumFractionDigits: 2 })})
+                  </div>
+                )}
 
               {/* Preview */}
               {returnPremium > 0 && (

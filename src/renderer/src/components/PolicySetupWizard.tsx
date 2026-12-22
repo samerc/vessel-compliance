@@ -49,7 +49,8 @@ import {
   PremiumLolOption
 } from '../../../shared/premium'
 import { isIpcError } from '../utils/ipc'
-import { resolveRenewalStart } from '../utils/policyUtils'
+import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
+import { parsePeriodStart } from '../../../shared/periodText'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
 import { captureQuotationBaseline } from '../utils/policyQuotationSync'
@@ -507,6 +508,11 @@ export default function PolicySetupWizard({
   // `data` holds what the vessels share ("All vessels"); `overrides[vid]` what one vessel has
   // of its own, by group (changing one field of a group makes the whole group the vessel's).
   const [overrides, setOverrides] = useState<Record<string, Partial<WizardData>>>({})
+  // The start date written in the quotation's period wording, and "keep the dates as they are"
+  const [wordingStart, setWordingStart] = useState<string | null>(null)
+  const [datesKept, setDatesKept] = useState(false)
+  // Vessels whose start was taken from their own record of the cover
+  const [recordStarts, setRecordStarts] = useState<Record<string, string>>({})
   // What the steps show and edit: 'all' or one vessel id (multi-vessel conversions only)
   const [scopeRaw, setScope] = useState<string>('all')
   const scope =
@@ -565,6 +571,22 @@ export default function PolicySetupWizard({
     return { ...data, instalmentAmounts: sumVesselInstalments(prems, data.instalmentDates.length) }
   })()
   const view: WizardData = scope === 'all' ? allView : viewFor(scope)
+  // Policies whose start differs from the date in the quotation's period wording
+  const periodMismatch: { vid: string; name: string; start: string; fromRecord: boolean }[] =
+    !wordingStart || datesKept
+      ? []
+      : (isMultiSelection ? data.selectedVesselIds : ['all'])
+          .map((vid) => {
+            const start = vid === 'all' ? data.inceptionDate : viewFor(vid).inceptionDate
+            return {
+              vid,
+              name: vid === 'all' ? '' : vesselName(vid),
+              start,
+              fromRecord:
+                vid === 'all' ? !!recordStarts[data.selectedVesselIds[0]] : !!recordStarts[vid]
+            }
+          })
+          .filter((m) => !!m.start && m.start !== wordingStart)
   // The alternative / limit option a vessel's premium is priced on
   const altOf = (vid: string): string => overrides[vid]?.selectedAltId ?? data.selectedAltId
   const lolOf = (vid: string): string =>
@@ -859,28 +881,37 @@ export default function PolicySetupWizard({
       const initAmounts = seeded.instalmentAmounts
 
       // Period: each vessel continues its own record of this cover (the policy the quotation
-      // renews, else its active one). The start most of the vessels share is the shared period;
-      // a vessel that starts on another day gets its own period.
+      // renews, else its active one); with none, the start date in the quotation's period wording;
+      // else the vessel's P&I / Hull end. The start most of the vessels share is the shared
+      // period; a vessel that starts on another day gets its own period. A start that differs
+      // from the wording is shown in the Period step (the user picks).
       const months = quotationPeriodMonths(quot)
       const coverTypeId = quot.quotationTypeId || quot.policyTypeId || null
+      const wording = parsePeriodStart(quot.periodText)
+      setWordingStart(wording)
+      setDatesKept(false)
       const startFor: Record<string, string> = {}
+      const fromRecord: Record<string, string> = {}
       await Promise.all(
         initialSelection.map(async (vid) => {
           const qvRow = vessels.find((v) => (v.vesselId || v.id) === vid)
-          if (!qvRow?.vesselId) return
+          if (!qvRow?.vesselId) {
+            if (wording) startFor[vid] = wording
+            return
+          }
           try {
-            const pols = await vesselPoliciesRead.get(vid)
-            const d = resolveRenewalStart(
-              Array.isArray(pols) ? pols : [],
-              coverTypeId,
-              quot.renewedFromPolicyNumber
-            )
+            const read = await vesselPoliciesRead.get(vid)
+            const pols = Array.isArray(read) ? read : []
+            const own = resolveRenewalStart(pols, coverTypeId, quot.renewedFromPolicyNumber, false)
+            if (own) fromRecord[vid] = own
+            const d = own || wording || resolveEffectivePolicyExpiry(pols)
             if (d) startFor[vid] = d
           } catch {
-            /* typed by hand */
+            if (wording) startFor[vid] = wording
           }
         })
       )
+      setRecordStarts(fromRecord)
       const startCounts = new Map<string, number>()
       for (const vid of initialSelection)
         if (startFor[vid]) startCounts.set(startFor[vid], (startCounts.get(startFor[vid]) || 0) + 1)
@@ -1054,9 +1085,12 @@ export default function PolicySetupWizard({
 
   // An edit made on the current scope: "All vessels" edits the shared values; a vessel's view
   // makes the groups it touches that vessel's own (premium edits go to its own premium)
-  const updateScoped = (partial: Partial<WizardData>): void => {
-    if (scope === 'all') return updateData(partial)
-    const vid = scope
+  const updateScoped = (partial: Partial<WizardData>): void => updateFor(scope, partial)
+
+  // The same, on a given scope ('all' or one vessel)
+  const updateFor = (target: string, partial: Partial<WizardData>): void => {
+    if (target === 'all' || !isMultiSelection) return updateData(partial)
+    const vid = target
     setTouched(true)
     // A premium change re-splits the vessel's instalments by itself: that alone does not make
     // its period and instalments its own (only a real edit of them does)
@@ -2037,6 +2071,48 @@ export default function PolicySetupWizard({
               />
             )}
 
+            {(currentStep === 1 || currentStep === 5) && periodMismatch.length > 0 && (
+              <div
+                style={{
+                  border: '1px solid var(--warning)',
+                  borderRadius: '8px',
+                  padding: '10px 14px',
+                  marginBottom: '16px',
+                  fontSize: '0.82rem'
+                }}
+              >
+                <div style={{ fontWeight: 600, color: 'var(--warning)', marginBottom: '4px' }}>
+                  The quotation says the period starts on {formatDate(wordingStart)}
+                </div>
+                {periodMismatch.map((m) => (
+                  <div key={m.vid} style={{ color: 'var(--text-secondary)' }}>
+                    {m.name ? `${m.name}: ` : ''}this policy starts on {formatDate(m.start)}
+                    {m.fromRecord ? ' (where its current record of this cover ends)' : ''}
+                  </div>
+                ))}
+                <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    className="btn-secondary"
+                    onClick={() => {
+                      const date = wordingStart || ''
+                      // Vessels on the shared period move together; one with its own period alone
+                      let shared = false
+                      for (const m of periodMismatch) {
+                        if (m.vid !== 'all' && ownGroups(m.vid).includes('periodInstalments'))
+                          updateFor(m.vid, { inceptionDate: date })
+                        else shared = true
+                      }
+                      if (shared) updateData({ inceptionDate: date })
+                    }}
+                  >
+                    Use {formatDate(wordingStart)} (quotation)
+                  </button>
+                  <button className="btn-secondary" onClick={() => setDatesKept(true)}>
+                    Keep these dates
+                  </button>
+                </div>
+              </div>
+            )}
             {currentStep === 1 && (
               <StepPeriodPremium
                 data={view}

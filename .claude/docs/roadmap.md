@@ -200,3 +200,7 @@ B. Pre-deploy run: a script drives the real app on a DB copy (temp test user): e
    manual. One-page report; a failure stops the deploy.
 Effort ~2-3 days (Word on the dev PC). User's part: pick 10-15 real quotations/policies covering every
 cover type and the awkward cases.
+
+## To-do outside the plan
+
+- **Signing when policies launch** (user 2026-12-22, decide before the policy module goes live): policies will be signed outside the app, so `policy_documents.signed_at` may never be set. Today the signature is what (a) locks Edit Policy and Assign Number and shows New Revision instead (PolicyDetail `isSigned`), (b) freezes the exports (snapshot taken at Sign, `PolicyExportService` reads it when signed), (c) lets a re-converted quotation replace only UNSIGNED policies (adapter, `signed_at IS NULL` in the conversion paths), (d) shows "Signed policy" vs "Draft policy" on the vessel's Policies tab, (e) is required before an endorsement is signed (`main/index.ts`, `policy:sign` refuses a second sign). Signing by hand with the T&C takes about 60 s with only "Signing..." on screen. Options to discuss: a "Mark as issued" step (or uploading the signed copy) that sets the same lock without a signature image; whether the backend should then refuse edits / deletes (see the signed-policy lock proposal, open point 5 of the 2026-12-22 test)

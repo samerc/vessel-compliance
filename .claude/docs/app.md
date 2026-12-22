@@ -94,7 +94,7 @@ Personal event-driven notifications:
 - **Notifications Page** (`NotificationsPage.tsx`): Filters (All/Unread/Notes/Policies/System), type icons, relative time
 - **Event Triggers**: Note replies, @mentions, workflow transitions, policy conversions, endorsement due
 - **Notification Groups** (`notification_groups`): Route notifications to teams with event subscriptions
-- **Daily Alert Scheduler** (`DailyAlertScheduler.ts`): Automated checks for expiring documents, policies, blue cards, warranty deadlines, endorsements due
+- **Daily Alert Scheduler** (`DailyAlertScheduler.ts`): Automated checks for expiring documents, policies, blue cards, warranty deadlines, endorsements due. **Cover ended with no renewal** (2026-12-22): a vessel record (active vessel, active record) whose end date is today, or a day since the last run (at most a week back), with no other non-cancelled record of the same vessel and cover ending later -> one notification to the `policy_expiring` groups (`getCoversEndedWithoutRenewal`). Also closes renewed records after their end date (`closeRenewedVesselPolicies`, at start and every 6 h, even when alerts are off)
 - **Auto-cleanup**: Read notifications deleted after 90 days
 
 ### Note Replies & @Mentions

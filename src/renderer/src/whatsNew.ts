@@ -39,6 +39,18 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'Improved',
+        text: "Creating a renewal policy no longer closes the vessel's current cover early: it stays current (marked Renewed) until its own end date. When a cover ends and the vessel has no renewal, the Policy Expiry Warnings group gets a notification that day."
+      },
+      {
+        tag: 'New',
+        text: "Policy setup warns when the policy start differs from the date in the quotation's period wording, with a button to use either date. With no earlier record of the cover, the start comes from that wording."
+      },
+      {
+        tag: 'New',
+        text: 'Cancelling a policy (Cancel Policy, Vessel sold) no longer returns its non-refundable part (a non-refundable 1st instalment or percentage). A tick box refunds it anyway for an exception.'
+      },
+      {
+        tag: 'Improved',
         text: 'A policy keeps its premium before discounts with the NCB and UPCC taken off; Policy Detail shows the breakdown, and the vessel record of a P&I, FD&D or War policy gets the premium before discounts.'
       },
       {

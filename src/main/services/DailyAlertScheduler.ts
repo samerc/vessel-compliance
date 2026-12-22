@@ -9,12 +9,18 @@ export class DailyAlertScheduler {
   private db: MySQLAdapter
   private timer: NodeJS.Timeout | null = null
   private intervalTimer: NodeJS.Timeout | null = null
+  private closeTimer: NodeJS.Timeout | null = null
 
   constructor(db: MySQLAdapter) {
     this.db = db
   }
 
   async start(): Promise<void> {
+    // Records renewed by a policy close once their end date has passed: not an alert, so this
+    // runs whatever the alert settings (at start, then every 6 hours)
+    void this.closeRenewed()
+    this.closeTimer = setInterval(() => void this.closeRenewed(), 6 * 60 * 60 * 1000)
+
     // Load settings
     const enabled = await this.db.getSetting('daily_alerts_enabled')
     if (enabled === 'false') return
@@ -52,6 +58,16 @@ export class DailyAlertScheduler {
   stop(): void {
     if (this.timer) clearTimeout(this.timer)
     if (this.intervalTimer) clearInterval(this.intervalTimer)
+    if (this.closeTimer) clearInterval(this.closeTimer)
+  }
+
+  private async closeRenewed(): Promise<void> {
+    try {
+      const n = await this.db.closeRenewedVesselPolicies()
+      if (n) console.log(`[DailyAlerts] ${n} renewed record(s) closed after their end date`)
+    } catch (err) {
+      console.error('[DailyAlerts] Closing renewed records failed:', err)
+    }
   }
 
   async run(): Promise<void> {
@@ -101,6 +117,7 @@ export class DailyAlertScheduler {
       await this.checkDocumentExpiry(docExpiryDays)
       await this.checkMissingDocuments()
       await this.checkPolicyExpiry(policyExpiryDays)
+      await this.checkCoverEndedWithoutRenewal(lastRun)
       await this.checkBlueCardExpiry(blueCardDays)
       await this.checkWarrantyDeadlines(warrantyDays)
       await this.checkEndorsementReminders()
@@ -203,6 +220,46 @@ export class DailyAlertScheduler {
         undefined,
         undefined
       )
+    }
+  }
+
+  /**
+   * A vessel's cover that ends today (or on a day since the last run, at most a week back) with
+   * no next record of the same cover: the office is told (user 2026-12-22)
+   */
+  private async checkCoverEndedWithoutRenewal(lastRun: string | null): Promise<void> {
+    try {
+      const today = localISO(new Date())
+      const weekAgo = new Date()
+      weekAgo.setDate(weekAgo.getDate() - 7)
+      let from = localISO(weekAgo)
+      if (lastRun && /^\d{4}-\d{2}-\d{2}$/.test(lastRun)) {
+        const next = new Date(`${lastRun}T12:00`)
+        next.setDate(next.getDate() + 1)
+        if (localISO(next) > from) from = localISO(next)
+      }
+      if (from > today) from = today
+      const items = await this.db.getCoversEndedWithoutRenewal(from, today)
+      if (items.length === 0) return
+      const one = items[0]
+      const summary =
+        items.length === 1
+          ? `${one.typeName} cover of ${one.vesselName} ended on ${one.endDate} and has no renewal`
+          : `${items.length} covers ended with no renewal: ` +
+            items
+              .slice(0, 5)
+              .map((i) => `${i.vesselName} (${i.typeName}, ${i.endDate})`)
+              .join(', ') +
+            (items.length > 5 ? ', ...' : '')
+      await this.db.notifyGroupsForEvent(
+        'policy_expiring',
+        'Cover ended with no renewal',
+        summary,
+        items.length === 1 ? 'vessel' : undefined,
+        items.length === 1 ? one.vesselId : undefined
+      )
+    } catch (err) {
+      console.error('[DailyAlerts] Cover-ended check error:', err)
     }
   }
 

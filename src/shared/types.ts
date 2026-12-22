@@ -239,6 +239,9 @@ export interface SalePolicy {
   brokerName: string | null
   /** The commission rates set for this cover, offered as quick picks */
   commissionRates: number[]
+  /** A policy made in the app: its non-refundable rule (instalments say which are marked) */
+  nonRefundableType?: string | null
+  nonRefundablePercent?: number | null
 }
 
 export interface SaleCancellation {
@@ -1835,6 +1838,9 @@ export interface VesselDynamicPolicy {
   linkedPolicyNumber?: string | null
   linkedPolicyStatus?: string | null
   linkedPolicySigned?: boolean | number | null
+  /** The policy that renews this record (it stays active until its own end date) */
+  renewedByPolicyId?: string | null
+  renewedByPolicyNumber?: string | null
 }
 
 export interface VesselPolicyValue {

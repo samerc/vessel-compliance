@@ -18,6 +18,7 @@ import type { GivenDiscount } from '../utils/premiumCalc'
 import {
   atTime,
   calcCancellation,
+  nonRefundablePart,
   cancellationWhen,
   parseGivenText,
   reclaimSentence,
@@ -51,10 +52,31 @@ interface PolicyChoice {
   reclaimBasis: ReclaimBasis
   ncb: DiscountField
   upcc: DiscountField
-  instalments: { instalmentNumber: number; dueDate: string }[]
+  instalments: {
+    instalmentNumber: number
+    dueDate: string
+    premiumAmount?: number
+    isNonRefundable?: boolean
+  }[]
+  /** An exception: the non-refundable part is refunded too */
+  refundNR: boolean
   /** Commission %, as typed (asked for when a broker policy has none) */
   commission: string
 }
+
+/** The non-refundable part of a policy made in the app (none for one entered on the vessel) */
+const nrPartOf = (
+  p: SalePolicy,
+  c: PolicyChoice | undefined
+): ReturnType<typeof nonRefundablePart> =>
+  p.policyDocId && c
+    ? nonRefundablePart(
+        Number(p.premium) || 0,
+        c.instalments,
+        p.nonRefundableType,
+        p.nonRefundablePercent
+      )
+    : null
 
 const keyOf = (p: SalePolicy): string => p.vesselPolicyId || p.policyDocId || ''
 const asField = (d: GivenDiscount | null): DiscountField =>
@@ -120,9 +142,17 @@ export default function VesselSoldModal({
         if (pol.policyDocId) {
           try {
             const inst = await window.api.policyGetInstalments(pol.policyDocId)
-            instalments = asArray<{ instalmentNumber: number; dueDate: string }>(inst).map((i) => ({
+            instalments = asArray<{
+              instalmentNumber: number
+              dueDate: string
+              premiumAmount?: number | string | null
+              amount?: number | string | null
+              isNonRefundable?: boolean | number
+            }>(inst).map((i) => ({
               instalmentNumber: i.instalmentNumber,
-              dueDate: i.dueDate
+              dueDate: i.dueDate,
+              premiumAmount: Number(i.premiumAmount ?? i.amount ?? 0) || 0,
+              isNonRefundable: !!i.isNonRefundable
             }))
             const fromQ = pol.quotationId
               ? await givenFromQuotation(pol.quotationId, vesselId)
@@ -138,6 +168,7 @@ export default function VesselSoldModal({
         next[keyOf(pol)] = {
           action: ended ? 'leave' : pol.policyDocId ? 'advice' : 'quiet',
           reclaim: false,
+          refundNR: false,
           reclaimBasis: 'onRisk',
           commission: Number(pol.commissionPercent) > 0 ? String(pol.commissionPercent) : '',
           ncb: asField(ncb),
@@ -172,7 +203,8 @@ export default function VesselSoldModal({
       reclaim: c.reclaim
         ? { ncb: asGiven(c.ncb), upcc: asGiven(c.upcc), basis: c.reclaimBasis }
         : null,
-      instalments: c.action === 'advice' ? c.instalments : []
+      instalments: c.action === 'advice' ? c.instalments : [],
+      nonRefundable: c.refundNR ? null : nrPartOf(p, c)
     })
   }
 
@@ -182,9 +214,12 @@ export default function VesselSoldModal({
     return a === 'advice' || a === 'quiet'
   })
   // A DA / CA needs an amount: missing premium / dates, or a reclaim above the return, stop it
-  const blocked = toCancel.filter(
-    (p) => choices[keyOf(p)]?.action === 'advice' && !((resultOf(p)?.returnPremium || 0) > 0)
-  )
+  const blocked = toCancel.filter((p) => {
+    if (choices[keyOf(p)]?.action !== 'advice') return false
+    const r = resultOf(p)
+    // Nothing back because the premium left is non-refundable: the endorsement still goes out
+    return !((r?.returnPremium || 0) > 0) && !((r?.nonRefundableHeld || 0) > 0)
+  })
   // Through a broker: the commission is needed for the credit advice
   const noCommission = toCancel.filter(
     (p) => p.viaBroker && !(parseFloat(choices[keyOf(p)]?.commission || '') > 0)
@@ -579,6 +614,26 @@ function SalePolicyCard({
                   Through a broker: enter the commission for the credit advice
                 </span>
               )}
+            </div>
+          )}
+          {nrPartOf(p, c) && (
+            <div style={{ marginTop: '6px' }}>
+              <div style={{ color: 'var(--text-secondary)' }}>
+                Non-refundable: {nrPartOf(p, c)!.label} ({cur} {money(nrPartOf(p, c)!.amount)})
+                {res && res.nonRefundableHeld > 0
+                  ? `: ${cur} ${money(res.nonRefundableHeld)} is not returned`
+                  : ''}
+              </div>
+              <label
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={c.refundNR}
+                  onChange={(e) => onChange({ refundNR: e.target.checked })}
+                />
+                Refund the non-refundable part too (exception)
+              </label>
             </div>
           )}
           {hasGiven && (

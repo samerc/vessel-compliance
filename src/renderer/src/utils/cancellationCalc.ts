@@ -10,6 +10,10 @@
  * - 'onRisk' (default, the office's way): the discount given x the days on risk / the policy's
  *   days. The days not run are settled by the credit itself (on the premium paid)
  * - 'full': the whole discount given is taken off the credit
+ *
+ * Non-refundable (user 2026-12-22): the part of the premium that is non-refundable (a 1st
+ * instalment marked so, or a percentage) is never returned: the return is at most the premium
+ * less that part. The caller leaves `nonRefundable` out when the user makes an exception.
  */
 import {
   calcProRataPremium,
@@ -38,6 +42,47 @@ export interface CancellationInput {
   } | null
   /** The policy's instalment dates: the return is spread over them (bottom-fill) */
   instalments?: { instalmentNumber: number; dueDate: string }[]
+  /**
+   * The non-refundable part kept (an amount), and the instalments it is (those get no return).
+   * Null / 0 = everything refundable
+   */
+  nonRefundable?: { amount: number; instalmentNumbers?: number[] } | null
+}
+
+/**
+ * The non-refundable part of a policy's premium: its instalments marked non-refundable, else
+ * the non-refundable percentage of the premium
+ */
+export function nonRefundablePart(
+  annualPremium: number,
+  instalments: {
+    instalmentNumber: number
+    premiumAmount?: number | null
+    isNonRefundable?: boolean
+  }[],
+  type?: string | null,
+  percent?: number | null
+): { amount: number; instalmentNumbers: number[]; label: string } | null {
+  const marked = instalments.filter((i) => i.isNonRefundable)
+  if (marked.length > 0) {
+    const amount = round2(marked.reduce((t, i) => t + (Number(i.premiumAmount) || 0), 0))
+    if (amount > 0)
+      return {
+        amount,
+        instalmentNumbers: marked.map((i) => i.instalmentNumber),
+        label:
+          marked.length === 1 && marked[0].instalmentNumber === 1
+            ? 'the 1st instalment'
+            : `instalment${marked.length > 1 ? 's' : ''} ${marked.map((i) => i.instalmentNumber).join(', ')}`
+      }
+  }
+  if (type === 'percentage' && Number(percent) > 0 && annualPremium > 0)
+    return {
+      amount: round2((annualPremium * Number(percent)) / 100),
+      instalmentNumbers: [],
+      label: `${Number(percent)}% of the premium`
+    }
+  return null
 }
 
 export type ReclaimBasis = 'onRisk' | 'full'
@@ -73,6 +118,8 @@ export interface CancellationResult {
   reclaimBasis: ReclaimBasis
   /** Days the vessel was on risk (total - remaining) */
   onRiskDays: number
+  /** Taken off the return because that part of the premium is non-refundable */
+  nonRefundableHeld: number
   returnPremium: number
   returnCommission: number
   instalments: {
@@ -133,11 +180,27 @@ export function calcCancellation(i: CancellationInput): CancellationResult | nul
   }
   const reclaimed = given ? reclaimedAmount(given.total, reclaimBasis, total - remaining, total) : 0
   const commissionPct = i.commissionPct || 0
-  const calc = calcProRataPremium(remaining, i.annualPremium, total, 1, commissionPct, reclaimed)
-  const returnPremium = calc.proRataPremium
+  // The return is at most the refundable part of the premium
+  const nr = Math.max(0, i.nonRefundable?.amount || 0)
+  const net = calcProRataPremium(remaining, i.annualPremium, total, 1, 0, reclaimed).proRataPremium
+  const cap = Math.max(0, round2(i.annualPremium - nr))
+  const nonRefundableHeld = nr > 0 && net > cap ? round2(net - cap) : 0
+  const calc = calcProRataPremium(
+    remaining,
+    i.annualPremium,
+    total,
+    1,
+    commissionPct,
+    reclaimed + nonRefundableHeld
+  )
+  const returnPremium = Math.max(0, calc.proRataPremium)
+  // Spread over the refundable instalments only (a non-refundable one gets nothing back)
+  const nrNums = new Set(i.nonRefundable?.instalmentNumbers || [])
+  const refundable = (i.instalments || []).filter((x) => !nrNums.has(x.instalmentNumber))
+  const refundableAnnual = nrNums.size > 0 ? cap : i.annualPremium
   const instalments =
-    i.instalments && i.instalments.length > 0 && returnPremium > 0
-      ? distributeInstalments(returnPremium, i.annualPremium, i.instalments, commissionPct)
+    refundable.length > 0 && returnPremium > 0
+      ? distributeInstalments(returnPremium, refundableAnnual, refundable, commissionPct)
       : []
   return {
     totalDays: days2(totalMin),
@@ -147,6 +210,7 @@ export function calcCancellation(i: CancellationInput): CancellationResult | nul
     reclaimed,
     reclaimBasis,
     onRiskDays: days2(totalMin - remainingMin),
+    nonRefundableHeld,
     returnPremium,
     returnCommission: calc.commissionTotal,
     instalments
