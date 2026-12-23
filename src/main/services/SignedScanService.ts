@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, dirname, join, normalize } from 'path'
 import { PDFDocument } from 'pdf-lib'
-import { findYearFolder, writeIntoFolder } from '../policyFolder'
+import { PDF_FOLDER, findYearFolder, writeIntoFolder } from '../policyFolder'
 import { appendTcToPdf, countPdfPages, removeTempFiles } from './DocxToPdfService'
 import { safeFileName } from '../../shared/signedScan'
 import type { ScanFile } from '../../shared/signedScan'
@@ -52,7 +52,8 @@ function holdsNumber(dir: string, number: string): boolean {
 /**
  * The folder of a policy made outside the app, from the vessel's folder (`base`): the one that
  * already holds a file of this policy number (its Word file), else the year folder a policy
- * created in the app would get. A year folder chosen by the user is used as it is.
+ * created in the app would get. A year folder chosen by the user is kept. The files go to its
+ * PDF folder, as the office does.
  */
 export function resolveSignedFolder(
   chosen: string,
@@ -60,20 +61,27 @@ export function resolveSignedFolder(
   year: number
 ): { folder: string; base: string; exists: boolean } {
   const dir = normalize(chosen).replace(/[\\/]+$/, '')
-  if (YEAR_FOLDER_RE.test(basename(dir))) {
+  const inPdf = (d: string, base: string): { folder: string; base: string; exists: boolean } => {
+    const folder = join(d, PDF_FOLDER)
+    return { folder, base, exists: existsSync(folder) }
+  }
+  const isPdf = basename(dir).toLowerCase() === PDF_FOLDER.toLowerCase()
+  const yearDir = isPdf ? dirname(dir) : dir
+  if (YEAR_FOLDER_RE.test(basename(yearDir))) {
     if (!existsSync(dir)) throw new Error(`The folder ${dir} was not found`)
-    return { folder: dir, base: dirname(dir), exists: true }
+    return inPdf(yearDir, dirname(yearDir))
   }
   if (existsSync(dir)) {
     const years = readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isDirectory() && YEAR_FOLDER_RE.test(e.name))
       .map((e) => join(dir, e.name))
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-    const own = [...years, dir].find((d) => holdsNumber(d, policyNumber))
-    if (own) return { folder: own, base: dir, exists: true }
+    const own = [...years, dir].find(
+      (d) => holdsNumber(d, policyNumber) || holdsNumber(join(d, PDF_FOLDER), policyNumber)
+    )
+    if (own) return inPdf(own, dir)
   }
-  const { folder, exists } = findYearFolder(dir, year)
-  return { folder, base: dir, exists }
+  return inPdf(findYearFolder(dir, year).folder, dir)
 }
 
 export async function pdfPageCount(data: Buffer): Promise<number> {

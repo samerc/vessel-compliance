@@ -85,16 +85,16 @@ export const SIGNED_SCAN_SETTINGS_KEY = 'signed_scan_settings'
 export const DEFAULT_SIGNED_SCAN_SETTINGS: SignedScanSettings = {
   pattern: '{policy_number} - {vessel} - {type}',
   types: [
-    { id: 'policy', name: 'Policy', kind: 'policy', covers: [] },
+    { id: 'policy', name: 'Policy + T&C', kind: 'policy', covers: [] },
     { id: 'debit', name: 'Debit Advice', kind: 'document', covers: [] },
-    { id: 'credit', name: 'Credit Advice', kind: 'document', covers: [] },
-    { id: 'bbc', name: 'Blue Card BBC', kind: 'document', covers: ['P'] },
-    { id: 'wrc', name: 'Blue Card WRC', kind: 'document', covers: ['P'] },
-    { id: 'mlc42', name: 'Blue Card MLC 4.2', kind: 'document', covers: ['P'] },
-    { id: 'mlc252', name: 'Blue Card MLC 2.5.2', kind: 'document', covers: ['P'] },
+    { id: 'credit', name: 'Credit Advice Commission', kind: 'document', covers: [] },
+    { id: 'bbc', name: 'BBC', kind: 'document', covers: ['P'] },
+    { id: 'wrc', name: 'WRC', kind: 'document', covers: ['P'] },
+    { id: 'mlc42', name: 'MLC 4.2', kind: 'document', covers: ['P'] },
+    { id: 'mlc252', name: 'MLC 2.5.2', kind: 'document', covers: ['P'] },
     {
       id: 'endorsement',
-      name: 'End. {number} - {subject}',
+      name: 'End.{number} {subject}',
       kind: 'endorsement',
       covers: []
     }
@@ -150,20 +150,40 @@ export function safeFileName(s: string): string {
   )
 }
 
-/** The file name (with .pdf) of one part */
+/**
+ * A vessel name as the office writes it in file names: GOLDEN HIND -> Golden Hind. Initials
+ * (MF, MSC), Roman numerals and words with a digit stay in capitals.
+ */
+export function vesselFileName(name: string): string {
+  return name.replace(/[\p{L}\p{N}'’.]+/gu, (w) => {
+    const plain = w.replace(/[.'’]/g, '')
+    const keep =
+      /\p{N}/u.test(w) ||
+      /^[IVX]+$/i.test(plain) ||
+      /^(?:\p{L}\.){2,}\p{L}?$/u.test(w) ||
+      (/^[A-Z]+$/i.test(plain) && !/[AEIOUY]/i.test(plain) && !/^(?:ST|MR|MRS|DR)$/i.test(plain))
+    return keep ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
+  })
+}
+
+/** The file name (with .pdf) of one part. A cover without T&C drops "+ T&C" from the policy's */
 export function signedScanFileName(
   settings: SignedScanSettings,
   type: SignedScanType,
-  v: { policyNumber: string; vesselName: string; typeName: string },
+  v: { policyNumber: string; vesselName: string; typeName: string; tc?: SignedScanTarget['tc'] },
   part: { endorsementNumber?: string; subject?: string } = {}
 ): string {
   // Function replacers: a "$" in a subject is not a replacement pattern
-  const typeText = type.name
+  const typeName =
+    type.kind === 'policy' && v.tc === 'none'
+      ? type.name.replace(/\s*(?:\+|&|and)\s*T\s*&\s*C\s*$/i, '')
+      : type.name
+  const typeText = typeName
     .replace(/\{number\}/gi, () => (part.endorsementNumber || '').trim())
     .replace(/\{subject\}/gi, () => (part.subject || '').trim())
   const values: Record<string, string> = {
     policy_number: v.policyNumber,
-    vessel: v.vesselName,
+    vessel: vesselFileName(v.vesselName),
     cover: v.typeName,
     type: typeText
   }

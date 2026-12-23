@@ -12,10 +12,14 @@ import { basename, extname, join } from 'path'
 // A draft exported before its number was given (POL-DRAFT-H-0015 - ...) is a policy too
 const POLICY_FILE_RE = /^(?:[A-Z]\d{2}(?:\d{2})?\d{4}(?!\d)|POL-DRAFT-)/i
 
+/** The office keeps a policy's PDFs in this folder of its year folder, next to the Word files */
+export const PDF_FOLDER = 'PDF'
+
 export function folderHasPolicy(dir: string): boolean {
-  return readdirSync(dir, { withFileTypes: true }).some(
-    (e) => e.isFile() && POLICY_FILE_RE.test(e.name)
-  )
+  const holds = (d: string): boolean =>
+    readdirSync(d, { withFileTypes: true }).some((e) => e.isFile() && POLICY_FILE_RE.test(e.name))
+  const pdf = join(dir, PDF_FOLDER)
+  return holds(dir) || (isDir(pdf) && holds(pdf))
 }
 
 function isDir(p: string): boolean {

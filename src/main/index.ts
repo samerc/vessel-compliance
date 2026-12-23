@@ -9661,7 +9661,7 @@ app.whenReady().then(() => {
         if (type.kind === 'endorsement' && !(p.endorsementNumber?.trim() && p.subject?.trim()))
           throw new Error('Enter the number and the subject of the endorsement')
         return {
-          fileName: signedScanFileName(settings, type, record, p),
+          fileName: signedScanFileName(settings, type, { ...record, tc: tc ? 'docx' : 'none' }, p),
           pages: p.pages,
           tc: type.kind === 'policy' ? tc : null
         }
