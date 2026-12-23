@@ -18,6 +18,12 @@ export const HOLDING_FOLDER = '_Claude pending'
 const EXTENSIONS = 'pdf jpg jpeg png doc docx xls xlsx txt zip mp4 mov'.split(' ')
 const TYPES = ['report', 'followup', 'evidence', 'endorsement'] as const
 type FileKind = (typeof TYPES)[number]
+const LABEL: Record<FileKind, string> = {
+  report: 'Survey report',
+  followup: 'Follow-up report',
+  evidence: 'Evidence',
+  endorsement: 'Endorsement'
+}
 
 export interface FilePayload {
   imo: string
@@ -157,6 +163,7 @@ async function findSurvey(
 }
 
 interface PendingSurvey {
+  vesselName: string
   date: string
   type: string
   items: string[]
@@ -179,6 +186,7 @@ async function pendingSurvey(
       const items = ((s.defects || []) as { item?: unknown }[]).map((d) => String(d.item))
       all.push(...items)
       found = {
+        vesselName: String(s.vesselName || '').toUpperCase(),
         date: String(s.date),
         type: `${kind.charAt(0).toUpperCase()}${kind.slice(1)} Survey`,
         items: all
@@ -236,7 +244,7 @@ export async function checkFile(
   if (unknown.length) error('items', `Survey ${p.code} has no item ${unknown.join(', ')}`)
   r.waitsForSurvey = !survey || missing.length > 0
 
-  const vesselName = vessel?.name || `IMO ${p.imo}`
+  const vesselName = vessel?.name || pending?.vesselName || `IMO ${p.imo}`
   const date = survey?.date || pending!.date
   const year = date.slice(0, 4)
   const fileName = buildName(p, type, vesselName, survey?.type || pending!.type)
@@ -293,14 +301,24 @@ export async function checkFile(
       shownName = numbered(fileName, n)
 
   if (disk && !heldFile(p, disk)) error('file', 'The file sent is gone or was changed: reject this')
+  // The app's own file type settings: said on the card, not only when approving fails
+  if (disk) {
+    const allowed = await db.validateFileExtension(fileName)
+    if (!allowed.valid) error('file', `${allowed.reason} (Settings, file types)`)
+  }
 
   r.fields = [
     ['Vessel', vesselName],
     ['Survey', `${p.code} of ${date}`],
-    ['File', p.type === 'followup' ? 'Follow-up report' : p.type],
+    ['File', LABEL[type]],
     ['Answers', p.items.join(', ')],
     ['Sent as', p.name],
-    ['Size', `${(p.size / 1024 / 1024).toFixed(1)} MB`],
+    [
+      'Size',
+      p.size < 1024 * 1024
+        ? `${Math.ceil(p.size / 1024)} KB`
+        : `${(p.size / 1024 / 1024).toFixed(1)} MB`
+    ],
     [
       'Folder',
       folder ||

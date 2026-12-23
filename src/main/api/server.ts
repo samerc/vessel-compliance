@@ -77,10 +77,10 @@ async function readBytes(req: IncomingMessage, max: number): Promise<Buffer | nu
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > max) return null
-    chunks.push(chunk as Buffer)
+    // Read to the end all the same: stopping half way drops the connection, not only the body
+    if (size <= max) chunks.push(chunk as Buffer)
   }
-  return Buffer.concat(chunks)
+  return size > max ? null : Buffer.concat(chunks)
 }
 
 const preview = (c: CheckResult): Record<string, unknown> => ({

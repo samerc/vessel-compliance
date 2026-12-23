@@ -228,7 +228,7 @@ export default function ApiRequests(): React.JSX.Element {
                   <dl
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'max-content 1fr',
+                      gridTemplateColumns: 'max-content minmax(0, 1fr)',
                       gap: '2px 16px',
                       margin: '10px 0 0'
                     }}
@@ -236,7 +236,14 @@ export default function ApiRequests(): React.JSX.Element {
                     {check.fields.map((f, i) => (
                       <div key={i} style={{ display: 'contents' }}>
                         <dt style={{ color: 'var(--text-secondary)' }}>{f.label}</dt>
-                        <dd style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                        <dd
+                          style={{
+                            margin: 0,
+                            minWidth: 0,
+                            whiteSpace: 'pre-wrap',
+                            overflowWrap: 'anywhere'
+                          }}
+                        >
                           {displayDates(f.value)}
                         </dd>
                       </div>

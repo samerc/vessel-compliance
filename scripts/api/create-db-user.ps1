@@ -9,6 +9,8 @@
   The user vc_api can read the tables the API's checks need and add rows to api_requests.
   It cannot change or delete anything. Running the script again gives it a new password.
   To remove it:  powershell -ExecutionPolicy Bypass -File create-db-user.ps1 -Remove
+  After an update that needs more rights (password and config file stay):
+                 powershell -ExecutionPolicy Bypass -File create-db-user.ps1 -GrantsOnly
 #>
 param(
   # mysql.exe or mariadb.exe, when it is not found by itself
@@ -24,7 +26,9 @@ param(
   [string]$ClientHost,
   # The address the laptop uses to reach this database server
   [string]$ServerAddress,
-  [switch]$Remove
+  [switch]$Remove,
+  # Only give the existing user the rights of this version: its password stays as it is
+  [switch]$GrantsOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -33,7 +37,9 @@ $Tables = @(
   'entities', 'vessel_assureds', 'policy_types', 'policy_type_conditions',
   'policy_type_characteristics', 'vessel_dynamic_policies', 'vessel_policy_values',
   'vessel_policy_assureds', 'policy_documents', 'condition_surveys', 'condition_survey_types',
-  'survey_defects', 'survey_attachments', 'surveyors'
+  'survey_defects', 'survey_attachments', 'surveyors',
+  # Survey files: where the vessel's folder is, and what is already attached
+  'vessel_documents', 'defect_attachments'
 )
 
 function Find-Client {
@@ -84,6 +90,21 @@ try {
 
   if (-not (Invoke-Sql "SHOW TABLES LIKE 'api_requests';")) {
     throw "The table api_requests does not exist yet: open the updated app once, then run this again"
+  }
+
+  if ($GrantsOnly) {
+    $hosts = Invoke-Sql "SELECT host FROM mysql.user WHERE user = 'vc_api';"
+    if (-not $hosts) { throw 'There is no vc_api user: run the script without -GrantsOnly' }
+    foreach ($h in $hosts) {
+      $user = "'vc_api'@'$h'"
+      $sql = @(
+        $Tables | ForEach-Object { "GRANT SELECT ON ``$Database``.``$_`` TO $user;" }
+        "GRANT INSERT ON ``$Database``.``api_requests`` TO $user;"
+      ) -join "`n"
+      Invoke-Sql $sql | Out-Null
+    }
+    Write-Host 'Done. The rights of vc_api are updated; its password is unchanged.'
+    return
   }
 
   if (-not $ServerAddress) {

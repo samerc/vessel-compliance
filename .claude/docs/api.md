@@ -1,6 +1,6 @@
 # API for Claude (PST Reader)
 
-Lets Claude, working in PST Reader, send **new vessels, condition surveys and vessel policies**.
+Lets Claude, working in PST Reader, send **new vessels, condition surveys, survey files and vessel policies**.
 Nothing is saved until a user approves it in the app (Settings > Claude Requests; Home shows a card while one is waiting). Built 2026-12-23.
 
 ## How it is put together
@@ -9,6 +9,7 @@ Nothing is saved until a user approves it in the app (Settings > Claude Requests
 |---|---|
 | Server (plain Node, `127.0.0.1` only) | `src/main/api/server.ts`, built to `out-api/` (`vite.api.config.ts`) |
 | Checks and saving, one copy for server and app | `src/main/api/requests.ts` |
+| Survey files: check and filing | `src/main/api/files.ts` |
 | Request table | `api_requests` (schema.sql) |
 | Approval screen | `components/ApiRequests.tsx`, permission `api:review` (every admin account has it) |
 | Database user | `scripts/api/create-db-user.ps1` |
@@ -30,6 +31,9 @@ Rules that must stay true:
   vessel's Policies tab, never a converted or issued policy. Vessels, surveys and vessel policies have
   no editing lock (only quotations do).
 - Server and app must be built from the same code: rebuild (`npm run api:build`) after a deploy.
+- **The database never holds file bytes** (the app stores links only). A sent file waits in
+  `_Claude pending` on the shared folder; the request holds its path, size and SHA-256. The app only
+  opens, moves or removes a held file that is in that folder, has a random name and the same bytes.
 
 ## Setup (once)
 
@@ -45,11 +49,18 @@ Rules that must stay true:
 `npm run api -- revoke` stops the token; `new-token` replaces it. Only its SHA-256 is kept
 (`db/api-server.json`, git-ignored). Removing the database user revokes everything.
 
+**Survey files, once more** (added 2026-12-24):
+1. After deploying, run `create-db-user.ps1 -GrantsOnly` on the server (adds read access to
+   `vessel_documents` and `defect_attachments`; the password and config file stay).
+2. `npm run api:build`, then `npm run api -- shared "<the shared folder as the laptop reaches it>"`.
+3. Add `.mp4` and `.mov` to the app's file types (Settings), or a video cannot be approved.
+
 ## Note for the PST Reader side
 
 - `data/vessel_api.json` holds `{ "url", "token" }`. It must stay git-ignored; never print it or copy it
   anywhere else (the VPS included: the API answers on this laptop only).
-- Every call: `Authorization: Bearer <token>`. Every write: `Content-Type: application/json` and
+- Every call: `Authorization: Bearer <token>`. Every write: `Content-Type: application/json`
+  (`application/octet-stream` for a file) and
   `Idempotency-Key` (8-100 of letters, digits, `. _ : -`). Make the key from the thing sent (e.g.
   `vessel-9123456`), and send it again after a failure or timeout: it never creates a second item.
 - Try with `?dry_run=true` first. A sent item is `pending` until the user decides; ask
@@ -73,6 +84,7 @@ print(r.status_code, r.json())
 | `GET /v1/health` | `{"ok":true}` when the database and the request table answer |
 | `POST /v1/vessels` | New vessel |
 | `POST /v1/surveys` | Condition surveys and their defects (adds and updates) |
+| `POST /v1/survey-files` | One survey file (report, follow-up, evidence, endorsement) |
 | `POST /v1/policies` | New record on a vessel's Policies tab |
 | `GET /v1/requests/{key}` | `{ id, kind, summary, status, decidedAt, note }`, status `pending` / `approved` / `rejected` |
 
@@ -88,7 +100,8 @@ Answers to a write:
 | 503 | Database not reachable, or the app not updated |
 
 `preview` = `{ summary, fields: [{label, value}], additions, changes, warnings, waitsForVessel }`.
-`waitsForVessel`: the vessel is itself still waiting; this one can be approved after it.
+`waitsForVessel`: the vessel is itself still waiting; this one can be approved after it. A file also
+has `waitsForSurvey` (same, for its survey or item) and `needsFolder` (the approver chooses it).
 
 ### POST /v1/vessels
 
@@ -119,7 +132,7 @@ the app they replace what is there. Optional: `reportRef`, `area`, `notSurveyed`
 A survey is matched by vessel + `code`, a defect by vessel + `item` (the text of an existing defect is
 not changed). Matches are listed under `changes`. A surveyor not found by name is created (shown in
 `warnings`). Optional `notes`: `[{ "type": "Deadlines" | "Alerts", "imo", "lines": ["Deadline T1 ..."] }]`.
-No files are attached.
+Files are sent one by one to `/v1/survey-files`.
 
 ```json
 { "surveys": [ { "imo": "9123456", "code": "S1", "date": "2026-12-01", "surveyor": "Example Surveyors",
@@ -131,6 +144,45 @@ No files are attached.
   "additions": ["SEA EXAMPLE: survey S1 of 2026-12-01 (new)", "D1 OPEN, due 2027-01-15: Hatch seal deformed"],
   "changes": [], "warnings": [], "waitsForVessel": false } }
 ```
+
+### POST /v1/survey-files
+
+The body is the file itself (25 MB at most); the fields are in the query string, percent-encoded
+UTF-8. `Content-Type: application/octet-stream`.
+
+| Field | |
+|---|---|
+| `imo`, `code` | the survey (in the app or waiting for approval) |
+| `type` | `report`, `followup`, `evidence`, `endorsement` |
+| `date` | the document's date, else the email's |
+| `name` | the file's own name; only its extension is used: pdf, jpg, jpeg, png, doc, docx, xls, xlsx, txt, zip, mp4, mov |
+| `title` | evidence: required, short ("Hatch 1 seal") |
+| `items` | evidence: optional, `D1,D4`. The file is stored once and linked to each |
+| `policyNumber`, `endorsementNumber` | endorsement: optional, but without the number the approver picks the folder |
+
+Filed as `<vessel folder>\<survey year>\Survey\` (evidence: `...\Survey\Rectification\`), named
+`VESSEL - Condition Survey Report - date`, `VESSEL - Follow-up Report - date`,
+`VESSEL - D1 D4 Title - date`; an endorsement goes into the folder holding that policy (PDFs into its
+`PDF` subfolder), named `P26210189 - VESSEL - End 1`. Never overwritten: `(2)`. The same bytes are
+refused twice on one survey. The vessel folder is taken from the vessel's documents; when that does
+not give exactly one, the approver chooses. Filing never closes or changes a defect.
+
+```python
+r = requests.post(cfg["url"] + "/v1/survey-files?dry_run=true",
+    params={"imo": "9123456", "code": "S1", "type": "evidence", "date": "2026-12-20",
+            "title": "Hatch 1 seal", "items": "D5", "name": "IMG_1234.jpg"},
+    data=open(path, "rb").read(), timeout=120,
+    headers={"Authorization": "Bearer " + cfg["token"], "Content-Type": "application/octet-stream"})
+```
+```json
+{ "dryRun": true, "preview": { "summary": "SEA EXAMPLE S1: SEA EXAMPLE - D5 Hatch 1 seal - 2026-12-20.jpg",
+  "fields": [{ "label": "Folder", "value": "C:\\…\\SEA EXAMPLE\\2026\\Survey\\Rectification" },
+    { "label": "File name", "value": "SEA EXAMPLE - D5 Hatch 1 seal - 2026-12-20.jpg" }],
+  "waitsForVessel": false, "waitsForSurvey": false } }
+```
+
+(With `params=` given to `requests`, keep `dry_run` in the URL or in `params`, and add the
+`Idempotency-Key` header on a real send.)
 
 ### POST /v1/policies
 
