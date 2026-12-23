@@ -34,7 +34,7 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { PageHeader, SanctionsBadge, EmptyState, Badge } from './ui'
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
-import { ok } from '../utils/ipc'
+import { asArray, ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import { useRequestedSubTab, type SubTabProps } from '../utils/useRequestedSubTab'
 import AddVesselForm from './AddVesselForm'
@@ -399,6 +399,11 @@ export default function VesselManager({
       )
       setSanctionsModal({ show: false, searchedName: '', matches: [] })
       loadData()
+      // The open vessel page shows the new status
+      if (selectedVessel) {
+        const [fresh] = asArray(await window.api.getVessels([selectedVessel.id]))
+        if (fresh) setSelectedVessel(fresh)
+      }
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to save the decision')
     }
@@ -537,6 +542,17 @@ export default function VesselManager({
     />
   )
 
+  // Also over the vessel page: a vessel just added opens there, with its matches to decide
+  const sanctionsDialog = sanctionsModal.show && (
+    <SanctionsModal
+      searchedName={sanctionsModal.searchedName}
+      matches={sanctionsModal.matches}
+      onClose={() => setSanctionsModal({ show: false, searchedName: '', matches: [] })}
+      onMarkClean={handleMarkClean}
+      onConfirmMatch={handleConfirmMatch}
+    />
+  )
+
   if (selectedVessel) {
     const handleBack =
       navigatedExternally && onNavigateBack
@@ -571,6 +587,7 @@ export default function VesselManager({
           initialSurveyId={appliedSurveyId}
           onNavigateToQuotation={onNavigateToQuotation}
         />
+        {sanctionsDialog}
       </Suspense>
     )
   }
@@ -1574,15 +1591,7 @@ export default function VesselManager({
         )}
       </div>
 
-      {sanctionsModal.show && (
-        <SanctionsModal
-          searchedName={sanctionsModal.searchedName}
-          matches={sanctionsModal.matches}
-          onClose={() => setSanctionsModal({ show: false, searchedName: '', matches: [] })}
-          onMarkClean={handleMarkClean}
-          onConfirmMatch={handleConfirmMatch}
-        />
-      )}
+      {sanctionsDialog}
 
       {showCompare && selectedVesselIds.size === 2 && (
         <VesselCompareModal
