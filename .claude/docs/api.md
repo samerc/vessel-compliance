@@ -11,13 +11,13 @@ Nothing is saved until a user approves it in the app (Insights > Claude Requests
 | Checks and saving, one copy for server and app | `src/main/api/requests.ts` |
 | Request table | `api_requests` (schema.sql) |
 | Approval screen | `components/ApiRequests.tsx`, permission `api:review` (every admin account has it) |
-| Database user | `scripts/api/create-db-user.sql` |
+| Database user | `scripts/api/create-db-user.ps1` |
 
 Rules that must stay true:
 - The server only calls `db.connect()`, **never `initSchema()`**: the schema fingerprint covers the
   adapter's source, so another build would re-run migrations.
 - Its MySQL user reads the tables the checks need and INSERTs into `api_requests`, nothing else. A new
-  lookup on another table needs a GRANT in the script (and on the live server).
+  lookup on another table needs adding to the script's table list (and running it again on the server).
 - `requests.ts` and `server.ts` import nothing from Electron.
 - Saving goes through the app's functions (`addVessel`, `importSurveyExcel`,
   `addVesselDynamicPolicy`). The check runs again at approval; if what it shows has changed since the
@@ -33,11 +33,11 @@ Rules that must stay true:
 
 ## Setup (once)
 
-1. Deploy the app update (creates `api_requests`).
-2. On the database server, as administrator: run `scripts/api/create-db-user.sql` after putting a
-   password in it (and changing `192.168.%` if the laptop is on another network).
-3. On the laptop, in this folder, create `db/api-db-config.json` (git-ignored):
-   `{ "host": "SERVER", "port": 3306, "user": "vc_api", "password": "...", "database": "vessel_compliance" }`
+1. Deploy the app update (creates `api_requests`): done 2026-12-23, build 102. Open the app once.
+2. On the database server (no Windows administrator rights needed, a database administrator login
+   is): copy `scripts/api/create-db-user.ps1` there and run
+   `powershell -ExecutionPolicy Bypass -File create-db-user.ps1`. It writes `api-db-config.json`.
+3. Copy that file to the laptop as `db/api-db-config.json` (git-ignored) and delete it on the server.
 4. `npm run api:build`
 5. `npm run api -- new-token "C:\Users\Samer\Documents\coding\PST Reader\data\vessel_api.json"`
 6. `npm run api` (leave it running while sending)
