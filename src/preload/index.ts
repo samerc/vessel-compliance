@@ -1680,6 +1680,8 @@ const api: Api = {
   scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) =>
     ipcRenderer.invoke('scan:target', vesselPolicyId, chosenFolder),
   scanSave: (req) => ipcRenderer.invoke('scan:save', req),
+  scanCreateEmail: (vesselPolicyId: string, mail) =>
+    ipcRenderer.invoke('scan:createEmail', vesselPolicyId, mail),
   scanOpenFolder: (vesselPolicyId: string) => ipcRenderer.invoke('scan:openFolder', vesselPolicyId)
 }
 

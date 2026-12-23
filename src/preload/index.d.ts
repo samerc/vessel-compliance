@@ -2602,6 +2602,11 @@ export interface Api {
   scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) => Promise<SignedScanTarget>
   /** Splits, names, adds the T&C, files everything, then removes the scan */
   scanSave: (req: SignedScanRequest) => Promise<SignedScanResult>
+  /** Opens a new mail in Outlook with these files of the policy folder attached (never sends) */
+  scanCreateEmail: (
+    vesselPolicyId: string,
+    mail: { subject: string; html: string; files: string[] }
+  ) => Promise<void>
   scanOpenFolder: (vesselPolicyId: string) => Promise<void>
 }
 

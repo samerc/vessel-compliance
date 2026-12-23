@@ -2,6 +2,9 @@
 // gives each part a document type and the app names, completes (T&C) and files them.
 // Shared by the scanner window, its settings and the main process.
 
+import { DEFAULT_SIGNED_MAIL_TEXTS, parseSignedMailTexts } from './signedMail'
+import type { SignedMailTexts } from './signedMail'
+
 /** What the app does with a part: add the T&C, ask an endorsement's number and subject, or only name it */
 export type SignedScanKind = 'policy' | 'endorsement' | 'document'
 
@@ -18,6 +21,8 @@ export interface SignedScanSettings {
   /** File name: {policy_number}, {vessel}, {cover}, {type} */
   pattern: string
   types: SignedScanType[]
+  /** Texts of the email that goes out with the documents */
+  mail: SignedMailTexts
 }
 
 /** A PDF waiting in the user's scan folder; size + time tell a file replaced under the same name */
@@ -47,13 +52,21 @@ export interface SignedScanRequest {
 
 export interface SignedScanResult {
   folder: string
-  files: { path: string; name: string; pages: number; tcPages: number }[]
+  files: {
+    path: string
+    name: string
+    pages: number
+    tcPages: number
+    typeId: string
+    endorsementNumber?: string
+  }[]
   /** The scan could not be deleted (the files are saved) */
   scanDeleteError?: string
 }
 
 /** Where the files of a vessel's policy record go, and its T&C */
 export interface SignedScanTarget {
+  vesselId: string
   policyNumber: string
   vesselName: string
   typeCode: string
@@ -85,7 +98,8 @@ export const DEFAULT_SIGNED_SCAN_SETTINGS: SignedScanSettings = {
       kind: 'endorsement',
       covers: []
     }
-  ]
+  ],
+  mail: DEFAULT_SIGNED_MAIL_TEXTS
 }
 
 export function parseSignedScanSettings(raw: string | null | undefined): SignedScanSettings {
@@ -105,7 +119,8 @@ export function parseSignedScanSettings(raw: string | null | undefined): SignedS
         typeof p.pattern === 'string' && p.pattern.includes('{type}')
           ? p.pattern
           : DEFAULT_SIGNED_SCAN_SETTINGS.pattern,
-      types: types.length ? types : DEFAULT_SIGNED_SCAN_SETTINGS.types
+      types: types.length ? types : DEFAULT_SIGNED_SCAN_SETTINGS.types,
+      mail: parseSignedMailTexts(p.mail)
     }
   } catch {
     return DEFAULT_SIGNED_SCAN_SETTINGS

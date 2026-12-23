@@ -5,6 +5,7 @@ import {
   FolderOpen,
   GripVertical,
   Loader2,
+  Mail,
   RefreshCw,
   ScanLine,
   Scissors,
@@ -31,6 +32,7 @@ import type {
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
+import SignedScanEmail from './SignedScanEmail'
 import { EmptyState, Modal } from './ui'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -225,6 +227,7 @@ export default function SignedScanModal({
   const [over, setOver] = useState<string | null>(null)
   const [zoomed, setZoomed] = useState<number | null>(null)
   const [result, setResult] = useState<SignedScanResult | null>(null)
+  const [emailing, setEmailing] = useState(false)
   const alive = useRef(true)
 
   const openScan = useCallback(
@@ -735,8 +738,11 @@ export default function SignedScanModal({
               >
                 <FolderOpen size={16} /> Open folder
               </button>
-              <button className="btn-primary" onClick={onClose}>
+              <button className="btn-secondary" onClick={onClose}>
                 Done
+              </button>
+              <button className="btn-primary" onClick={() => setEmailing(true)}>
+                <Mail size={16} /> Prepare email
               </button>
             </>
           ) : splitting ? (
@@ -768,6 +774,15 @@ export default function SignedScanModal({
       >
         {body}
       </Modal>
+      {emailing && result && target && settings && (
+        <SignedScanEmail
+          vesselPolicyId={vesselPolicyId}
+          target={target}
+          settings={settings}
+          result={result}
+          onClose={() => setEmailing(false)}
+        />
+      )}
       {zoomed !== null && doc && (
         <Modal title={`Page ${zoomed + 1}`} onClose={() => setZoomed(null)} width={860}>
           <PdfPage doc={doc} page={zoomed} width={800} />

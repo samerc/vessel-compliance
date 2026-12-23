@@ -76,6 +76,76 @@ export async function loadSubjectivities(
   }
 }
 
+/**
+ * Document types the vessels and the assured entities miss: required ones with no file, and annual
+ * ones that run out within 60 days. An entity's are returned as "entity:<id>", the way a
+ * subjectivity links to them.
+ */
+export async function findMissingDocTypes(
+  vesselIds: string[],
+  getEntityIds: () => Promise<(string | null | undefined)[]>,
+  dts: DocumentType[]
+): Promise<Set<string>> {
+  const missing = new Set<string>()
+  for (const vesselId of vesselIds) {
+    const vesselDocs = await window.api.getVesselDocuments(vesselId)
+    const vesselDocMap = new Map(
+      vesselDocs.map((d: VesselDocumentRow) => [d.documentTypeId || d.document_type_id, d])
+    )
+    // Required doc types only
+    for (const dt of dts) {
+      if (!dt.required) continue
+      const doc = vesselDocMap.get(dt.id)
+      if (!doc || !doc.filePath) {
+        missing.add(dt.id)
+        continue
+      }
+      // For annual types, check if expiring soon (P&I policy logic)
+      if (dt.annualRenewal) {
+        try {
+          const policies = await window.api.getVesselDynamicPolicies(vesselId)
+          const effectiveExpiry = resolveEffectivePolicyExpiry(policies) || doc.expiryDate
+          if (effectiveExpiry) {
+            const daysLeft = Math.ceil(
+              (new Date(effectiveExpiry).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+            )
+            if (daysLeft <= 60) missing.add(dt.id)
+          }
+        } catch {
+          /* skip policy check errors */
+        }
+      }
+    }
+  }
+  try {
+    const entityIds = await getEntityIds()
+    const allEntities = await window.api.getEntities()
+    const edTypesRaw = await masterData('getEntityDocumentTypes')
+    const edDocsRaw = await window.api.getEntityDocuments()
+    const activeEdTypes = (Array.isArray(edTypesRaw) ? edTypesRaw : []).filter(
+      (t) => t.isActive && t.isRequired
+    )
+    const allEdDocs = Array.isArray(edDocsRaw) ? edDocsRaw : []
+    for (const entityId of entityIds) {
+      const entity = entityId ? allEntities.find((e) => e.id === entityId) : null
+      if (!entity) continue
+      for (const edt of activeEdTypes.filter(
+        (t) => t.entityScope === 'both' || t.entityScope === entity.type
+      )) {
+        if (
+          !allEdDocs.some(
+            (d) => d.entityId === entity.id && d.documentTypeId === edt.id && d.filePath
+          )
+        )
+          missing.add(`entity:${edt.id}`)
+      }
+    }
+  } catch {
+    /* ignore entity doc check errors */
+  }
+  return missing
+}
+
 export async function autoPopulate(
   quotationId: string,
   masters: PISubjectivity[],
@@ -96,70 +166,15 @@ export async function autoPopulate(
       // No vessel in DB — add all master subjectivities
       toAdd.push(...masters)
     } else {
-      // Check each vessel's doc status
-      const missingDocTypeIds = new Set<string>()
-
-      for (const qv of linkedVessels) {
-        const vesselDocs = await window.api.getVesselDocuments(qv.vesselId!)
-        const vesselDocMap = new Map(
-          vesselDocs.map((d: VesselDocumentRow) => [d.documentTypeId || d.document_type_id, d])
-        )
-
-        // Check required doc types only — optional docs are excluded from auto-populate
-        for (const dt of dts) {
-          if (!dt.required) continue
-          const doc = vesselDocMap.get(dt.id)
-          if (!doc || !doc.filePath) {
-            missingDocTypeIds.add(dt.id)
-            continue
-          }
-          // For annual types — check if expiring soon (P&I policy logic)
-          if (dt.annualRenewal) {
-            try {
-              const policies = await window.api.getVesselDynamicPolicies(qv.vesselId!)
-              const effectiveExpiry = resolveEffectivePolicyExpiry(policies) || doc.expiryDate
-              if (effectiveExpiry) {
-                const daysLeft = Math.ceil(
-                  (new Date(effectiveExpiry).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-                )
-                if (daysLeft <= 60) missingDocTypeIds.add(dt.id)
-              }
-            } catch {
-              /* skip policy check errors */
-            }
-          }
-        }
-      }
-
-      // Also check assured entity documents
-      try {
-        const qAssureds = await window.api.getQuotationAssureds(quotationId)
-        const allEntities = await window.api.getEntities()
-        const edTypesRaw = await masterData('getEntityDocumentTypes')
-        const edDocsRaw = await window.api.getEntityDocuments()
-        const activeEdTypes = (Array.isArray(edTypesRaw) ? edTypesRaw : []).filter(
-          (t) => t.isActive && t.isRequired
-        )
-        const allEdDocs = Array.isArray(edDocsRaw) ? edDocsRaw : []
-        for (const qa of Array.isArray(qAssureds) ? qAssureds : []) {
-          if (!qa.entityId) continue
-          const entity = allEntities.find((e) => e.id === qa.entityId)
-          if (!entity) continue
-          for (const edt of activeEdTypes.filter(
-            (t) => t.entityScope === 'both' || t.entityScope === entity.type
-          )) {
-            if (
-              !allEdDocs.some(
-                (d) => d.entityId === entity.id && d.documentTypeId === edt.id && d.filePath
-              )
-            ) {
-              missingDocTypeIds.add(`entity:${edt.id}`)
-            }
-          }
-        }
-      } catch {
-        /* ignore entity doc check errors */
-      }
+      // Check each vessel's documents and the assureds'
+      const missingDocTypeIds = await findMissingDocTypes(
+        linkedVessels.map((qv) => qv.vesselId!),
+        async () => {
+          const qAssureds = await window.api.getQuotationAssureds(quotationId)
+          return (Array.isArray(qAssureds) ? qAssureds : []).map((qa) => qa.entityId)
+        },
+        dts
+      )
 
       // Add master subjectivities whose linked doc types overlap with missing/expiring
       for (const m of masters) {

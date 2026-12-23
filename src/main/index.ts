@@ -105,6 +105,7 @@ import {
   scanPath,
   writeParts
 } from './services/SignedScanService'
+import { openOutlookMail } from './services/OutlookService'
 import {
   SIGNED_SCAN_SETTINGS_KEY,
   hasRealPolicyNumber,
@@ -9594,6 +9595,7 @@ app.whenReady().then(() => {
       const { record, place, placeError } = await signedScanTarget(vesselPolicyId, chosenFolder)
       const tpl = await db.getDefaultTcTemplate(record.typeCode)
       return {
+        vesselId: record.vesselId,
         policyNumber: record.policyNumber,
         vesselName: record.vesselName,
         typeCode: record.typeCode,
@@ -9706,11 +9708,49 @@ app.whenReady().then(() => {
         path,
         name: basename(path),
         pages: built[i].pages,
-        tcPages: built[i].tcPages
+        tcPages: built[i].tcPages,
+        typeId: req.parts[i].typeId,
+        endorsementNumber: req.parts[i].endorsementNumber
       })),
       scanDeleteError
     }
   })
+  // Opens the email in Outlook with files of the policy's folder attached; the user sends it
+  safeHandle(
+    'scan:createEmail',
+    async (
+      event,
+      vesselPolicyId: string,
+      mail: { subject: string; html: string; files: string[] }
+    ) => {
+      const user = await requirePermission(event, 'policies:manage')
+      const record = await db.getSignedScanRecord(String(vesselPolicyId))
+      if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
+      const folder = normalize(resolveFilePath(record.signedFolder))
+      const files = (Array.isArray(mail?.files) ? mail.files : []).map((name) => {
+        if (typeof name !== 'string' || basename(name) !== name || !/\.pdf$/i.test(name))
+          throw new Error('Invalid file name')
+        const p = join(folder, name)
+        if (!existsSync(p)) throw new Error(`${name} is no longer in the policy folder`)
+        return p
+      })
+      await openOutlookMail({
+        subject: String(mail.subject || ''),
+        html: String(mail.html || ''),
+        files
+      })
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: 'EXPORT',
+        module: 'Policies',
+        entityType: 'policy',
+        entityId: String(vesselPolicyId),
+        entityName: record.policyNumber,
+        details: `Prepared the email of ${record.policyNumber} (${record.vesselName}) in Outlook with ${files.length} attachment(s)`
+      }).catch(() => {})
+    }
+  )
   safeHandle('scan:openFolder', async (event, vesselPolicyId: string) => {
     requireSession(event)
     const record = await db.getSignedScanRecord(String(vesselPolicyId))

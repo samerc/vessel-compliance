@@ -6,6 +6,8 @@ import {
   parseSignedScanSettings,
   signedScanFileName
 } from '../../../shared/signedScan'
+import { DEFAULT_SIGNED_MAIL_TEXTS, SIGNED_MAIL_LABELS } from '../../../shared/signedMail'
+import type { SignedMailTexts } from '../../../shared/signedMail'
 import type { SignedScanKind, SignedScanSettings, SignedScanType } from '../../../shared/signedScan'
 import type { PolicyType } from '../../../shared/types'
 import { asArray, ok } from '../utils/ipc'
@@ -169,7 +171,7 @@ export default function SignedScanSettingsTab({
           </tbody>
         </table>
       </div>
-      <div className="form-actions" style={{ marginTop: 14, alignItems: 'center' }}>
+      <div style={{ marginTop: 12 }}>
         <button
           className="btn-secondary"
           onClick={() =>
@@ -181,6 +183,51 @@ export default function SignedScanSettingsTab({
         >
           <Plus size={15} /> Add type
         </button>
+      </div>
+      <h4 className="form-section-title" style={{ marginTop: 18 }}>
+        Email
+      </h4>
+      <p className="muted" style={{ fontSize: '0.82rem', marginBottom: 12 }}>
+        The texts of the email prepared after a signed scan is saved. Text between [[ and ]] is
+        written only when the survey warranties are in the email. An empty text goes back to the
+        default.
+      </p>
+      <div className="form-grid">
+        {(Object.keys(SIGNED_MAIL_LABELS) as (keyof SignedMailTexts)[]).map((k) => {
+          const set = (v: string): void =>
+            setSettings({ ...settings, mail: { ...settings.mail, [k]: v } })
+          return (
+            <Field
+              key={k}
+              label={SIGNED_MAIL_LABELS[k]}
+              span="all"
+              htmlFor={`scan-mail-${k}`}
+              hint={
+                k === 'subject' ? 'Fields: {vessel}, {cover}, {policy_number}, {year}' : undefined
+              }
+            >
+              {k === 'subject' ? (
+                <input
+                  id={`scan-mail-${k}`}
+                  type="text"
+                  value={settings.mail[k]}
+                  placeholder={DEFAULT_SIGNED_MAIL_TEXTS[k]}
+                  onChange={(e) => set(e.target.value)}
+                />
+              ) : (
+                <textarea
+                  id={`scan-mail-${k}`}
+                  rows={3}
+                  value={settings.mail[k]}
+                  placeholder={DEFAULT_SIGNED_MAIL_TEXTS[k]}
+                  onChange={(e) => set(e.target.value)}
+                />
+              )}
+            </Field>
+          )
+        })}
+      </div>
+      <div className="form-actions" style={{ marginTop: 14, alignItems: 'center' }}>
         <button className="btn-ghost" onClick={() => setSettings(DEFAULT_SIGNED_SCAN_SETTINGS)}>
           Reset to default
         </button>
