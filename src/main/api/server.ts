@@ -4,7 +4,7 @@
 //                            npm run api -- revoke
 // It listens on 127.0.0.1 only, checks what arrives and puts it in api_requests. It never
 // saves a record: a user approves it in the app. Its MySQL user can only read and add to that
-// table (scripts/api/create-db-user.sql). It only connects: it must NEVER call initSchema().
+// table (scripts/api/create-db-user.ps1). It only connects: it must NEVER call initSchema().
 
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
