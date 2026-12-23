@@ -10,7 +10,7 @@ import {
   matchSocieties,
   type ParticularsLists,
   type VesselParticulars
-} from '../utils/vesselParticulars'
+} from '../../../shared/vesselParticulars'
 import { Combobox, Field, Modal } from './ui'
 
 const PASTE_FIELDS: [ParsedField, string][] = [

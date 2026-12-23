@@ -690,6 +690,15 @@ export interface Api {
   // Condition Surveys
   getConditionSurveys: (vesselId?: string) => Promise<ConditionSurvey[]>
   addConditionSurvey: (survey: Omit<ConditionSurvey, 'id'>) => Promise<ConditionSurvey>
+  getApiRequests: () => Promise<
+    import('../shared/types').ApiRequestItem[] | { error: true; message: string }
+  >
+  approveApiRequest: (
+    id: string,
+    checkHash: string,
+    sanctions?: Partial<import('../shared/types').Vessel>
+  ) => Promise<boolean>
+  rejectApiRequest: (id: string, note: string) => Promise<boolean>
   /** Surveys of a defects Excel; dryRun = only count what would be created / updated */
   importSurveyExcel: (
     file: SurveyImportFile,

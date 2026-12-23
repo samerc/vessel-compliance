@@ -1,4 +1,5 @@
-import type { ClassificationSociety, FlagState, VesselType } from '../../../shared/types'
+import type { ClassificationSociety, FlagState, VesselType } from './types'
+import { particularsProblem } from './vesselNumbers'
 
 /** Vessel particulars as typed in a form: flag, type and class are texts picked from the lists */
 export const EMPTY_VESSEL_PARTICULARS = {
@@ -111,4 +112,56 @@ export function resolveParticulars(
     classificationSocietyIds: ids,
     unmatched
   }
+}
+
+/**
+ * Why a new vessel cannot be saved, and which field is at fault (null = it can). The Add vessel
+ * form and the API (main/api) both use this, so they refuse the same things.
+ */
+export function newVesselProblem(
+  v: VesselParticulars,
+  lists: ParticularsLists,
+  fleetText: string,
+  fleets: { id: string; name: string }[]
+): { field: string; message: string } | null {
+  if (!v.name.trim()) return { field: 'name', message: 'Enter the vessel name' }
+  if (!v.imoNumber.trim() && !v.registryNumber.trim())
+    return {
+      field: 'imoNumber',
+      message: 'Enter the IMO number or, for a vessel without one, its registry number'
+    }
+  const particulars = particularsProblem({
+    built: v.builtYear,
+    rebuilt: v.rebuiltYear,
+    grossTonnage: v.grossTonnage
+  })
+  if (particulars) {
+    const field = /rebuilt/.test(particulars)
+      ? 'rebuiltYear'
+      : /built/.test(particulars)
+        ? 'builtYear'
+        : 'grossTonnage'
+    return { field, message: particulars }
+  }
+  const { unmatched } = resolveParticulars(v, lists)
+  if (unmatched.flag)
+    return { field: 'flag', message: `The flag "${unmatched.flag}" is not in the list` }
+  if (unmatched.vesselType)
+    return {
+      field: 'vesselType',
+      message: `The vessel type "${unmatched.vesselType}" is not in the list`
+    }
+  if (unmatched.classification)
+    return {
+      field: 'classification',
+      message: `The class "${unmatched.classification}" is not in the list`
+    }
+  if (fleetText.trim() && !fleetByName(fleets, fleetText))
+    return { field: 'fleet', message: `The fleet "${fleetText.trim()}" is not in the list` }
+  return null
+}
+
+export function fleetByName<F extends { name: string }>(fleets: F[], text: string): F | undefined {
+  const t = low(text.trim())
+  return fleets.find((f) => low(f.name.trim()) === t)
 }

@@ -1,5 +1,8 @@
 import { app, shell, BrowserWindow, ipcMain, screen, Menu, utilityProcess, dialog } from 'electron'
+import { API_ACTOR, applyRequest, checkRequest, type CheckResult } from './api/requests'
 import type {
+  ApiRequestItem,
+  ApiRequestRow,
   AnalyticsFilters,
   AssuredRole,
   ClassificationSociety,
@@ -66,7 +69,7 @@ import {
   type VesselGuess
 } from './documentMatching'
 import { tmpdir } from 'os'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { existsSync, writeFileSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import {
   access as fsAccess,
@@ -3325,6 +3328,92 @@ app.whenReady().then(() => {
   safeHandle('db:getConditionSurveys', (event, vesselId: string | undefined) => {
     requireSession(event)
     return db.getConditionSurveys(vesselId)
+  })
+  // --- API requests (main/api): what Claude sent, saved only when a user approves it ---
+  const checkStored = async (
+    request: ApiRequestRow
+  ): Promise<{ check: CheckResult; checkHash: string }> => {
+    const check = await checkRequest(db, request.kind, JSON.parse(request.payload), request.id)
+    const shown = [check.errors, check.fields, check.additions, check.changes, check.warnings]
+    return {
+      check,
+      checkHash: createHash('sha1')
+        .update(JSON.stringify([...shown, check.waitsForVessel]))
+        .digest('hex')
+    }
+  }
+  safeHandle('apiRequests:list', async (event) => {
+    await requirePermission(event, 'api:review')
+    const items: ApiRequestItem[] = []
+    for (const request of await db.listApiRequests()) {
+      if (request.status !== 'pending') {
+        items.push(request)
+        continue
+      }
+      const { check, checkHash } = await checkStored(request)
+      const { errors, fields, additions, changes, warnings, waitsForVessel } = check
+      items.push({
+        ...request,
+        check: { errors, fields, additions, changes, warnings, waitsForVessel },
+        checkHash
+      })
+    }
+    return items
+  })
+  safeHandle(
+    'apiRequests:approve',
+    async (event, id: string, checkHash: string, sanctions: Partial<Vessel> | undefined) => {
+      const user = await requirePermission(event, 'api:review')
+      const request = await db.getApiRequest(id)
+      if (!request || request.status !== 'pending') throw new Error('Already decided')
+      const fresh = await checkStored(request)
+      if (fresh.checkHash !== checkHash)
+        throw new Error('The data has changed since you opened this: look at it again')
+      if (!fresh.check.resolved)
+        throw new Error(fresh.check.errors[0]?.message || 'Approve the vessel first')
+      // Claimed first: a second click or another PC cannot save it twice
+      if (!(await db.setApiRequestStatus(id, ['pending'], 'applying', user.username)))
+        throw new Error('Already decided')
+      let done: Awaited<ReturnType<typeof applyRequest>>
+      try {
+        done = await applyRequest(db, request, fresh.check, user.username, sanctions)
+      } catch (err) {
+        await db.setApiRequestStatus(
+          id,
+          ['applying'],
+          'pending',
+          user.username,
+          `Approval failed: ${errorMessage(err) || 'unknown error'}`
+        )
+        throw err
+      }
+      await db.setApiRequestStatus(id, ['applying'], 'approved', user.username)
+      db.logActivity({
+        userId: user.id,
+        username: API_ACTOR,
+        action: done.action,
+        module: done.module,
+        entityType: done.entityType,
+        entityName: done.name,
+        details: `${request.summary} (sent by ${API_ACTOR}, approved by ${user.username})`
+      }).catch(() => {})
+      return true
+    }
+  )
+  safeHandle('apiRequests:reject', async (event, id: string, note: string) => {
+    const user = await requirePermission(event, 'api:review')
+    // 'applying' too: an approval cut off half way (app closed) can only be closed by hand
+    if (
+      !(await db.setApiRequestStatus(
+        id,
+        ['pending', 'applying'],
+        'rejected',
+        user.username,
+        String(note || '').slice(0, 1000) || null
+      ))
+    )
+      throw new Error('Already decided')
+    return true
   })
   safeHandle(
     'db:importSurveyExcel',

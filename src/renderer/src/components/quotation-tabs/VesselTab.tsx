@@ -15,7 +15,7 @@ import { ok } from '../../utils/ipc'
 import { addRegistryVessel } from '../../utils/addRegistryVessel'
 import { confirmDialog } from '../DialogHost'
 import { Combobox, useDragSort, DragHandle, moveInArray } from '../ui'
-import { EMPTY_VESSEL_PARTICULARS } from '../../utils/vesselParticulars'
+import { EMPTY_VESSEL_PARTICULARS } from '../../../../shared/vesselParticulars'
 import { PasteVesselButton, VesselParticularsFields } from '../VesselParticulars'
 import { masterData } from './masterDataCache'
 

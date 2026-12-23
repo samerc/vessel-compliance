@@ -365,6 +365,11 @@ export interface User {
 
 export const PERMISSION_CATEGORIES = [
   {
+    key: 'api',
+    label: 'Claude requests',
+    permissions: [{ key: 'api:review', label: 'Approve or reject what Claude sends' }]
+  },
+  {
     key: 'vessels',
     label: 'Vessels',
     permissions: [
@@ -704,9 +709,53 @@ export interface SurveyImportResult {
     defectsUpdated: number
     documentsAttached: number
     newSurveyor?: string
+    /** Defects the import adds */
+    added?: string[]
+    /** What it changes on what is already there */
+    changes?: string[]
   }[]
   /** Deadline / alert lines put in survey notes */
   noteLines: number
+}
+
+export type ApiRequestKind = 'vessel' | 'survey' | 'policy'
+
+export interface ApiRequestRow {
+  id: string
+  idempotencyKey: string
+  kind: ApiRequestKind
+  /** The request body, JSON */
+  payload: string
+  payloadHash: string
+  summary: string
+  status: 'pending' | 'applying' | 'approved' | 'rejected'
+  createdAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+  decisionNote: string | null
+}
+
+export interface ApiProblem {
+  field: string
+  message: string
+}
+
+/** What approving a request would do, checked against the data as it is now */
+export interface ApiCheck {
+  errors: ApiProblem[]
+  fields: { label: string; value: string }[]
+  additions: string[]
+  changes: string[]
+  warnings: string[]
+  /** It is for a vessel that is itself still waiting for approval */
+  waitsForVessel: boolean
+}
+
+export interface ApiRequestItem extends ApiRequestRow {
+  /** Present while it waits for a decision */
+  check?: ApiCheck
+  /** Changes when what approval would do changes: approving an outdated view is refused */
+  checkHash?: string
 }
 
 export interface SurveyAttachment {

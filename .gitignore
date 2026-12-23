@@ -108,6 +108,8 @@ Thumbs.db
 .claude/*.lock
 .claude/scheduled_tasks.lock
 db/db-config.json
+db/api-*.json
+out-api/
 sanctions.db
 documents
 .deploy-config.json

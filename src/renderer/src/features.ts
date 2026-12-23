@@ -21,6 +21,7 @@ export type AppTab =
   | 'reports'
   | 'analytics'
   | 'activity-log'
+  | 'api-requests'
   | 'templates'
   | 'wiki'
   | 'policies-list'
@@ -608,6 +609,17 @@ export const FEATURES: Feature[] = [
     target: { tab: 'activity-log' },
     description: 'Who changed what and when, across the whole system; export to PDF or Excel.',
     keywords: 'audit history log'
+  },
+  {
+    id: 'api-requests',
+    title: 'Claude requests',
+    area: 'Insights',
+    kind: 'page',
+    permission: 'api:review',
+    target: { tab: 'api-requests' },
+    description:
+      'Vessels, surveys and policies sent by Claude, waiting for you to approve or reject them.',
+    keywords: 'api approve reject pending review pst reader'
   },
 
   // ── Settings ──

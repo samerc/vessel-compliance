@@ -983,6 +983,22 @@ CREATE TABLE IF NOT EXISTS saved_reports (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- What the API (main/api) sent: nothing is saved as a record until a user approves it in the app
+CREATE TABLE IF NOT EXISTS api_requests (
+  id VARCHAR(36) PRIMARY KEY,
+  idempotency_key VARCHAR(100) NOT NULL UNIQUE,
+  kind VARCHAR(20) NOT NULL,
+  payload LONGTEXT NOT NULL,
+  payload_hash CHAR(64) NOT NULL,
+  summary VARCHAR(255) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  decided_at DATETIME NULL,
+  decided_by VARCHAR(255) NULL,
+  decision_note TEXT NULL,
+  INDEX idx_api_requests_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS custom_validation_rules (
   id VARCHAR(36) PRIMARY KEY,
   name VARCHAR(255) NOT NULL,

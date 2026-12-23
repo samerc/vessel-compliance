@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Loader2, Plus, Ship, X } from 'lucide-react'
 import type { Fleet, SanctionsMatch, Vessel } from '../../../shared/types'
-import { particularsProblem } from '../../../shared/vesselNumbers'
 import { useToast } from '../contexts/ToastContext'
 import { OfacService } from '../services/OfacService'
 import { asArray, ok } from '../utils/ipc'
@@ -11,8 +10,10 @@ import {
   filterTypes,
   matchSocieties,
   resolveParticulars,
+  newVesselProblem,
+  fleetByName,
   type ParticularsLists
-} from '../utils/vesselParticulars'
+} from '../../../shared/vesselParticulars'
 import { PasteVesselButton, VesselParticularsFields } from './VesselParticulars'
 import { Combobox, Field } from './ui'
 
@@ -50,8 +51,7 @@ export default function AddVesselForm({
     }
   }, [])
 
-  const fleetOf = (text: string): Fleet | undefined =>
-    fleets.find((f) => f.name.trim().toLowerCase() === text.trim().toLowerCase())
+  const fleetOf = (text: string): Fleet | undefined => fleetByName(fleets, text)
 
   const createFleet = async (name: string): Promise<void> => {
     try {
@@ -92,23 +92,14 @@ export default function AddVesselForm({
   const save = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (saving) return
-    const { unmatched, ...links } = resolveParticulars(data, lists)
+    const resolved = resolveParticulars(data, lists)
+    const links = {
+      flagStateId: resolved.flagStateId,
+      vesselTypeId: resolved.vesselTypeId,
+      classificationSocietyIds: resolved.classificationSocietyIds
+    }
     const fleet = fleetOf(fleetText)
-    const problem = !data.name.trim()
-      ? 'Enter the vessel name'
-      : !data.imoNumber.trim() && !data.registryNumber.trim()
-        ? 'Enter the IMO number or, for a vessel without one, its registry number'
-        : particularsProblem({
-            built: data.builtYear,
-            rebuilt: data.rebuiltYear,
-            grossTonnage: data.grossTonnage
-          }) ||
-          (unmatched.flag && `The flag "${unmatched.flag}" is not in the list`) ||
-          (unmatched.vesselType &&
-            `The vessel type "${unmatched.vesselType}" is not in the list`) ||
-          (unmatched.classification &&
-            `The class "${unmatched.classification}" is not in the list`) ||
-          (fleetText.trim() && !fleet && `The fleet "${fleetText.trim()}" is not in the list`)
+    const problem = newVesselProblem(data, lists, fleetText, fleets)?.message
     if (problem) {
       showError(problem)
       return

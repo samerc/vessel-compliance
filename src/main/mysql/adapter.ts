@@ -235,7 +235,8 @@ import {
   WorkflowTransition,
   SettingsItemKind,
   SettingsItemUsage,
-  ConversionVesselOverrides
+  ConversionVesselOverrides,
+  ApiRequestRow
 } from '../../shared/types'
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
@@ -11312,7 +11313,9 @@ export class MySQLAdapter {
         action: 'skipped',
         defectsAdded: 0,
         defectsUpdated: 0,
-        documentsAttached: 0
+        documentsAttached: 0,
+        added: [],
+        changes: []
       }
       result.surveys.push(row)
       const vessel = await vesselByImo(s.imo)
@@ -11354,7 +11357,9 @@ export class MySQLAdapter {
       }
 
       const [existing] = await pool.query<RowDataPacket[]>(
-        'SELECT id, notes FROM condition_surveys WHERE vessel_id = ? AND survey_code = ? LIMIT 1',
+        `SELECT id, notes, surveyor_id, DATE_FORMAT(survey_date, '%Y-%m-%d') AS surveyDate,
+                survey_type AS surveyType, reference, location, cover_line AS coverLine
+           FROM condition_surveys WHERE vessel_id = ? AND survey_code = ? LIMIT 1`,
         [vessel.id, s.code]
       )
       let surveyId: string | null = existing[0]?.id || null
@@ -11367,6 +11372,19 @@ export class MySQLAdapter {
       }
       if (surveyId) {
         row.action = 'updated'
+        const was = existing[0]
+        // reference / place left empty are kept, the line is cleared
+        for (const [label, old, next] of [
+          ['Survey date', was.surveyDate, fields.surveyDate],
+          ['Survey type', was.surveyType, fields.surveyType],
+          ['Reference', was.reference, fields.reference ?? was.reference],
+          ['Place', was.location, fields.location ?? was.location],
+          ['Line', was.coverLine, fields.coverLine]
+        ])
+          if (String(old ?? '') !== String(next ?? ''))
+            row.changes!.push(`${s.code} ${label}: ${old || '-'} -> ${next || '-'}`)
+        if (surveyorId && surveyorId !== was.surveyor_id)
+          row.changes!.push(`${s.code} Surveyor: changed to ${s.surveyor.trim()}`)
         if (write)
           await this.updateConditionSurvey(surveyId, {
             ...fields,
@@ -11404,7 +11422,10 @@ export class MySQLAdapter {
       for (const d of s.defects) {
         if (!d.item) continue
         const [found] = await pool.query<RowDataPacket[]>(
-          `SELECT sd.id, sd.status, sd.notes FROM survey_defects sd
+          `SELECT sd.id, sd.status, sd.notes, DATE_FORMAT(sd.due_date, '%Y-%m-%d') AS due,
+                  DATE_FORMAT(sd.last_update, '%Y-%m-%d') AS lastUpdate,
+                  sd.last_update_by AS lastUpdateBy, sd.last_note AS lastNote, sd.history
+             FROM survey_defects sd
              JOIN condition_surveys cs ON cs.id = sd.survey_id
             WHERE cs.vessel_id = ? AND sd.defect_number = ? LIMIT 1`,
           [vessel.id, d.item]
@@ -11413,6 +11434,21 @@ export class MySQLAdapter {
           mergeNotes(old, IMPORTED_DEFECT_LINE, defectNoteLines(d))
         if (found[0]) {
           row.defectsUpdated++
+          const was = found[0]
+          const diff: string[] = []
+          if (was.status !== d.status)
+            diff.push(d.status === 'CLOSED' ? 'CLOSED' : 'REOPENED (closure notes are removed)')
+          for (const [label, old, next] of [
+            ['due date', was.due, d.due],
+            ['last update', was.lastUpdate, d.lastUpdate],
+            ['updated by', was.lastUpdateBy, d.lastUpdateBy],
+            ['last note', was.lastNote, d.lastNote],
+            ['history', was.history, d.history],
+            ['notes', was.notes, notes(was.notes)]
+          ])
+            if (String(old ?? '') !== String(next ?? ''))
+              diff.push(`${label}: ${old || '-'} -> ${next || '-'}`)
+          if (diff.length) row.changes!.push(`${d.item}: ${diff.join('; ')}`)
           if (!write) continue
           const wasOpen = found[0].status === 'OPEN'
           const closing = d.status === 'CLOSED' && wasOpen
@@ -11439,6 +11475,7 @@ export class MySQLAdapter {
           )
         } else {
           row.defectsAdded++
+          row.added!.push(`${d.item} ${d.status}${d.due ? `, due ${d.due}` : ''}: ${d.text}`)
           if (!write || !surveyId) continue
           await pool.execute(
             `INSERT INTO survey_defects
@@ -20183,6 +20220,117 @@ export class MySQLAdapter {
     return entries.map((e) => ({ ...e, oldValue: show(e.oldValue), newValue: show(e.newValue) }))
   }
 
+  // --- API requests (main/api): what was sent, waiting for a user's decision ---
+
+  /** A vessel by IMO number, else by registry number (inactive ones too) */
+  async findVesselByNumber(
+    imo: string,
+    registry: string
+  ): Promise<{ id: string; name: string; isActive: boolean } | null> {
+    if (!this.pool) throw new Error('DB Not connected')
+    for (const [column, value] of [
+      ['imo_number', imo],
+      ['registry_number', registry]
+    ]) {
+      if (!value) continue
+      const [rows] = await this.pool.query<RowDataPacket[]>(
+        `SELECT id, name, is_active FROM vessels WHERE ${column} = ? LIMIT 1`,
+        [value]
+      )
+      if (rows[0])
+        return { id: rows[0].id, name: rows[0].name, isActive: Boolean(rows[0].is_active) }
+    }
+    return null
+  }
+
+  async findVesselNamesakes(name: string): Promise<number> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT COUNT(*) AS n FROM vessels WHERE UPPER(name) = UPPER(?)',
+      [name]
+    )
+    return Number(rows[0]?.n || 0)
+  }
+
+  async findEntitiesByName(name: string): Promise<{ id: string; name: string }[]> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT id, name FROM entities WHERE LOWER(TRIM(name)) = LOWER(?)',
+      [name.trim()]
+    )
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name) }))
+  }
+
+  private apiRequestColumns = `id, idempotency_key AS idempotencyKey, kind, payload,
+    payload_hash AS payloadHash, summary, status, created_at AS createdAt,
+    decided_at AS decidedAt, decided_by AS decidedBy, decision_note AS decisionNote`
+
+  async getApiRequestByKey(key: string): Promise<ApiRequestRow | null> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE idempotency_key = ?`,
+      [key]
+    )
+    return (rows[0] as ApiRequestRow) || null
+  }
+
+  async getApiRequest(id: string): Promise<ApiRequestRow | null> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE id = ?`,
+      [id]
+    )
+    return (rows[0] as ApiRequestRow) || null
+  }
+
+  /** Those still to decide (oldest first), then the latest 50 decided */
+  async listApiRequests(): Promise<ApiRequestRow[]> {
+    if (!this.pool) return []
+    const [open] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${this.apiRequestColumns} FROM api_requests
+        WHERE status IN ('pending', 'applying') ORDER BY created_at, id`
+    )
+    const [done] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${this.apiRequestColumns} FROM api_requests
+        WHERE status NOT IN ('pending', 'applying') ORDER BY decided_at DESC LIMIT 50`
+    )
+    return [...open, ...done] as ApiRequestRow[]
+  }
+
+  async addApiRequest(r: {
+    idempotencyKey: string
+    kind: string
+    payload: string
+    payloadHash: string
+    summary: string
+  }): Promise<string> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const id = uuidv4()
+    await this.pool.execute(
+      `INSERT INTO api_requests (id, idempotency_key, kind, payload, payload_hash, summary)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, r.idempotencyKey, r.kind, r.payload, r.payloadHash, r.summary.slice(0, 255)]
+    )
+    return id
+  }
+
+  /** Moves a request from one status to another; false when someone else moved it first */
+  async setApiRequestStatus(
+    id: string,
+    from: string[],
+    to: string,
+    by: string,
+    note: string | null = null
+  ): Promise<boolean> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [res] = await this.pool.query<ResultSetHeader>(
+      `UPDATE api_requests SET status = ?, decided_by = ?, decided_at = NOW(), decision_note = ?
+        WHERE id = ? AND status IN (?)`,
+      [to, by, note, id, from]
+    )
+    return res.affectedRows > 0
+  }
+
   async addVesselAuditEntry(
     vesselId: string,
     fieldName: string,
@@ -23194,27 +23342,31 @@ export class MySQLAdapter {
       | 'brokerName'
       | 'customerName'
       | 'values'
-    >
+    >,
+    values: Omit<VesselPolicyValue, 'id' | 'policyId' | 'characteristicName' | 'fieldType'>[] = []
   ): Promise<string> {
     if (!this.pool) throw new Error('DB Not connected')
     const id = uuidv4()
-    await this.pool.execute(
-      `INSERT INTO vessel_dynamic_policies (id, vessel_id, policy_type_id, policy_number, condition_id, status, currency, broker_entity_id, customer_entity_id, customer_type, notes)
+    await this.inTransaction(async (conn) => {
+      await conn.execute(
+        `INSERT INTO vessel_dynamic_policies (id, vessel_id, policy_type_id, policy_number, condition_id, status, currency, broker_entity_id, customer_entity_id, customer_type, notes)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        policy.vesselId,
-        policy.policyTypeId,
-        policy.policyNumber || null,
-        policy.conditionId || null,
-        policy.status || 'active',
-        policy.currency || 'USD',
-        policy.brokerEntityId || null,
-        policy.customerEntityId || null,
-        policy.customerType || null,
-        policy.notes || null
-      ]
-    )
+        [
+          id,
+          policy.vesselId,
+          policy.policyTypeId,
+          policy.policyNumber || null,
+          policy.conditionId || null,
+          policy.status || 'active',
+          policy.currency || 'USD',
+          policy.brokerEntityId || null,
+          policy.customerEntityId || null,
+          policy.customerType || null,
+          policy.notes || null
+        ]
+      )
+      await this.insertVesselPolicyValues(conn, id, values)
+    })
     // A past policy added by hand is not filled: today's assured may not have been its assured
     if ((policy.status || 'active') === 'active')
       await this.fillPolicyAssuredsFromVessel(id, policy.vesselId)
@@ -23301,21 +23453,29 @@ export class MySQLAdapter {
     if (!this.pool) return
     await this.inTransaction(async (conn) => {
       await conn.execute('DELETE FROM vessel_policy_values WHERE policy_id = ?', [policyId])
-      for (const v of values) {
-        await conn.execute(
-          'INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, value_text, value_amount, value_date, value_boolean) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [
-            uuidv4(),
-            policyId,
-            v.characteristicId,
-            v.valueText || null,
-            v.valueAmount ?? null,
-            v.valueDate || null,
-            v.valueBoolean != null ? (v.valueBoolean ? 1 : 0) : null
-          ]
-        )
-      }
+      await this.insertVesselPolicyValues(conn, policyId, values)
     })
+  }
+
+  private async insertVesselPolicyValues(
+    conn: PoolConnection,
+    policyId: string,
+    values: Omit<VesselPolicyValue, 'id' | 'policyId' | 'characteristicName' | 'fieldType'>[]
+  ): Promise<void> {
+    for (const v of values) {
+      await conn.execute(
+        'INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, value_text, value_amount, value_date, value_boolean) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          uuidv4(),
+          policyId,
+          v.characteristicId,
+          v.valueText || null,
+          v.valueAmount ?? null,
+          v.valueDate || null,
+          v.valueBoolean != null ? (v.valueBoolean ? 1 : 0) : null
+        ]
+      )
+    }
   }
 
   // --- Policy Expiry Alerts ---

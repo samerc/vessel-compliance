@@ -435,6 +435,11 @@ const api: Api = {
   // Condition Surveys
   getConditionSurveys: (vesselId) => ipcRenderer.invoke('db:getConditionSurveys', vesselId),
   addConditionSurvey: (survey) => ipcRenderer.invoke('db:addConditionSurvey', survey),
+  getApiRequests: () => ipcRenderer.invoke('apiRequests:list'),
+  approveApiRequest: (id: string, checkHash: string, sanctions?: Record<string, unknown>) =>
+    ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions),
+  rejectApiRequest: (id: string, note: string) =>
+    ipcRenderer.invoke('apiRequests:reject', id, note),
   importSurveyExcel: (file, excelPath, dryRun) =>
     ipcRenderer.invoke('db:importSurveyExcel', file, excelPath, dryRun),
   updateConditionSurvey: (id, updates) =>

@@ -31,6 +31,7 @@ import {
   FileWarning,
   BarChart2,
   ScrollText,
+  Inbox,
   Mail,
   Library,
   FileCheck,
@@ -88,6 +89,7 @@ const PolicyRenewals = lazy(() => import('./components/PolicyRenewals'))
 const Reports = lazy(() => import('./components/Reports'))
 const FleetAnalytics = lazy(() => import('./components/FleetAnalytics'))
 const ActivityLog = lazy(() => import('./components/ActivityLog'))
+const ApiRequests = lazy(() => import('./components/ApiRequests'))
 const TemplatesPage = lazy(() => import('./components/TemplatesPage'))
 const WikiPage = lazy(() => import('./components/wiki/WikiPage'))
 const PolicyList = lazy(() => import('./components/PolicyList'))
@@ -730,6 +732,7 @@ function App(): React.JSX.Element {
     reports: 'Reports',
     analytics: 'Fleet Analytics',
     'activity-log': 'Activity Log',
+    'api-requests': 'Claude Requests',
     templates: 'Templates',
     wiki: 'Wiki',
     receipts: 'Receipts',
@@ -1412,6 +1415,8 @@ function App(): React.JSX.Element {
                 navItem('analytics', <BarChart2 size={18} />, 'Fleet Analytics')}
               {hasPermission('admin:activityLog') &&
                 navItem('activity-log', <ScrollText size={18} />, 'Activity Log')}
+              {hasPermission('api:review') &&
+                navItem('api-requests', <Inbox size={18} />, 'Claude Requests')}
             </NavGroup>
 
             <NavGroup
@@ -1988,6 +1993,11 @@ function App(): React.JSX.Element {
             {activeTab === 'activity-log' && (
               <Suspense fallback={<LoadingFallback />}>
                 <ActivityLog />
+              </Suspense>
+            )}
+            {activeTab === 'api-requests' && (
+              <Suspense fallback={<LoadingFallback />}>
+                <ApiRequests />
               </Suspense>
             )}
             {activeTab === 'notifications' && (
