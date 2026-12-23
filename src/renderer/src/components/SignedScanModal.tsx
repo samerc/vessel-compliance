@@ -42,7 +42,7 @@ import {
   typeForKind
 } from '../../../shared/scanReading'
 import type { ScanPageReading } from '../../../shared/scanReading'
-import { coverOf, otherVessel, plainNumber, policiesOfScan } from '../../../shared/scanPolicies'
+import { coverOf, plainNumber, policiesOfScan, vesselProblem } from '../../../shared/scanPolicies'
 import type {
   Entity,
   PolicyType,
@@ -817,6 +817,8 @@ export default function SignedScanModal({
             )
             .join('; ')}, not ${number}. Check it.`
 
+    const vesselWarning = readings && pages.length ? vesselProblem(pages, vessel) : ''
+
     // An existing record: its empty period and premium are filled. The scan's premium is in one
     // currency; another one on the record is not filled
     const fields = (recordId ? target?.fields || [] : []).filter(
@@ -897,6 +899,7 @@ export default function SignedScanModal({
       values,
       number,
       label,
+      vesselWarning,
       numberWarning,
       toFill,
       different,
@@ -907,17 +910,12 @@ export default function SignedScanModal({
   })
   type View = (typeof views)[number]
   const problem = settings && doc ? views.find((v) => v.problem)?.problem || '' : ''
-  const strangerImo = useMemo(
-    () => (readings ? otherVessel(readings, vessel.imo) : null),
-    [readings, vessel.imo]
-  )
-  const vesselWarning = strangerImo
-    ? `The scan shows IMO ${strangerImo}, but ${vessel.name} is IMO ${vessel.imo}. Check that it is the right vessel.`
-    : ''
 
   const save = async (): Promise<void> => {
     if (!scan || problem) return
-    const warnings = [vesselWarning, ...views.map((v) => v.numberWarning)].filter(Boolean)
+    const warnings = views
+      .flatMap((v) => [v.vesselWarning && `${v.label}: ${v.vesselWarning}`, v.numberWarning])
+      .filter(Boolean)
     for (const v of views)
       if (v.policyParts[0] && !v.tc)
         warnings.push(
@@ -1315,11 +1313,6 @@ export default function SignedScanModal({
   else if (doc && base)
     body = (
       <div aria-busy={!!busy}>
-        {vesselWarning && (
-          <p className="scan-warning" role="alert">
-            <TriangleAlert size={16} /> {vesselWarning}
-          </p>
-        )}
         {reading !== null && (
           <div className="scan-reading" role="status">
             <span>
@@ -1348,6 +1341,11 @@ export default function SignedScanModal({
           const plain = slots.length === 1 && !!v.slot.recordId
           const content = (
             <>
+              {v.vesselWarning && (
+                <p className="scan-warning" role="alert">
+                  <TriangleAlert size={16} /> {v.vesselWarning}
+                </p>
+              )}
               {v.numberWarning && (
                 <p className="scan-warning" role="alert">
                   <TriangleAlert size={16} /> {v.numberWarning}

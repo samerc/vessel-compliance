@@ -261,19 +261,35 @@ function validImo(n: string): boolean {
 }
 
 /**
- * Whether the pages are of this vessel: another valid IMO number on two readings and never the
- * vessel's own = not. Null = it is, or the pages do not say.
+ * Whether a policy's pages are of this vessel, '' = they are. Its IMO number decides; without it
+ * its name. Another valid IMO number on two readings = another vessel. Checked per policy: in one
+ * PDF the papers of the right vessel must not hide those of another one.
  */
-export function otherVessel(pages: ScanPageReading[], imo: string | null): string | null {
-  const own = String(imo || '').replace(/\D/g, '')
-  if (own.length !== 7) return null
-  const found = pages
-    .flatMap((p) => p.texts)
-    .flatMap((t) =>
-      [...t.matchAll(/\bIMO\b[^\d]{0,14}?(\d{7})(?!\d)/gi)].map((m) => m[1]).filter(validImo)
-    )
-  if (found.includes(own)) return null
-  return agreed(found)
+export function vesselProblem(
+  pages: ScanPageReading[],
+  vessel: { name: string; imo: string | null }
+): string {
+  const texts = pages.flatMap((p) => p.texts)
+  const own = String(vessel.imo || '').replace(/\D/g, '')
+  const found = texts.flatMap((t) =>
+    [...t.matchAll(/\bIMO\b[^\d]{0,14}?(\d(?: ?\d){6})(?! ?\d)/gi)]
+      .map((m) => m[1].replace(/ /g, ''))
+      .filter(validImo)
+  )
+  if (own && found.includes(own)) return ''
+  const other = agreed(found)
+  if (other && own)
+    return `These pages show IMO ${other}, but ${vessel.name} is IMO ${own}. Check that it is the right vessel.`
+  const words = (t: string): string =>
+    ` ${t
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, ' ')
+      .trim()} `
+  const name = words(vessel.name)
+  if (name.trim() && texts.some((t) => words(t).includes(name))) return ''
+  return other
+    ? `These pages show IMO ${other} and not the name ${vessel.name}. Check that it is the right vessel.`
+    : `${vessel.name} was not found on these pages. Check that it is the right vessel.`
 }
 
 /** Whether two company names are the same but for the case, the dots and the legal form */
