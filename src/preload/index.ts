@@ -371,7 +371,7 @@ const api: Api = {
   complianceMarkResultReviewed: (resultId: string) =>
     ipcRenderer.invoke('compliance:markResultReviewed', resultId),
   complianceDecideResult: (
-    resultId: string,
+    resultId: string | string[],
     decision: 'sanctioned' | 'cleared',
     note?: string | null
   ) => ipcRenderer.invoke('compliance:decideResult', resultId, decision, note),
@@ -439,6 +439,7 @@ const api: Api = {
   // Condition Surveys
   getConditionSurveys: (vesselId) => ipcRenderer.invoke('db:getConditionSurveys', vesselId),
   addConditionSurvey: (survey) => ipcRenderer.invoke('db:addConditionSurvey', survey),
+  getApiRequestsWaiting: () => ipcRenderer.invoke('apiRequests:waiting'),
   getApiRequests: () => ipcRenderer.invoke('apiRequests:list'),
   approveApiRequest: (id: string, checkHash: string, sanctions?: Record<string, unknown>) =>
     ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions),
@@ -998,6 +999,7 @@ const api: Api = {
 
   // Policy List
   getPoliciesList: () => ipcRenderer.invoke('policies:getList'),
+  getVesselPolicyRecordsList: () => ipcRenderer.invoke('policies:getVesselRecords'),
 
   // Policy Expiry Alerts
   getExpiredActivePolicies: () => ipcRenderer.invoke('policies:getExpiredActive'),
@@ -1006,7 +1008,6 @@ const api: Api = {
   getCustomerOverview: (entityId: string) =>
     ipcRenderer.invoke('entities:getCustomerOverview', entityId),
   getVesselCustomers: () => ipcRenderer.invoke('entities:getVesselCustomers'),
-  getExpiringSoonPolicies: (days?: number) => ipcRenderer.invoke('policies:getExpiringSoon', days),
   getPolicyRenewalsByMonth: (year: number, month: number) =>
     ipcRenderer.invoke('policies:getRenewalsByMonth', year, month),
   setQuotationSentDate: (policyId: string, date: string | null) =>

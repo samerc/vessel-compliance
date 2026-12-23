@@ -17,12 +17,21 @@ import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { Badge, EmptyState, Spinner } from './ui'
 import type { BadgeTone } from './ui'
-import type { PolicyListRow } from '../../../shared/types'
+import type { PolicyListRow, VesselPolicyListRow } from '../../../shared/types'
 
-type PolicyListItem = PolicyListRow
+/** Made in the app (it has its policy page) or recorded on the vessel page only */
+type PolicyListItem = VesselPolicyListRow & {
+  app?: Pick<PolicyListRow, 'revisionNumber' | 'exportedAt' | 'signedAt'>
+}
+type Source = 'all' | 'app' | 'appNumbered' | 'vessel'
+
+const isDraftNumber = (p: PolicyListItem): boolean =>
+  (p.policyNumber || '').startsWith('POL-DRAFT-')
 
 interface PolicyListProps {
   onSelectPolicy: (policyId: string) => void
+  /** A policy without a policy page: opens the Policies tab of its vessel */
+  onOpenVessel: (vesselId: string) => void
 }
 
 type SortField =
@@ -100,7 +109,7 @@ interface PolicyListView {
   search: string
   statusFilter: string
   typeFilter: string
-  registryOnly: boolean
+  source: Source
   sortField: SortField
   sortDir: SortDir
   page: number
@@ -109,25 +118,28 @@ let savedView: PolicyListView = {
   search: '',
   statusFilter: 'all',
   typeFilter: 'all',
-  registryOnly: false,
+  source: 'all',
   sortField: 'expiryDate',
   sortDir: 'desc',
   page: 0
 }
 
-export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.JSX.Element {
+export default function PolicyList({
+  onSelectPolicy,
+  onOpenVessel
+}: PolicyListProps): React.JSX.Element {
   const [policies, setPolicies] = useState<PolicyListItem[]>([])
   const [policyTypes, setPolicyTypes] = useState<{ id: string; name: string }[]>([])
   const [search, setSearch] = useState(savedView.search)
   const [statusFilter, setStatusFilter] = useState<string>(savedView.statusFilter)
   const [typeFilter, setTypeFilter] = useState<string>(savedView.typeFilter)
-  const [registryOnly, setRegistryOnly] = useState(savedView.registryOnly)
+  const [source, setSource] = useState<Source>(savedView.source)
   const [sortField, setSortField] = useState<SortField>(savedView.sortField)
   const [sortDir, setSortDir] = useState<SortDir>(savedView.sortDir)
   const [page, setPage] = useState(savedView.page)
   useEffect(() => {
-    savedView = { search, statusFilter, typeFilter, registryOnly, sortField, sortDir, page }
-  }, [search, statusFilter, typeFilter, registryOnly, sortField, sortDir, page])
+    savedView = { search, statusFilter, typeFilter, source, sortField, sortDir, page }
+  }, [search, statusFilter, typeFilter, source, sortField, sortDir, page])
   const [loading, setLoading] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState<{
     show: boolean
@@ -147,11 +159,24 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
     const loadData = async (): Promise<void> => {
       setLoading(true)
       try {
-        const [p, pt] = await Promise.all([
+        const [p, records, pt] = await Promise.all([
           window.api.getPoliciesList(),
+          window.api.getVesselPolicyRecordsList(),
           window.api.getPolicyTypes()
         ])
-        setPolicies(Array.isArray(p) ? p : [])
+        setPolicies([
+          ...(Array.isArray(p) ? p : []).map((x) => ({
+            ...x,
+            app: {
+              revisionNumber: x.revisionNumber,
+              exportedAt: x.exportedAt,
+              signedAt: x.signedAt
+            }
+          })),
+          ...(Array.isArray(records) ? records : [])
+        ])
+        if (!Array.isArray(p) || !Array.isArray(records))
+          showError('Some policies could not be loaded')
         setPolicyTypes(Array.isArray(pt) ? pt : [])
       } catch (err) {
         showError((err instanceof Error ? err.message : '') || 'Failed to load policies')
@@ -180,31 +205,24 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
   // Stats
   const stats = useMemo(() => {
     const total = policies.length
-    const byType: Record<string, number> = {}
     const byStatus: Record<string, number> = {}
-    const now = new Date()
-    const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    const thisMonthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-    let thisMonth = 0
+    let app = 0
 
     for (const p of policies) {
-      const tn = (p.policyTypeName || 'Other').toLowerCase()
-      byType[tn] = (byType[tn] || 0) + 1
       byStatus[p.status] = (byStatus[p.status] || 0) + 1
 
-      if (p.createdAt) {
-        const created = new Date(p.createdAt)
-        if (created >= thisMonthStart && created <= thisMonthEnd) thisMonth++
-      }
+      if (p.app) app++
     }
 
-    return { total, byType, byStatus, thisMonth }
+    return { total, byStatus, app }
   }, [policies])
 
   // Filter
   const filtered = useMemo(() => {
     return policies.filter((p) => {
-      if (registryOnly && (p.policyNumber || '').startsWith('POL-DRAFT-')) return false
+      if (source === 'vessel' && p.app) return false
+      if ((source === 'app' || source === 'appNumbered') && !p.app) return false
+      if (source === 'appNumbered' && isDraftNumber(p)) return false
       if (statusFilter !== 'all' && p.status !== statusFilter) return false
       if (typeFilter !== 'all' && p.policyTypeId !== typeFilter) return false
       if (search) {
@@ -221,7 +239,7 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
       }
       return true
     })
-  }, [policies, statusFilter, typeFilter, search, registryOnly])
+  }, [policies, statusFilter, typeFilter, search, source])
 
   // Sort
   const sorted = useMemo(() => {
@@ -234,6 +252,12 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
       } else if (sortField === 'inceptionDate' || sortField === 'expiryDate') {
         av = a[sortField] || ''
         bv = b[sortField] || ''
+      } else if (sortField === 'exportedAt') {
+        av = String(a.app?.exportedAt || '')
+        bv = String(b.app?.exportedAt || '')
+      } else if (sortField === 'createdAt') {
+        av = a.app ? String(a.createdAt || '') : ''
+        bv = b.app ? String(b.createdAt || '') : ''
       } else {
         av = (a[sortField] || '').toLowerCase()
         bv = (b[sortField] || '').toLowerCase()
@@ -295,7 +319,7 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
               (stats.byStatus['cancelled'] || 0),
             color: 'var(--text-secondary)'
           },
-          { label: 'This Month', value: stats.thisMonth, color: 'var(--violet)' }
+          { label: 'Made in the app', value: stats.app, color: 'var(--violet)' }
         ].map((s) => (
           <div
             key={s.label}
@@ -386,26 +410,20 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
           <option value="expired">Expired</option>
           <option value="cancelled">Cancelled</option>
         </select>
-        <div className="segmented">
-          <button
-            className={!registryOnly ? 'active' : ''}
-            onClick={() => {
-              if (registryOnly) setPage(0)
-              setRegistryOnly(false)
-            }}
-          >
-            All
-          </button>
-          <button
-            className={registryOnly ? 'active' : ''}
-            onClick={() => {
-              if (!registryOnly) setPage(0)
-              setRegistryOnly(true)
-            }}
-          >
-            Registry Only
-          </button>
-        </div>
+        <select
+          value={source}
+          aria-label="Where the policy is kept"
+          onChange={(e) => {
+            setSource(e.target.value as Source)
+            setPage(0)
+          }}
+          style={selectStyle}
+        >
+          <option value="all">All Policies</option>
+          <option value="app">Made in the app</option>
+          <option value="appNumbered">Made in the app, with a policy number</option>
+          <option value="vessel">Vessel pages only</option>
+        </select>
         <button
           onClick={loadData}
           className="btn-secondary btn-icon"
@@ -521,7 +539,7 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                               setSearch('')
                               setTypeFilter('all')
                               setStatusFilter('all')
-                              setRegistryOnly(false)
+                              setSource('all')
                               setPage(0)
                             }}
                           >
@@ -536,19 +554,32 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
             ) : (
               paginated.map((p) => {
                 return (
-                  <tr key={p.id} className="clickable" onClick={() => onSelectPolicy(p.id)}>
+                  <tr
+                    key={p.id}
+                    className="clickable"
+                    title={p.app ? undefined : 'Opens the Policies tab of the vessel'}
+                    onClick={() => (p.app ? onSelectPolicy(p.id) : onOpenVessel(p.vesselId))}
+                  >
                     {visibleSet.has('policyNo') && (
                       <td
                         className="mono"
                         style={{
                           fontWeight: 600,
-                          color: (p.policyNumber || '').startsWith('POL-DRAFT-')
+                          color: isDraftNumber(p)
                             ? 'var(--text-secondary)'
                             : 'var(--accent-primary)'
                         }}
                       >
                         {p.policyNumber ? (
-                          `${p.policyNumber}${p.revisionNumber > 0 ? `-R${p.revisionNumber}` : ''}`
+                          <>
+                            {p.policyNumber}
+                            {p.app && p.app.revisionNumber > 0 ? `-R${p.app.revisionNumber}` : ''}
+                            {p.app && (
+                              <span title="Made in the app" style={{ marginLeft: '6px' }}>
+                                <FileCheck size={13} style={{ verticalAlign: '-2px' }} />
+                              </span>
+                            )}
+                          </>
                         ) : (
                           <span style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>
                             --
@@ -624,18 +655,20 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                     )}
                     {visibleSet.has('converted') && (
                       <td className="muted" style={{ whiteSpace: 'nowrap' }}>
-                        {p.createdAt ? formatDate(p.createdAt) : '-'}
+                        {p.app && p.createdAt ? formatDate(p.createdAt) : '-'}
                       </td>
                     )}
                     {visibleSet.has('exported') && (
                       <td
                         style={{
                           whiteSpace: 'nowrap',
-                          color: p.exportedAt ? 'var(--success)' : 'var(--text-secondary)'
+                          color: p.app?.exportedAt ? 'var(--success)' : 'var(--text-secondary)'
                         }}
                       >
-                        {p.exportedAt ? (
-                          formatDate(p.exportedAt)
+                        {p.app?.exportedAt ? (
+                          formatDate(p.app.exportedAt)
+                        ) : !p.app ? (
+                          '-'
                         ) : (
                           <span style={{ fontStyle: 'italic' }}>Not exported</span>
                         )}
@@ -644,7 +677,8 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                     <td style={{ textAlign: 'right' }}>
                       {visibleSet.has('actions') &&
                         hasPermission('policies:manage') &&
-                        !p.signedAt && (
+                        p.app &&
+                        !p.app.signedAt && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation()

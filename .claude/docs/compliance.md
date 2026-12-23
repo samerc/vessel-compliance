@@ -87,12 +87,11 @@ Screens the PARTIES of a quotation / conversion / endorsement / receipt, not onl
 
 ### Compliance Center
 
-Centralized compliance monitoring with four tabs:
+Centralized compliance monitoring with three tabs (Policy Alerts moved to Renewals > Expired, still active, 2026-12-24):
 
 - **Document Alerts Tab** (rework 2026-10-19, `DocumentAlerts.tsx`, rules in `utils/docAlerts.ts`): a to-do list, not a list of every gap. Default view "To do" = expired + expiring within 30 days, most overdue first (vessel, document, date, days overdue / left, customer, open button); entity documents shared by several vessels are one row ("+N vessels"). Missing documents are alerts ONLY for vessels with a policy ending from 30 days ago to 30 days ahead or a quotation in progress (not converted, changed in 90 days), one row per vessel ("8 documents missing", with the reason), plus endorsements not issued; the three chips toggle (expired + expiring on by default). Groupings By vessel / By document / By customer (chase email) are options; the view is remembered per computer (localStorage `doc_alerts_view`). "Completeness" = every vessel's required documents on file and valid (vessel + its assureds' entity documents) as x/y with the missing ones, worst first, "Coming up" badge for renewing / quoted vessels. A document type tagged for policy types counts only for vessels with an active policy of one of them. Tab badge = expired + expiring. IPC `compliance:getVesselBusiness` (`getVesselBusiness`: active policy types, renewal date, quotations in progress per vessel)
-- **Policy Alerts Tab**: Expired + Expiring Soon (90 days) sub-filters, status dropdown to change policy status directly. View button navigates to vessel's policies section. New IPC: `policies:getExpiringSoon` with `getExpiringSoonPolicies(daysAhead)` adapter method.
 - **Sanctions Screening Tab**:
-  - Pending reviews table with expandable match details
+  - Pending reviews table with expandable match details. Each name shows ONCE with all its waiting list entries (`mergePendingResults`, `shared/sanctionsMerge.ts`; First flagged = the oldest); a decision covers all its rows (`compliance:decideResult` takes one id or several of the same name). Counts everywhere are names. The weekly check does not store a match that already waits, and sends each person ONE notification ("N names to review", "N new this week"), marking the older unread weekly ones read
   - Batch select with checkboxes, select-all, "Clear All" / "Sanction All" bulk action buttons
   - Mark as reviewed action updates result status
   - Check history sidebar showing all compliance runs with status/counts

@@ -27,15 +27,10 @@ import {
   FileText,
   Calendar,
   RefreshCw,
-  Layers,
-  FileWarning,
-  BarChart2,
   ScrollText,
-  Inbox,
   Mail,
   Library,
   FileCheck,
-  List,
   Anchor,
   Building2,
   Sparkles,
@@ -59,7 +54,7 @@ import { UpdateNotification } from './components/UpdateNotification'
 import ChangelogModal from './components/ChangelogModal'
 import WhatsNewModal from './components/WhatsNewModal'
 import GlobalSearch from './components/GlobalSearch'
-import { PageHeader, SegmentedControl, Field } from './components/ui'
+import { PageHeader, Field } from './components/ui'
 import { ACCENT_PRESETS, DEFAULT_ACCENT } from './utils/accent'
 import { leaveThen } from './utils/useUnsavedGuard'
 import { PAGE_HELP_EVENT } from './utils/pageHelp'
@@ -76,25 +71,18 @@ import type { RecentItem } from '../../shared/types'
 // Heavy components — lazy loaded to reduce initial bundle size
 const SanctionsSearch = lazy(() => import('./components/SanctionsSearch'))
 const AdminPanel = lazy(() => import('./components/AdminPanel'))
-const FleetManager = lazy(() => import('./components/FleetManager'))
 const Directory = lazy(() => import('./components/Directory'))
 const ComplianceCenter = lazy(() => import('./components/ComplianceCenter'))
-const UserManager = lazy(() => import('./components/UserManager'))
 const Calculators = lazy(() => import('./components/Calculators'))
 const ReceiptManager = lazy(() => import('./components/ReceiptManager'))
 const QuotationManager = lazy(() => import('./components/QuotationManager'))
-const ConditionSurveyList = lazy(() => import('./components/ConditionSurveyList'))
-const SurveyFollowUp = lazy(() => import('./components/SurveyFollowUp'))
-const PolicyRenewals = lazy(() => import('./components/PolicyRenewals'))
+const SurveysPage = lazy(() => import('./components/SurveysPage'))
+const RenewalsPage = lazy(() => import('./components/RenewalsPage'))
 const Reports = lazy(() => import('./components/Reports'))
-const FleetAnalytics = lazy(() => import('./components/FleetAnalytics'))
-const ActivityLog = lazy(() => import('./components/ActivityLog'))
-const ApiRequests = lazy(() => import('./components/ApiRequests'))
 const TemplatesPage = lazy(() => import('./components/TemplatesPage'))
 const WikiPage = lazy(() => import('./components/wiki/WikiPage'))
 const PolicyList = lazy(() => import('./components/PolicyList'))
 const PolicyDetail = lazy(() => import('./components/PolicyDetail'))
-const PolicySettings = lazy(() => import('./components/PolicySettings'))
 const PolicySetupWizard = lazy(() => import('./components/PolicySetupWizard'))
 const NotificationsPage = lazy(() => import('./components/NotificationsPage'))
 const FeaturesPage = lazy(() => import('./components/FeaturesPage'))
@@ -123,7 +111,7 @@ function App(): React.JSX.Element {
   // A survey to open on the vessel's Surveys tab (from the survey list)
   const [navigateToSurveyId, setNavigateToSurveyId] = useState<string | null>(null)
   const [complianceSubTab, setComplianceSubTab] = useState<
-    'documents' | 'policies' | 'sanctions' | 'dataQuality'
+    'documents' | 'sanctions' | 'dataQuality'
   >('documents')
   const [selectedPolicyId, setSelectedPolicyId] = useState<string | null>(null)
   const [initialQuotationId, setInitialQuotationId] = useState<string | null>(null)
@@ -134,7 +122,6 @@ function App(): React.JSX.Element {
     policyId: string
     policyNumber: string
   } | null>(null)
-  const [policyView, setPolicyView] = useState<'list' | 'settings'>('list')
   const [policySetupQuotationId, setPolicySetupQuotationId] = useState<string | null>(null)
   // Sub-tab asked for by the palette / Features page; `n` makes a repeat request re-apply
   const [pageRequest, setPageRequest] = useState<{ tab: AppTab; sub: string; n: number } | null>(
@@ -399,14 +386,14 @@ function App(): React.JSX.Element {
         runAction(t.action)
         return
       }
-      // User Management lives in the Settings hub
-      const target: NavTarget = t.tab === 'users' ? { tab: 'admin', sub: 'users' } : t
+      const target = t
       const tab = target.tab
       if (!tab) return
       leaveThen(() => {
-        if (tab === 'policies-list') setPolicyView(target.sub === 'settings' ? 'settings' : 'list')
         if (tab === 'compliance' && target.sub)
-          setComplianceSubTab(target.sub as typeof complianceSubTab)
+          setComplianceSubTab(
+            target.sub === 'sanctions' || target.sub === 'dataQuality' ? target.sub : 'documents'
+          )
         if (tab === 'vessels') {
           setNavigateToVesselId(null)
           setNavigateToVesselSection(undefined)
@@ -718,21 +705,15 @@ function App(): React.JSX.Element {
     dashboard: 'Home',
     features: 'Features',
     vessels: 'Vessels',
-    fleets: 'Fleets',
     admin: 'Settings',
     directory: 'Directory',
     compliance: 'Compliance',
-    users: 'Users',
     'sanctions-search': 'Sanctions Search',
     surveys: 'Surveys',
-    'survey-followup': 'Survey Follow-Up',
     calculators: 'Calculators',
     quotations: 'Quotations',
     renewals: 'Renewals',
     reports: 'Reports',
-    analytics: 'Fleet Analytics',
-    'activity-log': 'Activity Log',
-    'api-requests': 'Claude Requests',
     templates: 'Templates',
     wiki: 'Wiki',
     receipts: 'Receipts',
@@ -1359,7 +1340,7 @@ function App(): React.JSX.Element {
               onToggle={toggleGroup}
               sidebarCollapsed={sc}
             >
-              {hasPermission('policies:view') &&
+              {(hasPermission('policies:view') || hasPermission('compliance:view')) &&
                 navItem('renewals', <Calendar size={18} />, 'Renewals')}
               {hasPermission('quotations:view') &&
                 navItem('quotations', <FileText size={18} />, 'Quotations')}
@@ -1378,11 +1359,8 @@ function App(): React.JSX.Element {
               sidebarCollapsed={sc}
             >
               {hasPermission('vessels:view') && navItem('vessels', <Ship size={18} />, 'Vessels')}
-              {hasPermission('fleets:view') && navItem('fleets', <Layers size={18} />, 'Fleets')}
-              {hasPermission('surveys:view') &&
+              {(hasPermission('surveys:view') || hasPermission('reports:view')) &&
                 navItem('surveys', <ClipboardList size={18} />, 'Surveys')}
-              {hasPermission('surveys:view') &&
-                navItem('survey-followup', <FileWarning size={18} />, 'Survey Follow-Up')}
             </NavGroup>
 
             <NavGroup
@@ -1402,31 +1380,15 @@ function App(): React.JSX.Element {
             </NavGroup>
 
             <NavGroup
-              id="insights"
-              label="Insights"
-              icon={<BarChart2 size={14} />}
-              groupCollapsed={collapsedGroups.has('insights')}
-              onToggle={toggleGroup}
-              sidebarCollapsed={sc}
-            >
-              {hasPermission('reports:view') &&
-                navItem('reports', <FileBarChart2 size={18} />, 'Reports')}
-              {hasPermission('analytics:view') &&
-                navItem('analytics', <BarChart2 size={18} />, 'Fleet Analytics')}
-              {hasPermission('admin:activityLog') &&
-                navItem('activity-log', <ScrollText size={18} />, 'Activity Log')}
-              {hasPermission('api:review') &&
-                navItem('api-requests', <Inbox size={18} />, 'Claude Requests')}
-            </NavGroup>
-
-            <NavGroup
               id="tools"
-              label="Tools"
+              label="Reports & tools"
               icon={<Calculator size={14} />}
               groupCollapsed={collapsedGroups.has('tools')}
               onToggle={toggleGroup}
               sidebarCollapsed={sc}
             >
+              {(hasPermission('reports:view') || hasPermission('analytics:view')) &&
+                navItem('reports', <FileBarChart2 size={18} />, 'Reports')}
               {navItem('calculators', <Calculator size={18} />, 'Calculators')}
               {navItem('templates', <Mail size={18} />, 'Templates')}
               {navItem('wiki', <Library size={18} />, 'Wiki')}
@@ -1443,10 +1405,11 @@ function App(): React.JSX.Element {
                 gap: '2px'
               }}
             >
-              {navItem('features', <Compass size={18} />, 'Features')}
               {(hasPermission('admin:settings') ||
                 hasPermission('fileManager:view') ||
                 hasPermission('quotations:settings') ||
+                hasPermission('admin:activityLog') ||
+                hasPermission('api:review') ||
                 hasPermission('admin:users')) &&
                 navItem('admin', <Settings size={18} />, 'Settings')}
             </div>
@@ -1714,7 +1677,6 @@ function App(): React.JSX.Element {
                           directory: 'Back to Directory',
                           renewals: 'Back to Renewals',
                           admin: 'Back to System Setup',
-                          'survey-followup': 'Back to Survey Follow-Up',
                           'policies-list': 'Back to Policies'
                         } as Record<string, string>
                       )[navigateBackTab] || 'Back'
@@ -1729,7 +1691,6 @@ function App(): React.JSX.Element {
               />
             )}
             <Suspense fallback={<LoadingFallback />}>
-              {activeTab === 'fleets' && <FleetManager {...sub('fleets')} />}
               {activeTab === 'admin' && (
                 <AdminPanel
                   isAdmin={isAdmin}
@@ -1742,7 +1703,6 @@ function App(): React.JSX.Element {
                   }}
                 />
               )}
-              {activeTab === 'users' && hasPermission('admin:users') && <UserManager />}
               {activeTab === 'directory' && (
                 <Directory
                   {...sub('directory')}
@@ -1796,34 +1756,17 @@ function App(): React.JSX.Element {
                 </div>
               ))}
             {activeTab === 'surveys' &&
-              (hasPermission('surveys:view') ? (
+              (hasPermission('surveys:view') || hasPermission('reports:view') ? (
                 <Suspense fallback={<LoadingFallback />}>
-                  <ConditionSurveyList
-                    onNavigateToVessel={(vesselId, surveyId) => {
+                  <SurveysPage
+                    {...sub('surveys')}
+                    onNavigateToVessel={(vesselId, section, tab, surveyId) => {
+                      // Back returns to the tab the vessel was opened from
+                      setPageRequest({ tab: 'surveys', sub: tab, n: Date.now() })
                       setNavigateToVesselId(vesselId)
                       setNavigateToSurveyId(surveyId ?? null)
-                      setNavigateToVesselSection('surveys')
+                      setNavigateToVesselSection(section)
                       setNavigateBackTab('surveys')
-                      setActiveTab('vessels')
-                    }}
-                  />
-                </Suspense>
-              ) : (
-                <div
-                  style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                >
-                  You do not have permission to view this page.
-                </div>
-              ))}
-            {activeTab === 'survey-followup' &&
-              (hasPermission('surveys:view') ? (
-                <Suspense fallback={<LoadingFallback />}>
-                  <SurveyFollowUp
-                    {...sub('survey-followup')}
-                    onNavigateToVessel={(vesselId) => {
-                      setNavigateToVesselId(vesselId)
-                      setNavigateToVesselSection('policies')
-                      setNavigateBackTab('survey-followup')
                       setActiveTab('vessels')
                     }}
                   />
@@ -1885,7 +1828,8 @@ function App(): React.JSX.Element {
             )}
             {activeTab === 'renewals' && (
               <Suspense fallback={<LoadingFallback />}>
-                <PolicyRenewals
+                <RenewalsPage
+                  {...sub('renewals')}
                   onNavigateToVessel={(vesselId) => {
                     setNavigateToVesselId(vesselId)
                     setNavigateToVesselSection('policies')
@@ -1902,11 +1846,6 @@ function App(): React.JSX.Element {
             {activeTab === 'reports' && (
               <Suspense fallback={<LoadingFallback />}>
                 <Reports {...sub('reports')} />
-              </Suspense>
-            )}
-            {activeTab === 'analytics' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <FleetAnalytics />
               </Suspense>
             )}
             {activeTab === 'templates' && (
@@ -1930,29 +1869,20 @@ function App(): React.JSX.Element {
                   <PageHeader
                     icon={<FileCheck size={26} />}
                     title="Policies"
-                    subtitle="Insurance policy documents"
-                    actions={
-                      hasPermission('admin:settings') && (
-                        <SegmentedControl
-                          value={policyView}
-                          onChange={setPolicyView}
-                          items={[
-                            { key: 'list', label: 'Policies', icon: <List size={15} /> },
-                            { key: 'settings', label: 'Settings', icon: <Settings size={15} /> }
-                          ]}
-                        />
-                      )
-                    }
+                    subtitle="Every policy: made in the app, or recorded on a vessel page."
                   />
-                  {policyView === 'list' && (
-                    <PolicyList
-                      onSelectPolicy={(id) => {
-                        setSelectedPolicyId(id)
-                        setActiveTab('policy-detail')
-                      }}
-                    />
-                  )}
-                  {policyView === 'settings' && <PolicySettings />}
+                  <PolicyList
+                    onSelectPolicy={(id) => {
+                      setSelectedPolicyId(id)
+                      setActiveTab('policy-detail')
+                    }}
+                    onOpenVessel={(vesselId) => {
+                      setNavigateToVesselId(vesselId)
+                      setNavigateToVesselSection('policies')
+                      setNavigateBackTab('policies-list')
+                      setActiveTab('vessels')
+                    }}
+                  />
                 </div>
               </Suspense>
             )}
@@ -1990,16 +1920,6 @@ function App(): React.JSX.Element {
                 />
               </Suspense>
             )}
-            {activeTab === 'activity-log' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <ActivityLog />
-              </Suspense>
-            )}
-            {activeTab === 'api-requests' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <ApiRequests />
-              </Suspense>
-            )}
             {activeTab === 'notifications' && (
               <Suspense fallback={<LoadingFallback />}>
                 <NotificationsPage
@@ -2014,6 +1934,9 @@ function App(): React.JSX.Element {
                     } else if (linkType === 'policy') {
                       setSelectedPolicyId(linkId)
                       setActiveTab('policy-detail')
+                    } else if (linkType === 'page') {
+                      const [tab, page] = linkId.split(':')
+                      navigateTo({ tab: tab as AppTab, sub: page })
                     } else if (linkType === 'wiki') {
                       navigateTo({ tab: 'wiki', sub: `topic:${linkId}` })
                     } else if (linkType === 'entity') {

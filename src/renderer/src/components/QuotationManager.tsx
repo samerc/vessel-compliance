@@ -1,14 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
-import { FileText, Settings, List } from 'lucide-react'
+import { FileText } from 'lucide-react'
 import { Quotation } from '../../../shared/types'
-import { useAuth } from '../contexts/AuthContext'
-import QuotationSettings from './QuotationSettings'
 import QuotationList from './QuotationList'
 import QuotationEditor from './QuotationEditor'
-import { PageHeader, SegmentedControl } from './ui'
+import { PageHeader } from './ui'
 
-type QuotationView = 'list' | 'settings' | 'editor'
+type QuotationView = 'list' | 'editor'
 
 interface QuotationManagerProps extends SubTabProps {
   onNavigateToPolicy?: (policyId: string) => void
@@ -35,19 +33,12 @@ export default function QuotationManager({
   subTab,
   subTabNonce
 }: QuotationManagerProps): React.JSX.Element {
-  const { hasPermission } = useAuth()
-  const canSettings = hasPermission('quotations:settings')
   const [view, setView] = useState<QuotationView>('list')
   const [editingQuotation, setEditingQuotation] = useState<Quotation | null>(null)
-  useRequestedSubTab(
-    subTab,
-    subTabNonce,
-    (canSettings ? ['list', 'settings'] : ['list']) as QuotationView[],
-    (v) => {
-      setEditingQuotation(null)
-      setView(v)
-    }
-  )
+  useRequestedSubTab(subTab, subTabNonce, ['list'] as const, (v) => {
+    setEditingQuotation(null)
+    setView(v)
+  })
   const [activePolicyContext, setActivePolicyContext] = useState<{
     policyId: string
     policyNumber: string
@@ -95,24 +86,7 @@ export default function QuotationManager({
 
   return (
     <div className="page">
-      {view !== 'editor' && (
-        <PageHeader
-          icon={<FileText size={26} />}
-          title="Quotations"
-          actions={
-            canSettings && (
-              <SegmentedControl
-                value={view}
-                onChange={setView}
-                items={[
-                  { key: 'list', label: 'Quotations', icon: <List size={15} /> },
-                  { key: 'settings', label: 'Settings', icon: <Settings size={15} /> }
-                ]}
-              />
-            )
-          }
-        />
-      )}
+      {view !== 'editor' && <PageHeader icon={<FileText size={26} />} title="Quotations" />}
 
       {view === 'list' && (
         <QuotationList
@@ -124,7 +98,6 @@ export default function QuotationManager({
           onCreateConsumed={onCreateConsumed}
         />
       )}
-      {view === 'settings' && canSettings && <QuotationSettings />}
       {view === 'editor' && editingQuotation && (
         <QuotationEditor
           key={editingQuotation.id}

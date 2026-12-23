@@ -1,11 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
 import {
   Bell,
   Check,
   AlertTriangle,
   RefreshCw,
-  FileWarning,
   Ship,
   ChevronRight,
   Search,
@@ -14,7 +12,7 @@ import {
   Download,
   CheckSquare
 } from 'lucide-react'
-import { PageHeader, Badge, Field, Modal, Tabs, DateInput } from './ui'
+import { Badge, Field, Modal, DateInput } from './ui'
 import type { BadgeTone } from './ui'
 import {
   SurveyWarranty,
@@ -38,7 +36,10 @@ type EndorsementRow = EndorsementDueRow & {
   survey_type?: string | null
 }
 
-interface SurveyFollowUpProps extends SubTabProps {
+interface SurveyFollowUpProps {
+  view: 'warranties' | 'endorsements'
+  /** The numbers shown on the page's tabs */
+  onCounts?: (c: { due: number; endorsements: number }) => void
   onNavigateToVessel?: (vesselId: string) => void
 }
 
@@ -80,6 +81,8 @@ function daysRemaining(deadlineDate: Date): number {
   return Math.round((deadlineDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 }
 
+type StatusFilter = 'active' | 'overdue' | 'done' | 'all'
+
 type UrgencyLevel = 'overdue' | 'urgent' | 'normal' | 'done'
 
 function getUrgency(w: SurveyWarranty): UrgencyLevel {
@@ -95,9 +98,9 @@ function getUrgency(w: SurveyWarranty): UrgencyLevel {
 const URGENCY_ORDER: Record<UrgencyLevel, number> = { overdue: 0, urgent: 1, normal: 2, done: 3 }
 
 export default function SurveyFollowUp({
-  onNavigateToVessel,
-  subTab,
-  subTabNonce
+  view,
+  onCounts,
+  onNavigateToVessel
 }: SurveyFollowUpProps): React.JSX.Element {
   const { user } = useAuth()
   const { showSuccess, showError } = useToast()
@@ -105,9 +108,7 @@ export default function SurveyFollowUp({
   const [warranties, setWarranties] = useState<SurveyWarranty[]>([])
   const [endorsementsDue, setEndorsementsDue] = useState<EndorsementRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
-  const [statusFilter, setStatusFilter] = useState<'active' | 'all'>('active')
-  const [activeTab, setActiveTab] = useState<'warranties' | 'endorsements'>('warranties')
-  useRequestedSubTab(subTab, subTabNonce, ['warranties', 'endorsements'] as const, setActiveTab)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
   const [warrantySearch, setWarrantySearch] = useState('')
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -259,7 +260,7 @@ export default function SurveyFollowUp({
   ): Promise<void> => {
     const targets = warranties.filter((w) => selectedIds.has(w.id) && from.includes(w.status))
     if (targets.length === 0) {
-      showError(`None of the selected warranties can be ${label.toLowerCase()}`)
+      showError(`None of the selected warranties can be ${String(label).toLowerCase()}`)
       return
     }
     const skipped = selectedIds.size - targets.length
@@ -425,7 +426,13 @@ export default function SurveyFollowUp({
   // Filtered + sorted warranties
   const allFiltered = warranties
     .filter((w) =>
-      statusFilter === 'active' ? w.status === 'pending' || w.status === 'survey_done' : true
+      statusFilter === 'active'
+        ? w.status === 'pending' || w.status === 'survey_done'
+        : statusFilter === 'overdue'
+          ? getUrgency(w) === 'overdue'
+          : statusFilter === 'done'
+            ? w.status === 'survey_done'
+            : true
     )
     .filter((w) => {
       if (!warrantySearch.trim()) return true
@@ -476,6 +483,17 @@ export default function SurveyFollowUp({
     (w) => w.status === 'pending' || w.status === 'survey_done'
   ).length
   const overdueCount = warranties.filter((w) => getUrgency(w) === 'overdue').length
+  const carriedOutCount = warranties.filter((w) => w.status === 'survey_done').length
+  const FILTERS: { key: StatusFilter; label: string; count: number }[] = [
+    { key: 'active', label: 'Active', count: activeCount },
+    { key: 'overdue', label: 'Overdue', count: overdueCount },
+    { key: 'done', label: 'Survey carried out', count: carriedOutCount },
+    { key: 'all', label: 'All', count: warranties.length }
+  ]
+  const endorsementCount = endorsementsDue.length
+  useEffect(() => {
+    onCounts?.({ due: activeCount, endorsements: endorsementCount })
+  }, [onCounts, activeCount, endorsementCount])
 
   const renderUrgencyPill = (w: SurveyWarranty): React.JSX.Element | null => {
     if (w.deadlineType !== 'days' || !w.deadlineDays || !w.inceptionDate) return null
@@ -493,91 +511,9 @@ export default function SurveyFollowUp({
   }
 
   return (
-    <div className="fade-in page">
-      <PageHeader
-        icon={<FileWarning size={26} />}
-        title="Survey Follow-Up"
-        subtitle="Track condition survey warranties and endorsement reminders"
-        actions={
-          <>
-            {overdueCount > 0 && (
-              <Badge tone="danger">
-                <AlertTriangle size={12} /> {overdueCount} overdue
-              </Badge>
-            )}
-            <button onClick={loadData} disabled={isLoading} className="btn-secondary btn-sm">
-              <RefreshCw size={14} className={isLoading ? 'spinner' : undefined} />
-              Refresh
-            </button>
-          </>
-        }
-      />
-
-      {/* Summary stats */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-          gap: '12px',
-          marginBottom: '24px'
-        }}
-      >
-        {[
-          { label: 'Active', value: activeCount, color: 'var(--warning)' },
-          { label: 'Overdue', value: overdueCount, color: 'var(--danger)' },
-          {
-            label: 'Survey Carried Out',
-            value: warranties.filter((w) => w.status === 'survey_done').length,
-            color: 'var(--info)'
-          },
-          {
-            label: 'Unsent Endorsements',
-            value: endorsementsDue.length,
-            color: 'var(--warning)'
-          }
-        ].map((s) => (
-          <div
-            key={s.label}
-            style={{
-              padding: '14px 16px',
-              borderRadius: '10px',
-              background: `color-mix(in srgb, ${s.color} 8%, transparent)`,
-              border: `1px solid color-mix(in srgb, ${s.color} 18%, transparent)`
-            }}
-          >
-            <div style={{ fontSize: '1.6rem', fontWeight: '800', color: s.color, lineHeight: 1 }}>
-              {s.value}
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-              {s.label}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* ── Tabs ─────────────────────────────────────────────────── */}
-      <Tabs
-        items={[
-          {
-            key: 'warranties',
-            label: 'Warranties',
-            icon: <FileWarning size={15} />,
-            count: activeCount > 0 ? activeCount : undefined
-          },
-          {
-            key: 'endorsements',
-            label: 'Endorsements',
-            icon: <Bell size={15} />,
-            count: endorsementsDue.length > 0 ? endorsementsDue.length : undefined
-          }
-        ]}
-        value={activeTab}
-        onChange={setActiveTab}
-        style={{ marginBottom: '16px' }}
-      />
-
+    <div>
       {/* ── Survey Warranties Tab ─────────────────────────────────── */}
-      {activeTab === 'warranties' && (
+      {view === 'warranties' && (
         <div className="glass-card" style={{ padding: '20px' }}>
           <div
             style={{
@@ -590,21 +526,29 @@ export default function SurveyFollowUp({
             }}
           >
             <div style={{ display: 'flex', gap: '6px' }}>
-              {(['active', 'all'] as const).map((f) => (
+              {FILTERS.map((f) => (
                 <button
-                  key={f}
+                  key={f.key}
                   onClick={() => {
-                    setStatusFilter(f)
+                    setStatusFilter(f.key)
                     setWarrantyPage(1)
                   }}
-                  className={statusFilter === f ? 'btn-primary' : 'btn-secondary'}
-                  style={{ fontSize: '0.78rem', padding: '4px 12px' }}
+                  className={`chip${statusFilter === f.key ? ' active' : ''}`}
                 >
-                  {f === 'active' ? 'Active' : 'All'}
+                  {f.label} {f.count}
                 </button>
               ))}
             </div>
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button
+                onClick={loadData}
+                disabled={isLoading}
+                className="btn-secondary btn-sm"
+                title="Refresh"
+                aria-label="Refresh"
+              >
+                <RefreshCw size={14} className={isLoading ? 'spinner' : undefined} />
+              </button>
               <div style={{ position: 'relative' }}>
                 <Search
                   size={14}
@@ -726,7 +670,9 @@ export default function SurveyFollowUp({
                 fontSize: '0.85rem'
               }}
             >
-              {statusFilter === 'active' ? 'No active warranties.' : 'No warranties found.'}
+              {statusFilter === 'active' && !warrantySearch.trim()
+                ? 'No active warranties.'
+                : 'No warranties found.'}
             </div>
           ) : (
             <div className="table-wrap">
@@ -1226,7 +1172,7 @@ export default function SurveyFollowUp({
       )}
 
       {/* ── Endorsements Tab ─────────────────────────────────────── */}
-      {activeTab === 'endorsements' &&
+      {view === 'endorsements' &&
         (() => {
           const dueTodayYmd = new Date().toISOString().split('T')[0]
           const remYmd = (v: string | null | undefined): string =>

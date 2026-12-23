@@ -5,13 +5,11 @@ import {
   CheckCircle,
   ShieldAlert,
   Shield,
-  Eye,
   History,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  FileWarning,
   Database,
   RefreshCw,
   ChevronDown as ChevronDownIcon,
@@ -31,9 +29,7 @@ import {
   EntityDocumentType,
   EntityDocument,
   EndorsementDueRow,
-  PolicyExpiryRow,
   Entity,
-  VesselDynamicPolicy,
   VesselBusinessMap,
   VesselCustomerMap
 } from '../../../shared/types'
@@ -190,8 +186,8 @@ type VesselSection = 'documents' | 'assureds' | 'surveys' | 'policies'
 interface ComplianceCenterProps extends SubTabProps {
   onNavigateToVessel?: (vesselId: string, section?: VesselSection) => void
   onNavigateToEntity?: (entityId: string) => void
-  initialTab?: 'documents' | 'policies' | 'sanctions' | 'dataQuality'
-  onTabChange?: (tab: 'documents' | 'policies' | 'sanctions' | 'dataQuality') => void
+  initialTab?: 'documents' | 'sanctions' | 'dataQuality'
+  onTabChange?: (tab: 'documents' | 'sanctions' | 'dataQuality') => void
 }
 
 export default function ComplianceCenter({
@@ -215,10 +211,10 @@ export default function ComplianceCenter({
   // First load of the documents tab still running (never show "fully compliant" before it ends)
   const [docsLoading, setDocsLoading] = useState(true)
   const [endorsementsDue, setEndorsementsDue] = useState<EndorsementDueRow[]>([])
-  const [activeTab, setActiveTabRaw] = useState<
-    'documents' | 'policies' | 'sanctions' | 'dataQuality'
-  >(initialTab || 'documents')
-  const setActiveTab = (tab: 'documents' | 'policies' | 'sanctions' | 'dataQuality'): void => {
+  const [activeTab, setActiveTabRaw] = useState<'documents' | 'sanctions' | 'dataQuality'>(
+    initialTab || 'documents'
+  )
+  const setActiveTab = (tab: 'documents' | 'sanctions' | 'dataQuality'): void => {
     setActiveTabRaw(tab)
     onTabChange?.(tab)
   }
@@ -233,9 +229,6 @@ export default function ComplianceCenter({
   const [pendingResults, setPendingResults] = useState<ComplianceCheckResult[]>([])
   const [sanctionsLoading, setSanctionsLoading] = useState(true)
   const [checkLogs, setCheckLogs] = useState<ComplianceCheckLog[]>([])
-  const [policyAlerts, setPolicyAlerts] = useState<PolicyExpiryRow[]>([])
-  const [policyExpiringSoon, setPolicyExpiringSoon] = useState<PolicyExpiryRow[]>([])
-  const [policyFilter, setPolicyFilter] = useState<'expired' | 'expiring'>('expired')
   const [selectedSanctions, setSelectedSanctions] = useState<Set<string>>(new Set())
   // The pending hit open in the review panel (undefined = the first one, null = panel closed)
   const [selectedResultId, setSelectedResultId] = useState<string | null | undefined>(undefined)
@@ -359,20 +352,6 @@ export default function ComplianceCenter({
     }
   }, [])
 
-  const loadPolicyAlerts = useCallback(async (): Promise<void> => {
-    try {
-      const [expired, expiring] = await Promise.all([
-        window.api.getExpiredActivePolicies(),
-        window.api.getExpiringSoonPolicies(90)
-      ])
-      setPolicyAlerts(Array.isArray(expired) ? expired : [])
-      setPolicyExpiringSoon(Array.isArray(expiring) ? expiring : [])
-    } catch {
-      setPolicyAlerts([])
-      setPolicyExpiringSoon([])
-    }
-  }, [])
-
   const loadDataValidation = useCallback(async (): Promise<void> => {
     setValidationLoading(true)
     try {
@@ -399,7 +378,7 @@ export default function ComplianceCenter({
   useEffect(() => {
     // Initial loads: every loader sets state only after its IPC call resolves
     const run = async (): Promise<void> => {
-      await Promise.all([loadData(), loadPolicyAlerts(), loadCustomRules()])
+      await Promise.all([loadData(), loadCustomRules()])
     }
     void run()
     window.api.getSetting('data_validation_rules').then((raw) => {
@@ -411,7 +390,7 @@ export default function ComplianceCenter({
         }
       }
     })
-  }, [loadData, loadPolicyAlerts, loadCustomRules])
+  }, [loadData, loadCustomRules])
 
   useEffect(() => {
     const run = async (): Promise<void> => {
@@ -423,9 +402,9 @@ export default function ComplianceCenter({
   useRequestedSubTab(
     subTab,
     subTabNonce,
-    ['documents', 'policies', 'sanctions', 'dataQuality'] as const,
+    ['documents', 'customer-report', 'sanctions', 'dataQuality'] as const,
     (k) => {
-      setActiveTab(k)
+      setActiveTab(k === 'customer-report' ? 'documents' : k)
       if (k === 'dataQuality') loadDataValidation()
     }
   )
@@ -533,6 +512,10 @@ export default function ComplianceCenter({
     setShowAddRule(true)
   }
 
+  // A name flagged by several checks is one review: the decision settles all its results
+  const resultIdsOf = (id: string): string[] =>
+    pendingResults.find((r) => r.id === id)?.resultIds || [id]
+
   const handleDecideMatch = async (
     resultId: string,
     decision: 'sanctioned' | 'cleared'
@@ -550,7 +533,7 @@ export default function ComplianceCenter({
     const next = pendingResults[idx + 1] || pendingResults[idx - 1]
     setDecidingOne(true)
     try {
-      await window.api.complianceDecideResult(resultId, decision, note)
+      await window.api.complianceDecideResult(resultIdsOf(resultId), decision, note)
       showSuccess(`Match marked as ${decision}`)
       if (selectedResultId === resultId) setSelectedResultId(next ? next.id : undefined)
       loadSanctionsData()
@@ -628,7 +611,7 @@ export default function ComplianceCenter({
     try {
       for (const id of selectedSanctions) {
         try {
-          ok(await window.api.complianceDecideResult(id, decision, note))
+          ok(await window.api.complianceDecideResult(resultIdsOf(id), decision, note))
         } catch {
           failed++
         }
@@ -676,24 +659,12 @@ export default function ComplianceCenter({
   // Tab badge: expired + expiring documents (missing ones are not chased fleet-wide)
   const docDueCount = docAlerts.filter((a) => a.type !== 'missing').length
 
-  const handleChangePolicyStatus = async (policyId: string, newStatus: string): Promise<void> => {
-    try {
-      await window.api.updateVesselDynamicPolicy(policyId, {
-        status: newStatus as VesselDynamicPolicy['status']
-      })
-      showSuccess(`Policy status changed to ${newStatus}`)
-      loadPolicyAlerts()
-    } catch (e) {
-      showError((e as { message?: string }).message || 'Failed to update policy status')
-    }
-  }
-
   return (
     <div className="fade-in page">
       <PageHeader
         icon={<ShieldAlert size={26} />}
         title="Compliance Center"
-        subtitle="Centralized monitoring for document alerts and sanctions screening."
+        subtitle="Documents to chase, sanctions matches to review and missing data."
       />
       <Tabs
         style={{ marginBottom: '24px' }}
@@ -708,18 +679,6 @@ export default function ComplianceCenter({
             icon: <AlertCircle size={16} />,
             label: (
               <>Document Alerts {docDueCount > 0 && <Badge tone="danger">{docDueCount}</Badge>}</>
-            )
-          },
-          {
-            key: 'policies',
-            icon: <FileWarning size={16} />,
-            label: (
-              <>
-                Policy Alerts{' '}
-                {policyAlerts.length + policyExpiringSoon.length > 0 && (
-                  <Badge tone="warning">{policyAlerts.length + policyExpiringSoon.length}</Badge>
-                )}
-              </>
             )
           },
           {
@@ -738,6 +697,7 @@ export default function ComplianceCenter({
 
       {activeTab === 'documents' && (
         <DocumentAlerts
+          reportRequest={subTab === 'customer-report' ? subTabNonce : undefined}
           alerts={docAlerts}
           completeness={completeness}
           customers={vesselCustomers}
@@ -746,144 +706,6 @@ export default function ComplianceCenter({
           onOpenEntity={onNavigateToEntity}
         />
       )}
-
-      {activeTab === 'policies' &&
-        (() => {
-          const activePolicies = policyFilter === 'expired' ? policyAlerts : policyExpiringSoon
-          return (
-            <div role="tabpanel" id="panel-policies" aria-labelledby="tab-policies">
-              <div style={{ display: 'flex', gap: '6px', marginBottom: '20px' }}>
-                <FilterButton
-                  active={policyFilter === 'expired'}
-                  onClick={() => setPolicyFilter('expired')}
-                  label="Expired"
-                  color="var(--danger)"
-                  count={policyAlerts.length}
-                />
-                <FilterButton
-                  active={policyFilter === 'expiring'}
-                  onClick={() => setPolicyFilter('expiring')}
-                  label="Expiring Soon (90 days)"
-                  color="#ffa500"
-                  count={policyExpiringSoon.length}
-                />
-              </div>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <caption className="sr-only">Policy alerts</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Vessel</th>
-                      <th scope="col">Policy Type</th>
-                      <th scope="col">Policy Number</th>
-                      <th scope="col">End Date</th>
-                      <th scope="col" style={{ textAlign: 'right' }}>
-                        {policyFilter === 'expired' ? 'Days Overdue' : 'Days Left'}
-                      </th>
-                      <th scope="col" style={{ textAlign: 'center' }}>
-                        Status
-                      </th>
-                      <th scope="col" style={{ textAlign: 'center' }}>
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activePolicies.map((alert, idx) => {
-                      const endDate = alert.endDate ? new Date(alert.endDate) : null
-                      const today = new Date()
-                      const diffDays = endDate
-                        ? Math.floor((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
-                        : 0
-                      const isExpired = diffDays < 0
-                      const absDays = Math.abs(diffDays)
-                      return (
-                        <tr
-                          key={alert.id || idx}
-                          style={{
-                            borderLeft: `4px solid ${isExpired ? 'var(--danger)' : absDays <= 30 ? '#ffa500' : 'var(--warning)'}`
-                          }}
-                        >
-                          <td style={{ fontWeight: 600 }}>{alert.vesselName}</td>
-                          <td>{alert.policyTypeName}</td>
-                          <td className="muted">{alert.policyNumber || '-'}</td>
-                          <td style={{ color: isExpired ? 'var(--danger)' : 'var(--warning)' }}>
-                            {formatDate(alert.endDate) || alert.endDate || '-'}
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <span
-                              style={{
-                                padding: '3px 8px',
-                                borderRadius: '10px',
-                                fontSize: '0.72rem',
-                                fontWeight: 700,
-                                background: isExpired
-                                  ? 'rgba(255,77,77,0.15)'
-                                  : absDays <= 30
-                                    ? 'rgba(255,165,0,0.15)'
-                                    : 'rgba(255,204,0,0.1)',
-                                color: isExpired
-                                  ? 'var(--danger)'
-                                  : absDays <= 30
-                                    ? '#ffa500'
-                                    : 'var(--warning)'
-                              }}
-                            >
-                              {isExpired
-                                ? `${absDays}d overdue`
-                                : absDays === 0
-                                  ? 'Today'
-                                  : `${absDays}d left`}
-                            </span>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <select
-                              value={alert.status || 'active'}
-                              onChange={(e) => handleChangePolicyStatus(alert.id, e.target.value)}
-                              style={{ padding: '4px 8px', fontSize: '0.78rem', cursor: 'pointer' }}
-                            >
-                              <option value="active">Active</option>
-                              <option value="expired">Expired</option>
-                              <option value="cancelled">Cancelled</option>
-                              <option value="inactive">Inactive</option>
-                            </select>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <button
-                              onClick={() => onNavigateToVessel?.(alert.vesselId, 'policies')}
-                              className="btn-secondary btn-sm"
-                            >
-                              <Eye size={13} /> View
-                            </button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                    {activePolicies.length === 0 && (
-                      <tr>
-                        <td colSpan={7} style={{ padding: '64px', textAlign: 'center' }}>
-                          <CheckCircle
-                            size={48}
-                            color="var(--success)"
-                            style={{ marginBottom: '16px', opacity: 0.5 }}
-                          />
-                          <div style={{ fontSize: '1.2rem', fontWeight: '600' }}>
-                            No policy alerts
-                          </div>
-                          <p style={{ color: 'var(--text-secondary)' }}>
-                            {policyFilter === 'expired'
-                              ? 'No expired active policies.'
-                              : 'No policies expiring within 90 days.'}
-                          </p>
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )
-        })()}
 
       {activeTab === 'dataQuality' && (
         <div role="tabpanel" id="panel-dataQuality" aria-labelledby="tab-dataQuality">
@@ -1777,7 +1599,7 @@ export default function ComplianceCenter({
                         fontSize: '0.8rem'
                       }}
                     >
-                      {resultsTotal} pending
+                      {resultsTotal} name{resultsTotal === 1 ? '' : 's'} pending
                     </span>
                   )}
                   {selectedSanctions.size > 0 && canReview && (
@@ -1854,7 +1676,7 @@ export default function ComplianceCenter({
                       <th scope="col">Name</th>
                       <th scope="col">Type</th>
                       <th scope="col">Match Score</th>
-                      <th scope="col">Date</th>
+                      <th scope="col">First flagged</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1963,7 +1785,7 @@ export default function ComplianceCenter({
                   >
                     <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
                       Showing {(resultsPage - 1) * resultsLimit + 1} to{' '}
-                      {Math.min(resultsPage * resultsLimit, resultsTotal)} of {resultsTotal} results
+                      {Math.min(resultsPage * resultsLimit, resultsTotal)} of {resultsTotal} names
                     </div>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       <button
@@ -2171,35 +1993,5 @@ export default function ComplianceCenter({
           )
         })()}
     </div>
-  )
-}
-
-interface FilterButtonProps {
-  active: boolean
-  onClick: () => void
-  label: string
-  color?: string
-  count?: number
-}
-
-// A filter chip (shared chip style) with an optional colour dot and count
-function FilterButton({
-  active,
-  onClick,
-  label,
-  color,
-  count
-}: FilterButtonProps): React.JSX.Element {
-  return (
-    <button onClick={onClick} className={active ? 'chip active' : 'chip'} aria-pressed={active}>
-      {color && (
-        <span
-          aria-hidden="true"
-          style={{ width: '8px', height: '8px', borderRadius: '50%', background: color }}
-        />
-      )}
-      {label}
-      {count !== undefined && <span className="chip-count">{count}</span>}
-    </button>
   )
 }

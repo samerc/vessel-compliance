@@ -26,7 +26,7 @@ import { formatDate, formatDateTime } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { PageHeader, Modal, DateInput } from './ui'
+import { Modal, DateInput } from './ui'
 import RenewDialog from './RenewDialog'
 import type { PolicyRenewalRow, PolicyRenewalNote, RenewalStatusType } from '../../../shared/types'
 
@@ -35,7 +35,16 @@ interface PolicyRenewalsProps {
   onCreateRenewalQuotation?: (quotationId: string) => void
 }
 
-/** A renewal row; the 3-month view tags each with the month it belongs to */
+/** The period shown, starting at (month, 3 months) or around (quarter, year) the chosen month */
+type Span = 'month' | 'three' | 'quarter' | 'year'
+const SPANS: { key: Span; label: string }[] = [
+  { key: 'month', label: 'One month' },
+  { key: 'three', label: '3 months' },
+  { key: 'quarter', label: 'Quarter' },
+  { key: 'year', label: 'Whole year' }
+]
+
+/** A renewal row; a period of several months tags each with the month it belongs to */
 type RenewalRow = PolicyRenewalRow & { _monthLabel?: string }
 
 const MONTH_NAMES = [
@@ -217,7 +226,24 @@ export default function PolicyRenewals({
     })
   }
   const [groupByFleet, setGroupByFleet] = useState(false)
-  const [multiMonthView, setMultiMonthView] = useState(false)
+  const [span, setSpan] = useState<Span>('month')
+  const multiMonthView = span !== 'month'
+  // First month and number of months of the period
+  const firstMonth =
+    span === 'year'
+      ? 1
+      : span === 'quarter'
+        ? Math.floor((selectedMonth - 1) / 3) * 3 + 1
+        : selectedMonth
+  const monthCount = span === 'year' ? 12 : span === 'month' ? 1 : 3
+  const periodLabel = ((): string => {
+    if (span === 'year') return String(selectedYear)
+    if (span === 'quarter') return `Q${Math.ceil(selectedMonth / 3)} ${selectedYear}`
+    const from = `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`
+    if (span === 'month') return from
+    const last = selectedMonth + 1 // 0-based index of the third month
+    return `${MONTH_NAMES[selectedMonth - 1].slice(0, 3)} to ${MONTH_NAMES[last % 12].slice(0, 3)} ${selectedYear + (last > 11 ? 1 : 0)}`
+  })()
   const [search, setSearch] = useState('')
   const [policyTypes, setPolicyTypes] = useState<PolicyTypeOption[]>([])
   const [policyTypeFilter, setPolicyTypeFilter] = useState<string>('all')
@@ -339,11 +365,11 @@ export default function PolicyRenewals({
       setLoading(true)
       try {
         if (multiMonthView) {
-          // Build list of 3 consecutive months starting from selectedYear/selectedMonth
+          // The consecutive months of the period
           const months: { year: number; month: number }[] = []
           let y = selectedYear,
-            m = selectedMonth
-          for (let i = 0; i < 3; i++) {
+            m = firstMonth
+          for (let i = 0; i < monthCount; i++) {
             months.push({ year: y, month: m })
             m++
             if (m > 12) {
@@ -364,7 +390,7 @@ export default function PolicyRenewals({
           if (!alive) return
           setRenewals(combined)
         } else {
-          const data = await window.api.getPolicyRenewalsByMonth(selectedYear, selectedMonth)
+          const data = await window.api.getPolicyRenewalsByMonth(selectedYear, firstMonth)
           if (!alive) return
           setRenewals(Array.isArray(data) ? data : [])
         }
@@ -378,7 +404,7 @@ export default function PolicyRenewals({
     return () => {
       alive = false
     }
-  }, [selectedYear, selectedMonth, multiMonthView, renewalsKey])
+  }, [selectedYear, firstMonth, monthCount, multiMonthView, renewalsKey])
 
   useEffect(() => {
     let alive = true
@@ -529,23 +555,15 @@ export default function PolicyRenewals({
     dragListenersRef.current = { move: onMouseMove, up: onMouseUp }
   }
 
-  const goToPreviousMonth = (): void => {
-    if (selectedMonth === 1) {
-      setSelectedMonth(12)
-      setSelectedYear((y) => y - 1)
-    } else {
-      setSelectedMonth((m) => m - 1)
-    }
+  // One step = one month, or a whole quarter / year in those views
+  const step = (dir: 1 | -1): void => {
+    const by = span === 'year' ? 12 : span === 'quarter' ? 3 : 1
+    const index = selectedYear * 12 + (selectedMonth - 1) + dir * by
+    setSelectedYear(Math.floor(index / 12))
+    setSelectedMonth((index % 12) + 1)
   }
-
-  const goToNextMonth = (): void => {
-    if (selectedMonth === 12) {
-      setSelectedMonth(1)
-      setSelectedYear((y) => y + 1)
-    } else {
-      setSelectedMonth((m) => m + 1)
-    }
-  }
+  const goToPreviousMonth = (): void => step(-1)
+  const goToNextMonth = (): void => step(1)
 
   const goToCurrentMonth = (): void => {
     setSelectedYear(now.getFullYear())
@@ -1123,13 +1141,7 @@ export default function PolicyRenewals({
   const totalWidth = colWidths.reduce((a, b) => a + b, 0)
 
   return (
-    <div className="fade-in page">
-      <PageHeader
-        icon={<Calendar size={26} />}
-        title="Renewals"
-        subtitle="Policies expiring in the selected month, with their renewal status."
-      />
-
+    <div>
       {/* ── KPI Row ── */}
       <div
         style={{
@@ -1144,9 +1156,7 @@ export default function PolicyRenewals({
           gradient={G.blue}
           label="Total Renewals"
           value={kpis.total}
-          sub={
-            multiMonthView ? '3-month period' : `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`
-          }
+          sub={periodLabel}
         />
         <KPI
           icon={<DollarSign size={20} color="#fff" />}
@@ -1204,7 +1214,7 @@ export default function PolicyRenewals({
               display: 'flex',
               alignItems: 'center'
             }}
-            title="Previous month"
+            title={span === 'month' ? 'Previous month' : 'Earlier'}
           >
             <ChevronLeft size={20} />
           </button>
@@ -1220,7 +1230,7 @@ export default function PolicyRenewals({
           >
             <Calendar size={18} color="var(--accent-primary)" />
             <span style={{ fontWeight: '700', fontSize: '1.1rem', color: 'var(--text-primary)' }}>
-              {MONTH_NAMES[selectedMonth - 1]} {selectedYear}
+              {periodLabel}
             </span>
           </div>
           <button
@@ -1235,7 +1245,7 @@ export default function PolicyRenewals({
               display: 'flex',
               alignItems: 'center'
             }}
-            title="Next month"
+            title={span === 'month' ? 'Next month' : 'Later'}
           >
             <ChevronRight size={20} />
           </button>
@@ -1266,7 +1276,7 @@ export default function PolicyRenewals({
               fontSize: '0.85rem'
             }}
           >
-            {Array.from({ length: 5 }, (_, i) => now.getFullYear() - 2 + i).map((y) => (
+            {Array.from({ length: 6 }, (_, i) => now.getFullYear() - 2 + i).map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>
@@ -1318,22 +1328,19 @@ export default function PolicyRenewals({
           )}
         </div>
 
-        <button
-          onClick={() => setMultiMonthView((v) => !v)}
-          className={multiMonthView ? 'btn-primary' : 'btn-secondary'}
-          style={{
-            padding: '8px 16px',
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
-          title={
-            multiMonthView ? 'Switch to single month view' : 'Show 3 months from selected month'
-          }
+        <select
+          value={span}
+          onChange={(e) => setSpan(e.target.value as Span)}
+          aria-label="Period shown"
+          title="Period shown; the totals above follow it"
+          style={{ fontSize: '0.85rem' }}
         >
-          3-Month View
-        </button>
+          {SPANS.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.label}
+            </option>
+          ))}
+        </select>
 
         <button
           onClick={() => setGroupByFleet((v) => !v)}
@@ -1842,9 +1849,7 @@ export default function PolicyRenewals({
                       size={28}
                       style={{ display: 'block', margin: '0 auto 10px', opacity: 0.25 }}
                     />
-                    {multiMonthView
-                      ? `No policies expiring in the selected 3-month range`
-                      : `No policies expiring in ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`}
+                    No policies expiring in {periodLabel}
                   </td>
                 </tr>
               ) : multiMonthView ? (

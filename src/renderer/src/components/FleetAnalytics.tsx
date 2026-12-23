@@ -1192,7 +1192,13 @@ export default function FleetAnalytics(): React.JSX.Element {
   return (
     <div
       className="fade-in"
-      style={{ display: 'flex', gap: '20px', height: 'calc(100vh - 100px)', overflow: 'hidden' }}
+      style={{
+        display: 'flex',
+        gap: '20px',
+        height: 'calc(100vh - 230px)',
+        minHeight: '480px',
+        overflow: 'hidden'
+      }}
     >
       {/* ── Left Sidebar: Filters ─────────────────────────────────── */}
       <aside
@@ -1558,6 +1564,7 @@ export default function FleetAnalytics(): React.JSX.Element {
       <div style={{ flex: 1, minWidth: 0, overflowY: 'auto' }}>
         {/* Top bar */}
         <PageHeader
+          noHelp
           icon={<BarChart2 size={26} />}
           title={
             <>

@@ -18,7 +18,9 @@ import {
   Download,
   GitCompareArrows,
   SlidersHorizontal,
-  Inbox
+  Inbox,
+  Layers,
+  Briefcase
 } from 'lucide-react'
 import { OPEN_FILING_EVENT } from './DocumentFiling'
 import { Vessel, Fleet, SanctionsMatch, VesselQueryParams, FlagState } from '../../../shared/types'
@@ -31,7 +33,7 @@ import { useAuth } from '../contexts/AuthContext'
 import SanctionsModal from './SanctionsModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, SanctionsBadge, EmptyState, Badge } from './ui'
+import { PageHeader, SanctionsBadge, EmptyState, Badge, Spinner, Tabs } from './ui'
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
 import { asArray, ok } from '../utils/ipc'
@@ -42,6 +44,7 @@ import VesselCompareModal from './VesselCompareModal'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
 
 // "More filters" panel (the former Vessel Filter page), loaded when first opened
+const FleetManager = lazy(() => import('./FleetManager'))
 const VesselFilter = lazy(() => import('./VesselFilter'))
 
 // Loaded on first open: VesselDetail pulls in the Excel/PDF export libraries, which kept them
@@ -57,6 +60,8 @@ function useDebounceValue<T>(value: T, delay: number): T {
   }, [value, delay])
   return debouncedValue
 }
+
+type VesselListTab = 'list' | 'fleets' | 'customers'
 
 export default function VesselManager({
   initialVesselId,
@@ -90,10 +95,19 @@ export default function VesselManager({
   const { hasPermission } = useAuth()
   // "More filters" panel instead of the plain list (stays on when coming back from a vessel)
   const [showFilters, setShowFilters] = useState(false)
-  useRequestedSubTab(subTab, subTabNonce, ['list', 'filter'] as const, (k) => {
-    setSelectedVessel(null)
-    setShowFilters(k === 'filter')
-  })
+  // The page's tabs: the vessels, the fleets, the vessels by customer
+  const [listTab, setListTab] = useState<VesselListTab>('list')
+  const canFleets = hasPermission('fleets:view')
+  useRequestedSubTab(
+    subTab,
+    subTabNonce,
+    ['list', 'filter', 'fleets', 'customers'] as const,
+    (k) => {
+      setSelectedVessel(null)
+      setShowFilters(k === 'filter')
+      setListTab((k === 'fleets' || k === 'customers') && canFleets ? k : 'list')
+    }
+  )
   const [showCompare, setShowCompare] = useState(false)
 
   // Pagination State
@@ -609,6 +623,46 @@ export default function VesselManager({
     }
   }
 
+  const listTabs = canFleets ? (
+    <Tabs
+      style={{ marginBottom: '20px' }}
+      value={listTab}
+      onChange={(k) => {
+        setListTab(k)
+        // Fleets may have changed in their tab
+        if (k === 'list') {
+          loadData()
+          void window.api.getFleets().then((f) => setFleets(Array.isArray(f) ? f : []))
+        }
+      }}
+      items={[
+        { key: 'list', label: 'Vessels', icon: <Ship size={15} /> },
+        { key: 'fleets', label: 'Fleets', icon: <Layers size={15} /> },
+        { key: 'customers', label: 'By customer', icon: <Briefcase size={15} /> }
+      ]}
+    />
+  ) : null
+
+  if (listTab !== 'list') {
+    return (
+      <div className="fade-in page">
+        <PageHeader
+          icon={<Ship size={26} />}
+          title="Vessels"
+          subtitle={
+            listTab === 'fleets'
+              ? 'Group vessels into fleets.'
+              : 'Every vessel under the broker or client of its active policies.'
+          }
+        />
+        {listTabs}
+        <Suspense fallback={<Spinner label="Loading..." />}>
+          <FleetManager view={listTab} />
+        </Suspense>
+      </div>
+    )
+  }
+
   if (showFilters) {
     return (
       <div className="fade-in page">
@@ -660,6 +714,8 @@ export default function VesselManager({
           </>
         }
       />
+
+      {listTabs}
 
       {bulkActivating && (
         <ReactivateVesselsModal

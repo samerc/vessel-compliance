@@ -808,6 +808,8 @@ export interface ComplianceCheckResult {
   entityName: string
   matchScore: number
   matchDetails: string // JSON string of SanctionsMatch[]
+  /** Merged pending review (one per name): every result a decision settles */
+  resultIds?: string[]
   status: 'pending_review' | 'reviewed'
   reviewedBy?: string
   reviewedAt?: string
@@ -2520,7 +2522,7 @@ export interface DABResult {
 
 // ==================== Policy renewals & notes ====================
 
-/** An active vessel policy with its end date (policies:getExpiredActive / getExpiringSoon) */
+/** An active vessel policy with its end date (policies:getExpiredActive) */
 export interface PolicyExpiryRow {
   id: string
   vesselId: string
@@ -2813,6 +2815,26 @@ export interface AnalyticsPolicyCoverage {
 }
 
 // ==================== Policy documents ====================
+
+/** A policy recorded on a vessel page, for the policy list (policies:getVesselRecords); those
+ *  that belong to a policy made in the app are left out */
+export interface VesselPolicyListRow {
+  id: string
+  vesselId: string
+  policyNumber: string | null
+  status: string
+  inceptionDate: string | null
+  expiryDate: string | null
+  premiumAmount?: number
+  createdAt: string
+  vesselName: string | null
+  customerName: string | null
+  policyTypeId: string | null
+  policyTypeName: string | null
+  brokerName: string | null
+  currency: string
+  fleetName: string | null
+}
 
 /** A latest-revision policy in the policy list (policies:getList) */
 export interface PolicyListRow {

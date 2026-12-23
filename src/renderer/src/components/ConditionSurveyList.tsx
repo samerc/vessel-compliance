@@ -8,7 +8,7 @@ import {
   Download,
   ClipboardList
 } from 'lucide-react'
-import { PageHeader, EmptyState, DateRange } from './ui'
+import { EmptyState, DateRange } from './ui'
 import { ConditionSurvey, Vessel, Surveyor, SurveyDefect } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
@@ -270,13 +270,7 @@ export default function ConditionSurveyList({ onNavigateToVessel }: Props): Reac
   const thStyle = { cursor: 'pointer' }
 
   return (
-    <div className="fade-in page">
-      <PageHeader
-        icon={<ClipboardList size={26} />}
-        title="Surveys"
-        subtitle="All active condition surveys across all vessels"
-      />
-
+    <div>
       {/* By surveyor — searchable dropdown with per-surveyor survey counts */}
       {surveyorCounts.length > 0 && (
         <div style={{ marginBottom: '20px', maxWidth: '380px' }}>

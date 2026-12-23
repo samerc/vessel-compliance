@@ -85,10 +85,19 @@ import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
-import VesselSummaryTiles from './VesselSummaryTiles'
+import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSidePanel from './VesselSidePanel'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
-import { TypeChip, Modal, Field, EmptyState, Combobox, MultiSelect, DateInput } from './ui'
+import {
+  TypeChip,
+  SanctionsBadge,
+  Modal,
+  Field,
+  EmptyState,
+  Combobox,
+  MultiSelect,
+  DateInput
+} from './ui'
 import { addRegistryVessel } from '../utils/addRegistryVessel'
 import ConditionSurveyManager from './ConditionSurveyManager'
 import WarrantyManager from './WarrantyManager'
@@ -613,13 +622,14 @@ export default function VesselDetail({
       required: true
     })
   }
-  // One count for the Documents tile and the filter buttons
+  // One count for the Documents tab and the filter buttons
   const docStatuses = [...docTypes.map(docTypeStatus), ...customDocTypes.map(customDocStatus)]
   const docCounts = {
     missing: docStatuses.filter((x) => x === 'missing').length,
     expired: docStatuses.filter((x) => x === 'expired').length,
     expiring: docStatuses.filter((x) => x === 'expiring').length
   }
+  const tabStatus = useVesselTabStatus(vessel.id, docCounts, dynamicPolicies)
   const docStatusMatches = (f: typeof docTableFilter, st: DocStatus): boolean =>
     f === 'all' ||
     (f === 'attention' ? st === 'missing' || st === 'expired' || st === 'expiring' : st === f)
@@ -1823,6 +1833,7 @@ export default function VesselDetail({
                 >
                   {vesselActive ? 'Active' : 'Inactive'}
                 </span>
+                <SanctionsBadge status={vessel.ofacStatus} checkedAt={vessel.ofacCheckedAt} />
               </div>
               {/* Key facts, each with its label */}
               <div
@@ -2428,22 +2439,9 @@ export default function VesselDetail({
             </>
           )}
         </div>
-        {!isEditing && (
-          <div style={{ flexBasis: '100%' }}>
-            <VesselSummaryTiles
-              vessel={vessel}
-              docs={docCounts}
-              dynamicPolicies={dynamicPolicies}
-              onOpen={(tab) => {
-                setDetailView(tab)
-                if (tab === 'policies' || tab === 'surveys') loadDynamicPolicies()
-              }}
-            />
-          </div>
-        )}
       </header>
 
-      {/* Tabs and their content, with the notes & activity panel beside them */}
+      {/* Tabs and their content, with the notes panel beside them */}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           {/* Section navigation tabs */}
@@ -2510,6 +2508,25 @@ export default function VesselDetail({
                   : view === 'timeline'
                     ? 'Activity'
                     : view.charAt(0).toUpperCase() + view.slice(1)}
+                {(() => {
+                  const st = view in tabStatus ? tabStatus[view as keyof typeof tabStatus] : null
+                  return st ? (
+                    <span
+                      className="tab-count"
+                      title={st.title}
+                      style={
+                        st.color
+                          ? {
+                              color: st.color,
+                              background: `color-mix(in srgb, ${st.color} 15%, transparent)`
+                            }
+                          : undefined
+                      }
+                    >
+                      {st.count}
+                    </span>
+                  ) : null
+                })()}
               </button>
             ))}
             {detailView === 'documents' && (
@@ -2584,7 +2601,7 @@ export default function VesselDetail({
             <button
               onClick={toggleSidePanel}
               aria-pressed={showSidePanel}
-              title={showSidePanel ? 'Hide notes and activity' : 'Show notes and activity'}
+              title={showSidePanel ? 'Hide the notes' : 'Show the notes beside the page'}
               style={{
                 marginLeft: detailView === 'documents' ? 0 : 'auto',
                 marginBottom: '2px',
@@ -2601,7 +2618,7 @@ export default function VesselDetail({
               }}
             >
               <MessageSquare size={15} />
-              {showSidePanel ? 'Hide notes' : 'Notes & activity'}
+              {showSidePanel ? 'Hide notes' : 'Show notes'}
             </button>
           </div>
 
@@ -3770,7 +3787,6 @@ export default function VesselDetail({
             canAdd={hasPermission('vessels:edit')}
             onNoteAdded={() => setVesselNoteCount((c) => c + 1)}
             onOpenAllNotes={handleOpenVesselNotes}
-            onOpenActivity={() => setDetailView('timeline')}
           />
         )}
       </div>

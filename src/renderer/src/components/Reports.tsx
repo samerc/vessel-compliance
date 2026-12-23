@@ -1,50 +1,36 @@
 import { useState, lazy, Suspense } from 'react'
 import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
-import {
-  FileBarChart2,
-  Database,
-  Users,
-  ClipboardCheck,
-  CalendarClock,
-  Receipt,
-  type LucideIcon
-} from 'lucide-react'
-import { KeepAlive, PageHeader, Tabs } from './ui'
+import { FileBarChart2, Database, Users, BarChart2, Receipt, type LucideIcon } from 'lucide-react'
+import { KeepAlive, PageHeader, Spinner, Tabs } from './ui'
 import LossRecordReport from './LossRecordReport'
 import StatementReport from './StatementReport'
-import CustomerComplianceReport from './CustomerComplianceReport'
 import AssuredReport from './AssuredReport'
-import ConditionSurveyReport from './ConditionSurveyReport'
-import RenewalPipelineReport from './RenewalPipelineReport'
+import { useAuth } from '../contexts/AuthContext'
 
 const ReportBuilder = lazy(() => import('./ReportBuilder'))
+const FleetAnalytics = lazy(() => import('./FleetAnalytics'))
 
-type ReportTab =
-  | 'report-builder'
-  | 'loss-record'
-  | 'statement'
-  | 'customer-compliance'
-  | 'assured-report'
-  | 'condition-survey'
-  | 'renewal-pipeline'
+type ReportTab = 'assured-report' | 'loss-record' | 'statement' | 'analytics' | 'report-builder'
 
 // Ready-made reports first; the Report Builder (for anything else) last
 const TABS: { id: ReportTab; label: string; icon: LucideIcon }[] = [
-  { id: 'customer-compliance', label: 'Customer Compliance', icon: FileBarChart2 },
-  { id: 'renewal-pipeline', label: 'Renewal Pipeline', icon: CalendarClock },
   { id: 'assured-report', label: 'Assured Report', icon: Users },
-  { id: 'condition-survey', label: 'Condition Surveys', icon: ClipboardCheck },
   { id: 'loss-record', label: 'Loss Record', icon: FileBarChart2 },
   { id: 'statement', label: 'Statement of Account', icon: Receipt },
+  { id: 'analytics', label: 'Fleet Analytics', icon: BarChart2 },
   { id: 'report-builder', label: 'Report Builder', icon: Database }
 ]
 
 export default function Reports({ subTab, subTabNonce }: SubTabProps = {}): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<ReportTab>('customer-compliance')
+  const { hasPermission } = useAuth()
+  const tabs = TABS.filter((t) =>
+    hasPermission(t.id === 'analytics' ? 'analytics:view' : 'reports:view')
+  )
+  const [activeTab, setActiveTab] = useState<ReportTab>(tabs[0]?.id ?? 'assured-report')
   useRequestedSubTab(
     subTab,
     subTabNonce,
-    TABS.map((t) => t.id),
+    tabs.map((t) => t.id),
     setActiveTab
   )
 
@@ -53,14 +39,14 @@ export default function Reports({ subTab, subTabNonce }: SubTabProps = {}): Reac
       <PageHeader
         icon={<FileBarChart2 size={26} />}
         title="Reports"
-        subtitle="Generate and export compliance, renewal and loss reports."
+        subtitle="Ready-made reports, fleet charts and your own reports."
       />
 
       <Tabs
         style={{ marginBottom: '24px' }}
         value={activeTab}
         onChange={setActiveTab}
-        items={TABS.map((t) => ({ key: t.id, label: t.label, icon: <t.icon size={16} /> }))}
+        items={tabs.map((t) => ({ key: t.id, label: t.label, icon: <t.icon size={16} /> }))}
       />
 
       {/* Opened reports stay mounted: switching tabs keeps their filters and results */}
@@ -82,10 +68,12 @@ export default function Reports({ subTab, subTabNonce }: SubTabProps = {}): Reac
           ),
           'loss-record': () => <LossRecordReport />,
           statement: () => <StatementReport />,
-          'customer-compliance': () => <CustomerComplianceReport />,
           'assured-report': () => <AssuredReport />,
-          'condition-survey': () => <ConditionSurveyReport />,
-          'renewal-pipeline': () => <RenewalPipelineReport />
+          analytics: () => (
+            <Suspense fallback={<Spinner label="Loading..." />}>
+              <FleetAnalytics />
+            </Suspense>
+          )
         }}
       />
     </div>

@@ -5,6 +5,12 @@ import {
   particularsProblem
 } from '../../shared/vesselNumbers'
 import { addressForRole } from '../../shared/assuredAddress'
+import {
+  mergePendingResults,
+  parseHits,
+  sanctionsHitKey,
+  type SanctionsHit
+} from '../../shared/sanctionsMerge'
 import { createPool, Pool, PoolConnection } from 'mysql2/promise'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type {
@@ -130,6 +136,7 @@ import {
   PolicyEndorsement,
   PolicyExpiryRow,
   PolicyListRow,
+  VesselPolicyListRow,
   PolicyRenewalNote,
   PolicyRenewalRow,
   CustomerOverview,
@@ -12757,6 +12764,48 @@ export class MySQLAdapter {
       values.push(entityType)
     }
 
+    // Waiting for a review: one row per name, whatever the number of checks that flagged it
+    if (status === 'pending_review' && !logId) {
+      const where = ' WHERE ' + conditions.join(' AND ')
+      const dir = sortOrder === 'desc' ? 'DESC' : 'ASC'
+      const order =
+        sortField === 'entityName'
+          ? `MAX(r.entity_name) ${dir}`
+          : sortField === 'createdAt'
+            ? `MIN(r.created_at) ${dir}`
+            : `MAX(r.match_score) ${dir}`
+      const from = `FROM compliance_check_results r
+                   LEFT JOIN vessels v ON r.entity_type = 'vessel' AND r.entity_id = v.id${where}`
+      const [cnt] = await this.pool.query<RowDataPacket[]>(
+        `SELECT COUNT(DISTINCT r.entity_type, r.entity_id) AS total ${from}`,
+        values
+      )
+      const [subjects] = await this.pool.query<RowDataPacket[]>(
+        `SELECT r.entity_type AS t, r.entity_id AS id ${from}
+          GROUP BY r.entity_type, r.entity_id
+          ORDER BY ${order}, MAX(r.entity_name) ASC, r.entity_id ASC LIMIT ? OFFSET ?`,
+        [...values, limit, offset]
+      )
+      const total = Number(cnt[0].total)
+      let data: ComplianceCheckResult[] = []
+      if (subjects.length) {
+        const [rows] = await this.pool.query(
+          `${query}${where} AND (r.entity_type, r.entity_id) IN (${subjects.map(() => '(?, ?)').join(', ')})`,
+          [...values, ...subjects.flatMap((s) => [s.t, s.id])]
+        )
+        const merged = new Map(
+          mergePendingResults(rows as Row<ComplianceCheckResult>[]).map((r) => [
+            `${r.entityType}:${r.entityId}`,
+            r
+          ])
+        )
+        data = subjects
+          .map((s) => merged.get(`${s.t}:${s.id}`))
+          .filter((r): r is ComplianceCheckResult => !!r)
+      }
+      return { data, total, page, limit, totalPages: Math.ceil(total / limit) }
+    }
+
     if (conditions.length > 0) {
       const whereClause = ' WHERE ' + conditions.join(' AND ')
       query += whereClause
@@ -12791,7 +12840,7 @@ export class MySQLAdapter {
   }
 
   async getPendingComplianceResults(): Promise<ComplianceCheckResult[]> {
-    return this.getComplianceCheckResults(undefined, 'pending_review')
+    return mergePendingResults(await this.getComplianceCheckResults(undefined, 'pending_review'))
   }
 
   async markComplianceResultReviewed(id: string, reviewedBy: string): Promise<void> {
@@ -12804,9 +12853,36 @@ export class MySQLAdapter {
 
   /** Key of one sanctions list entry in a result's match details (source, id and listed name) */
   static sanctionsHitKey(m: { source?: string; source_id?: string; names?: string[] }): string {
-    return `${m.source || ''}:${m.source_id || ''}:${(m.names?.[0] || '').toLowerCase()}`.slice(
-      0,
-      255
+    return sanctionsHitKey(m)
+  }
+
+  /** subject ("entity:<id>" / "vessel:<id>") -> list entries already waiting for a review */
+  async getPendingSanctionsHits(): Promise<Map<string, Set<string>>> {
+    const map = new Map<string, Set<string>>()
+    if (!this.pool) return map
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT entity_type AS t, entity_id AS id, match_details AS d
+         FROM compliance_check_results WHERE status = 'pending_review'`
+    )
+    for (const r of rows) {
+      const k = `${r.t}:${r.id}`
+      if (!map.has(k)) map.set(k, new Set())
+      for (const h of parseHits(r.d)) map.get(k)!.add(sanctionsHitKey(h))
+    }
+    return map
+  }
+
+  /**
+   * The weekly summary replaces the earlier ones and the old one-per-name notifications of the
+   * weekly check: those still unread are marked read (screening hits on a quotation stay)
+   */
+  async retireWeeklyMatchNotifications(): Promise<void> {
+    if (!this.pool) return
+    await this.pool.execute(
+      `UPDATE notifications SET is_read = TRUE
+        WHERE type = 'compliance_match' AND is_read = FALSE
+          AND (link_type = 'page'
+               OR (title LIKE 'Sanctions match found:%' AND message REGEXP '^Score: [0-9]+%$'))`
     )
   }
 
@@ -12835,38 +12911,40 @@ export class MySQLAdapter {
     return map
   }
 
-  async decideComplianceResult(
-    id: string,
+  /** One decision on the pending results of ONE subject (a merged review has several) */
+  async decideComplianceResults(
+    resultIds: string[],
     decision: 'sanctioned' | 'cleared',
     reviewedBy: string,
     note?: string | null
   ): Promise<void> {
-    if (!this.pool) return
+    if (!this.pool || resultIds.length === 0) return
 
     // 1. Get the result to know the entity/vessel
     const [results] = await this.pool.query<RowDataPacket[]>(
-      'SELECT entity_type as entityType, entity_id as entityId, match_details as matchDetails FROM compliance_check_results WHERE id = ?',
-      [id]
+      `SELECT id, entity_type as entityType, entity_id as entityId, match_details as matchDetails
+         FROM compliance_check_results WHERE id IN (${resultIds.map(() => '?').join(', ')})`,
+      resultIds
     )
     if (results.length === 0) return
     const { entityType, entityId } = results[0]
+    if (results.some((r) => r.entityType !== entityType || r.entityId !== entityId))
+      throw new Error('A decision covers one name at a time')
+    const ids = results.map((r) => String(r.id))
+    const marks = ids.map(() => '?').join(', ')
 
     // 2. Update the result status and decision (with the reviewer's reason)
     await this.pool.execute(
-      `UPDATE compliance_check_results SET status = 'reviewed', decision = ?, reviewed_by = ?, reviewed_at = NOW(), decision_note = ? WHERE id = ?`,
-      [decision, reviewedBy, note?.trim() || null, id]
+      `UPDATE compliance_check_results SET status = 'reviewed', decision = ?, reviewed_by = ?, reviewed_at = NOW(), decision_note = ? WHERE id IN (${marks})`,
+      [decision, reviewedBy, note?.trim() || null, ...ids]
     )
 
     // A cleared result's list entries are remembered for this subject: later checks skip them
     if (decision === 'cleared') {
-      let hits: { source?: string; source_id?: string; names?: string[] }[] = []
-      try {
-        const parsed = JSON.parse(String(results[0].matchDetails || '[]'))
-        if (Array.isArray(parsed)) hits = parsed
-      } catch {
-        /* no details */
-      }
-      for (const h of hits)
+      const hits = new Map<string, SanctionsHit>()
+      for (const r of results)
+        for (const h of parseHits(r.matchDetails)) hits.set(sanctionsHitKey(h), h)
+      for (const h of hits.values())
         await this.pool.execute(
           `INSERT INTO sanctions_cleared_hits (subject_type, subject_id, hit_key, cleared_by, cleared_at, note)
            VALUES (?, ?, ?, ?, NOW(), ?)
@@ -12893,9 +12971,9 @@ export class MySQLAdapter {
       // We only clear the record if there are no OTHER pending or sanctioned matches for this entity
       const [otherMatches] = await this.pool.query<RowDataPacket[]>(
         `SELECT id FROM compliance_check_results 
-                 WHERE entity_type = ? AND entity_id = ? AND id != ? 
+                 WHERE entity_type = ? AND entity_id = ? AND id NOT IN (${marks})
                  AND (status = 'pending_review' OR (status = 'reviewed' AND decision = 'sanctioned'))`,
-        [entityType, entityId, id]
+        [entityType, entityId, ...ids]
       )
 
       if (otherMatches.length === 0) {
@@ -12928,7 +13006,12 @@ export class MySQLAdapter {
         WHERE entity_type = ? AND entity_id = ? AND status = 'pending_review'`,
       [subjectType, subjectId]
     )
-    for (const r of pending) await this.decideComplianceResult(r.id, decision, reviewedBy, note)
+    await this.decideComplianceResults(
+      pending.map((r) => String(r.id)),
+      decision,
+      reviewedBy,
+      note
+    )
     if (decision === 'cleared')
       for (const h of matches)
         await this.pool.execute(
@@ -20419,6 +20502,14 @@ export class MySQLAdapter {
   }
 
   /** Those still to decide (oldest first), then the latest 50 decided */
+  async countWaitingApiRequests(): Promise<number> {
+    if (!this.pool) return 0
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS n FROM api_requests WHERE status = 'pending'`
+    )
+    return Number(rows[0]?.n || 0)
+  }
+
   async listApiRequests(): Promise<ApiRequestRow[]> {
     if (!this.pool) return []
     const [open] = await this.pool.query<RowDataPacket[]>(
@@ -20966,6 +21057,44 @@ export class MySQLAdapter {
       revisionNumber: Number(r.revisionNumber || 0),
       premiumAmount: r.premiumAmount != null ? Number(r.premiumAmount) : undefined,
       commissionPercent: r.commissionPercent != null ? Number(r.commissionPercent) : undefined
+    }))
+  }
+
+  /** The policies recorded on the vessel pages, without those shown by getPoliciesList already.
+   *  Premium: all the premium fields of the policy added up (hull: H&M + IV) */
+  async getVesselPolicyRecordsList(): Promise<VesselPolicyListRow[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query(
+      `SELECT vdp.id, vdp.vessel_id AS vesselId, vdp.policy_number AS policyNumber, vdp.status,
+              DATE_FORMAT(vals.inceptionDate, '%Y-%m-%d') AS inceptionDate,
+              DATE_FORMAT(vals.expiryDate, '%Y-%m-%d') AS expiryDate,
+              vals.premium AS premiumAmount, vdp.created_at AS createdAt,
+              v.name AS vesselName, COALESCE(ce.name, be.name) AS customerName,
+              pt.id AS policyTypeId, pt.name AS policyTypeName, be.name AS brokerName,
+              vdp.currency, f.name AS fleetName
+         FROM vessel_dynamic_policies vdp
+         JOIN vessels v ON v.id = vdp.vessel_id
+         LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
+         LEFT JOIN entities ce ON ce.id = vdp.customer_entity_id
+         LEFT JOIN entities be ON be.id = vdp.broker_entity_id
+         LEFT JOIN fleets f ON f.id = v.fleet_id
+         LEFT JOIN (
+           SELECT vpv.policy_id,
+                  MAX(CASE WHEN c.field_type = 'date' AND LOWER(c.name) LIKE '%inception%'
+                           THEN vpv.value_date END) AS inceptionDate,
+                  MAX(CASE WHEN c.field_type = 'date' AND LOWER(c.name) LIKE '%end%'
+                           THEN vpv.value_date END) AS expiryDate,
+                  SUM(CASE WHEN c.field_type = 'amount' AND LOWER(c.name) LIKE '%premium%'
+                           THEN vpv.value_amount END) AS premium
+             FROM vessel_policy_values vpv
+             JOIN policy_type_characteristics c ON c.id = vpv.characteristic_id
+            GROUP BY vpv.policy_id
+         ) vals ON vals.policy_id = vdp.id
+        WHERE NOT EXISTS (SELECT 1 FROM policy_documents pd WHERE pd.id = vdp.policy_document_id)`
+    )
+    return (rows as Row<VesselPolicyListRow>[]).map((r) => ({
+      ...r,
+      premiumAmount: r.premiumAmount != null ? Number(r.premiumAmount) : undefined
     }))
   }
 
@@ -23809,31 +23938,6 @@ export class MySQLAdapter {
     return Object.fromEntries(Object.entries(best).map(([id, b]) => [id, b.date]))
   }
 
-  async getExpiringSoonPolicies(daysAhead = 90): Promise<PolicyExpiryRow[]> {
-    if (!this.pool) return []
-    const [rows] = await this.pool.query(
-      `SELECT vdp.id, vdp.vessel_id as vesselId, v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber,
-                    pt.name as policyTypeName, vdp.policy_number as policyNumber, vdp.status,
-                    vpv.value_date as endDate
-             FROM vessel_dynamic_policies vdp
-             JOIN vessels v ON vdp.vessel_id = v.id
-             JOIN policy_types pt ON vdp.policy_type_id = pt.id
-             JOIN vessel_policy_values vpv ON vpv.policy_id = vdp.id
-             JOIN policy_type_characteristics ptc ON vpv.characteristic_id = ptc.id
-             WHERE vdp.status = 'active'
-               AND vdp.expired_by_policy_document_id IS NULL
-               AND v.is_active = TRUE
-               AND ptc.field_type = 'date'
-               AND LOWER(ptc.name) LIKE '%end%'
-               AND vpv.value_date IS NOT NULL
-               AND vpv.value_date >= CURDATE()
-               AND vpv.value_date <= DATE_ADD(CURDATE(), INTERVAL ? DAY)
-             ORDER BY vpv.value_date ASC`,
-      [daysAhead]
-    )
-    return rows as Row<PolicyExpiryRow>[]
-  }
-
   // --- Policy Renewals by Month ---
   async getPolicyRenewalsByMonth(year: number, month: number): Promise<PolicyRenewalRow[]> {
     if (!this.pool) return []
@@ -23855,11 +23959,10 @@ export class MySQLAdapter {
                     rq.id as renewalQuotationId, rq.reference_number as renewalQuotationRef,
                     rws.name as renewalQuotationStep,
                     rpd.policy_number as renewedByPolicyNumber,
-                    (SELECT vpv2.value_amount FROM vessel_policy_values vpv2
+                    (SELECT SUM(vpv2.value_amount) FROM vessel_policy_values vpv2
                      JOIN policy_type_characteristics ptc2 ON vpv2.characteristic_id = ptc2.id
                      WHERE vpv2.policy_id = vdp.id AND ptc2.field_type = 'amount'
-                       AND LOWER(ptc2.name) LIKE '%premium%'
-                     LIMIT 1) as premium
+                       AND LOWER(ptc2.name) LIKE '%premium%') as premium
              FROM vessel_dynamic_policies vdp
              JOIN vessels v ON vdp.vessel_id = v.id
              JOIN policy_types pt ON vdp.policy_type_id = pt.id
@@ -23910,11 +24013,10 @@ export class MySQLAdapter {
                     ce.name as customerName, vdp.customer_type as customerType,
                     f.name as fleetName,
                     vdp.currency as currency,
-                    (SELECT vpv2.value_amount FROM vessel_policy_values vpv2
+                    (SELECT SUM(vpv2.value_amount) FROM vessel_policy_values vpv2
                      JOIN policy_type_characteristics ptc2 ON vpv2.characteristic_id = ptc2.id
                      WHERE vpv2.policy_id = vdp.id AND ptc2.field_type = 'amount'
-                       AND LOWER(ptc2.name) LIKE '%premium%'
-                     LIMIT 1) as premium
+                       AND LOWER(ptc2.name) LIKE '%premium%') as premium
              FROM vessel_dynamic_policies vdp
              JOIN vessels v ON vdp.vessel_id = v.id
              JOIN policy_types pt ON vdp.policy_type_id = pt.id

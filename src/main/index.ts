@@ -3465,6 +3465,11 @@ app.whenReady().then(() => {
         .digest('hex')
     }
   }
+  // How many wait for approval, for the Home page (the list itself checks each one again)
+  safeHandle('apiRequests:waiting', async (event) => {
+    await requirePermission(event, 'api:review')
+    return db.countWaitingApiRequests()
+  })
   safeHandle('apiRequests:list', async (event) => {
     await requirePermission(event, 'api:review')
     const items: ApiRequestItem[] = []
@@ -5126,10 +5131,20 @@ app.whenReady().then(() => {
 
   safeHandle(
     'compliance:decideResult',
-    async (event, resultId: string, decision: 'sanctioned' | 'cleared', note?: string | null) => {
+    async (
+      event,
+      resultId: string | string[],
+      decision: 'sanctioned' | 'cleared',
+      note?: string | null
+    ) => {
       const user = await requirePermission(event, 'compliance:clear')
-      await db.decideComplianceResult(
-        resultId,
+      const ids = (Array.isArray(resultId) ? resultId : [resultId])
+        .filter((x) => typeof x === 'string' && x)
+        .slice(0, 1000)
+      if (!ids.length) throw new Error('No match to decide')
+      if (decision !== 'sanctioned' && decision !== 'cleared') throw new Error('Invalid decision')
+      await db.decideComplianceResults(
+        ids,
         decision,
         user.username,
         typeof note === 'string' ? note.slice(0, 2000) : null
@@ -5140,7 +5155,7 @@ app.whenReady().then(() => {
         action: 'DECIDE',
         module: 'Compliance',
         entityType: 'compliance_result',
-        entityId: resultId,
+        entityId: ids[0],
         details: `Marked compliance result as ${decision}${typeof note === 'string' && note.trim() ? `: ${note.trim().slice(0, 200)}` : ''}`
       }).catch(() => {})
       return { success: true }
@@ -6477,6 +6492,10 @@ app.whenReady().then(() => {
     requireSession(event)
     return db.getPoliciesList()
   })
+  safeHandle('policies:getVesselRecords', (event) => {
+    requireSession(event)
+    return db.getVesselPolicyRecordsList()
+  })
   safeHandle(
     'vessels:addDynamicPolicy',
     async (
@@ -7307,10 +7326,6 @@ app.whenReady().then(() => {
   safeHandle('policies:getVesselPolicyExpiries', (event) => {
     requireSession(event)
     return db.getVesselPolicyExpiries()
-  })
-  safeHandle('policies:getExpiringSoon', (event, days?: number) => {
-    requireSession(event)
-    return db.getExpiringSoonPolicies(days || 90)
   })
   safeHandle('policies:getRenewalsByMonth', (event, year: number, month: number) => {
     requireSession(event)

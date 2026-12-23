@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import {
   AlertCircle,
   Briefcase,
@@ -20,6 +20,9 @@ import { formatDate } from '../utils/dateUtils'
 import { daysText, pct, type DocAlert, type VesselCompleteness } from '../utils/docAlerts'
 import { EmptyState, SegmentedControl, Spinner } from './ui'
 import AlertsByCustomer from './AlertsByCustomer'
+import { useAuth } from '../contexts/AuthContext'
+
+const CustomerComplianceReport = lazy(() => import('./CustomerComplianceReport'))
 
 type VesselSection = 'documents' | 'assureds' | 'surveys' | 'policies'
 type View = 'todo' | 'vessel' | 'document' | 'customer' | 'completeness'
@@ -63,6 +66,8 @@ const typeColor = (a: DocAlert): string =>
       : 'var(--accent-primary)'
 
 interface Props {
+  /** Changes when the customer report is asked for (search, Features page) */
+  reportRequest?: number
   alerts: DocAlert[]
   completeness: VesselCompleteness[]
   customers: VesselCustomerMap
@@ -77,6 +82,7 @@ interface Props {
  * documents completeness.
  */
 export default function DocumentAlerts({
+  reportRequest,
   alerts,
   completeness,
   customers,
@@ -84,7 +90,20 @@ export default function DocumentAlerts({
   onOpenVessel,
   onOpenEntity
 }: Props): React.JSX.Element {
+  const { hasPermission } = useAuth()
+  const canReport = hasPermission('reports:view')
   const [view, setViewRaw] = useState<View>(readView)
+  // By customer: the documents to chase, or the full report (PDF, Excel, ZIP, portfolio)
+  const [customerReport, setCustomerReport] = useState(false)
+  const [appliedRequest, setAppliedRequest] = useState<number | undefined>(undefined)
+  if (reportRequest !== appliedRequest) {
+    setAppliedRequest(reportRequest)
+    if (reportRequest !== undefined && canReport) {
+      setViewRaw('customer')
+      setCustomerReport(true)
+    }
+  }
+  const showReport = view === 'customer' && customerReport && canReport
   const setView = (v: View): void => {
     setViewRaw(v)
     setPage(0)
@@ -722,7 +741,7 @@ export default function DocumentAlerts({
             { key: 'completeness', label: 'Completeness', icon: <Gauge size={13} /> }
           ]}
         />
-        <div style={{ position: 'relative', marginLeft: 'auto' }}>
+        <div style={{ position: 'relative', marginLeft: 'auto' }} hidden={showReport}>
           <Search
             size={14}
             style={{
@@ -755,7 +774,27 @@ export default function DocumentAlerts({
           alignItems: 'center'
         }}
       >
-        {view === 'completeness' ? (
+        {view === 'customer' && canReport && (
+          <>
+            <button
+              type="button"
+              className={`chip${!showReport ? ' active' : ''}`}
+              onClick={() => setCustomerReport(false)}
+            >
+              Documents to chase
+            </button>
+            <button
+              type="button"
+              className={`chip${showReport ? ' active' : ''}`}
+              title="Every vessel of a customer with its completeness: PDF, Excel, ZIP and portfolio"
+              onClick={() => setCustomerReport(true)}
+            >
+              Full report
+            </button>
+            {!showReport && <span style={{ width: '12px' }} />}
+          </>
+        )}
+        {showReport ? null : view === 'completeness' ? (
           <>
             {scoreChip(
               'incomplete',
@@ -801,7 +840,13 @@ export default function DocumentAlerts({
         )}
       </div>
 
-      {body}
+      {showReport ? (
+        <Suspense fallback={<Spinner label="Loading the report..." />}>
+          <CustomerComplianceReport />
+        </Suspense>
+      ) : (
+        body
+      )}
     </div>
   )
 }

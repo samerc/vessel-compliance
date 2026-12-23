@@ -245,6 +245,7 @@ export default function HomePage({
   const canQuotations = hasPermission('quotations:view')
   const canCompliance = hasPermission('compliance:view')
   const canSurveys = hasPermission('surveys:view')
+  const canReviewApi = hasPermission('api:review')
 
   const [loading, setLoading] = useState(true)
   const [pipeline, setPipeline] = useState<PolicyRenewalRow[]>([])
@@ -253,6 +254,7 @@ export default function HomePage({
   const [expiredDocs, setExpiredDocs] = useState<ExpiredDoc[]>([])
   const [pendingSanctions, setPendingSanctions] = useState<ComplianceCheckResult[]>([])
   const [openDefects, setOpenDefects] = useState<OpenDefectRow[]>([])
+  const [apiWaiting, setApiWaiting] = useState(0)
   const [recent, setRecent] = useState<RecentItem[]>([])
 
   useEffect(() => {
@@ -312,12 +314,19 @@ export default function HomePage({
           .then((d) => !cancelled && setOpenDefects(arr<OpenDefectRow>(d)))
       )
     }
+    if (canReviewApi) {
+      loads.push(
+        window.api
+          .getApiRequestsWaiting()
+          .then((n) => !cancelled && setApiWaiting(typeof n === 'number' ? n : 0))
+      )
+    }
     // One failing source leaves its card empty; the rest still show
     void Promise.allSettled(loads).then(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
-  }, [canRenewals, canQuotations, canCompliance, canSurveys])
+  }, [canRenewals, canQuotations, canCompliance, canSurveys, canReviewApi])
 
   const today = useMemo(() => {
     const d = new Date()
@@ -443,7 +452,17 @@ export default function HomePage({
           : { label: 'All clear', color: 'var(--success)' },
       link: 'Review matches',
       onClick: () => onNavigate({ tab: 'compliance', sub: 'sanctions' })
-    }
+    },
+    // Only when something waits: it is not part of the daily work
+    canReviewApi &&
+      apiWaiting > 0 && {
+        key: 'api',
+        title: 'Claude requests to approve',
+        count: apiWaiting,
+        badge: { label: 'Waiting for you', color: 'var(--warning)' },
+        link: 'Review requests',
+        onClick: () => onNavigate({ tab: 'admin', sub: 'apiRequests' })
+      }
   ].filter(Boolean) as {
     key: string
     title: string

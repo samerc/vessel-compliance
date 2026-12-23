@@ -31,7 +31,8 @@ import {
   LayoutList,
   CalendarDays,
   FolderOpen,
-  Unlock
+  Unlock,
+  Hash
 } from 'lucide-react'
 import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import { createPortal } from 'react-dom'
@@ -2145,37 +2146,6 @@ export default function PolicyDetail({
           </div>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {/* Add Endorsement: opens the Endorsements tab with a new endorsement */}
-          {!isEditing && hasPermission('policies:manage') && policy.status === 'active' && (
-            <button
-              className="btn-secondary"
-              style={{ ...headerBtnStyle }}
-              onClick={() => {
-                setReadTab('endorsements')
-                setAddEndorsementNonce((n) => n + 1)
-              }}
-              title="Add an endorsement to this policy"
-            >
-              <FileCheck size={16} /> Add Endorsement
-            </button>
-          )}
-          {/* Assign the policy number (after review, before signing) */}
-          {!isEditing &&
-            hasPermission('policies:manage') &&
-            policy.status === 'active' &&
-            isDraftNumber &&
-            !isSigned && (
-              <button
-                className="btn-secondary"
-                style={{ ...headerBtnStyle }}
-                onClick={() => void handleAssignNumber()}
-                disabled={assigningNumber}
-                title="Give the policy its policy number (it stays editable until signed)"
-              >
-                {assigningNumber ? <Loader2 size={16} className="spin" /> : <FileCheck size={16} />}{' '}
-                {assigningNumber ? 'Assigning...' : 'Assign Number'}
-              </button>
-            )}
           {/* Edit Policy: open until the policy is signed */}
           {!isEditing &&
             hasPermission('policies:manage') &&
@@ -2252,16 +2222,6 @@ export default function PolicyDetail({
               {policy.signedAt && ` · ${formatDate(policy.signedAt)}`}
             </span>
           )}
-          {isSigned && user?.role === 'admin' && (
-            <button
-              className="btn-ghost btn-sm"
-              onClick={() => void handleUnlockSigned()}
-              title="Administrator: put a policy signed by mistake back to unsigned (reason required)"
-            >
-              <Unlock size={14} /> Unlock
-            </button>
-          )}
-
           {/* Exports frozen badge */}
           {isSigned && policy.exportSnapshot && (
             <span
@@ -2284,7 +2244,7 @@ export default function PolicyDetail({
             </span>
           )}
 
-          {/* Main exports, visible; the rest stay in the Actions menu */}
+          {/* The whole set; single exports are in the Actions menu */}
           {!isEditing && hasPermission('reports:export') && (
             <>
               <button
@@ -2296,28 +2256,8 @@ export default function PolicyDetail({
               >
                 <FileArchive size={16} /> {exportingBundle ? 'Zipping...' : 'Export All'}
               </button>
-              <button
-                className="btn-secondary"
-                style={{ ...headerBtnStyle }}
-                onClick={handleExportPolicy}
-                disabled={exportingPolicy}
-                title="Export the policy document (Word)"
-              >
-                <Download size={16} /> Export Policy
-              </button>
             </>
           )}
-          {!isEditing && policy.exportFolder && (
-            <button
-              className="btn-secondary"
-              style={{ ...headerBtnStyle }}
-              onClick={handleOpenFolder}
-              title={`Open the policy folder: ${policy.exportFolder}`}
-            >
-              <FolderOpen size={16} /> Open Folder
-            </button>
-          )}
-
           {/* Actions dropdown */}
           <div style={{ position: 'relative' }} ref={actionsMenuRef}>
             <button
@@ -2354,9 +2294,44 @@ export default function PolicyDetail({
                       borderRadius: '10px',
                       padding: '6px',
                       minWidth: '220px',
+                      maxHeight: `calc(100vh - ${actionsMenuPos.top + 12}px)`,
+                      overflowY: 'auto',
                       boxShadow: '0 8px 24px rgba(0,0,0,0.3)'
                     }}
                   >
+                    {!isEditing &&
+                      hasPermission('policies:manage') &&
+                      policy.status === 'active' && (
+                        <button
+                          onClick={() => {
+                            setShowActionsMenu(false)
+                            setReadTab('endorsements')
+                            setAddEndorsementNonce((n) => n + 1)
+                          }}
+                          style={actionItemStyle}
+                          className="hover-effect"
+                        >
+                          <FileCheck size={15} /> Add Endorsement
+                        </button>
+                      )}
+                    {!isEditing &&
+                      hasPermission('policies:manage') &&
+                      policy.status === 'active' &&
+                      isDraftNumber &&
+                      !isSigned && (
+                        <button
+                          onClick={() => {
+                            setShowActionsMenu(false)
+                            void handleAssignNumber()
+                          }}
+                          disabled={assigningNumber}
+                          title="Give the policy its policy number (it stays editable until signed)"
+                          style={actionItemStyle}
+                          className="hover-effect"
+                        >
+                          <Hash size={15} /> Assign Number
+                        </button>
+                      )}
                     {/* Revision & Renew */}
                     {hasPermission('policies:manage') && policy.status === 'active' && (
                       <button
@@ -2407,7 +2382,20 @@ export default function PolicyDetail({
                           }}
                         />
 
-                        {/* Other exports (Export All / Export Policy are header buttons) */}
+                        {/* Single exports (Export All is the header button) */}
+                        {!isEditing && (
+                          <button
+                            onClick={() => {
+                              setShowActionsMenu(false)
+                              void handleExportPolicy()
+                            }}
+                            disabled={exportingPolicy}
+                            style={actionItemStyle}
+                            className="hover-effect"
+                          >
+                            <Download size={15} /> Export Policy (Word)
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setShowActionsMenu(false)
@@ -2555,47 +2543,71 @@ export default function PolicyDetail({
                         </button>
                       </>
                     )}
+                    <div
+                      style={{
+                        height: '1px',
+                        background: 'var(--glass-border-color)',
+                        margin: '4px 0'
+                      }}
+                    />
+                    {!isEditing && policy.exportFolder && (
+                      <button
+                        onClick={() => {
+                          setShowActionsMenu(false)
+                          void handleOpenFolder()
+                        }}
+                        title={`Open the policy folder: ${policy.exportFolder}`}
+                        style={actionItemStyle}
+                        className="hover-effect"
+                      >
+                        <FolderOpen size={15} /> Open Folder
+                      </button>
+                    )}
+                    {isSigned && user?.role === 'admin' && (
+                      <button
+                        onClick={() => {
+                          setShowActionsMenu(false)
+                          void handleUnlockSigned()
+                        }}
+                        title="Administrator: put a policy signed by mistake back to unsigned (reason required)"
+                        style={actionItemStyle}
+                        className="hover-effect"
+                      >
+                        <Unlock size={15} /> Unlock...
+                      </button>
+                    )}
+                    {hasPermission('policies:manage') && !isSigned && (
+                      <button
+                        onClick={() => {
+                          setShowActionsMenu(false)
+                          setConfirmation({
+                            show: true,
+                            title: 'Delete Policy?',
+                            message: `Delete policy ${policy.policyNumber}? This cannot be undone.`,
+                            isDangerous: true,
+                            onConfirm: async () => {
+                              setConfirmation((prev) => ({ ...prev, show: false }))
+                              try {
+                                await window.api.policyDelete(policyId)
+                                showSuccess('Policy deleted')
+                                onBack()
+                              } catch (err) {
+                                showError(errMessage(err, 'Failed to delete'))
+                              }
+                            }
+                          })
+                        }}
+                        style={{ ...actionItemStyle, color: 'var(--danger)' }}
+                        className="hover-effect"
+                      >
+                        <Trash2 size={15} /> Delete Policy
+                      </button>
+                    )}
                   </div>
                 </>,
                 document.body
               )}
           </div>
-          {hasPermission('policies:manage') && !isSigned && (
-            <button
-              onClick={() =>
-                setConfirmation({
-                  show: true,
-                  title: 'Delete Policy?',
-                  message: `Delete policy ${policy.policyNumber}? This cannot be undone.`,
-                  isDangerous: true,
-                  onConfirm: async () => {
-                    setConfirmation((prev) => ({ ...prev, show: false }))
-                    try {
-                      await window.api.policyDelete(policyId)
-                      showSuccess('Policy deleted')
-                      onBack()
-                    } catch (err) {
-                      showError(errMessage(err, 'Failed to delete'))
-                    }
-                  }
-                })
-              }
-              className="btn-secondary"
-              style={{
-                background: 'rgba(255, 77, 77, 0.12)',
-                border: '1px solid rgba(255, 77, 77, 0.35)',
-                color: 'var(--danger)',
-                padding: '10px 20px',
-                fontSize: '0.9rem',
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px'
-              }}
-            >
-              <Trash2 size={16} /> Delete
-            </button>
-          )}
         </div>
       </div>
 

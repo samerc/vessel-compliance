@@ -7,21 +7,15 @@
 export type AppTab =
   | 'dashboard'
   | 'vessels'
-  | 'fleets'
   | 'admin'
   | 'directory'
   | 'compliance'
-  | 'users'
   | 'sanctions-search'
   | 'surveys'
-  | 'survey-followup'
   | 'calculators'
   | 'quotations'
   | 'renewals'
   | 'reports'
-  | 'analytics'
-  | 'activity-log'
-  | 'api-requests'
   | 'templates'
   | 'wiki'
   | 'policies-list'
@@ -61,7 +55,7 @@ export function requestNavigate(target: NavTarget): void {
 
 // Same areas, in the same order, as the sidebar menu
 export type FeatureArea =
-  'Underwriting' | 'Fleet' | 'Compliance' | 'Insights' | 'Tools' | 'Settings' | 'Personal'
+  'Underwriting' | 'Fleet' | 'Compliance' | 'Reports & tools' | 'Settings' | 'Personal'
 
 export interface Feature {
   id: string
@@ -81,8 +75,7 @@ export const FEATURE_AREAS: FeatureArea[] = [
   'Underwriting',
   'Fleet',
   'Compliance',
-  'Insights',
-  'Tools',
+  'Reports & tools',
   'Settings',
   'Personal'
 ]
@@ -181,7 +174,7 @@ export const FEATURES: Feature[] = [
     area: 'Fleet',
     kind: 'page',
     permission: 'fleets:view',
-    target: { tab: 'fleets', sub: 'fleets' },
+    target: { tab: 'vessels', sub: 'fleets' },
     description: 'Group vessels into fleets and add or remove vessels in bulk.',
     keywords: 'group owner manager'
   },
@@ -191,7 +184,7 @@ export const FEATURES: Feature[] = [
     area: 'Fleet',
     kind: 'view',
     permission: 'fleets:view',
-    target: { tab: 'fleets', sub: 'customers' },
+    target: { tab: 'vessels', sub: 'customers' },
     description:
       'Every vessel grouped under the broker or direct client that holds its active policies.',
     keywords: 'broker client customer'
@@ -211,13 +204,14 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'compliance-policies',
-    title: 'Policy alerts',
-    area: 'Compliance',
+    title: 'Expired policies still active',
+    area: 'Underwriting',
     kind: 'view',
-    permission: 'compliance:view',
-    target: { tab: 'compliance', sub: 'policies' },
-    description: 'Expired and soon-to-expire vessel policies, with their status editable in place.',
-    keywords: 'expiring policies'
+    permission: ['policies:view', 'compliance:view'],
+    target: { tab: 'renewals', sub: 'expired' },
+    description:
+      'Policies past their end date but still marked active; change the status in place.',
+    keywords: 'policy alerts expiring ended'
   },
   {
     id: 'compliance-sanctions',
@@ -431,13 +425,13 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'survey-warranties',
-    title: 'Survey follow-up',
+    title: 'Surveys due',
     area: 'Fleet',
     kind: 'page',
     permission: 'surveys:view',
-    target: { tab: 'survey-followup', sub: 'warranties' },
+    target: { tab: 'surveys', sub: 'due' },
     description: 'Open survey warranties with deadlines, reminders and overdue tracking.',
-    keywords: 'warranty deadline reminder overdue'
+    keywords: 'survey follow-up warranty deadline reminder overdue'
   },
   {
     id: 'survey-endorsements',
@@ -445,14 +439,14 @@ export const FEATURES: Feature[] = [
     area: 'Fleet',
     kind: 'view',
     permission: 'surveys:view',
-    target: { tab: 'survey-followup', sub: 'endorsements' },
+    target: { tab: 'surveys', sub: 'endorsements' },
     description: 'Surveys with overdue open defects that still need an endorsement sent.',
     keywords: 'endorsement'
   },
   {
     id: 'templates',
     title: 'Templates',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'page',
     target: { tab: 'templates' },
     description:
@@ -462,7 +456,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'wiki',
     title: 'Wiki',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'page',
     target: { tab: 'wiki' },
     description:
@@ -472,7 +466,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'wiki-new',
     title: 'New wiki topic',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'view',
     target: { tab: 'wiki', sub: 'new' },
     description: 'Write a topic: a procedure, an insurance term or how a page of the app works.',
@@ -481,7 +475,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'calc-premium',
     title: 'Pro-rata premium calculator',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'view',
     target: { tab: 'calculators', sub: 'premium' },
     description: 'Pro-rata premium, instalments and commission for any period.',
@@ -490,7 +484,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'calc-tlo',
     title: 'TLO rate calculator',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'view',
     target: { tab: 'calculators', sub: 'tlo' },
     description: 'New Total Loss Only premium and rate when the vessel value changes.',
@@ -499,7 +493,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'calc-warbreach',
     title: 'War breach calculator',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'view',
     target: { tab: 'calculators', sub: 'warbreach' },
     description: 'Net due on war breaches, with saved history and Excel export.',
@@ -508,18 +502,17 @@ export const FEATURES: Feature[] = [
   {
     id: 'calc-transit',
     title: 'Sea transit calculator',
-    area: 'Tools',
+    area: 'Reports & tools',
     kind: 'view',
     target: { tab: 'calculators', sub: 'transit' },
     description: 'Days at sea between two ports at a given speed, with arrival date.',
     keywords: 'calculator voyage distance port days eta cargo transit sea route'
   },
 
-  // ── Insights ──
   {
     id: 'report-builder',
     title: 'Report builder',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'report-builder' },
@@ -530,7 +523,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'report-loss',
     title: 'Loss record report',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'loss-record' },
@@ -540,7 +533,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'report-statement',
     title: 'Statement of account',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'statement' },
@@ -551,10 +544,10 @@ export const FEATURES: Feature[] = [
   {
     id: 'report-customer',
     title: 'Customer compliance report',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
-    target: { tab: 'reports', sub: 'customer-compliance' },
+    target: { tab: 'compliance', sub: 'customer-report' },
     description:
       'Document compliance per broker or client, filtered to the policy types they cover.',
     keywords: 'broker compliance pdf'
@@ -562,7 +555,7 @@ export const FEATURES: Feature[] = [
   {
     id: 'report-assured',
     title: 'Assured report',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'assured-report' },
@@ -571,31 +564,31 @@ export const FEATURES: Feature[] = [
   },
   {
     id: 'report-surveys',
-    title: 'Condition survey report',
-    area: 'Insights',
+    title: 'Surveys due by month',
+    area: 'Reports & tools',
     kind: 'view',
     permission: 'reports:view',
-    target: { tab: 'reports', sub: 'condition-survey' },
+    target: { tab: 'surveys', sub: 'month' },
     description: 'Survey warranties by due month with carried-out dates and status.',
-    keywords: 'warranty survey due'
+    keywords: 'condition survey report warranty pdf'
   },
   {
     id: 'report-pipeline',
-    title: 'Renewal pipeline',
-    area: 'Insights',
+    title: 'Renewals by quarter or year',
+    area: 'Reports & tools',
     kind: 'view',
-    permission: 'reports:view',
-    target: { tab: 'reports', sub: 'renewal-pipeline' },
-    description: 'Renewals by quarter or month with premium totals and renewal rate.',
-    keywords: 'renewal forecast premium'
+    permission: 'policies:view',
+    target: { tab: 'renewals', sub: 'list' },
+    description: 'Renewals of a month, quarter or year with premium totals and renewal rate.',
+    keywords: 'renewal pipeline forecast premium'
   },
   {
     id: 'analytics',
     title: 'Fleet analytics',
-    area: 'Insights',
+    area: 'Reports & tools',
     kind: 'page',
     permission: 'analytics:view',
-    target: { tab: 'analytics' },
+    target: { tab: 'reports', sub: 'analytics' },
     description:
       'Charts of the fleet by age, tonnage, flag, type and sanctions status, with saved presets.',
     keywords: 'charts statistics'
@@ -603,20 +596,20 @@ export const FEATURES: Feature[] = [
   {
     id: 'activity-log',
     title: 'Activity log',
-    area: 'Insights',
+    area: 'Settings',
     kind: 'page',
     permission: 'admin:activityLog',
-    target: { tab: 'activity-log' },
+    target: { tab: 'admin', sub: 'activityLog' },
     description: 'Who changed what and when, across the whole system; export to PDF or Excel.',
     keywords: 'audit history log'
   },
   {
     id: 'api-requests',
     title: 'Claude requests',
-    area: 'Insights',
+    area: 'Settings',
     kind: 'page',
     permission: 'api:review',
-    target: { tab: 'api-requests' },
+    target: { tab: 'admin', sub: 'apiRequests' },
     description:
       'Vessels, surveys and policies sent by Claude, waiting for you to approve or reject them.',
     keywords: 'api approve reject pending review pst reader'

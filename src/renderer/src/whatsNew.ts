@@ -26,6 +26,31 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'shorter-menu',
+    date: '2026-12-24',
+    items: [
+      {
+        tag: 'Improved',
+        text: 'A shorter menu. Nothing is gone, some pages moved: Fleets is a tab in Vessels; Survey Follow-Up is in Surveys; Fleet Analytics is in Reports; policies still active after their end date and the quarterly view are in Renewals; the customer compliance report is in Compliance Center, Document Alerts, By customer; Activity Log is in Settings. Ctrl+K finds them all.'
+      },
+      {
+        tag: 'New',
+        text: 'The Policies page lists every policy, also those only recorded on a vessel page. Search by number, vessel or customer; a click opens the policy or the vessel.',
+        featureId: 'policies'
+      },
+      {
+        tag: 'Improved',
+        text: 'Sanctions to review: each name appears once with all its matches, and the weekly check sends one summary instead of a notification per name.',
+        featureId: 'compliance-sanctions'
+      },
+      {
+        tag: 'Improved',
+        text: 'Lighter vessel and policy pages: the vessel tabs show what is waiting, and the less used policy buttons are under Actions.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'add-from-scan',
     date: '2026-12-23',
     items: [

@@ -4,8 +4,8 @@ Vessel detail, documents and the annual rule, document history, audit log, vesse
 
 ### Vessel Detail Navigation
 
-- **Header card** (redesign 2026-10): name, flag, Active/Inactive pill, labelled key facts, actions; below it `VesselSummaryTiles` (Documents, Policies, Quotations, Sanctions, Surveys), each opening its tab
-- **Notes & activity panel** (`VesselSidePanel`): beside the tabs, latest 3 notes + quick add (vessels:edit, Ctrl+Enter), last 5 audit entries, reloaded after every save in the app (`vc-save-end`, 400 ms debounce) so a change shows at once; "All notes" opens the notes window, "See all" the Activity tab; hidden/shown per computer (localStorage `vessel_side_panel`)
+- **Header card** (redesign 2026-10): name, flag, Active/Inactive pill, sanctions badge, labelled key facts, actions. The boxes that repeated the tabs under it are gone (2026-12-24): each tab carries its number instead (`useVesselTabStatus`: documents to fix in red or expiring in amber, active policies, open quotations, open defects), the detail on hover, reloaded after every save
+- **Notes panel** (`VesselSidePanel`): beside the tabs, latest 3 notes + quick add (vessels:edit, Ctrl+Enter), reloaded after every save in the app (`vc-save-end`, 400 ms debounce); "All notes" opens the notes window; hidden/shown per computer (localStorage `vessel_side_panel`). What changed is on the Activity tab only
 - **New quotation** (header, quotations:create): type menu → draft quotation with the vessel already added via `addRegistryVessel` (`utils/addRegistryVessel.ts`, shared with the quotation Vessel tab: particulars, assureds by role order, c/o as broker, customer from the vessel's active policy of the same type)
 
 - **Sections**: Toggle between Documents, Assured, Surveys, Policies, and Activity views via `detailView` state
@@ -232,7 +232,7 @@ Vessel inspection tracking with defects management:
 Cross-vessel warranty and endorsement tracking system:
 
 - **WarrantyManager** (`src/renderer/src/components/WarrantyManager.tsx`): Per-survey warranty management embedded in `ConditionSurveyManager`. Tracks warranty items with deadline type (date/voyage/voyage+date), reference number, status (OPEN/CLOSED), notes, and sent reminders.
-- **SurveyFollowUp** (`src/renderer/src/components/SurveyFollowUp.tsx`): Fleet-wide survey follow-up page reachable from the sidebar. Two tabs: Warranties + Endorsements (with badge counts). Warranties tab has search, pagination (25/page), sortable columns, and resizable columns. Sort + column widths persisted in localStorage. Compact table styling.
+- **SurveyFollowUp** (`src/renderer/src/components/SurveyFollowUp.tsx`): the Due (list) and Endorsements to send tabs of the Surveys page (`SurveysPage.tsx`: Due with List / By month, Endorsements to send, Survey reports = `ConditionSurveyList`). Chips Active / Overdue / Survey carried out / All with counts. Search, pagination (25/page), sortable columns, and resizable columns. Sort + column widths persisted in localStorage. Compact table styling.
 - **Tables**: `survey_warranties` (id, survey_id, vessel_id, description, deadline_type, deadline_date, deadline_voyage, reference_number, status, notes), `warranty_reminders` (id, warranty_id, sent_at, next_reminder_date, notes)
 - **Endorsements Due**: Computed from surveys with open defects past their due date; displayed in a dedicated tab
 - **IPC Handlers**: `survey_warranty:getByVessel`, `survey_warranty:getAll`, `survey_warranty:create`, `survey_warranty:update`, `survey_warranty:delete`, `survey_warranty:getReminders`, `survey_warranty:addReminder`, `survey_warranty:getEndorsementsDue`
@@ -241,10 +241,9 @@ Cross-vessel warranty and endorsement tracking system:
 
 ### Fleet Management
 
-Dual-view fleet management page (`src/renderer/src/components/FleetManager.tsx`):
+The Fleets and By customer tabs of the Vessels page (fleets:view; `src/renderer/src/components/FleetManager.tsx`, `view` prop):
 
-- **Default view**: By Fleet (tab order: By Fleet → By Customer)
-- **Stats strip**: Total Fleets / Assigned Vessels / Unassigned (amber if > 0)
+- One line of counts: fleets, vessels in a fleet, vessels in none
 - **By Fleet view**: toolbar with search + "Add Fleet" button; "Add Fleet" expands an inline form (not a permanent card). Fleet table with slide-in panel (380px):
   - **Panel — Vessels in Fleet**: compact list of assigned vessels with immediate remove button (`UserMinus`) per row and external-link to vessel detail
   - **Panel — Add Vessels**: collapsible section below; shows only vessels NOT in this fleet with checkboxes + search filter. "Add N Vessels" confirm button appears once ≥ 1 is checked; batch API save on confirm
@@ -254,7 +253,7 @@ Dual-view fleet management page (`src/renderer/src/components/FleetManager.tsx`)
 
 ### Fleet Analytics
 
-Analytics dashboard for the fleet (`src/renderer/src/components/FleetAnalytics.tsx`):
+Analytics dashboard for the fleet, a tab of Reports (analytics:view; `src/renderer/src/components/FleetAnalytics.tsx`):
 
 - **KPI row**: Horizontal layout — 48px gradient icon circle left, label (small-caps) → number (bold 1.75rem) → subtitle stacked right
 - **Histograms**: Vertical column bars for vessel age and gross tonnage distributions. Each bar shows count + percentage above, x-axis label below. Bars sized proportionally to the tallest bucket.

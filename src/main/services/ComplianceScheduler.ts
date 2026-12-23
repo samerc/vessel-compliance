@@ -120,6 +120,9 @@ class ComplianceScheduler {
 
       // List entries a reviewer already cleared per subject: only NEW hits are flagged
       const clearedHits = await db.getSanctionsClearedHits()
+      // Matches still waiting from an earlier check are not stored a second time
+      const pendingHits = await db.getPendingSanctionsHits()
+      let newMatches = 0
       const yieldToEventLoop = (): Promise<void> => new Promise<void>((r) => setImmediate(r))
       const subjects: {
         kind: 'entity' | 'vessel'
@@ -186,21 +189,18 @@ class ComplianceScheduler {
                 ofacMatchFound: true,
                 ofacStatus: 'POTENTIAL_MATCH'
               })
-            await db.addComplianceCheckResult({
-              logId,
-              entityType: subject.kind,
-              entityId: subject.id,
-              entityName: subject.name,
-              matchScore: bestScore * 100,
-              matchDetails: JSON.stringify(newHits)
-            })
-            db.notifyGroupsForEvent(
-              'compliance_match',
-              `Sanctions match found: ${subject.name}`,
-              `Score: ${Math.round(bestScore * 100)}%`,
-              subject.kind,
-              subject.id
-            ).catch(() => {})
+            const waiting = pendingHits.get(`${subject.kind}:${subject.id}`)
+            if (!newHits.every((d) => waiting?.has(MySQLAdapter.sanctionsHitKey(d)))) {
+              newMatches++
+              await db.addComplianceCheckResult({
+                logId,
+                entityType: subject.kind,
+                entityId: subject.id,
+                entityName: subject.name,
+                matchScore: bestScore * 100,
+                matchDetails: JSON.stringify(newHits)
+              })
+            }
           } else if (
             subject.status === 'MATCH' ||
             subject.status === 'SANCTIONED' ||
@@ -226,6 +226,21 @@ class ComplianceScheduler {
       settings.lastRunAt = new Date().toISOString()
       settings.nextRunAt = this.calculateNextRunTime(settings.dayOfWeek, settings.timeOfDay)
       await db.setComplianceScheduleSettings(settings)
+
+      // One summary per person for the whole run, not one notification per name
+      const waitingNow = (await db.getPendingComplianceResults()).length
+      if (waitingNow > 0) {
+        await db.retireWeeklyMatchNotifications().catch(() => {})
+        await db
+          .notifyGroupsForEvent(
+            'compliance_match',
+            `Weekly sanctions check: ${waitingNow} name${waitingNow === 1 ? '' : 's'} to review`,
+            newMatches > 0 ? `${newMatches} new this week` : 'Nothing new this week',
+            'page',
+            'compliance:sanctions'
+          )
+          .catch(() => {})
+      }
 
       // Show notification if matches found
       if (matchesFound > 0 && Notification.isSupported()) {

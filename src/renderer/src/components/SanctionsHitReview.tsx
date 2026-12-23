@@ -39,39 +39,11 @@ export default function SanctionsHitReview({
   const [assureds, setAssureds] = useState<VesselAssured[]>([])
 
   const partyKeys = parties.map((p) => `${p.kind}:${p.id}`).join('|')
-  // One review per party: a party screened several times has several pending results; their
-  // list entries are merged (the same entry once, best score kept) and decided together
+  // One review per party: the main process merges its pending results (shared/sanctionsMerge)
   const loadResults = useCallback(async (): Promise<ComplianceCheckResult[]> => {
     const keys = new Set(partyKeys.split('|'))
     const pending = asArray<ComplianceCheckResult>(await window.api.complianceGetPendingResults())
-    const bySubject = new Map<string, ComplianceCheckResult[]>()
-    for (const r of pending) {
-      const k = `${r.entityType}:${r.entityId}`
-      if (keys.has(k)) bySubject.set(k, [...(bySubject.get(k) || []), r])
-    }
-    return [...bySubject.values()].map((rs) => {
-      const entries = new Map<string, Record<string, unknown>>()
-      for (const r of rs) {
-        let list: Record<string, unknown>[] = []
-        try {
-          const parsed = JSON.parse(r.matchDetails || '[]')
-          if (Array.isArray(parsed)) list = parsed
-        } catch {
-          list = []
-        }
-        for (const m of list) {
-          // Same key as the cleared-hits memory (source:source_id:first name)
-          const k = `${m.source || ''}:${m.source_id || ''}:${String((m.names as string[] | undefined)?.[0] || '').toLowerCase()}`
-          const prev = entries.get(k)
-          if (!prev || Number(m.score || 0) > Number(prev.score || 0)) entries.set(k, m)
-        }
-      }
-      return {
-        ...rs[0],
-        matchScore: Math.max(...rs.map((r) => Number(r.matchScore) || 0)),
-        matchDetails: JSON.stringify([...entries.values()])
-      }
-    })
+    return pending.filter((r) => keys.has(`${r.entityType}:${r.entityId}`))
   }, [partyKeys])
 
   useEffect(() => {

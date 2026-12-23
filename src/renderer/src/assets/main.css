@@ -105,9 +105,6 @@ kbd,
 }
 
 /* Home page: clickable rows and attention cards */
-.vessel-tile:not(:disabled):hover {
-  border-color: var(--accent-border) !important;
-}
 .home-row:hover {
   background: var(--row-hover);
 }
@@ -409,7 +406,7 @@ button[class*='btn-']:active {
   font-weight: 600;
 }
 
-.tab .tab-count {
+.tab-count {
   font-size: 0.7rem;
   font-weight: 700;
   padding: 0 6px;

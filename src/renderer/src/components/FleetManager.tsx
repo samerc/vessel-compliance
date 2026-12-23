@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
 import {
   FolderPlus,
   Trash2,
@@ -18,8 +17,7 @@ import {
   Check,
   ExternalLink,
   UserMinus,
-  ChevronsUpDown,
-  Layers
+  ChevronsUpDown
 } from 'lucide-react'
 import { Fleet, Vessel, Entity, FlagState, VesselDynamicPolicy } from '../../../shared/types'
 import { getFlagClass } from '../utils/countryCodeMap'
@@ -31,7 +29,7 @@ import { useAuth } from '../contexts/AuthContext'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { PageHeader, Tabs, EmptyState, CheckList } from './ui'
+import { EmptyState, CheckList } from './ui'
 
 interface CustomerGroup {
   entity: Entity
@@ -63,7 +61,12 @@ async function fetchFleetPageData(): Promise<FleetPageData> {
   }
 }
 
-export default function FleetManager({ subTab, subTabNonce }: SubTabProps = {}): React.JSX.Element {
+/** The Fleets and By customer tabs of the Vessels page */
+export default function FleetManager({
+  view: viewMode
+}: {
+  view: 'fleets' | 'customers'
+}): React.JSX.Element {
   const { showSuccess } = useToast()
   const { hasPermission } = useAuth()
   const canManageFleets = hasPermission('fleets:manage')
@@ -87,8 +90,6 @@ export default function FleetManager({ subTab, subTabNonce }: SubTabProps = {}):
   const [removingId, setRemovingId] = useState<string | null>(null)
 
   // --- ui state ---
-  const [viewMode, setViewMode] = useState<'fleets' | 'customers'>('fleets')
-  useRequestedSubTab(subTab, subTabNonce, ['fleets', 'customers'] as const, setViewMode)
   const [showAddForm, setShowAddForm] = useState(false)
   const [newFleetName, setNewFleetName] = useState('')
   const [fleetSearch, setFleetSearch] = useState('')
@@ -577,88 +578,12 @@ export default function FleetManager({ subTab, subTabNonce }: SubTabProps = {}):
 
   // ------- Main render -------
   return (
-    <div className="fade-in page">
-      {/* Header */}
-      <PageHeader
-        icon={<Layers size={26} />}
-        title="Fleets"
-        subtitle="Manage fleets and view vessels by customer."
-      />
-
-      {/* Stats */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: '16px',
-          marginBottom: '24px'
-        }}
-      >
-        {[
-          {
-            label: 'Total Fleets',
-            value: fleets.length,
-            icon: <Folder size={20} color="var(--accent-primary)" />,
-            bg: 'rgba(var(--accent-primary-rgb), 0.15)'
-          },
-          {
-            label: 'Assigned Vessels',
-            value: assignedCount,
-            icon: <Ship size={20} color="var(--success)" />,
-            bg: 'rgba(16,185,129,0.15)'
-          },
-          {
-            label: 'Unassigned',
-            value: unassignedCount,
-            icon: (
-              <HelpCircle
-                size={20}
-                color={unassignedCount > 0 ? 'var(--warning)' : 'var(--success)'}
-              />
-            ),
-            bg: unassignedCount > 0 ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)'
-          }
-        ].map((s) => (
-          <div
-            key={s.label}
-            className="glass-card"
-            style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', gap: '14px' }}
-          >
-            <div
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 10,
-                background: s.bg,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0
-              }}
-            >
-              {s.icon}
-            </div>
-            <div>
-              <div style={{ fontSize: '1.6rem', fontWeight: 700, lineHeight: 1.1 }}>{s.value}</div>
-              <div
-                style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '2px' }}
-              >
-                {s.label}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <Tabs
-        style={{ marginBottom: '20px' }}
-        value={viewMode}
-        onChange={setViewMode}
-        items={[
-          { key: 'fleets', label: 'By Fleet', icon: <Folder size={15} /> },
-          { key: 'customers', label: 'By Customer', icon: <Users size={15} /> }
-        ]}
-      />
+    <div>
+      {viewMode === 'fleets' && (
+        <p style={{ margin: '0 0 16px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+          {fleets.length} fleets, {assignedCount} vessels in a fleet, {unassignedCount} in none
+        </p>
+      )}
 
       {/* ===== FLEET VIEW ===== */}
       {viewMode === 'fleets' ? (

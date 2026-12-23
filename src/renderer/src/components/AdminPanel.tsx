@@ -30,7 +30,9 @@ import {
   RefreshCw,
   CheckCircle,
   Search,
-  Wrench
+  Wrench,
+  ScrollText,
+  Inbox
 } from 'lucide-react'
 import {
   DocumentType,
@@ -65,9 +67,18 @@ const FileManager = lazy(() => import('./FileManager'))
 const QuotationSettings = lazy(() => import('./QuotationSettings'))
 const PolicySettings = lazy(() => import('./PolicySettings'))
 const UserManager = lazy(() => import('./UserManager'))
+const ActivityLog = lazy(() => import('./ActivityLog'))
+const ApiRequests = lazy(() => import('./ApiRequests'))
 
 // Hub sections that are whole pages with their own permissions (outside the read-only fieldset)
-const HUB_PAGES = new Set(['quotationSettings', 'policySettings', 'users', 'fileManager'])
+const HUB_PAGES = new Set([
+  'quotationSettings',
+  'policySettings',
+  'users',
+  'fileManager',
+  'activityLog',
+  'apiRequests'
+])
 
 // Settings hub groups, in display order. A section not listed here goes under System.
 const SETTINGS_GROUPS: { label: string; ids: string[] }[] = [
@@ -89,7 +100,8 @@ const SETTINGS_GROUPS: { label: string; ids: string[] }[] = [
   },
   { label: 'Compliance', ids: ['compliance', 'sanctionsData', 'dailyAlerts'] },
   { label: 'Users & access', ids: ['users', 'userGroups', 'userAccess', 'notifGroups'] },
-  { label: 'Files', ids: ['fileManager', 'filePaths', 'fileTypes'] }
+  { label: 'Files', ids: ['fileManager', 'filePaths', 'fileTypes'] },
+  { label: 'Activity', ids: ['activityLog', 'logRetention', 'apiRequests'] }
 ]
 
 // Extra words the settings search matches (besides the section name)
@@ -111,6 +123,8 @@ const SECTION_KEYWORDS: Record<string, string> = {
   backup: 'restore export database',
   dbConfig: 'mysql connection',
   logRetention: 'activity log cleanup',
+  activityLog: 'audit trail history who changed',
+  apiRequests: 'claude pst reader approve reject waiting',
   reminders: 'grace annual renewal'
 }
 import { formatDate, formatDateTime } from '../utils/dateUtils'
@@ -1727,6 +1741,12 @@ export default function AdminPanel({
     ...(isAdmin || userSectionAccess.includes('reportSettings')
       ? [{ id: 'reportSettings', label: 'Report Settings', icon: <FileText size={16} /> }]
       : []),
+    ...(hasPermission('admin:activityLog')
+      ? [{ id: 'activityLog', label: 'Activity Log', icon: <ScrollText size={16} /> }]
+      : []),
+    ...(hasPermission('api:review')
+      ? [{ id: 'apiRequests', label: 'Claude Requests', icon: <Inbox size={16} /> }]
+      : []),
     ...(hasPermission('fileManager:view')
       ? [{ id: 'fileManager', label: 'File Manager', icon: <FolderOpen size={16} /> }]
       : []),
@@ -2031,7 +2051,9 @@ export default function AdminPanel({
         )}
         {(effectiveSection === 'quotationSettings' ||
           effectiveSection === 'policySettings' ||
-          effectiveSection === 'users') && (
+          effectiveSection === 'users' ||
+          effectiveSection === 'activityLog' ||
+          effectiveSection === 'apiRequests') && (
           <Suspense
             fallback={
               <div style={{ padding: '40px', color: 'var(--text-secondary)' }}>Loading…</div>
@@ -2040,6 +2062,8 @@ export default function AdminPanel({
             {effectiveSection === 'quotationSettings' && <QuotationSettings />}
             {effectiveSection === 'policySettings' && <PolicySettings />}
             {effectiveSection === 'users' && <UserManager />}
+            {effectiveSection === 'activityLog' && <ActivityLog />}
+            {effectiveSection === 'apiRequests' && <ApiRequests />}
           </Suspense>
         )}
         {effectiveSection === 'fileManager' && (

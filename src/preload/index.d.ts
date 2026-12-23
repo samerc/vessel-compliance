@@ -161,6 +161,7 @@ import {
   SurveyHistoryRow,
   EndorsementDueRow,
   PolicyListRow,
+  VesselPolicyListRow,
   PolicyExpiryRow,
   PolicyRenewalRow,
   CustomerOverview,
@@ -615,7 +616,7 @@ export interface Api {
   complianceMarkResultReviewed: (resultId: string) => Promise<void>
   /** note: the reviewer's reason (stored with the result) */
   complianceDecideResult: (
-    resultId: string,
+    resultId: string | string[],
     decision: 'sanctioned' | 'cleared',
     note?: string | null
   ) => Promise<{ success: boolean; message?: string }>
@@ -704,6 +705,7 @@ export interface Api {
   // Condition Surveys
   getConditionSurveys: (vesselId?: string) => Promise<ConditionSurvey[]>
   addConditionSurvey: (survey: Omit<ConditionSurvey, 'id'>) => Promise<ConditionSurvey>
+  getApiRequestsWaiting: () => Promise<number | { error: true; message: string }>
   getApiRequests: () => Promise<
     import('../shared/types').ApiRequestItem[] | { error: true; message: string }
   >
@@ -1395,6 +1397,7 @@ export interface Api {
 
   // Policy List
   getPoliciesList: () => Promise<PolicyListRow[]>
+  getVesselPolicyRecordsList: () => Promise<VesselPolicyListRow[]>
 
   // Policy Expiry Alerts
   getExpiredActivePolicies: () => Promise<PolicyExpiryRow[]>
@@ -1406,7 +1409,6 @@ export interface Api {
   getCustomerOverview: (entityId: string) => Promise<CustomerOverview>
   /** vesselId -> customers / brokers on its active vessel policies */
   getVesselCustomers: () => Promise<VesselCustomerMap>
-  getExpiringSoonPolicies: (days?: number) => Promise<PolicyExpiryRow[]>
   getPolicyRenewalsByMonth: (year: number, month: number) => Promise<PolicyRenewalRow[]>
   setQuotationSentDate: (policyId: string, date: string | null) => Promise<void>
   getRenewalPipeline: (dateFrom: string, dateTo: string) => Promise<PolicyRenewalRow[]>

@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useToast } from '../contexts/ToastContext'
-import type { VesselAuditEntry, VesselNote } from '../../../shared/types'
+import type { VesselNote } from '../../../shared/types'
 import { formatDate } from '../utils/dateUtils'
-import { displayDates } from '../../../shared/displayDates'
 
-// Notes and recent activity beside the vessel tabs. The full notes (replies, mentions)
-// stay in the notes window; the full history is the Activity tab.
+// Notes beside the vessel tabs. The full notes (replies, mentions) stay in the notes window;
+// what changed is on the Activity tab.
 
 interface Props {
   vesselId: string
@@ -15,7 +14,6 @@ interface Props {
   canAdd: boolean
   onNoteAdded: () => void
   onOpenAllNotes: () => void
-  onOpenActivity: () => void
 }
 
 function ago(s: string): string {
@@ -26,11 +24,6 @@ function ago(s: string): string {
   if (days === 1) return 'yesterday'
   if (days < 30) return `${days} days ago`
   return formatDate(s)
-}
-
-// "Assured Added", "Former Name Removed" etc. read as they are; other fields get "changed"
-function auditTitle(e: VesselAuditEntry): string {
-  return /^Assured |\b(removed|linked)$/i.test(e.fieldName) ? e.fieldName : `${e.fieldName} changed`
 }
 
 const sectionTitle: React.CSSProperties = { margin: 0, fontSize: '0.95rem', fontWeight: 600 }
@@ -50,12 +43,10 @@ export default function VesselSidePanel({
   noteCount,
   canAdd,
   onNoteAdded,
-  onOpenAllNotes,
-  onOpenActivity
+  onOpenAllNotes
 }: Props): React.JSX.Element {
   const { showError } = useToast()
   const [notes, setNotes] = useState<VesselNote[] | null>(null)
-  const [activity, setActivity] = useState<VesselAuditEntry[] | null>(null)
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
   // Bumped after every save in the app (the preload's vc-save-end event): the card reloads, so a
@@ -85,17 +76,6 @@ export default function VesselSidePanel({
     }
   }, [vesselId, noteCount, refresh])
 
-  useEffect(() => {
-    let cancelled = false
-    window.api
-      .getVesselAuditLog(vesselId)
-      .then((d) => !cancelled && setActivity(Array.isArray(d) ? d : []))
-      .catch(() => !cancelled && setActivity([]))
-    return () => {
-      cancelled = true
-    }
-  }, [vesselId, refresh])
-
   const addNote = async (): Promise<void> => {
     if (!text.trim()) return
     setSaving(true)
@@ -115,13 +95,10 @@ export default function VesselSidePanel({
     .filter((n) => !n.parentNoteId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 3)
-  const latestActivity = [...(activity ?? [])]
-    .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
-    .slice(0, 5)
 
   return (
     <aside
-      aria-label="Notes and activity"
+      aria-label="Notes"
       style={{
         flex: '0 0 300px',
         // A long activity line must wrap, never widen the panel
@@ -208,76 +185,6 @@ export default function VesselSidePanel({
             </span>
           </div>
         ))
-      )}
-
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginTop: '4px'
-        }}
-      >
-        <h2 style={sectionTitle}>Activity</h2>
-        <button style={linkStyle} onClick={onOpenActivity}>
-          See all
-        </button>
-      </div>
-      {activity === null ? (
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Loading…</span>
-      ) : latestActivity.length === 0 ? (
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          No changes recorded yet.
-        </span>
-      ) : (
-        <ol
-          style={{
-            listStyle: 'none',
-            margin: 0,
-            padding: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px'
-          }}
-        >
-          {latestActivity.map((e) => (
-            <li key={e.id} style={{ display: 'flex', gap: '10px', fontSize: '0.82rem' }}>
-              <span
-                aria-hidden="true"
-                style={{
-                  width: '7px',
-                  height: '7px',
-                  borderRadius: '4px',
-                  marginTop: '6px',
-                  flex: 'none',
-                  background: 'var(--accent-primary)'
-                }}
-              />
-              <span style={{ minWidth: 0 }}>
-                <span style={{ display: 'block' }}>{auditTitle(e)}</span>
-                {e.newValue && (
-                  <span
-                    title={displayDates(e.newValue)}
-                    style={{
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
-                      overflowWrap: 'anywhere',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {displayDates(e.newValue)}
-                  </span>
-                )}
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
-                  {ago(e.changedAt)}
-                  {e.changedBy ? ` · ${e.changedBy}` : ''}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ol>
       )}
     </aside>
   )

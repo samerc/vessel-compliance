@@ -1,7 +1,7 @@
 # API for Claude (PST Reader)
 
 Lets Claude, working in PST Reader, send **new vessels, condition surveys and vessel policies**.
-Nothing is saved until a user approves it in the app (Insights > Claude Requests). Built 2026-12-23.
+Nothing is saved until a user approves it in the app (Settings > Claude Requests; Home shows a card while one is waiting). Built 2026-12-23.
 
 ## How it is put together
 
