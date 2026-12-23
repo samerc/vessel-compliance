@@ -284,7 +284,8 @@ export default function AssuredManager({
             draft={draft}
             all={[draft]}
             lists={addLists}
-            onChange={(update) => setDraft((d) => d && update(d))}
+            disabled={isAddingAssured}
+            onChange={(update) => setDraft((d) => (d?.key === draft.key ? update(d) : d))}
           />
           <div className="form-actions">
             <button

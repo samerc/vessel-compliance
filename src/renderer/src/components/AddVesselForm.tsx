@@ -23,6 +23,7 @@ import {
   assuredProblem,
   loadAssuredLists,
   newAssuredDraft,
+  removeAssured,
   saveAssureds,
   updateAssureds,
   type AssuredDraft,
@@ -245,7 +246,7 @@ export default function AddVesselForm({
         }}
       />
       <form onSubmit={save} noValidate>
-        <fieldset disabled={!!added} className="plain-fieldset">
+        <fieldset disabled={!!added || saving} className="plain-fieldset">
           <div className="form-grid">
             <VesselParticularsFields
               value={data}
@@ -296,17 +297,8 @@ export default function AddVesselForm({
                       type="button"
                       className="btn-ghost btn-sm"
                       aria-label={`Remove assured ${i + 1}`}
-                      onClick={() =>
-                        setAssureds((list) =>
-                          list
-                            .filter((x) => x.key !== d.key)
-                            .map((x) =>
-                              x.fromKey === d.key
-                                ? { ...x, fromKey: '', name: d.name, address: '' }
-                                : x
-                            )
-                        )
-                      }
+                      disabled={saving || d.reading}
+                      onClick={() => setAssureds((list) => removeAssured(list, d.key))}
                     >
                       <X size={14} /> Remove
                     </button>
@@ -316,6 +308,7 @@ export default function AddVesselForm({
                   draft={d}
                   all={assureds}
                   lists={assuredLists}
+                  disabled={saving}
                   onChange={(update) => setAssureds((list) => updateAssureds(list, d.key, update))}
                 />
               </div>
@@ -326,6 +319,7 @@ export default function AddVesselForm({
             type="button"
             className="btn-secondary"
             style={{ marginTop: '16px' }}
+            disabled={saving}
             onClick={() => void addAssured()}
           >
             <Plus size={14} /> {assureds.length > 0 ? 'Add another assured' : 'Add an assured'}

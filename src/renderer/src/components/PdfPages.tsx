@@ -83,10 +83,16 @@ export function PageViewer({
       footer={
         <>
           {extra}
-          <button className="btn-secondary" disabled={page === 0} onClick={() => onPage(page - 1)}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={page === 0}
+            onClick={() => onPage(page - 1)}
+          >
             <ChevronLeft size={16} /> Previous
           </button>
           <button
+            type="button"
             className="btn-secondary"
             disabled={page === last}
             onClick={() => onPage(page + 1)}

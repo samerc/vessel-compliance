@@ -35,18 +35,20 @@ export default function AssuredFields({
   draft: d,
   all,
   lists,
+  disabled,
   onChange
 }: {
   draft: AssuredDraft
   /** Every assured of the form, this one included */
   all: AssuredDraft[]
   lists: AssuredLists
+  /** While saving */
+  disabled?: boolean
   onChange: (update: (d: AssuredDraft) => AssuredDraft) => void
 }): React.JSX.Element {
   const { hasPermission } = useAuth()
   const { showError } = useToast()
   const { showFile, preview } = useFilePreview()
-  const [reading, setReading] = useState(false)
   const [more, setMore] = useState(false)
   const set = (patch: Partial<AssuredDraft>): void => onChange((x) => ({ ...x, ...patch }))
 
@@ -82,7 +84,7 @@ export default function AssuredFields({
   const fileName = (p: string): string => p.replace(/^.*[\\/]/, '')
 
   const addPapers = async (files: File[]): Promise<void> => {
-    setReading(true)
+    set({ reading: true })
     try {
       const found = await window.api.analyzeEntityDocuments(d.type, await filePaths(files))
       onChange((x) => ({
@@ -92,12 +94,12 @@ export default function AssuredFields({
     } catch (e) {
       showError((e instanceof Error && e.message) || 'The files could not be read')
     } finally {
-      setReading(false)
+      set({ reading: false })
     }
   }
 
   return (
-    <div className="assured-fields">
+    <fieldset className="plain-fieldset assured-fields" disabled={disabled}>
       {d.error && <p className="field-error">{d.error}</p>}
       <div className="form-grid cols-2">
         <Field
@@ -306,7 +308,8 @@ export default function AssuredFields({
           <FileDrop
             variant="bar"
             multiple
-            busy={reading}
+            busy={!!d.reading}
+            disabled={disabled}
             busyText="Reading the files..."
             onFiles={(f) => void addPapers(f)}
             title="Drop all the papers here"
@@ -400,6 +403,6 @@ export default function AssuredFields({
         </div>
       )}
       {preview}
-    </div>
+    </fieldset>
   )
 }

@@ -39,6 +39,8 @@ export interface AssuredDraft {
   addressText: string
   papers: PaperCandidate[]
   paperChoice: Record<string, SameTypeChoice>
+  /** Files being read: they are not in `papers` yet */
+  reading?: boolean
   /** What is saved already, so a second try goes on from there */
   saved: { entityId?: string; addressId?: string; linkId?: string; addressSet?: boolean }
   error?: string
@@ -177,6 +179,36 @@ export function updateAssureds(
   )
 }
 
+/** One assured taken out. The first of those with the same new company takes the company over */
+export function removeAssured(list: AssuredDraft[], key: string): AssuredDraft[] {
+  const gone = list.find((x) => x.key === key)
+  const rest = list.filter((x) => x.key !== key)
+  const heir = rest.find((x) => x.fromKey === key)
+  if (!gone || !heir) return rest
+  const withAddress = (x: AssuredDraft): AssuredDraft =>
+    x.address === 'same'
+      ? { ...x, address: 'new', addressText: gone.addressText, addressLabel: gone.addressLabel }
+      : x
+  return rest.map((x) => {
+    if (x.key === heir.key)
+      return {
+        ...withAddress(x),
+        fromKey: '',
+        entityId: gone.entityId,
+        name: gone.name,
+        separate: gone.separate,
+        type: gone.type,
+        identifier: gone.identifier,
+        email: gone.email,
+        phone: gone.phone,
+        papers: gone.papers,
+        paperChoice: gone.paperChoice
+      }
+    if (x.fromKey !== key) return x
+    return { ...(heir.address === 'same' ? x : withAddress(x)), fromKey: heir.key }
+  })
+}
+
 /** Paper types of a company / person */
 export const typesFor = (lists: AssuredLists, type: string): EntityDocumentType[] =>
   lists.docTypes.filter((t) => t.entityScope === 'both' || t.entityScope === type)
@@ -221,6 +253,7 @@ export function assuredProblem(
   if (!d.name.trim()) return 'Enter the company or person'
   const who = d.name.trim()
   if (!d.role.trim()) return `Enter the role of ${who}`
+  if (d.reading) return `The papers of ${who} are still being read: wait a moment`
   if (d.saved.linkId) return paperProblem(d, lists)
   if (!d.entityId && !d.fromKey) {
     const same = sameNameEntities(lists.entities, d.name)
@@ -240,6 +273,19 @@ export function assuredProblem(
   }
   if (others.some((o) => companyKey(o) === companyKey(d) && sameRole(o.role, d.role)))
     return `${who} is entered twice as ${d.role.trim()}`
+  if (
+    !d.entityId &&
+    !d.fromKey &&
+    others.some(
+      (o) =>
+        !o.entityId &&
+        !o.fromKey &&
+        !o.saved.linkId &&
+        tidy(o.name) === tidy(d.name) &&
+        tidy(o.identifier) === tidy(d.identifier)
+    )
+  )
+    return `${who} is entered twice as a new company: in one of them, pick it from the list`
   if (d.address === 'new' && !d.addressText.trim()) return `Enter the address of ${who}`
   return paperProblem(d, lists)
 }
