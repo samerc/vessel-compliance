@@ -26,6 +26,8 @@ interface ParseRequest {
   filePath: string
   /** 'text': only the file's text (document filing guesses the type from it) */
   mode?: 'defects' | 'text'
+  /** 'text': characters returned at most (default TEXT_LIMIT) */
+  limit?: number
 }
 
 /** Text a filed document is matched on: enough for its title, not the whole file */
@@ -50,7 +52,7 @@ const port = {
   }
 }
 
-port.on(async ({ filePath, mode }) => {
+port.on(async ({ filePath, mode, limit }) => {
   try {
     const ext = path.extname(filePath).toLowerCase()
     const buffer = fs.readFileSync(filePath)
@@ -67,7 +69,7 @@ port.on(async ({ filePath, mode }) => {
           await parser.destroy().catch(() => {})
         }
       } else if (ext === '.docx') text = (await mammoth.extractRawText({ buffer })).value
-      port.post({ success: true, text: text.slice(0, TEXT_LIMIT) })
+      port.post({ success: true, text: text.slice(0, limit || TEXT_LIMIT) })
       port.close()
       if (utilityPort) setTimeout(() => process.exit(0), 1000)
       return

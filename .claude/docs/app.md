@@ -276,6 +276,9 @@ Configurable local↔network path mapping for users connecting via VPN:
 - **Settings stored in**: `app_settings` key `filePathSettings` (JSON: `{ localPath, networkPath }`)
 - **IPC**: `filePath:getSettings`, `filePath:setSettings`, `filePath:canonicalize`, `filePath:resolve`
 
+### Dates
+dd/mm/yyyy everywhere on screen and in reports (user 2026-12-23): `formatDate` (`utils/dateUtils`), `displayDates` (`src/shared/displayDates.ts`) for ISO dates inside stored texts, `<DateInput>` for every date field (lint rule; the native field follows the Windows format). Long dates ("May 1, 2026") only in the wording of issued documents; file names keep yyyy-mm-dd.
+
 ### What's New Modal & Release Notes Workflow
 
 Auto-shown modal after each update displaying the changelog:
@@ -319,7 +322,7 @@ Bootstrap + overlay architecture for code-only deployments without full installe
 - **Deploy script**: `scripts/deploy-update.js` — uses temp `.ps1` files, `--prerelease` flag, `--notes-file` for GitHub release
 - **Build numbers**: Auto-incrementing, version shown as `v7.6.7b3` format in sidebar
 - **Admin visibility**: Admin Panel → File Paths → Hot Updates section shows source/build/status
-- **Worker threads**: Worker thread loads parser from ASAR (not hot-update cache) to ensure `node_modules` access
+- **Workers** (2026-12-23): start every utility process with `forkWorker` (`src/main/workerProcess.ts`). It runs the running build's own copy through `workers/boot.ts`, which sets Node's module paths again: Electron clears NODE_PATH at process start, so a worker in the hot-update folder could not find mammoth / better-sqlite3. Before this the parser always came from the 8.1.0 installer (no text mode: types and vessels were never recognised from a document's content on installed PCs) and the sanctions search process failed and fell back to the main process. Exception: `sicOcr.js` still loads from the ASAR, so changes to it need an installer
 - **Isolation**: `electron-updater` configured with `allowPrerelease = false` + error handler ignores `code-latest`, so hot-updates and full updates do not interfere
 
 ### Export Save dialog remembers the folder

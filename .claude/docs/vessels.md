@@ -67,6 +67,11 @@ Vessel and entity documents keep their earlier files as LINKS (never copies; a f
 - Merging entities moves the source's history to the target (and keeps the source's file there when the target has its own); `remapAllFilePaths` remaps history paths (and `entity_documents`, which it missed before)
 - IPC `docHistory:list(ownerType, ownerIds[])`, `docHistory:restore(historyId)`
 
+### Expiry date read from the file (2026-12-23)
+- `docFiling:readExpiry(path)` -> `{ date, words, scan } | null`, called by the Document dates window and per row by the filing window AFTER they open: never holds them up, never replaces a date the user typed. The date is filled in with the words it came from; the user checks and saves. Annual types are left out
+- `findExpiryDate` (`src/shared/expiryDate.ts`, pure): only a date that belongs to an expiry label (English / French), day first; tables are matched label by label. Two different expiry dates, captions under their dates, a column of dates, or an expiry not after the issue date = nothing. A wrong date is worse than none; never uses the file name
+- A PDF with almost no text or a jpg / png goes through the SIC letter OCR (first 2 pages, one file at a time as a timeout stops the shared reader). Needs the 8.1.0 installer. Not yet tried on real certificates
+
 ### Vessel Document Expiry (Documents tab table; the card view `VesselDocumentsView` was removed 2026-12-04)
 
 - **Expiry clear button**: explicit `×` (`X` icon, 18px circle) button renders next to the expiry date input when a date is set; calls `updateVesselDocumentExpiry(..., null)` directly. Chromium date input native clear is unreliable for controlled React inputs.
@@ -87,7 +92,7 @@ The audit loop in `updateVessel` has two special normalizations:
 - **Sanctions Column**: OfacBadge displayed in separate column (not inline with vessel name)
 - **Flag Icons**: Flag state shown as icon next to vessel name using `flag-icons` CSS package. Hover tooltip shows `Name (ISO3)` e.g. "Panama (PAN)" (also on the VesselDetail header flag).
 - **Customer (Legacy) column removed**: customer is policy-level now; the column, its inline editor, and the customer-type modal were deleted from VesselManager.
-- **Quick Register (Add Vessel)**: customer field removed; Cancel sits next to Register inside the form (header button is open-only); fleet field is a searchable + sorted combobox with inline "Create Fleet", rendered via `createPortal` to avoid clipping by the card.
+- **New vessel** (`AddVesselForm.tsx`, 2026-12-23): one form with all particulars, class and fleet, plus "Paste from email" (`parseVesselText`). `addVessel` saves the row and its class links in one transaction and returns the stored record. The fields and the paste window (`VesselParticulars.tsx`, `utils/vesselParticulars.ts`) are shared with the quotation's typed vessels. A quotation keeps a flag / type / class that is in no list as text; a vessel record links to the lists, so `resolveParticulars` refuses it (hint under the field, error on save), never drops it. "NK / INTLREG" = two societies.
 - **VesselDetail "Copy details" button**: copies `M/V <name>, Type <type>, Flag <flag>, Built <year>, GT <gt>, IMO <imo>`.
 
 ### Custom Vessel Document Types
@@ -151,7 +156,8 @@ Vessel type stored as FK reference, not text. Renaming a type in settings auto-r
 ### Vessel and document input checks (A-Z test 2026-12-23)
 
 - `addVessel` / `updateVessel` (adapter): name trimmed and required, IMO stored by `normalizeImo` ("IMO 9074729" = 9074729), an IMO of another vessel is refused naming that vessel (on edit only when the IMO changed: `assertImoFree`). The vessel page also refuses a built / rebuilt year outside 1900 to next 5 years and a GT of 0 or less (`particularsProblem`)
-- Set inactive / Set active on the vessel page ask first when policies follow (active ones become inactive; ALL inactive ones become active again), listing them
+- Set inactive lists the active policies that become inactive. Set active (`ReactivateVesselsModal`, same for one vessel and bulk) lists the inactive policies to tick: those still in force are ticked, ended ones are not; only the ticked ones come back (`bulkSetVesselStatus(..., restorePolicyIds)`, one transaction). `updateVessel` no longer restores policies by itself
+- Documents tile, filter chips and the vessel list count the same rows (`docCounts` in VesselDetail, custom types included; a file gone from disk = missing). The first file linked is in the Activity ("X linked")
 - `fileProblem` (main): an empty file or a .pdf without a PDF header is refused by `fileTypes:validateFile` and shown as blocked in the filing window
 - Document dates: year 1950 to 2100 (`assertDocumentDate`); an untouched inline date saves nothing
 - Duplicated documents: dates and file changes go to the row by its id (`docId` / `doc.id`), before it was the first row of the type

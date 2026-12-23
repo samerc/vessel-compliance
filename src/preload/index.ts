@@ -80,6 +80,7 @@ const api: Api = {
   docFilingVesselInfo: (vesselId: string) => ipcRenderer.invoke('docFiling:vesselInfo', vesselId),
   docFilingAnalyze: (vesselId: string | null, paths: string[]) =>
     ipcRenderer.invoke('docFiling:analyze', vesselId, paths),
+  docFilingReadExpiry: (path: string) => ipcRenderer.invoke('docFiling:readExpiry', path),
   docFilingFile: (vesselId: string, folder: string, items) =>
     ipcRenderer.invoke('docFiling:file', vesselId, folder, items),
   updateVesselDocumentExpiry: (vesselId, docTypeId, expiryDate, docId) =>

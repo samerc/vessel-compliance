@@ -1,0 +1,189 @@
+/**
+ * Reads the expiry date out of a certificate's text. Careful on purpose: a date counts only when it
+ * belongs to an expiry label ("valid until", "date of expiry"...); two different expiry dates, or a
+ * layout where the date may belong to another label (issue, survey), give nothing. A wrong date is
+ * worse than an empty field.
+ */
+export interface FoundExpiry {
+  /** yyyy-mm-dd */
+  date: string
+  /** The words it was read from, shown to the user */
+  words: string
+}
+
+const MONTHS: [string, number][] = [
+  ['jan(?:uary|vier)?', 1],
+  ['feb(?:ruary)?|f[ée]v(?:rier)?', 2],
+  ['mar(?:ch|s)?', 3],
+  ['apr(?:il)?|avr(?:il)?', 4],
+  ['may|mai', 5],
+  ['june?|juin', 6],
+  ['july?|juil(?:let)?', 7],
+  ['aug(?:ust)?|ao[uû]t', 8],
+  ['sept?(?:ember|embre)?', 9],
+  ['oct(?:ober|obre)?', 10],
+  ['nov(?:ember|embre)?', 11],
+  ['dec(?:ember)?|d[ée]c(?:embre)?', 12]
+]
+const MONTH = MONTHS.map(([m]) => m).join('|')
+const monthNumber = (t: string): number =>
+  MONTHS.find(([re]) => new RegExp(`^(?:${re})$`, 'i').test(t))?.[1] || 0
+
+const DATE = new RegExp(
+  [
+    '(?<!\\d)(?<y1>\\d{4})[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?!\\d)',
+    '(?<![\\d/.-])(?<d2>\\d{1,2})\\s?[-/.]\\s?(?<m2>\\d{1,2})\\s?[-/.]\\s?(?<y2>\\d{4})(?!\\d)',
+    `(?<!\\d)(?<d3>\\d{1,2})(?:st|nd|rd|th|er)?(?:\\s+day)?(?:\\s+of)?[\\s.,/-]*(?<m3>${MONTH})(?![a-z])[\\s.,/-]*(?<y3>\\d{4}|\\d{2})(?!\\d)`,
+    `(?<![a-z])(?<m4>${MONTH})(?![a-z])[\\s.]*(?<d4>\\d{1,2})(?:st|nd|rd|th)?[\\s,.]+(?<y4>\\d{4})(?!\\d)`
+  ].join('|'),
+  'gi'
+)
+
+/** Labels of the expiry date. "valid from X to Y" is a range: its second date counts */
+const EXPIRY =
+  /valid(?:ity)?\s+from|(?:date\s+of\s+)?expir(?:y|es|ation|ing)(?:\s+date|\s+on)?|valid\s+(?:until|till|til|up\s*to|to|thru|through)|validity(?:\s+(?:date|until|till|to|period))?|not\s+valid\s+after|valable\s+jusqu['’]?\s*(?:au|à)?|date\s+d['’]expiration|date\s+of\s+validity/gi
+/** Labels of any other date */
+const OTHER =
+  /(?:date\s+of\s+|date\s+)?(?:issue[d]?|issuance)(?:\s+(?:date(?!\s+(?:of|d['’]))|on|at))?|d[ée]livr[ée]e?|date\s+of\s+[a-z]+|dated|(?:initial|last|annual|periodical|intermediate|renewal|special|completion|anniversary|survey|audit|verification|inspection|build|built|keel|birth|registration|registered|stamp|signature|signed|due|effective|commencement|inception|from)\b(?:\s+(?:of|the|on|date(?!\s+(?:of|d['’]))|survey|audit|verification|inspection|due))*/gi
+
+/** Words that may stand between a label and its date */
+const FILLER =
+  /\b(?:date|on|of|this|the|is|at|to|until|till|up|midnight|noon|gmt|utc|lt|local|time|certificate|document|interim|dd|mm|yyyy|yy|day|month|year|le|au|du|and|including|inclusive|expiry|validity)\b/gi
+
+interface Token {
+  kind: 'E' | 'X' | 'D'
+  at: number
+  end: number
+  text: string
+  date?: string
+  range?: boolean
+}
+
+function readDate(m: RegExpMatchArray): string {
+  const g = m.groups || {}
+  const y = g.y1 || g.y2 || g.y3 || g.y4
+  let mo = g.m1 || g.m2 ? Number(g.m1 || g.m2) : monthNumber(g.m3 || g.m4 || '')
+  let d = Number(g.d1 || g.d2 || g.d3 || g.d4)
+  // Day first, unless only month/day/year is possible (05/13/2027)
+  if (g.m2 && mo > 12 && d <= 12) [d, mo] = [mo, d]
+  const year = Number(y) < 100 ? 2000 + Number(y) : Number(y)
+  const real = new Date(year, mo - 1, d)
+  if (real.getFullYear() !== year || real.getMonth() !== mo - 1 || real.getDate() !== d) return ''
+  if (year < 1950 || year > 2100) return ''
+  return `${year}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+export function findExpiryDate(input: string): FoundExpiry | null {
+  const text = String(input || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u00a0\t]/g, ' ')
+  const tokens: Token[] = []
+  const free = (at: number, end: number): boolean => !tokens.some((t) => at < t.end && end > t.at)
+  for (const m of text.matchAll(DATE)) {
+    const date = readDate(m)
+    tokens.push({ kind: 'D', at: m.index, end: m.index + m[0].length, text: m[0], date })
+  }
+  for (const m of text.matchAll(EXPIRY)) {
+    const end = m.index + m[0].length
+    if (/[a-z]/i.test(text[m.index - 1] || '') || !free(m.index, end)) continue
+    tokens.push({ kind: 'E', at: m.index, end, text: m[0], range: /from$/i.test(m[0]) })
+  }
+  for (const m of text.matchAll(OTHER)) {
+    const end = m.index + m[0].length
+    if (/[a-z]/i.test(text[m.index - 1] || '') || !free(m.index, end)) continue
+    tokens.push({ kind: 'X', at: m.index, end, text: m[0] })
+  }
+  tokens.sort((a, b) => a.at - b.at)
+
+  /** Only filler between two tokens; `max` characters at most */
+  const near = (a: Token | undefined, b: Token | undefined, max = 90): boolean => {
+    if (!a || !b || b.at - a.end > max) return false
+    return !/[a-z]/i.test(text.slice(a.end, b.at).replace(FILLER, ' '))
+  }
+  const sameLine = (a: Token, b: Token): boolean => !text.slice(a.end, b.at).includes('\n')
+
+  const found: { date: string; at: number; end: number }[] = []
+  let doubt = false
+  tokens.forEach((e, i) => {
+    if (e.kind !== 'E') return
+    // The labels standing together with this one (a table's header), then the dates after them
+    let first = i
+    while (first > 0 && tokens[first - 1].kind !== 'D' && near(tokens[first - 1], tokens[first]))
+      first--
+    let next = i + 1
+    while (
+      next < tokens.length &&
+      tokens[next].kind !== 'D' &&
+      near(tokens[next - 1], tokens[next])
+    )
+      next++
+    const labels = next - first
+    const dates: Token[] = []
+    while (tokens[next]?.kind === 'D' && near(tokens[next - 1], tokens[next]))
+      dates.push(tokens[next++])
+    if (dates.length === 0) return
+
+    let hit: Token | undefined
+    if (e.range) {
+      // From X to Y
+      if (next - dates.length === i + 1) hit = dates[1]
+    } else if (labels === 1) {
+      // "Validity: 01/01/2026 - 31/12/2026" is a range too
+      const range =
+        dates[1] &&
+        /^\s*(?:-|–|—|to|until|till|au)\s*$/i.test(text.slice(dates[0].end, dates[1].at))
+      hit = range ? dates[1] : dates[0]
+      // A column of dates under one label (a crew list)
+      if (!range && dates.length > 1 && !sameLine(e, dates[0])) {
+        doubt = true
+        return
+      }
+    } else if (dates.length >= labels) hit = dates[i - first]
+    else if (next - dates.length === i + 1 && sameLine(e, dates[0])) hit = dates[0]
+    if (!hit) return
+
+    // Captions written under their dates: the date after this label belongs to the next caption
+    if (labels === 1 && !e.range && !sameLine(e, hit)) {
+      const before = tokens[i - 1]
+      const beforeThat = tokens[i - 2]
+      const after = tokens[tokens.indexOf(hit) + 1]
+      if (
+        before?.kind === 'D' &&
+        near(before, e) &&
+        !(beforeThat && beforeThat.kind !== 'D' && near(beforeThat, before)) &&
+        after &&
+        near(hit, after)
+      ) {
+        doubt = true
+        return
+      }
+    }
+    if (hit.date) found.push({ date: hit.date, at: e.at, end: hit.end })
+    else doubt = true
+  })
+
+  const dates = new Set(found.map((f) => f.date))
+  if (doubt || dates.size !== 1) return null
+  const { date, at, end } = found[0]
+  const year = Number(date.slice(0, 4))
+  if (year < 2000 || year > 2060) return null
+  // An expiry not after the date of issue was misread
+  const issued = tokens.filter(
+    (t, i) =>
+      t.kind === 'D' &&
+      t.date &&
+      tokens[i - 1]?.kind === 'X' &&
+      /issu|livr/i.test(tokens[i - 1].text) &&
+      near(tokens[i - 1], t)
+  )
+  if (issued.some((t) => (t.date as string) >= date)) return null
+  // Other dates in between (a table) are left out
+  const label = tokens.find((t) => t.at === at) as Token
+  const between = tokens.some((t) => t.at > at && t.end < end)
+  const words = (
+    between ? `${label.text} ... ${tokens.find((t) => t.end === end)?.text}` : text.slice(at, end)
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+  return { date, words: words.length > 90 ? `${words.slice(0, 40)}...${words.slice(-40)}` : words }
+}

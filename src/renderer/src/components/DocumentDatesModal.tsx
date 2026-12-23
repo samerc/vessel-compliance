@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CalendarClock } from 'lucide-react'
 import { Field, Modal, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
@@ -12,6 +12,8 @@ export interface DocumentDatesRequest {
   /** Annual documents follow the P&I end date for compliance */
   annualRenewal?: boolean
   piEndDate?: string
+  /** The linked file: its expiry date is read from it when it is clear */
+  filePath?: string
 }
 
 interface Props {
@@ -33,6 +35,27 @@ export default function DocumentDatesModal({
   const [received, setReceived] = useState(localTodayISO())
   const [expiry, setExpiry] = useState('')
   const [saving, setSaving] = useState(false)
+  // Expiry read from the file, filled in unless the user was faster
+  const toRead = request.annualRenewal ? undefined : request.filePath
+  const [reading, setReading] = useState(!!toRead)
+  const [read, setRead] = useState<{ date: string; words: string; scan: boolean } | null>(null)
+  const touched = useRef(false)
+  useEffect(() => {
+    if (!toRead) return
+    let alive = true
+    window.api
+      .docFilingReadExpiry(toRead)
+      .then((r) => {
+        if (!alive || !r?.date) return
+        setRead(r)
+        if (!touched.current) setExpiry(r.date)
+      })
+      .catch(() => {})
+      .finally(() => alive && setReading(false))
+    return () => {
+      alive = false
+    }
+  }, [toRead])
 
   const save = async (): Promise<void> => {
     setSaving(true)
@@ -100,19 +123,38 @@ export default function DocumentDatesModal({
           hint={
             request.annualRenewal
               ? 'Annual: compliance follows the P&I end date'
-              : 'Leave empty if it does not expire'
+              : read
+                ? undefined
+                : reading
+                  ? 'Reading the date from the file...'
+                  : 'Leave empty if it does not expire'
           }
         >
           <DateInput
             id="doc-dates-expiry"
             value={expiry}
-            onChange={(e) => setExpiry(e.target.value)}
+            onChange={(e) => {
+              touched.current = true
+              setExpiry(e.target.value)
+            }}
             min="1900-01-01"
             max="2100-12-31"
             autoFocus
           />
         </Field>
       </div>
+      {read && (
+        <div style={{ marginTop: '10px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+          {read.scan ? 'Read from the scan' : 'Read from the file'}: &quot;{read.words}&quot;.{' '}
+          {expiry === read.date ? (
+            'Please check it.'
+          ) : (
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setExpiry(read.date)}>
+              Use {formatDate(read.date)}
+            </button>
+          )}
+        </div>
+      )}
       {request.annualRenewal && request.piEndDate && (
         <div style={{ marginTop: '10px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
           P&I end date: {formatDate(request.piEndDate)}{' '}

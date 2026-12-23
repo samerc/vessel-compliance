@@ -27,8 +27,21 @@ export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
     update: 'renewal-increase',
-    date: '2026-12-22',
+    date: '2026-12-23',
     items: [
+      {
+        tag: 'New',
+        text: 'Add Vessel takes all the details in one form: flag, type, year, GT, class, call sign and fleet. Paste from email fills it from the text a broker or owner sent.',
+        featureId: 'new-vessel'
+      },
+      {
+        tag: 'New',
+        text: 'When you link a certificate, the app reads its expiry date from the file, scans included, and fills it in with the words it found. Check it, then save. When the date is not clear the field stays empty.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Setting a vessel active again asks which of its policies come back; those still in force are ticked.'
+      },
       {
         tag: 'New',
         text: 'Signed scan (vessel page, Policies tab, for policies made outside the app): retrieve the signed set from your scan folder, split it, drag each document onto its type, and save everything at once. The files are named and put in the PDF folder of the policy, and the T&C are added behind the policy with the page numbers continuing. Prepare email then opens the covering email in Outlook with the files attached: the survey warranties, instalment dates and missing documents are filled in the app, and you add the recipients and send it. Document types, file names and the email texts are set in Policy Settings, Signed Scans; your scan folder in My Profile.',

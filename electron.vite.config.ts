@@ -12,6 +12,7 @@ export default defineConfig({
         input: {
           bootstrap: resolve(__dirname, 'src/main/bootstrap.ts'),
           index: resolve(__dirname, 'src/main/index.ts'),
+          workerBoot: resolve(__dirname, 'src/main/workers/boot.ts'),
           parser: resolve(__dirname, 'src/main/workers/parser.ts'),
           sicOcr: resolve(__dirname, 'src/main/workers/sicOcr.ts'),
           sanctionsSearch: resolve(__dirname, 'src/main/workers/sanctionsSearch.ts')

@@ -38,6 +38,11 @@ type Row = DocFilingCandidate & {
   choice: string
   vesselChoice: string
   expiry: string
+  /** Expiry date read from the file */
+  read?: { date: string; words: string; scan: boolean }
+  reading?: boolean
+  /** The user typed the expiry (or cleared it) */
+  typed?: boolean
   result?: string
 }
 
@@ -60,7 +65,13 @@ function FilingReview({
 }): React.JSX.Element {
   const { showError, showSuccess, showToast } = useToast()
   const [rows, setRows] = useState<Row[]>(() =>
-    files.map((f) => ({ ...f, choice: f.typeId || '', vesselChoice: f.vesselId || '', expiry: '' }))
+    files.map((f) => ({
+      ...f,
+      choice: f.typeId || '',
+      vesselChoice: f.vesselId || '',
+      expiry: '',
+      reading: !f.error
+    }))
   )
   const [info, setInfo] = useState(vesselInfo)
   const [folders, setFolders] = useState<Record<string, string | null>>(() =>
@@ -84,6 +95,39 @@ function FilingReview({
       alive = false
     }
   }, [fixedVessel])
+
+  // Expiry dates, read one file after the other while the list is reviewed; a typed date stays
+  const filingRef = useRef(false)
+  useEffect(() => {
+    let alive = true
+    const run = async (): Promise<void> => {
+      for (const f of files) {
+        if (f.error) continue
+        if (!alive || filingRef.current) return
+        const read = await window.api.docFilingReadExpiry(f.path).catch(() => null)
+        if (!alive || filingRef.current) return
+        setRows((rs) =>
+          rs.map((x) =>
+            x.path !== f.path
+              ? x
+              : {
+                  ...x,
+                  reading: false,
+                  read: read?.date ? read : undefined,
+                  expiry: read?.date && !x.typed ? read.date : x.expiry
+                }
+          )
+        )
+      }
+    }
+    void run()
+    return () => {
+      alive = false
+    }
+  }, [files])
+  // Annual documents expire with the P&I policy: a date read from them is not used
+  const isAnnual = (r: Row): boolean => !!docTypes.find((t) => t.id === r.choice)?.annualRenewal
+  const expiryOf = (r: Row): string => (isAnnual(r) && !r.typed ? '' : r.expiry)
 
   const typesOf = (vesselId: string): { id: string; name: string }[] => [
     ...docTypes.map((t) => ({ id: t.id, name: t.name })),
@@ -147,6 +191,9 @@ function FilingReview({
 
   const file = async (): Promise<void> => {
     setFiling(true)
+    // Dates still being read are not filled in any more
+    filingRef.current = true
+    setRows((rs) => rs.map((x) => ({ ...x, reading: false })))
     try {
       const results: DocFilingResult[] = []
       for (const vid of groups)
@@ -159,7 +206,7 @@ function FilingReview({
               .map((r) => ({
                 path: r.path,
                 documentTypeId: r.choice,
-                expiryDate: r.expiry || null
+                expiryDate: expiryOf(r) || null
               }))
           ))
         )
@@ -383,11 +430,27 @@ function FilingReview({
                   </td>
                   <td>
                     {!r.error && r.choice && r.choice !== 'skip' && (
-                      <DateInput
-                        value={r.expiry}
-                        onChange={(e) => setRow(r.path, { expiry: e.target.value })}
-                        aria-label={`Expiry date of ${r.name}`}
-                      />
+                      <>
+                        <DateInput
+                          value={expiryOf(r)}
+                          onChange={(e) => setRow(r.path, { expiry: e.target.value, typed: true })}
+                          aria-label={`Expiry date of ${r.name}`}
+                        />
+                        {!isAnnual(r) && (r.reading || r.read) && !filing && (
+                          <div
+                            style={{
+                              fontSize: '0.75rem',
+                              color: 'var(--text-secondary)',
+                              marginTop: '4px',
+                              maxWidth: '220px'
+                            }}
+                          >
+                            {r.read
+                              ? `${r.read.scan ? 'Scan' : 'File'}: "${r.read.words}"`
+                              : 'Reading the date...'}
+                          </div>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>

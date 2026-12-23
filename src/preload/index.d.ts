@@ -303,6 +303,9 @@ export interface Api {
   /** A vessel's folder (or a suggestion), custom types and linked files */
   docFilingVesselInfo: (vesselId: string) => Promise<DocFilingVesselInfo>
   /** Moves each file into the folder, renames and links it (the folder is remembered) */
+  docFilingReadExpiry: (
+    path: string
+  ) => Promise<{ date: string; words: string; scan: boolean } | null>
   docFilingFile: (
     vesselId: string,
     folder: string,

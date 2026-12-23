@@ -1,5 +1,4 @@
-import { utilityProcess } from 'electron'
-import { join } from 'path'
+import { forkWorker } from '../workerProcess'
 import { sanctionsService, type SearchOptions } from './SanctionsService'
 
 type SearchOutput = ReturnType<typeof sanctionsService.search>
@@ -29,11 +28,7 @@ export function stopSanctionsSearchProcess(): void {
 }
 
 function start(): Electron.UtilityProcess {
-  // Same build as this file (hot-update or installed): never the installer's older copy
-  const c = utilityProcess.fork(join(__dirname, 'sanctionsSearch.js'), [], {
-    serviceName: 'Sanctions search',
-    stdio: 'pipe'
-  })
+  const c = forkWorker('sanctionsSearch.js', 'Sanctions search')
   let stderr = ''
   c.stderr?.on('data', (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-2000)

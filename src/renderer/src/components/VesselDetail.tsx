@@ -329,7 +329,7 @@ export default function VesselDetail({
     }
     if (result.renameError) showToast(result.renameError, 'warning')
     await loadDocuments()
-    askDocDates(docTypeId)
+    askDocDates(docTypeId, result.filePath)
   }
 
   const handleToggleRequired = async (docTypeId: string): Promise<void> => {
@@ -415,7 +415,7 @@ export default function VesselDetail({
   const [editingReceived, setEditingReceived] = useState<Record<string, string>>({})
   // Asked after a file is linked or replaced (table view): its received and expiry dates
   const [docDatesRequest, setDocDatesRequest] = useState<DocumentDatesRequest | null>(null)
-  const askDocDates = (docTypeId: string): void => {
+  const askDocDates = (docTypeId: string, filePath?: string): void => {
     const type = docTypes.find((t) => t.id === docTypeId)
     const piEndDate = resolveEffectivePolicyExpiry(dynamicPolicies || []) || undefined
     // Annual documents expire with the policy: no date to ask (received = today already)
@@ -429,7 +429,8 @@ export default function VesselDetail({
       documentName:
         type?.name || customDocTypes.find((c) => c.id === docTypeId)?.name || 'The document',
       annualRenewal: !!type?.annualRenewal,
-      piEndDate
+      piEndDate,
+      filePath
     })
   }
   // Inline date edits of the table view: confirmed with a toast, failures reported

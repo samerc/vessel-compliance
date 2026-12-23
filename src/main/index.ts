@@ -122,6 +122,8 @@ import type {
   SignedScanResult,
   SignedScanTarget
 } from '../shared/signedScan'
+import { findExpiryDate, type FoundExpiry } from '../shared/expiryDate'
+import { forkWorker } from './workerProcess'
 import { screenParties, screeningAllows, screeningStatus } from './services/partyScreening'
 import Store from 'electron-store'
 import { createPool, type RowDataPacket } from 'mysql2/promise'
@@ -135,18 +137,15 @@ type DefectParseResult = { success: boolean; defects?: ParsedDefect[]; error?: s
 /**
  * Runs one request in the file reader (src/main/workers/parser.ts): a separate utility PROCESS,
  * not a worker thread - pdf.js inside a worker thread of the main process crashed the whole app
- * (native crash) on repeated PDF imports. If it dies only that request fails. Always loaded from
- * the ASAR so its node_modules (pdf-parse, mammoth) resolve.
+ * (native crash) on repeated PDF imports. If it dies only that request fails.
  */
 function runFileReader<T extends { success: boolean; error?: string }>(
-  message: { filePath: string; mode?: 'defects' | 'text' },
+  message: { filePath: string; mode?: 'defects' | 'text'; limit?: number },
   serviceName: string,
   timeoutMs = 60000
 ): Promise<T> {
-  const asarParserPath = join(app.getAppPath(), 'out', 'main', 'parser.js')
-  const parserPath = existsSync(asarParserPath) ? asarParserPath : join(__dirname, 'parser.js')
   return new Promise<T>((resolve) => {
-    const child = utilityProcess.fork(parserPath, [], { serviceName, stdio: 'pipe' })
+    const child = forkWorker('parser.js', serviceName)
     let stderr = ''
     child.stderr?.on('data', (d: Buffer) => {
       stderr = (stderr + d.toString()).slice(-2000)
@@ -2144,6 +2143,56 @@ app.whenReady().then(() => {
       for (const vid of new Set(files.map((f) => f.vesselId).filter(Boolean) as string[]))
         info[vid] = await filingVesselInfo(vid)
       return { files, vessels: info }
+    }
+  )
+
+  // The expiry date written in a file, when it is clear (null otherwise). Asked after the dates or
+  // filing window is open, so a slow file never holds it up. A scan (a PDF without text, a photo)
+  // goes through the letter reader, one file at a time: a second one waiting there could time out
+  // and stop it.
+  let expiryScans: Promise<unknown> = Promise.resolve()
+  safeHandle(
+    'docFiling:readExpiry',
+    async (event, path: string): Promise<(FoundExpiry & { scan: boolean }) | null> => {
+      await requirePermission(event, 'documents:upload')
+      const file = resolveFilePath(String(path || ''))
+      const ext = extname(file).toLowerCase()
+      const photo = ['.jpg', '.jpeg', '.png'].includes(ext)
+      if (!photo && ext !== '.pdf' && ext !== '.docx') return null
+      const size = await fsStat(file).then(
+        (st) => st.size,
+        () => 0
+      )
+      if (size <= 0 || size >= 30 * 1024 * 1024) return null
+      if (!photo) {
+        const read = await runFileReader<{ success: boolean; text?: string; error?: string }>(
+          { filePath: file, mode: 'text', limit: 20000 },
+          'Document expiry',
+          20000
+        )
+        const text = (read.success && read.text) || ''
+        // A scanned page has no letters, or only a stamp's
+        if (ext === '.docx' || (text.match(/\p{L}/gu) || []).length >= 80) {
+          const hit = findExpiryDate(text)
+          return hit && { ...hit, scan: false }
+        }
+      }
+      const scan = expiryScans.then(async () => {
+        for (let page = 0; page < 2; page++) {
+          const r = await sicOcrRequest({ filePath: file, page, rotation: 0 })
+          const hit = findExpiryDate(r.lines.map((l) => l.text).join('\n'))
+          if (hit) return { ...hit, scan: true }
+          if (r.pageCount < 2) break
+        }
+        return null
+      })
+      expiryScans = scan.catch(() => null)
+      try {
+        return await scan
+      } catch (e) {
+        console.error('[documents] expiry not read from the scan:', e)
+        return null
+      }
     }
   )
 
