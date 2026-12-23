@@ -25,7 +25,7 @@ export interface ScanPageReading {
 }
 
 const NUMBER = /(?<![A-Z0-9])([A-Z])\s?(\d{8})(?!\d)/
-/** A policy's title that ends with its number: also a cut or mistyped one (P2621, C262010042) */
+/** A policy's title that ends with its number: also a cut or mistyped one (P2600, C260000001 with a digit too many) */
 const TITLE_NUMBER = /\b(?:CERTIFICATE|COVER|POLICY|REINSURANCE)\s+([A-Z])\s?(\d{4,12})\W{0,3}$/
 /** "MARINE CARGO POLICY", its number further down */
 const CARGO_TITLE = /^\W{0,3}(?:MARINE\s+)?CARGO\s+(?:POLICY|CERTIFICATE|COVER)\W{0,3}$/
