@@ -555,6 +555,13 @@ button[class*='btn-']:active {
   vertical-align: middle;
 }
 
+/* Many columns (vessel documents beside the notes panel) */
+.table-wrap table.data-table.data-table-tight th,
+.table-wrap table.data-table.data-table-tight td {
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+
 .data-table tbody tr:last-child td {
   border-bottom: none;
 }

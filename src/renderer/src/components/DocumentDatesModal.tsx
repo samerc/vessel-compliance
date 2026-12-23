@@ -3,6 +3,7 @@ import { CalendarClock } from 'lucide-react'
 import { Field, Modal } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
+import { localTodayISO } from '../../../shared/renewal'
 
 export interface DocumentDatesRequest {
   vesselId: string
@@ -29,7 +30,7 @@ export default function DocumentDatesModal({
   onSaved
 }: Props): React.JSX.Element {
   const { showSuccess, showError } = useToast()
-  const [received, setReceived] = useState(new Date().toISOString().split('T')[0])
+  const [received, setReceived] = useState(localTodayISO())
   const [expiry, setExpiry] = useState('')
   const [saving, setSaving] = useState(false)
 

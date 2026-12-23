@@ -346,7 +346,14 @@ export default function VesselManager({
 
   const handleAddVessel = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!newVessel.name || (!newVessel.imo.trim() && !newVessel.registry.trim())) return
+    if (!newVessel.name.trim() || (!newVessel.imo.trim() && !newVessel.registry.trim())) {
+      showError(
+        !newVessel.name.trim()
+          ? 'Enter the vessel name'
+          : 'Enter the IMO number or, for a vessel without one, its registry number'
+      )
+      return
+    }
 
     setIsAdding(true)
     try {
@@ -355,7 +362,7 @@ export default function VesselManager({
       if (scan.warning) showError(scan.warning)
 
       const result = await window.api.addVessel({
-        name: newVessel.name,
+        name: newVessel.name.trim(),
         imoNumber: newVessel.imo.trim(),
         registryNumber: newVessel.registry.trim() || undefined,
         fleetId: newVessel.fleetId,

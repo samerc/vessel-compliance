@@ -16,6 +16,7 @@ import {
 } from '../../../shared/types'
 import { resolveEffectivePolicyExpiry } from '../utils/policyUtils'
 import { formatDate } from '../utils/dateUtils'
+import { vesselNumber } from '../../../shared/vesselNumbers'
 import { getReportSettings, getReportText, reportTextParagraphs } from './ReportSettingsService'
 
 // Guard against IPC error objects (safeHandle returns { error:true } on failure)
@@ -477,7 +478,8 @@ export const ReportService = {
     doc.text(vessel.name, 14, 58)
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(11)
-    doc.text(`IMO Number: ${vessel.imoNumber}`, 14, 65)
+    const number = vesselNumber(vessel.imoNumber, vessel.registryNumber)
+    doc.text(`${number.label}: ${number.value}`, 14, 65)
 
     // Summary Box
     doc.setDrawColor(200, 200, 200)

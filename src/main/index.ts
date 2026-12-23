@@ -74,10 +74,12 @@ import {
   copyFile,
   rename as fsRename,
   unlink as fsUnlink,
+  open as fsOpen,
   writeFile as fsWriteFile,
   mkdir as fsMkdir,
   stat as fsStat
 } from 'fs/promises'
+import { localTodayISO } from '../shared/renewal'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { db } from './mysql/adapter'
@@ -518,6 +520,24 @@ async function linkVesselDocument(
       user.username
     ).catch(() => {})
   return { filePath: doc.filePath, renameError: named.renameError }
+}
+
+/** An empty or damaged file is refused before it is linked ('' = fine) */
+async function fileProblem(filePath: string): Promise<string> {
+  let file: Awaited<ReturnType<typeof fsOpen>> | undefined
+  try {
+    file = await fsOpen(resolveFilePath(filePath), 'r')
+    const head = Buffer.alloc(1024)
+    const { bytesRead } = await file.read(head, 0, 1024, 0)
+    if (bytesRead === 0) return 'The file is empty (0 bytes)'
+    if (extname(filePath).toLowerCase() === '.pdf' && !head.includes('%PDF'))
+      return 'This is not a readable PDF: the file is damaged'
+    return ''
+  } catch {
+    return '' // gone or locked: the upload itself says so
+  } finally {
+    await file?.close().catch(() => {})
+  }
 }
 
 /**
@@ -1276,6 +1296,8 @@ app.whenReady().then(() => {
     }
     const result: { valid: boolean; reason?: string; canonicalPath?: string } =
       await db.validateFileExtension(filePath)
+    const unreadable = result.valid ? await fileProblem(filePath) : ''
+    if (unreadable) return { valid: false, reason: unreadable }
     // Return canonical path alongside validation so drag-drop uploads use DB-canonical paths
     if (result.valid) result.canonicalPath = canonicalizeFilePath(filePath)
     return result
@@ -2071,7 +2093,8 @@ app.whenReady().then(() => {
       for (const path of (Array.isArray(paths) ? paths : []).slice(0, 50)) {
         const name = basename(path)
         const allowed = await db.validateFileExtension(path)
-        if (!allowed.valid) {
+        const unreadable = allowed.valid ? await fileProblem(path) : ''
+        if (!allowed.valid || unreadable) {
           files.push({
             path,
             name,
@@ -2079,7 +2102,7 @@ app.whenReady().then(() => {
             source: null,
             vesselId,
             vesselSource: vesselId ? 'given' : null,
-            error: allowed.reason
+            error: allowed.reason || unreadable
           })
           continue
         }
@@ -2151,13 +2174,14 @@ app.whenReady().then(() => {
           const existing = current.find((d) => d.documentTypeId === item.documentTypeId)
           const type = docTypes.find((t) => t.id === item.documentTypeId)
           const linked = await linkVesselDocument(user, {
+            id: existing?.id,
             vesselId,
             documentTypeId: item.documentTypeId,
             filePath: join(folder, basename(target)),
             sent: existing?.sent || false,
             required: existing ? existing.required : type ? type.required : true,
             expiryDate: item.expiryDate || undefined,
-            receivedDate: new Date().toISOString().split('T')[0],
+            receivedDate: localTodayISO(),
             uploadedDate: new Date().toISOString(),
             uploadedBy: user.username
           })
@@ -2171,9 +2195,15 @@ app.whenReady().then(() => {
   )
   safeHandle(
     'db:updateVesselDocumentExpiry',
-    async (event, vesselId: string, docTypeId: string, expiryDate: string | null) => {
+    async (
+      event,
+      vesselId: string,
+      docTypeId: string,
+      expiryDate: string | null,
+      docId?: string
+    ) => {
       const user = await requirePermission(event, 'documents:upload')
-      const result = await db.updateVesselDocumentExpiry(vesselId, docTypeId, expiryDate)
+      const result = await db.updateVesselDocumentExpiry(vesselId, docTypeId, expiryDate, docId)
       try {
         const [vRows] = await db.pool!.query<RowDataPacket[]>(
           'SELECT name FROM vessels WHERE id = ?',
@@ -2210,9 +2240,9 @@ app.whenReady().then(() => {
   )
   safeHandle(
     'db:updateVesselDocumentReceivedDate',
-    async (event, vesselId: string, docTypeId: string, receivedDate: string) => {
+    async (event, vesselId: string, docTypeId: string, receivedDate: string, docId?: string) => {
       await requirePermission(event, 'documents:upload')
-      return db.updateVesselDocumentReceivedDate(vesselId, docTypeId, receivedDate)
+      return db.updateVesselDocumentReceivedDate(vesselId, docTypeId, receivedDate, docId)
     }
   )
   safeHandle('db:duplicateVesselDocument', async (event, docId: string, uploadedBy: string) => {

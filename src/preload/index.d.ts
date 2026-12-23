@@ -310,12 +310,14 @@ export interface Api {
   updateVesselDocumentExpiry: (
     vesselId: string,
     docTypeId: string,
-    expiryDate: string | null
+    expiryDate: string | null,
+    docId?: string
   ) => Promise<void>
   updateVesselDocumentReceivedDate: (
     vesselId: string,
     docTypeId: string,
-    receivedDate: string
+    receivedDate: string,
+    docId?: string
   ) => Promise<void>
   duplicateVesselDocument: (docId: string, uploadedBy: string) => Promise<void>
   deleteVesselDocumentById: (docId: string) => Promise<void>

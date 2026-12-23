@@ -82,10 +82,16 @@ const api: Api = {
     ipcRenderer.invoke('docFiling:analyze', vesselId, paths),
   docFilingFile: (vesselId: string, folder: string, items) =>
     ipcRenderer.invoke('docFiling:file', vesselId, folder, items),
-  updateVesselDocumentExpiry: (vesselId, docTypeId, expiryDate) =>
-    ipcRenderer.invoke('db:updateVesselDocumentExpiry', vesselId, docTypeId, expiryDate),
-  updateVesselDocumentReceivedDate: (vesselId, docTypeId, receivedDate) =>
-    ipcRenderer.invoke('db:updateVesselDocumentReceivedDate', vesselId, docTypeId, receivedDate),
+  updateVesselDocumentExpiry: (vesselId, docTypeId, expiryDate, docId) =>
+    ipcRenderer.invoke('db:updateVesselDocumentExpiry', vesselId, docTypeId, expiryDate, docId),
+  updateVesselDocumentReceivedDate: (vesselId, docTypeId, receivedDate, docId) =>
+    ipcRenderer.invoke(
+      'db:updateVesselDocumentReceivedDate',
+      vesselId,
+      docTypeId,
+      receivedDate,
+      docId
+    ),
   duplicateVesselDocument: (docId, uploadedBy) =>
     ipcRenderer.invoke('db:duplicateVesselDocument', docId, uploadedBy),
   deleteVesselDocumentById: (docId) => ipcRenderer.invoke('db:deleteVesselDocumentById', docId),

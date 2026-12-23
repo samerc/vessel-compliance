@@ -1,4 +1,4 @@
-import { imoWarning } from '../../../shared/vesselNumbers'
+import { imoWarning, normalizeImo, particularsProblem } from '../../../shared/vesselNumbers'
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import {
   ArrowLeft,
@@ -93,6 +93,7 @@ import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
 import { addMonthsISO } from '../../../shared/premium'
+import { localTodayISO } from '../../../shared/renewal'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
 type NullableVesselUpdate = { [K in keyof Vessel]?: Vessel[K] | null }
@@ -301,6 +302,7 @@ export default function VesselDetail({
     const isCustom = customDocTypes.some((c) => c.id === docTypeId)
 
     const newDoc: VesselDocument = {
+      id: existing?.id,
       vesselId: vessel.id,
       documentTypeId: docTypeId,
       filePath: filePath,
@@ -313,7 +315,7 @@ export default function VesselDetail({
       expiryDate: undefined,
       uploadedDate: new Date().toISOString(),
       uploadedBy: user?.username || 'Unknown',
-      receivedDate: new Date().toISOString().split('T')[0]
+      receivedDate: localTodayISO()
     }
 
     if (!newDoc.filePath) {
@@ -341,6 +343,7 @@ export default function VesselDetail({
     const isCustom = customDocTypes.some((c) => c.id === docTypeId)
 
     const newDoc: VesselDocument = {
+      id: existing?.id,
       vesselId: vessel.id,
       documentTypeId: docTypeId,
       filePath: filePath,
@@ -353,7 +356,7 @@ export default function VesselDetail({
       expiryDate: undefined,
       uploadedDate: new Date().toISOString(),
       uploadedBy: user?.username || 'Unknown',
-      receivedDate: new Date().toISOString().split('T')[0]
+      receivedDate: localTodayISO()
     }
 
     const linked = await window.api.upsertVesselDocument(newDoc)
@@ -384,8 +387,12 @@ export default function VesselDetail({
     loadDocuments()
   }
 
-  const handleUpdateExpiry = async (docTypeId: string, expiryDate: string): Promise<void> => {
-    await saveDocExpiry(vessel.id, docTypeId, expiryDate)
+  const handleUpdateExpiry = async (
+    docTypeId: string,
+    expiryDate: string,
+    doc?: VesselDocument
+  ): Promise<void> => {
+    await saveDocExpiry(vessel.id, docTypeId, expiryDate, doc)
     loadDocuments()
   }
 
@@ -477,10 +484,13 @@ export default function VesselDetail({
   const saveDocExpiry = async (
     vesselId: string,
     docTypeId: string,
-    val: string | null
+    val: string | null,
+    doc?: VesselDocument
   ): Promise<void> => {
+    // Leaving the field without a change saves nothing
+    if ((doc?.expiryDate?.split('T')[0] || null) === val) return
     try {
-      await window.api.updateVesselDocumentExpiry(vesselId, docTypeId, val)
+      await window.api.updateVesselDocumentExpiry(vesselId, docTypeId, val, doc?.id)
       showSuccess(val ? `Expiry date saved (${formatDate(val)})` : 'Expiry date cleared')
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to save the expiry date')
@@ -489,10 +499,12 @@ export default function VesselDetail({
   const saveDocReceived = async (
     vesselId: string,
     docTypeId: string,
-    val: string
+    val: string,
+    doc?: VesselDocument
   ): Promise<void> => {
+    if (doc?.receivedDate?.split('T')[0] === val) return
     try {
-      await window.api.updateVesselDocumentReceivedDate(vesselId, docTypeId, val)
+      await window.api.updateVesselDocumentReceivedDate(vesselId, docTypeId, val, doc?.id)
       showSuccess(`Received date saved (${formatDate(val)})`)
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to save the received date')
@@ -905,7 +917,15 @@ export default function VesselDetail({
   }
 
   const handleAddCustomDocType = async (): Promise<void> => {
-    if (!newCustomDocName.trim()) return
+    const name = newCustomDocName.trim()
+    if (!name) return
+    const same = [...docTypes, ...customDocTypes].find(
+      (t) => t.name.trim().toLowerCase() === name.toLowerCase()
+    )
+    if (same) {
+      showError(`"${same.name}" is already in the list`)
+      return
+    }
     await window.api.addVesselCustomDocType({
       vesselId: vessel.id,
       name: newCustomDocName.trim(),
@@ -985,7 +1005,17 @@ export default function VesselDetail({
   })
 
   const handleSaveVessel = async (): Promise<void> => {
-    if (!editName.trim()) return
+    const problem = !editName.trim()
+      ? 'Enter the vessel name'
+      : particularsProblem({
+          built: editBuiltYear,
+          rebuilt: editRebuiltYear,
+          grossTonnage: editGrossTonnage
+        })
+    if (problem) {
+      showError(problem)
+      return
+    }
     // A changed name: renamed, or a typo?
     if (editName.trim() !== (vessel.name || '').trim()) setAskRename(true)
     else await saveVesselDetails()
@@ -1011,8 +1041,8 @@ export default function VesselDetail({
     await window.api.updateVessel(
       vessel.id,
       {
-        name: editName,
-        imoNumber: editImo.trim(),
+        name: editName.trim(),
+        imoNumber: normalizeImo(editImo),
         registryNumber: editRegistry.trim() || null,
         builtYear: editBuiltYear ? parseInt(editBuiltYear) : null,
         rebuiltYear: editRebuiltYear ? parseInt(editRebuiltYear) : null,
@@ -1027,8 +1057,8 @@ export default function VesselDetail({
     )
     setVessel((v) => ({
       ...v,
-      name: editName,
-      imoNumber: editImo.trim(),
+      name: editName.trim(),
+      imoNumber: normalizeImo(editImo),
       registryNumber: editRegistry.trim() || undefined,
       builtYear: editBuiltYear ? parseInt(editBuiltYear) : undefined,
       rebuiltYear: editRebuiltYear ? parseInt(editRebuiltYear) : undefined,
@@ -1109,6 +1139,23 @@ export default function VesselDetail({
 
   const handleToggleVesselActive = async (): Promise<void> => {
     const newStatus = !vesselActive
+    // The vessel's policies follow it: active ones end with it, inactive ones come back with it
+    const follow = dynamicPolicies.filter((p) => p.status === (newStatus ? 'inactive' : 'active'))
+    if (follow.length > 0) {
+      const list = follow
+        .map((p) => [p.policyTypeName, p.policyNumber].filter(Boolean).join(' '))
+        .join(', ')
+      const ok = await confirmDialog(
+        newStatus
+          ? `This also makes its inactive policies active again: ${list}. Check afterwards that each one is still in force.`
+          : `This also makes its active policies inactive: ${list}.`,
+        {
+          title: newStatus ? `Set ${vessel.name} active?` : `Set ${vessel.name} inactive?`,
+          confirmLabel: newStatus ? 'Set active' : 'Set inactive'
+        }
+      )
+      if (!ok) return
+    }
     await window.api.updateVessel(vessel.id, { isActive: newStatus })
     setVesselActive(newStatus)
     setVessel((v) => ({ ...v, isActive: newStatus }))
@@ -1132,6 +1179,7 @@ export default function VesselDetail({
         const result = await window.api.deleteVessel(vessel.id)
         if (result.success) {
           showSuccess('Vessel deleted successfully')
+          window.dispatchEvent(new Event('recent-item-added'))
           onBack()
         } else {
           showError(result.message || 'Failed to delete vessel')
@@ -2632,7 +2680,7 @@ export default function VesselDetail({
                 ))}
               </div>
               <div className="table-wrap">
-                <table className="data-table" style={{ minWidth: '900px' }}>
+                <table className="data-table data-table-tight" style={{ minWidth: '900px' }}>
                   <caption className="sr-only">Document compliance</caption>
                   <thead>
                     <tr>
@@ -2685,6 +2733,8 @@ export default function VesselDetail({
                         key: string
                       ): React.JSX.Element => {
                         const rowHasFile = !!rowDoc?.filePath
+                        // A copy has its own row: typed dates are kept and saved per row
+                        const rowKey = rowDoc?.id || rowType.id
                         const rowExists = fileStatus[rowType.id]
                         // Determine left border color based on document status
                         const getRowBorderColor = (): string => {
@@ -2849,31 +2899,31 @@ export default function VesselDetail({
                                   type="date"
                                   title="Click to change received date"
                                   value={
-                                    editingReceived[rowType.id] !== undefined
-                                      ? editingReceived[rowType.id]
+                                    editingReceived[rowKey] !== undefined
+                                      ? editingReceived[rowKey]
                                       : rowDoc?.receivedDate?.split('T')[0] || ''
                                   }
                                   onFocus={() =>
                                     setEditingReceived((prev) => ({
                                       ...prev,
-                                      [rowType.id]: rowDoc?.receivedDate?.split('T')[0] || ''
+                                      [rowKey]: rowDoc?.receivedDate?.split('T')[0] || ''
                                     }))
                                   }
                                   onChange={(e) =>
                                     setEditingReceived((prev) => ({
                                       ...prev,
-                                      [rowType.id]: e.target.value
+                                      [rowKey]: e.target.value
                                     }))
                                   }
                                   onBlur={async (e) => {
                                     const val = e.target.value
                                     setEditingReceived((prev) => {
                                       const n = { ...prev }
-                                      delete n[rowType.id]
+                                      delete n[rowKey]
                                       return n
                                     })
                                     if (val) {
-                                      await saveDocReceived(vessel.id, rowType.id, val)
+                                      await saveDocReceived(vessel.id, rowType.id, val, rowDoc)
                                       loadDocuments()
                                     }
                                   }}
@@ -2942,30 +2992,35 @@ export default function VesselDetail({
                                         <input
                                           type="date"
                                           value={
-                                            editingExpiry[rowType.id] !== undefined
-                                              ? editingExpiry[rowType.id]
+                                            editingExpiry[rowKey] !== undefined
+                                              ? editingExpiry[rowKey]
                                               : rowDoc.expiryDate || ''
                                           }
                                           onFocus={() =>
                                             setEditingExpiry((prev) => ({
                                               ...prev,
-                                              [rowType.id]: rowDoc.expiryDate || ''
+                                              [rowKey]: rowDoc.expiryDate || ''
                                             }))
                                           }
                                           onChange={(e) =>
                                             setEditingExpiry((prev) => ({
                                               ...prev,
-                                              [rowType.id]: e.target.value
+                                              [rowKey]: e.target.value
                                             }))
                                           }
                                           onBlur={async (e) => {
                                             const val = e.target.value
                                             setEditingExpiry((prev) => {
                                               const n = { ...prev }
-                                              delete n[rowType.id]
+                                              delete n[rowKey]
                                               return n
                                             })
-                                            await saveDocExpiry(vessel.id, rowType.id, val || null)
+                                            await saveDocExpiry(
+                                              vessel.id,
+                                              rowType.id,
+                                              val || null,
+                                              rowDoc
+                                            )
                                             loadDocuments()
                                           }}
                                           min="1900-01-01"
@@ -3019,28 +3074,28 @@ export default function VesselDetail({
                                     type="date"
                                     placeholder="Set expiry"
                                     value={
-                                      editingExpiry[rowType.id] !== undefined
-                                        ? editingExpiry[rowType.id]
+                                      editingExpiry[rowKey] !== undefined
+                                        ? editingExpiry[rowKey]
                                         : ''
                                     }
                                     onFocus={() =>
-                                      setEditingExpiry((prev) => ({ ...prev, [rowType.id]: '' }))
+                                      setEditingExpiry((prev) => ({ ...prev, [rowKey]: '' }))
                                     }
                                     onChange={(e) =>
                                       setEditingExpiry((prev) => ({
                                         ...prev,
-                                        [rowType.id]: e.target.value
+                                        [rowKey]: e.target.value
                                       }))
                                     }
                                     onBlur={async (e) => {
                                       const val = e.target.value
                                       setEditingExpiry((prev) => {
                                         const n = { ...prev }
-                                        delete n[rowType.id]
+                                        delete n[rowKey]
                                         return n
                                       })
                                       if (val) {
-                                        await handleUpdateExpiry(rowType.id, val)
+                                        await handleUpdateExpiry(rowType.id, val, rowDoc)
                                       }
                                     }}
                                     min="1900-01-01"
@@ -3063,30 +3118,35 @@ export default function VesselDetail({
                                   <input
                                     type="date"
                                     value={
-                                      editingExpiry[rowType.id] !== undefined
-                                        ? editingExpiry[rowType.id]
+                                      editingExpiry[rowKey] !== undefined
+                                        ? editingExpiry[rowKey]
                                         : rowDoc?.expiryDate || ''
                                     }
                                     onFocus={() =>
                                       setEditingExpiry((prev) => ({
                                         ...prev,
-                                        [rowType.id]: rowDoc?.expiryDate || ''
+                                        [rowKey]: rowDoc?.expiryDate || ''
                                       }))
                                     }
                                     onChange={(e) =>
                                       setEditingExpiry((prev) => ({
                                         ...prev,
-                                        [rowType.id]: e.target.value
+                                        [rowKey]: e.target.value
                                       }))
                                     }
                                     onBlur={async (e) => {
                                       const val = e.target.value
                                       setEditingExpiry((prev) => {
                                         const n = { ...prev }
-                                        delete n[rowType.id]
+                                        delete n[rowKey]
                                         return n
                                       })
-                                      await saveDocExpiry(vessel.id, rowType.id, val || null)
+                                      await saveDocExpiry(
+                                        vessel.id,
+                                        rowType.id,
+                                        val || null,
+                                        rowDoc
+                                      )
                                       loadDocuments()
                                     }}
                                     min="1900-01-01"
@@ -3105,7 +3165,7 @@ export default function VesselDetail({
                                   <button
                                     title="Clear expiry date"
                                     onClick={async () => {
-                                      await saveDocExpiry(vessel.id, rowType.id, null)
+                                      await saveDocExpiry(vessel.id, rowType.id, null, rowDoc)
                                       loadDocuments()
                                     }}
                                     style={{
@@ -3387,7 +3447,7 @@ export default function VesselDetail({
                                     return n
                                   })
                                   if (val) {
-                                    await saveDocReceived(vessel.id, customType.id, val)
+                                    await saveDocReceived(vessel.id, customType.id, val, doc)
                                     loadDocuments()
                                   }
                                 }}
@@ -3443,7 +3503,7 @@ export default function VesselDetail({
                                       delete n[customType.id]
                                       return n
                                     })
-                                    await saveDocExpiry(vessel.id, customType.id, val || null)
+                                    await saveDocExpiry(vessel.id, customType.id, val || null, doc)
                                     loadDocuments()
                                   }}
                                   min="1900-01-01"
@@ -3463,7 +3523,7 @@ export default function VesselDetail({
                                   <button
                                     title="Clear expiry date"
                                     onClick={async () => {
-                                      await saveDocExpiry(vessel.id, customType.id, null)
+                                      await saveDocExpiry(vessel.id, customType.id, null, doc)
                                       loadDocuments()
                                     }}
                                     style={{

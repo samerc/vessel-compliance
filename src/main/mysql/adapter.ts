@@ -1,4 +1,4 @@
-import { isValidImo } from '../../shared/vesselNumbers'
+import { assertDocumentDate, isValidImo, normalizeImo } from '../../shared/vesselNumbers'
 import { createPool, Pool, PoolConnection } from 'mysql2/promise'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type {
@@ -7244,24 +7244,33 @@ export class MySQLAdapter {
     }
   }
 
+  /** An IMO belongs to one vessel (a vessel without one has '' and is never a duplicate) */
+  private async assertImoFree(imo: string, exceptId?: string): Promise<void> {
+    if (!this.pool || !imo) return
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT name, is_active FROM vessels WHERE imo_number = ? AND id <> ? LIMIT 1',
+      [imo, exceptId || '']
+    )
+    if (rows.length > 0)
+      throw new Error(
+        `IMO number ${imo} already belongs to ${rows[0].name}${rows[0].is_active ? '' : ' (inactive)'}`
+      )
+  }
+
   async addVessel(vessel: Omit<Vessel, 'id'>): Promise<Vessel> {
     if (!this.pool) throw new Error('DB Not connected')
 
-    // Check for duplicate IMO (a vessel without one has '' and is never a duplicate)
-    const imo = (vessel.imoNumber || '').trim()
-    if (imo) {
-      const [existing] = await this.pool.query('SELECT id FROM vessels WHERE imo_number = ?', [imo])
-      if ((existing as RowDataPacket[]).length > 0) {
-        throw new Error(`Vessel with IMO number ${imo} already exists`)
-      }
-    }
+    const name = String(vessel.name || '').trim()
+    if (!name) throw new Error('Enter the vessel name')
+    const imo = normalizeImo(vessel.imoNumber)
+    await this.assertImoFree(imo)
 
     const id = uuidv4()
     await this.pool.execute(
       'INSERT INTO vessels (id, name, imo_number, registry_number, fleet_id, ofac_checked_at, ofac_match_found, ofac_status, is_active, customer_id, customer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         id,
-        vessel.name,
+        name,
         imo,
         (vessel.registryNumber || '').trim() || null,
         vessel.fleetId || null,
@@ -7273,7 +7282,7 @@ export class MySQLAdapter {
         vessel.customerType || null
       ]
     )
-    return { ...vessel, id }
+    return { ...vessel, name, imoNumber: imo, id }
   }
 
   async updateVessel(
@@ -7290,6 +7299,16 @@ export class MySQLAdapter {
       [id]
     )
     const current = currentRows.length > 0 ? currentRows[0] : null
+
+    if (updates.name !== undefined) {
+      updates = { ...updates, name: String(updates.name || '').trim() }
+      if (!updates.name) throw new Error('Enter the vessel name')
+    }
+    if (updates.imoNumber !== undefined) {
+      updates = { ...updates, imoNumber: normalizeImo(updates.imoNumber) }
+      if (updates.imoNumber && updates.imoNumber !== current?.imo_number)
+        await this.assertImoFree(updates.imoNumber, id)
+    }
 
     const fields: string[] = []
     const values: SqlValue[] = []
@@ -7661,6 +7680,7 @@ export class MySQLAdapter {
       ]
       for (const t of ownTables) await run(`DELETE FROM \`${t}\` WHERE vessel_id = ?`, [id])
       await run("DELETE FROM user_recent_items WHERE item_type = 'vessel' AND item_id = ?", [id])
+      await run("DELETE FROM document_history WHERE owner_type = 'vessel' AND owner_id = ?", [id])
       // Records owned by something else keep their snapshot (name, IMO) but lose the link:
       // quotations, quotation vessels, receipts — and any future table with a vessel_id
       const [vTables] = await conn.query(`SELECT TABLE_NAME AS t FROM information_schema.COLUMNS
@@ -7705,6 +7725,21 @@ export class MySQLAdapter {
           keptEntities++
           continue
         }
+        // Its own rows go with it (same as deleteEntity)
+        for (const t of [
+          'entity_addresses',
+          'entity_commission_overrides',
+          'entity_documents',
+          'entity_notes'
+        ])
+          await run(`DELETE FROM ${t} WHERE entity_id = ?`, [entityId])
+        await run('DELETE FROM entity_ubos WHERE assured_entity_id = ?', [entityId])
+        await run("DELETE FROM document_history WHERE owner_type = 'entity' AND owner_id = ?", [
+          entityId
+        ])
+        await run("DELETE FROM user_recent_items WHERE item_type = 'entity' AND item_id = ?", [
+          entityId
+        ])
         await conn.execute('DELETE FROM entities WHERE id = ?', [entityId])
         await conn.execute(
           "DELETE FROM compliance_check_results WHERE entity_type = 'entity' AND entity_id = ?",
@@ -7794,10 +7829,13 @@ export class MySQLAdapter {
         throw new Error(`File validation failed: ${validation.reason}`)
       }
     }
+    assertDocumentDate(doc.expiryDate)
+    assertDocumentDate(doc.receivedDate)
 
+    // A duplicated document has two rows of one type: the row with the given id first
     const [existing] = await this.pool.query<RowDataPacket[]>(
-      'SELECT id, file_path, expiry_date, received_date, uploaded_date, uploaded_by FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ?',
-      [doc.vesselId, doc.documentTypeId]
+      'SELECT id, file_path, expiry_date, received_date, uploaded_date, uploaded_by FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ? ORDER BY id = ? DESC',
+      [doc.vesselId, doc.documentTypeId, doc.id || '']
     )
 
     let replaced: string | null = null
@@ -8030,13 +8068,16 @@ export class MySQLAdapter {
   async updateVesselDocumentExpiry(
     vesselId: string,
     docTypeId: string,
-    expiryDate: string | null
+    expiryDate: string | null,
+    /** The row, when the document was duplicated */
+    docId?: string
   ): Promise<void> {
     if (!this.pool) return
+    assertDocumentDate(expiryDate)
 
     const [existing] = await this.pool.query<RowDataPacket[]>(
-      'SELECT id FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ?',
-      [vesselId, docTypeId]
+      'SELECT id FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ? ORDER BY id = ? DESC',
+      [vesselId, docTypeId, docId || '']
     )
 
     if (existing.length > 0) {
@@ -8063,13 +8104,15 @@ export class MySQLAdapter {
   async updateVesselDocumentReceivedDate(
     vesselId: string,
     docTypeId: string,
-    receivedDate: string
+    receivedDate: string,
+    docId?: string
   ): Promise<void> {
     if (!this.pool) return
+    assertDocumentDate(receivedDate)
 
     const [existing] = await this.pool.query<RowDataPacket[]>(
-      'SELECT id FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ?',
-      [vesselId, docTypeId]
+      'SELECT id FROM vessel_documents WHERE vessel_id = ? AND document_type_id = ? ORDER BY id = ? DESC',
+      [vesselId, docTypeId, docId || '']
     )
 
     if (existing.length > 0) {
@@ -8668,6 +8711,14 @@ export class MySQLAdapter {
       ['entity_notes', 'entity_id']
     ])
       await this.pool.execute(`DELETE FROM ${table} WHERE ${col} = ?`, [id])
+    await this.pool.execute(
+      "DELETE FROM document_history WHERE owner_type = 'entity' AND owner_id = ?",
+      [id]
+    )
+    await this.pool.execute(
+      "DELETE FROM user_recent_items WHERE item_type = 'entity' AND item_id = ?",
+      [id]
+    )
     await this.pool.execute(
       'UPDATE sanctions_report_checks SET entity_id = NULL WHERE entity_id = ?',
       [id]
@@ -19990,6 +20041,14 @@ export class MySQLAdapter {
     // Older entries (the first import, Feb 2026) stored the flag / customer / type / fleet id:
     // show the name instead
     const entries = rows as VesselAuditEntry[]
+    // The status is stored as 1 / 0 / true / false
+    const statusText = (v: string | null | undefined): string | null =>
+      v == null ? null : v === '1' || v === 'true' ? 'Active' : 'Inactive'
+    for (const e of entries)
+      if (e.fieldName === 'Status') {
+        e.oldValue = statusText(e.oldValue)
+        e.newValue = statusText(e.newValue)
+      }
     const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     const ids = [
       ...new Set(

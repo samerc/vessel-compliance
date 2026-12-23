@@ -146,6 +146,15 @@ Vessel type stored as FK reference, not text. Renaming a type in settings auto-r
 - New vessel needs one of the two; editing allows neither (placeholders kept for later) but warns. `shared/vesselNumbers.ts`: `isValidImo` (check digit), `imoWarning` (shown under IMO fields: vessel page, Register Vessel, quotation vessel card), `vesselNumber` (what documents print: IMO, else "Registry No." label / "Reg. X" in an IMO column: blue cards, policy / DA / CA vessel tables, quotation vessel table; templates get `{{registryNumber}}`)
 - Search (vessel list, Ctrl+K) finds the registry number; the survey Excel import falls back to it when the sheet's IMO matches no vessel; quotation->vessel conversion puts a non-7-digit number in Registry No.
 
+### Vessel and document input checks (A-Z test 2026-12-23)
+
+- `addVessel` / `updateVessel` (adapter): name trimmed and required, IMO stored by `normalizeImo` ("IMO 9074729" = 9074729), an IMO of another vessel is refused naming that vessel (on edit only when the IMO changed: `assertImoFree`). The vessel page also refuses a built / rebuilt year outside 1900 to next 5 years and a GT of 0 or less (`particularsProblem`)
+- Set inactive / Set active on the vessel page ask first when policies follow (active ones become inactive; ALL inactive ones become active again), listing them
+- `fileProblem` (main): an empty file or a .pdf without a PDF header is refused by `fileTypes:validateFile` and shown as blocked in the filing window
+- Document dates: year 1950 to 2100 (`assertDocumentDate`); an untouched inline date saves nothing
+- Duplicated documents: dates and file changes go to the row by its id (`docId` / `doc.id`), before it was the first row of the type
+- Deleting a vessel also removes its document history, and the documents / history / addresses / notes of the companies deleted with it
+
 ### Vessel Classification Change
 
 - **Confirmation modal**: When selecting a new class and one exists, asks "Replace" or "Add Alongside"

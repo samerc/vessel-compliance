@@ -164,7 +164,10 @@ export default function AssuredManager({
 
   const handleAddAssured = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!newName.trim() || !newRole.trim()) return
+    if (!newName.trim() || !newRole.trim()) {
+      showError(!newName.trim() ? 'Enter the entity name' : 'Enter the role on the vessel')
+      return
+    }
 
     setIsAddingAssured(true)
     try {

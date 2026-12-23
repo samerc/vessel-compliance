@@ -454,6 +454,12 @@ export default function EntityEditPanel({
   }
 
   const handleDeleteDoc = async (eId: string, documentTypeId: string): Promise<void> => {
+    const name = docTypes.find((t) => t.id === documentTypeId)?.name || 'this document'
+    const ok = await confirmDialog(`Unlink the file of ${name}? It stays in the earlier files.`, {
+      title: 'Unlink File?',
+      confirmLabel: 'Unlink'
+    })
+    if (!ok) return
     try {
       await window.api.deleteEntityDocument(eId, documentTypeId)
       showSuccess('Document removed')
