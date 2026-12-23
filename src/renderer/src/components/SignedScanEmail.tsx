@@ -5,6 +5,7 @@ import {
   instalmentDates,
   isCreditAdvice,
   isDebitAdvice,
+  joinAnd,
   mailFileLine,
   mailHasSurvey,
   signedMailSubject
@@ -12,6 +13,7 @@ import {
 import type { SignedMailFile } from '../../../shared/signedMail'
 import type {
   SignedScanResult,
+  SignedScanSaved,
   SignedScanSettings,
   SignedScanTarget
 } from '../../../shared/signedScan'
@@ -24,6 +26,7 @@ import type {
 } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { asArray, ok } from '../utils/ipc'
+import { formatDate } from '../utils/dateUtils'
 import { sanitizeHtml } from '../utils/sanitize'
 import { findMissingDocTypes } from './quotation-tabs/subjectivityDefaults'
 import { masterData } from './quotation-tabs/masterDataCache'
@@ -35,6 +38,63 @@ import { CheckList, Field, Modal, DateInput } from './ui'
 interface Attached extends SignedMailFile {
   on: boolean
   line: string
+}
+
+/** One policy of the email (Hull and P&I of a vessel can go out together) */
+interface MailPolicy {
+  id: string
+  target: SignedScanTarget
+  files: Attached[]
+  premiumOn: boolean
+  first: string
+  dates: string[]
+}
+
+const policyLabel = (t: SignedScanTarget): string => `${t.typeName} Policy ${t.policyNumber}`
+// An endorsement sent later goes out with the list only
+const hasPolicyFile = (p: MailPolicy): boolean => p.files.some((f) => f.on && f.kind === 'policy')
+const wantsSurvey = (p: MailPolicy): boolean => hasPolicyFile(p) && mailHasSurvey(p.target.typeCode)
+
+function inceptionOf(record: VesselDynamicPolicy | undefined): string {
+  const d = record?.values?.find(
+    (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
+  )?.valueDate
+  return d ? String(d).slice(0, 10) : ''
+}
+
+function toMailPolicy(
+  id: string,
+  {
+    target,
+    result,
+    instalments
+  }: Omit<SignedScanSaved, 'instalments'> & { instalments?: string[] },
+  settings: SignedScanSettings,
+  inception = ''
+): MailPolicy {
+  const files = result.files.map((f) => {
+    const t = settings.types.find((x) => x.id === f.typeId)
+    const file: SignedMailFile = {
+      name: f.name,
+      typeId: f.typeId,
+      typeName: t?.name || '',
+      kind: t?.kind || 'document',
+      endorsementNumber: f.endorsementNumber
+    }
+    return {
+      ...file,
+      on: !isCreditAdvice(file) && !f.earlier,
+      line: mailFileLine(file, target.typeCode, target.typeName, target.policyNumber)
+    }
+  })
+  return {
+    id,
+    target,
+    files,
+    premiumOn: files.some((f) => f.on && f.kind === 'policy'),
+    first: instalments?.[0] || inception,
+    dates: instalments || []
+  }
 }
 
 function Part({
@@ -76,40 +136,32 @@ export default function SignedScanEmail({
   onClose: () => void
 }): React.JSX.Element {
   const { showError, showSuccess } = useToast()
-  const { vesselId, typeCode, typeName, policyNumber } = target
-  const [files, setFiles] = useState<Attached[]>(() =>
-    result.files.map((f) => {
-      const t = settings.types.find((x) => x.id === f.typeId)
-      const file: SignedMailFile = {
-        name: f.name,
-        typeId: f.typeId,
-        typeName: t?.name || '',
-        kind: t?.kind || 'document',
-        endorsementNumber: f.endorsementNumber
-      }
-      return {
-        ...file,
-        on: !isCreditAdvice(file) && !f.earlier,
-        line: mailFileLine(file, typeCode, typeName, policyNumber)
-      }
+  const { vesselId } = target
+  const [policies, setPolicies] = useState<MailPolicy[]>(() => [
+    toMailPolicy(vesselPolicyId, { target, result, instalments }, settings)
+  ])
+  /** The vessel's other policies with signed files: they can go out in the same email */
+  const [others, setOthers] = useState<VesselDynamicPolicy[]>([])
+  const [adding, setAdding] = useState('')
+  // null = the app's own subject, which follows the policies of the email
+  const [ownSubject, setOwnSubject] = useState<string | null>(null)
+  const subject =
+    ownSubject ??
+    signedMailSubject(settings.mail, {
+      vesselName: target.vesselName,
+      policies: policies.map((p) => p.target),
+      year: new Date().getFullYear()
     })
-  )
-  // An endorsement sent later goes out with the list only
-  const [withPolicy] = useState(() => files.some((f) => f.on && f.kind === 'policy'))
-  const [subject, setSubject] = useState(() =>
-    signedMailSubject(settings.mail, { ...target, year: new Date().getFullYear() })
-  )
-  const [surveyOn, setSurveyOn] = useState(withPolicy && mailHasSurvey(typeCode))
+  const [surveyOn, setSurveyOn] = useState(() => wantsSurvey(policies[0]))
+  /** Pending survey warranties entered on the vessel, by policy record */
+  const [pending, setPending] = useState<{ policyId: string; text: string }[]>([])
   const [warranty, setWarranty] = useState('')
   const [templates, setTemplates] = useState<SurveyWarrantyTemplate[]>([])
-  const [premiumOn, setPremiumOn] = useState(withPolicy)
-  const [first, setFirst] = useState(instalments?.[0] || '')
-  const [dates, setDates] = useState<string[]>(instalments || [])
-  const [docsOn, setDocsOn] = useState(withPolicy && mailHasSurvey(typeCode))
+  const [docsOn, setDocsOn] = useState(() => wantsSurvey(policies[0]))
   const [subjectivities, setSubjectivities] = useState<PISubjectivity[]>([])
   const [ticked, setTicked] = useState<string[]>([])
   const [otherDocs, setOtherDocs] = useState('')
-  const [noticesOn, setNoticesOn] = useState(withPolicy)
+  const [noticesOn, setNoticesOn] = useState(() => hasPolicyFile(policies[0]))
   const [loading, setLoading] = useState(true)
   const [opening, setOpening] = useState(false)
 
@@ -117,7 +169,7 @@ export default function SignedScanEmail({
     let alive = true
     void (async () => {
       try {
-        const [policies, warranties, tpls, subjs, dts] = await Promise.all([
+        const [records, warranties, tpls, subjs, dts] = await Promise.all([
           window.api.getVesselDynamicPolicies(vesselId),
           window.api.surveyWarrantyGetByVessel(vesselId),
           window.api.surveyWarrantyTemplateGetAll(),
@@ -125,20 +177,30 @@ export default function SignedScanEmail({
           masterData('getDocumentTypes')
         ])
         if (!alive) return
-        const record = asArray<VesselDynamicPolicy>(policies).find((p) => p.id === vesselPolicyId)
-        const inception = record?.values?.find(
-          (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
-        )?.valueDate
-        if (inception) setFirst((f) => f || String(inception).slice(0, 10))
+        const all = asArray<VesselDynamicPolicy>(records)
+        const inception = inceptionOf(all.find((p) => p.id === vesselPolicyId))
+        if (inception)
+          setPolicies((l) =>
+            l.map((p) => (p.id === vesselPolicyId && !p.first ? { ...p, first: inception } : p))
+          )
+        setOthers(
+          all.filter(
+            (p) =>
+              p.id !== vesselPolicyId &&
+              p.signedFolder &&
+              p.status === 'active' &&
+              !(p.policyDocumentId && p.linkedPolicyStatus)
+          )
+        )
         setTemplates(asArray<SurveyWarrantyTemplate>(tpls))
         // Survey warranties already entered for this policy on the vessel
-        const own = asArray(warranties).filter(
-          (w) => w.policyId === vesselPolicyId && w.status === 'pending'
-        )
-        if (own.length) setWarranty(own.map((w) => w.description).join('\n'))
-        const list = asArray<PISubjectivity>(subjs).filter((s) =>
-          inTypeScope(s.typeScope, typeCode)
-        )
+        const entered = asArray(warranties)
+          .filter((w) => w.policyId && w.status === 'pending')
+          .map((w) => ({ policyId: String(w.policyId), text: w.description }))
+        setPending(entered)
+        const own = entered.filter((w) => w.policyId === vesselPolicyId)
+        if (own.length) setWarranty(own.map((w) => w.text).join('\n'))
+        const list = asArray<PISubjectivity>(subjs)
         setSubjectivities(list)
         const missing = await findMissingDocTypes(
           [vesselId],
@@ -161,34 +223,92 @@ export default function SignedScanEmail({
     return () => {
       alive = false
     }
-  }, [vesselId, vesselPolicyId, typeCode, showError])
+  }, [vesselId, vesselPolicyId, showError])
 
-  const patchFile = (i: number, p: Partial<Attached>): void =>
-    setFiles((l) => l.map((f, k) => (k === i ? { ...f, ...p } : f)))
-  const attached = files.filter((f) => f.on)
-  // The debit advice is named on the policy's line when both go out
-  const debitWithPolicy =
-    attached.some((f) => f.kind === 'policy') && attached.some((f) => isDebitAdvice(f))
+  const patchPolicy = (id: string, p: Partial<MailPolicy>): void =>
+    setPolicies((l) => l.map((x) => (x.id === id ? { ...x, ...p } : x)))
+  const patchFile = (p: MailPolicy, i: number, f: Partial<Attached>): void =>
+    patchPolicy(p.id, { files: p.files.map((x, k) => (k === i ? { ...x, ...f } : x)) })
+  // The debit advice is named on its own policy's line when both go out
+  const debitWithPolicy = (p: MailPolicy): boolean =>
+    hasPolicyFile(p) && p.files.some((f) => f.on && isDebitAdvice(f))
+
+  const togglePolicy = async (record: VesselDynamicPolicy, on: boolean): Promise<void> => {
+    const own = pending.filter((w) => w.policyId === record.id).map((w) => w.text)
+    if (!on) {
+      const left = policies.filter((p) => p.id !== record.id)
+      setPolicies(left)
+      // Its warranties go with it, unless another policy of the email has the same one
+      const drop = own.filter(
+        (t) => !pending.some((w) => w.text === t && left.some((p) => p.id === w.policyId))
+      )
+      const gone = new Set(drop.flatMap((t) => t.split('\n')).map((x) => x.trim()))
+      if (gone.size)
+        setWarranty((w) =>
+          w
+            .split('\n')
+            .filter((x) => !gone.has(x.trim()))
+            .join('\n')
+        )
+      if (!left.some(wantsSurvey)) {
+        setSurveyOn(false)
+        setDocsOn(false)
+      }
+      if (!left.some(hasPolicyFile)) setNoticesOn(false)
+      return
+    }
+    setAdding(record.id)
+    try {
+      const saved = ok(await window.api.scanSaved(record.id))
+      const added = toMailPolicy(record.id, saved, settings, inceptionOf(record))
+      setPolicies((l) => (l.some((p) => p.id === added.id) ? l : [...l, added]))
+      setWarranty((w) => {
+        const have = new Set(w.split('\n').map((x) => x.trim()))
+        const more = own.flatMap((t) => t.split('\n')).filter((x) => !have.has(x.trim()))
+        return [w.trim(), ...more].filter(Boolean).join('\n')
+      })
+      // Parts the first policy had no use for (War, then P&I); one unticked by the user stays so
+      if (wantsSurvey(added) && !policies.some(wantsSurvey)) {
+        setSurveyOn(true)
+        setDocsOn(true)
+      }
+      if (hasPolicyFile(added) && !policies.some(hasPolicyFile)) setNoticesOn(true)
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'Could not read the signed files')
+    } finally {
+      setAdding('')
+    }
+  }
+
+  const offered = subjectivities.filter((s) =>
+    policies.some((p) => inTypeScope(s.typeScope, p.target.typeCode))
+  )
+  const offeredIds = new Set(offered.map((s) => s.id))
+  const premiums = policies.filter((p) => p.premiumOn)
   const warrantyLines = warranty
     .split('\n')
     .map((s) => s.trim())
     .filter(Boolean)
+  // Hull and P&I may each have the same document in their list: named once
   const docLines = [
-    ...subjectivities.filter((s) => ticked.includes(s.id)).map((s) => s.text),
+    ...offered.filter((s) => ticked.includes(s.id)).map((s) => s.text),
     ...otherDocs
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean)
-  ]
+  ].filter((x, i, l) => l.indexOf(x) === i)
 
+  const noDates = premiums.find((p) => !p.dates.length || p.dates.some((d) => !d))
   const problem = !subject.trim()
     ? 'Enter the subject.'
     : surveyOn && !warrantyLines.length
       ? 'Choose or type the survey warranty, or untick that part.'
       : surveyOn && /\{\w+\}/.test(warranty)
         ? 'Fill in the {...} of the survey warranty.'
-        : premiumOn && (!dates.length || dates.some((d) => !d))
-          ? 'Enter the instalments, or untick the premium part.'
+        : noDates
+          ? policies.length > 1
+            ? `Enter the instalments of the ${policyLabel(noDates.target)}, or untick its premium part.`
+            : 'Enter the instalments, or untick the premium part.'
           : docsOn && !docLines.length && !loading
             ? 'Tick the documents to be provided, or untick that part.'
             : ''
@@ -196,38 +316,37 @@ export default function SignedScanEmail({
   const html = useMemo(
     () =>
       buildSignedMailHtml(settings.mail, {
-        attached: attached
-          .filter((f) => !(debitWithPolicy && isDebitAdvice(f)))
-          .map((f) => ({ line: f.line, withDebit: debitWithPolicy && f.kind === 'policy' })),
+        attached: policies.flatMap((p) => {
+          const withDebit = debitWithPolicy(p)
+          return p.files
+            .filter((f) => f.on && !(withDebit && isDebitAdvice(f)))
+            .map((f) => ({ line: f.line, withDebit: withDebit && f.kind === 'policy' }))
+        }),
         warranties: surveyOn ? warrantyLines : null,
-        instalments: premiumOn ? dates.filter(Boolean) : null,
+        instalments: premiums.length
+          ? premiums.map((p) => ({
+              label: policies.length > 1 ? policyLabel(p.target) : undefined,
+              dates: p.dates.filter(Boolean)
+            }))
+          : null,
         documents: docsOn ? docLines : null,
         notices: noticesOn
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the derived lists follow these
-    [
-      settings,
-      files,
-      surveyOn,
-      warranty,
-      premiumOn,
-      dates,
-      docsOn,
-      ticked,
-      otherDocs,
-      noticesOn,
-      subjectivities
-    ]
+    [settings, policies, surveyOn, warranty, docsOn, ticked, otherDocs, noticesOn, subjectivities]
   )
 
   const open = async (): Promise<void> => {
     setOpening(true)
     try {
       ok(
-        await window.api.scanCreateEmail(vesselPolicyId, {
+        await window.api.scanCreateEmail({
           subject: subject.trim(),
           html,
-          files: attached.map((f) => f.name)
+          policies: policies.map((p) => ({
+            id: p.id,
+            files: p.files.filter((f) => f.on).map((f) => f.name)
+          }))
         })
       )
       showSuccess('The email is open in Outlook: add the recipients and send it')
@@ -241,7 +360,7 @@ export default function SignedScanEmail({
 
   return (
     <Modal
-      title={`Email: ${policyNumber} - ${target.vesselName}`}
+      title={`Email: ${joinAnd(policies.map((p) => p.target.policyNumber))} - ${target.vesselName}`}
       icon={<Mail size={18} />}
       onClose={onClose}
       width={1240}
@@ -256,7 +375,7 @@ export default function SignedScanEmail({
           </button>
           <button
             className="btn-primary"
-            disabled={!!problem || opening || loading}
+            disabled={!!problem || opening || loading || !!adding}
             onClick={() => void open()}
           >
             {opening ? <Loader2 size={16} className="spin" /> : <Mail size={16} />} Open in Outlook
@@ -271,28 +390,57 @@ export default function SignedScanEmail({
               id="scan-mail-subject"
               type="text"
               value={subject}
-              onChange={(e) => setSubject(e.target.value)}
+              onChange={(e) => setOwnSubject(e.target.value)}
             />
           </Field>
+          {others.length > 0 && (
+            <section className="scan-part" style={{ marginTop: 12 }}>
+              <b>Also in this email</b>
+              {others.map((o) => (
+                <label key={o.id} className="scan-mail-tick" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={policies.some((p) => p.id === o.id)}
+                    disabled={loading || !!adding}
+                    onChange={(e) => void togglePolicy(o, e.target.checked)}
+                  />
+                  {o.policyTypeName} Policy {o.policyNumber}
+                  {inceptionOf(o) && (
+                    <span className="muted">from {formatDate(inceptionOf(o))}</span>
+                  )}
+                  {adding === o.id && <Loader2 size={14} className="spin" />}
+                </label>
+              ))}
+            </section>
+          )}
           <section className="scan-part" style={{ marginTop: 12 }}>
             <b>Attached documents</b>
-            {files.map((f, i) => (
-              <div key={f.name} className="scan-mail-file">
-                <input
-                  type="checkbox"
-                  aria-label={`Attach ${f.name}`}
-                  title={f.name}
-                  checked={f.on}
-                  onChange={(e) => patchFile(i, { on: e.target.checked })}
-                />
-                <input
-                  type="text"
-                  aria-label={`Text for ${f.name}`}
-                  title={f.name}
-                  value={f.line}
-                  disabled={!f.on || (debitWithPolicy && isDebitAdvice(f))}
-                  onChange={(e) => patchFile(i, { line: e.target.value })}
-                />
+            {policies.map((p) => (
+              <div key={p.id}>
+                {policies.length > 1 && (
+                  <div className="muted" style={{ marginTop: 10, fontSize: '0.82rem' }}>
+                    {policyLabel(p.target)}
+                  </div>
+                )}
+                {p.files.map((f, i) => (
+                  <div key={f.name} className="scan-mail-file">
+                    <input
+                      type="checkbox"
+                      aria-label={`Attach ${f.name}`}
+                      title={f.name}
+                      checked={f.on}
+                      onChange={(e) => patchFile(p, i, { on: e.target.checked })}
+                    />
+                    <input
+                      type="text"
+                      aria-label={`Text for ${f.name}`}
+                      title={f.name}
+                      value={f.line}
+                      disabled={!f.on || (debitWithPolicy(p) && isDebitAdvice(f))}
+                      onChange={(e) => patchFile(p, i, { line: e.target.value })}
+                    />
+                  </div>
+                ))}
               </div>
             ))}
           </section>
@@ -322,51 +470,72 @@ export default function SignedScanEmail({
               style={{ width: '100%' }}
             />
           </Part>
-          <Part title="Premium payment" on={premiumOn} onToggle={setPremiumOn}>
-            <div className="form-grid">
-              <Field label="First instalment due" htmlFor="scan-mail-first">
-                <DateInput
-                  id="scan-mail-first"
-                  value={first}
-                  onChange={(e) => {
-                    setFirst(e.target.value)
-                    if (dates.length) setDates(instalmentDates(e.target.value, dates.length))
-                  }}
-                />
-              </Field>
-              <Field label="Instalments" htmlFor="scan-mail-count" hint="Spread over 12 months">
-                <select
-                  id="scan-mail-count"
-                  value={dates.length || ''}
-                  disabled={!first}
-                  onChange={(e) => setDates(instalmentDates(first, Number(e.target.value)))}
+          {policies.map((p) => (
+            <Part
+              key={p.id}
+              title={
+                policies.length > 1
+                  ? `Premium payment: ${policyLabel(p.target)}`
+                  : 'Premium payment'
+              }
+              on={p.premiumOn}
+              onToggle={(on) => patchPolicy(p.id, { premiumOn: on })}
+            >
+              <div className="form-grid">
+                <Field label="First instalment due" htmlFor={`scan-mail-first-${p.id}`}>
+                  <DateInput
+                    id={`scan-mail-first-${p.id}`}
+                    value={p.first}
+                    onChange={(e) =>
+                      patchPolicy(p.id, {
+                        first: e.target.value,
+                        dates: instalmentDates(e.target.value, p.dates.length)
+                      })
+                    }
+                  />
+                </Field>
+                <Field
+                  label="Instalments"
+                  htmlFor={`scan-mail-count-${p.id}`}
+                  hint="Spread over 12 months"
                 >
-                  <option value="">Choose...</option>
-                  {Array.from({ length: 12 }, (_, i) => (
-                    <option key={i} value={i + 1}>
-                      {i + 1}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            {dates.length > 1 && (
-              <div className="scan-mail-dates">
-                {dates.map((d, i) => (
-                  <label key={i}>
-                    <span className="muted">{i + 1}</span>
-                    <DateInput
-                      aria-label={`Instalment ${i + 1} due`}
-                      value={d}
-                      onChange={(e) =>
-                        setDates((l) => l.map((x, k) => (k === i ? e.target.value : x)))
-                      }
-                    />
-                  </label>
-                ))}
+                  <select
+                    id={`scan-mail-count-${p.id}`}
+                    value={p.dates.length || ''}
+                    disabled={!p.first}
+                    onChange={(e) =>
+                      patchPolicy(p.id, { dates: instalmentDates(p.first, Number(e.target.value)) })
+                    }
+                  >
+                    <option value="">Choose...</option>
+                    {Array.from({ length: 12 }, (_, i) => (
+                      <option key={i} value={i + 1}>
+                        {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
-            )}
-          </Part>
+              {p.dates.length > 1 && (
+                <div className="scan-mail-dates">
+                  {p.dates.map((d, i) => (
+                    <label key={i}>
+                      <span className="muted">{i + 1}</span>
+                      <DateInput
+                        aria-label={`Instalment ${i + 1} due`}
+                        value={d}
+                        onChange={(e) =>
+                          patchPolicy(p.id, {
+                            dates: p.dates.map((x, k) => (k === i ? e.target.value : x))
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
+            </Part>
+          ))}
           <Part title="Documents within 7 days" on={docsOn} onToggle={setDocsOn}>
             <p className="muted" style={{ margin: '0 0 8px', fontSize: '0.8rem' }}>
               {loading
@@ -374,11 +543,13 @@ export default function SignedScanEmail({
                 : 'From the subjectivities. The ones the vessel or its assureds are missing are ticked.'}
             </p>
             <CheckList
-              options={subjectivities}
+              options={offered}
               getKey={(s) => s.id}
               getLabel={(s) => s.text}
-              selected={ticked}
-              onChange={setTicked}
+              selected={ticked.filter((id) => offeredIds.has(id))}
+              onChange={(ids) =>
+                setTicked((l) => [...l.filter((id) => !offeredIds.has(id)), ...ids])
+              }
               allNone
               aria-label="Documents to be provided"
             />

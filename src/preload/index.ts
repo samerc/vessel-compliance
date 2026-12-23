@@ -1691,8 +1691,7 @@ const api: Api = {
   scanReadPage: (image: Uint8Array) => ipcRenderer.invoke('scan:readPage', image),
   scanSaved: (vesselPolicyId: string) => ipcRenderer.invoke('scan:saved', vesselPolicyId),
   scanSave: (req) => ipcRenderer.invoke('scan:save', req),
-  scanCreateEmail: (vesselPolicyId: string, mail) =>
-    ipcRenderer.invoke('scan:createEmail', vesselPolicyId, mail),
+  scanCreateEmail: (mail) => ipcRenderer.invoke('scan:createEmail', mail),
   scanOpenFolder: (vesselPolicyId: string) => ipcRenderer.invoke('scan:openFolder', vesselPolicyId)
 }
 

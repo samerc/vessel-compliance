@@ -10061,35 +10061,46 @@ app.whenReady().then(() => {
     'scan:createEmail',
     async (
       event,
-      vesselPolicyId: string,
-      mail: { subject: string; html: string; files: string[] }
+      mail: { subject: string; html: string; policies: { id: string; files: string[] }[] }
     ) => {
       const user = await requirePermission(event, 'policies:manage')
-      const record = await db.getSignedScanRecord(String(vesselPolicyId))
-      if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
-      const folder = normalize(resolveFilePath(record.signedFolder))
-      const files = (Array.isArray(mail?.files) ? mail.files : []).map((name) => {
-        if (typeof name !== 'string' || basename(name) !== name || !/\.pdf$/i.test(name))
-          throw new Error('Invalid file name')
-        const p = join(folder, name)
-        if (!existsSync(p)) throw new Error(`${name} is no longer in the policy folder`)
-        return p
-      })
+      const files: string[] = []
+      const sent: { id: string; policyNumber: string; vesselId: string; vesselName: string }[] = []
+      // One email can hold several policies of a vessel, each with its own folder
+      for (const policy of Array.isArray(mail?.policies) ? mail.policies : []) {
+        const id = String(policy.id)
+        const record = await db.getSignedScanRecord(id)
+        if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
+        if (sent.length && sent[0].vesselId !== record.vesselId)
+          throw new Error('The policies of one email must be of the same vessel')
+        const folder = normalize(resolveFilePath(record.signedFolder))
+        for (const name of Array.isArray(policy.files) ? policy.files : []) {
+          if (typeof name !== 'string' || basename(name) !== name || !/\.pdf$/i.test(name))
+            throw new Error('Invalid file name')
+          const p = join(folder, name)
+          if (!existsSync(p)) throw new Error(`${name} is no longer in the policy folder`)
+          if (!files.includes(p)) files.push(p)
+        }
+        sent.push({ id, ...record })
+      }
+      if (!sent.length) throw new Error('No policy was given for the email')
       await openOutlookMail({
         subject: String(mail.subject || ''),
         html: String(mail.html || ''),
         files
       })
-      db.logActivity({
-        userId: user.id,
-        username: user.username,
-        action: 'EXPORT',
-        module: 'Policies',
-        entityType: 'policy',
-        entityId: String(vesselPolicyId),
-        entityName: record.policyNumber,
-        details: `Prepared the email of ${record.policyNumber} (${record.vesselName}) in Outlook with ${files.length} attachment(s)`
-      }).catch(() => {})
+      const numbers = sent.map((s) => s.policyNumber).join(', ')
+      for (const s of sent)
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'EXPORT',
+          module: 'Policies',
+          entityType: 'policy',
+          entityId: s.id,
+          entityName: s.policyNumber,
+          details: `Prepared the email of ${numbers} (${s.vesselName}) in Outlook with ${files.length} attachment(s)`
+        }).catch(() => {})
     }
   )
   safeHandle('scan:openFolder', async (event, vesselPolicyId: string) => {

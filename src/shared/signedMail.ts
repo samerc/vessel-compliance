@@ -59,17 +59,27 @@ export function mailHasSurvey(typeCode: string): boolean {
   return typeCode !== 'W' && typeCode !== 'C'
 }
 
+/** "A", "A and B", "A, B and C" */
+export function joinAnd(items: string[]): string {
+  return items.length < 2
+    ? items.join('')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/** One subject for all the policies of the email: "GOLDEN HIND - Hull and P&I Policies - 2026" */
 export function signedMailSubject(
   texts: SignedMailTexts,
-  v: { vesselName: string; typeName: string; policyNumber: string; year: number }
+  v: { vesselName: string; policies: { typeName: string; policyNumber: string }[]; year: number }
 ): string {
   const values: Record<string, string> = {
     vessel: v.vesselName,
-    cover: v.typeName,
-    policy_number: v.policyNumber,
+    cover: joinAnd([...new Set(v.policies.map((p) => p.typeName))]),
+    policy_number: joinAnd(v.policies.map((p) => p.policyNumber)),
     year: String(v.year)
   }
-  return texts.subject
+  const subject =
+    v.policies.length > 1 ? texts.subject.replace(/\bPolicy\b/g, 'Policies') : texts.subject
+  return subject
     .replace(/\{(vessel|cover|policy_number|year)\}/gi, (_m, k: string) => values[k.toLowerCase()])
     .replace(/\s+/g, ' ')
     .trim()
@@ -149,8 +159,8 @@ export interface SignedMailContent {
   attached: { line: string; withDebit?: boolean }[]
   /** Survey warranties; null = the part is left out */
   warranties: string[] | null
-  /** ISO dates; null = left out */
-  instalments: string[] | null
+  /** The due dates (ISO) of each policy; the label names it when there are several. null = left out */
+  instalments: { label?: string; dates: string[] }[] | null
   /** Documents to be provided; null = left out */
   documents: string[] | null
   /** The compliance notices (failure to comply, strict compliance, rights reserved) */
@@ -194,19 +204,23 @@ export function buildSignedMailHtml(texts: SignedMailTexts, c: SignedMailContent
       p(`<u>${esc(survey(texts.surveyBreach))}</u>`)
     )
   if (c.instalments) {
-    const dates = c.instalments
+    const dueLines = (dates: string[]): string[] =>
+      dates.map((d, i) =>
+        dates.length === 1
+          ? `Premium due ${longDate(d)}`
+          : `${ordinal(i + 1)} Instalment due ${longDate(d)}`
+      )
+    const intro = esc(survey(texts.premiumIntro))
     out.push(
       head('Premium Payment Condition Precedent:'),
-      p(
-        [
-          esc(survey(texts.premiumIntro)),
-          ...dates.map((d, i) =>
-            dates.length === 1
-              ? `Premium due ${longDate(d)}`
-              : `${ordinal(i + 1)} Instalment due ${longDate(d)}`
-          )
-        ].join('<br>')
-      ),
+      ...(c.instalments.some((g) => g.label)
+        ? [
+            p(intro),
+            ...c.instalments.map((g) =>
+              p([`<b>${esc(g.label || '')}</b>`, ...dueLines(g.dates)].join('<br>'))
+            )
+          ]
+        : [p([intro, ...c.instalments.flatMap((g) => dueLines(g.dates))].join('<br>'))]),
       p(`<b><u>${esc(survey(texts.premiumClause))}</u></b>`)
     )
   }
