@@ -44,17 +44,6 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         featureId: 'compliance-sanctions'
       },
       {
-        tag: 'Improved',
-        text: 'Lighter vessel and policy pages: the vessel tabs show what is waiting, and the less used policy buttons are under Actions.'
-      }
-    ]
-  },
-  {
-    version: '8.1.0',
-    update: 'add-from-scan',
-    date: '2026-12-23',
-    items: [
-      {
         tag: 'New',
         text: "Add from scan (vessel page, Policies tab): scan the signed policies in one PDF, even Hull, P&I and War together. The app finds each policy, fills its record from the pages, shows last year's values under each field and suggests them where the scan says nothing. You check, then Save all adds the policies and files their documents.",
         featureId: 'signed-scan'

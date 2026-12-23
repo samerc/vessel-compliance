@@ -110,6 +110,8 @@ function App(): React.JSX.Element {
   const [navigateBackTab, setNavigateBackTab] = useState<AppTab | undefined>(undefined)
   // A survey to open on the vessel's Surveys tab (from the survey list)
   const [navigateToSurveyId, setNavigateToSurveyId] = useState<string | null>(null)
+  // A policy to show on the vessel's Policies tab (from the policies list)
+  const [navigateToPolicyId, setNavigateToPolicyId] = useState<string | null>(null)
   const [complianceSubTab, setComplianceSubTab] = useState<
     'documents' | 'sanctions' | 'dataQuality'
   >('documents')
@@ -1654,10 +1656,12 @@ function App(): React.JSX.Element {
                 initialVesselId={navigateToVesselId}
                 initialVesselSection={navigateToVesselSection}
                 initialSurveyId={navigateToSurveyId}
+                initialPolicyId={navigateToPolicyId}
                 onClearInitialVessel={() => {
                   setNavigateToVesselId(null)
                   setNavigateToVesselSection(undefined)
                   setNavigateToSurveyId(null)
+                  setNavigateToPolicyId(null)
                 }}
                 onNavigateBack={
                   navigateBackTab
@@ -1876,7 +1880,8 @@ function App(): React.JSX.Element {
                       setSelectedPolicyId(id)
                       setActiveTab('policy-detail')
                     }}
-                    onOpenVessel={(vesselId) => {
+                    onOpenVessel={(vesselId, recordId) => {
+                      setNavigateToPolicyId(recordId)
                       setNavigateToVesselId(vesselId)
                       setNavigateToVesselSection('policies')
                       setNavigateBackTab('policies-list')

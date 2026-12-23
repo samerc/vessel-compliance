@@ -2,6 +2,7 @@ import { app, shell, BrowserWindow, ipcMain, screen, Menu, utilityProcess, dialo
 import { joinFiles } from './services/JoinFilesService'
 import { canPreview } from '../shared/documentFiling'
 import { API_ACTOR, applyRequest, checkRequest, type CheckResult } from './api/requests'
+import { heldFile, type FileDisk, type FilePayload } from './api/files'
 import type {
   ApiRequestItem,
   ApiRequestRow,
@@ -73,7 +74,15 @@ import {
 } from './documentMatching'
 import { tmpdir } from 'os'
 import { createHash, randomUUID } from 'crypto'
-import { existsSync, writeFileSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'fs'
+import {
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync
+} from 'fs'
 import {
   access as fsAccess,
   readdir,
@@ -111,6 +120,7 @@ import {
   listScans,
   pdfPageCount,
   resolveSignedFolder,
+  holdsPolicyNumber,
   scanPath,
   writeParts,
   type BuiltPart
@@ -3453,15 +3463,42 @@ app.whenReady().then(() => {
     return db.getConditionSurveys(vesselId)
   })
   // --- API requests (main/api): what Claude sent, saved only when a user approves it ---
+  // The shared folder as the survey files of the API need it (api/files.ts)
+  const apiDisk: FileDisk = {
+    local: (stored) => normalize(resolveFilePath(stored)),
+    stored: (local) => canonicalizeFilePath(local),
+    policyFolders: (vesselFolder, policyNumber) => {
+      const found: string[] = []
+      const root = normalize(resolveFilePath(vesselFolder))
+      try {
+        for (const e of readdirSync(root, { withFileTypes: true }))
+          if (e.isDirectory() && /^(19|20)\d\d(-\d+)?$/.test(e.name))
+            if (
+              holdsPolicyNumber(join(root, e.name), policyNumber) ||
+              holdsPolicyNumber(join(root, e.name, 'PDF'), policyNumber)
+            )
+              found.push(join(vesselFolder, e.name))
+      } catch {
+        /* offline or gone: the approver chooses */
+      }
+      return found
+    }
+  }
   const checkStored = async (
     request: ApiRequestRow
   ): Promise<{ check: CheckResult; checkHash: string }> => {
-    const check = await checkRequest(db, request.kind, JSON.parse(request.payload), request.id)
+    const check = await checkRequest(
+      db,
+      request.kind,
+      JSON.parse(request.payload),
+      request.id,
+      apiDisk
+    )
     const shown = [check.errors, check.fields, check.additions, check.changes, check.warnings]
     return {
       check,
       checkHash: createHash('sha1')
-        .update(JSON.stringify([...shown, check.waitsForVessel]))
+        .update(JSON.stringify([...shown, check.waitsForVessel, check.waitsForSurvey]))
         .digest('hex')
     }
   }
@@ -3479,10 +3516,12 @@ app.whenReady().then(() => {
         continue
       }
       const { check, checkHash } = await checkStored(request)
-      const { errors, fields, additions, changes, warnings, waitsForVessel } = check
+      const { errors, fields, additions, changes, warnings } = check
+      const { waitsForVessel, waitsForSurvey, needsFolder } = check
+      const waits = { waitsForVessel, waitsForSurvey, needsFolder }
       items.push({
         ...request,
-        check: { errors, fields, additions, changes, warnings, waitsForVessel },
+        check: { errors, fields, additions, changes, warnings, ...waits },
         checkHash
       })
     }
@@ -3490,7 +3529,13 @@ app.whenReady().then(() => {
   })
   safeHandle(
     'apiRequests:approve',
-    async (event, id: string, checkHash: string, sanctions: Partial<Vessel> | undefined) => {
+    async (
+      event,
+      id: string,
+      checkHash: string,
+      sanctions: Partial<Vessel> | undefined,
+      folder?: string
+    ) => {
       const user = await requirePermission(event, 'api:review')
       const request = await db.getApiRequest(id)
       if (!request || request.status !== 'pending') throw new Error('Already decided')
@@ -3504,7 +3549,10 @@ app.whenReady().then(() => {
         throw new Error('Already decided')
       let done: Awaited<ReturnType<typeof applyRequest>>
       try {
-        done = await applyRequest(db, request, fresh.check, user.username, sanctions)
+        done = await applyRequest(db, request, fresh.check, user.username, sanctions, {
+          disk: apiDisk,
+          folder: folder ? canonicalizeFilePath(String(folder)) : undefined
+        })
       } catch (err) {
         await db.setApiRequestStatus(
           id,
@@ -3530,6 +3578,7 @@ app.whenReady().then(() => {
   )
   safeHandle('apiRequests:reject', async (event, id: string, note: string) => {
     const user = await requirePermission(event, 'api:review')
+    const request = await db.getApiRequest(id)
     // 'applying' too: an approval cut off half way (app closed) can only be closed by hand
     if (
       !(await db.setApiRequestStatus(
@@ -3541,7 +3590,33 @@ app.whenReady().then(() => {
       ))
     )
       throw new Error('Already decided')
+    // A rejected file leaves the holding folder (only one the API itself wrote there)
+    if (request?.kind === 'file') {
+      try {
+        const held = heldFile(JSON.parse(request.payload) as FilePayload, apiDisk)
+        if (held) unlinkSync(held)
+      } catch (err) {
+        console.error('Held API file not removed:', (err as NodeJS.ErrnoException).code)
+      }
+    }
     return true
+  })
+  safeHandle('apiRequests:openFile', async (event, id: string) => {
+    await requirePermission(event, 'api:review')
+    const request = await db.getApiRequest(id)
+    if (request?.kind !== 'file') throw new Error('No file to open')
+    const held = heldFile(JSON.parse(request.payload) as FilePayload, apiDisk)
+    if (!held) throw new Error('The file sent is gone or was changed')
+    const err = await shell.openPath(held)
+    if (err) throw new Error(err)
+    return true
+  })
+  safeHandle('apiRequests:chooseFolder', async (event) => {
+    await requirePermission(event, 'api:review')
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    if (result.canceled || !result.filePaths[0]) return null
+    if (!isSharedPath(result.filePaths[0])) throw new Error('Choose a folder on the shared folder')
+    return result.filePaths[0]
   })
   safeHandle(
     'db:importSurveyExcel',

@@ -20523,6 +20523,28 @@ export class MySQLAdapter {
     return [...open, ...done] as ApiRequestRow[]
   }
 
+  /** Every survey file ever sent: the same file must not be taken twice */
+  async listApiFileRequests(): Promise<ApiRequestRow[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE kind = 'file'`
+    )
+    return rows as ApiRequestRow[]
+  }
+
+  /** Folders already recorded for a vessel's policy of this number */
+  async getPolicyFoldersByNumber(vesselId: string, policyNumber: string): Promise<string[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT vdp.signed_folder AS signedFolder, pd.export_folder AS exportFolder
+         FROM vessel_dynamic_policies vdp
+         LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id
+        WHERE vdp.vessel_id = ? AND vdp.policy_number = ?`,
+      [vesselId, policyNumber]
+    )
+    return rows.flatMap((r) => [r.signedFolder, r.exportFolder].filter(Boolean).map(String))
+  }
+
   async addApiRequest(r: {
     idempotencyKey: string
     kind: string
@@ -29354,6 +29376,7 @@ export class MySQLAdapter {
       { table: 'document_history', column: 'file_path' },
       { table: 'wiki_attachments', column: 'file_path' },
       { table: 'survey_attachments', column: 'file_path' },
+      { table: 'defect_attachments', column: 'file_path' },
       { table: 'entities', column: 'passport_file_path' },
       { table: 'entities', column: 'certificate_of_incorporation_path' },
       { table: 'entities', column: 'articles_of_association_path' },
@@ -29423,6 +29446,25 @@ export class MySQLAdapter {
         column: 'file_path',
         path: r.file_path,
         label: `${r.vesselName || 'Survey'} — ${r.file_name || 'Attachment'}`
+      })
+    }
+
+    // defect_attachments
+    const [daRows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT da.id, da.file_path, da.file_name, sd.defect_number, v.name as vesselName
+             FROM defect_attachments da
+             LEFT JOIN survey_defects sd ON da.defect_id = sd.id
+             LEFT JOIN condition_surveys cs ON sd.survey_id = cs.id
+             LEFT JOIN vessels v ON cs.vessel_id = v.id
+             WHERE da.file_path IS NOT NULL AND da.file_path != ''`
+    )
+    for (const r of daRows) {
+      results.push({
+        table: 'defect_attachments',
+        id: r.id,
+        column: 'file_path',
+        path: r.file_path,
+        label: `${r.vesselName || 'Survey'} ${r.defect_number || ''} — ${r.file_name || 'Attachment'}`
       })
     }
 

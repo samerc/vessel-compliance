@@ -21,6 +21,13 @@ import {
   type VesselParticulars
 } from '../../shared/vesselParticulars'
 import { imoWarning, normalizeImo } from '../../shared/vesselNumbers'
+import {
+  checkFile,
+  fileSurveyFile,
+  type FileDisk,
+  type FilePayload,
+  type ResolvedFile
+} from './files'
 
 export const API_ACTOR = 'Claude'
 
@@ -40,6 +47,7 @@ interface PolicyValue {
 }
 
 type Resolved =
+  | ResolvedFile
   | {
       kind: 'vessel'
       vessel: Partial<Vessel> & {
@@ -658,12 +666,15 @@ export async function checkRequest(
   db: MySQLAdapter,
   kind: ApiRequestKind,
   body: unknown,
-  selfId?: string
+  selfId?: string,
+  disk?: FileDisk
 ): Promise<CheckResult> {
   if (!isObj(body))
     return { ...emptyCheck(), errors: [{ field: '', message: 'The body must be a JSON object' }] }
   if (kind === 'vessel') return checkVessel(db, body, selfId)
   if (kind === 'survey') return checkSurvey(db, body)
+  if (kind === 'file')
+    return checkFile(db, emptyCheck(), body as unknown as FilePayload, selfId, disk)
   return checkPolicy(db, body, selfId)
 }
 
@@ -688,7 +699,8 @@ export async function applyRequest(
   request: ApiRequestRow,
   check: CheckResult,
   approvedBy: string,
-  extra: Partial<Vessel> = {}
+  extra: Partial<Vessel> = {},
+  files?: { disk: FileDisk; folder?: string }
 ): Promise<{ action: 'CREATE' | 'UPDATE'; module: string; entityType: string; name: string }> {
   const resolved = check.resolved
   if (!resolved) throw new Error(check.errors[0]?.message || 'Approve the vessel first')
@@ -704,6 +716,18 @@ export async function applyRequest(
     } as Parameters<MySQLAdapter['addVessel']>[0])
     await audit(db, saved.id, 'Vessel added', saved.name, by)
     return { action: 'CREATE', module: 'Vessels', entityType: 'vessel', name: saved.name }
+  }
+
+  if (resolved.kind === 'file') {
+    if (!files) throw new Error('Files are filed from the app')
+    const name = await fileSurveyFile(db, request, resolved, files.disk, by, files.folder)
+    await audit(db, resolved.vesselId, 'Survey file added', name, by)
+    return {
+      action: 'UPDATE',
+      module: 'Surveys',
+      entityType: 'condition_survey',
+      name: `${resolved.vesselName} ${resolved.payload.code}`
+    }
   }
 
   if (resolved.kind === 'policy') {

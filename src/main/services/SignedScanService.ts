@@ -36,7 +36,7 @@ export function scanPath(folder: string, scan: ScanFile): string {
 
 const YEAR_FOLDER_RE = /^(?:19|20)\d\d(?:-\d+)?$/
 
-function holdsNumber(dir: string, number: string): boolean {
+export function holdsPolicyNumber(dir: string, number: string): boolean {
   const n = safeFileName(number).toLowerCase()
   if (!n) return false
   try {
@@ -77,7 +77,8 @@ export function resolveSignedFolder(
       .map((e) => join(dir, e.name))
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
     const own = [...years, dir].find(
-      (d) => holdsNumber(d, policyNumber) || holdsNumber(join(d, PDF_FOLDER), policyNumber)
+      (d) =>
+        holdsPolicyNumber(d, policyNumber) || holdsPolicyNumber(join(d, PDF_FOLDER), policyNumber)
     )
     if (own) return inPdf(own, dir)
   }

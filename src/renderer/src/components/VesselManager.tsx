@@ -67,6 +67,7 @@ export default function VesselManager({
   initialVesselId,
   initialVesselSection,
   initialSurveyId,
+  initialPolicyId,
   onClearInitialVessel,
   onNavigateBack,
   navigateBackLabel,
@@ -81,6 +82,8 @@ export default function VesselManager({
     'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | 'quotations'
   /** With initialVesselSection 'surveys': the survey to open */
   initialSurveyId?: string | null
+  /** With initialVesselSection 'policies': the policy to show */
+  initialPolicyId?: string | null
   onClearInitialVessel?: () => void
   onNavigateBack?: () => void
   navigateBackLabel?: string
@@ -148,13 +151,16 @@ export default function VesselManager({
   const onClearInitialVesselRef = useRef(onClearInitialVessel)
   const initialVesselSectionRef = useRef(initialVesselSection)
   const initialSurveyIdRef = useRef(initialSurveyId)
+  const initialPolicyIdRef = useRef(initialPolicyId)
   useEffect(() => {
     onCreateConsumedRef.current = onCreateConsumed
     onClearInitialVesselRef.current = onClearInitialVessel
     initialVesselSectionRef.current = initialVesselSection
     initialSurveyIdRef.current = initialSurveyId
+    initialPolicyIdRef.current = initialPolicyId
   })
   const [appliedSurveyId, setAppliedSurveyId] = useState<string | null>(null)
+  const [appliedPolicyId, setAppliedPolicyId] = useState<string | null>(null)
   useEffect(() => {
     if (openCreate) onCreateConsumedRef.current?.()
   }, [openCreate])
@@ -219,6 +225,7 @@ export default function VesselManager({
     // Capture section NOW (synchronously) before the async gap clears it
     const sectionToApply = initialVesselSectionRef.current
     const surveyToApply = initialSurveyIdRef.current ?? null
+    const policyToApply = initialPolicyIdRef.current ?? null
     ;(async () => {
       const allVessels = await window.api.getVessels()
       // A newer pick (e.g. a second Recent click) wins over this slower load
@@ -229,6 +236,7 @@ export default function VesselManager({
       if (vessel) {
         setAppliedSection(sectionToApply)
         setAppliedSurveyId(surveyToApply)
+        setAppliedPolicyId(policyToApply)
         setNavigatedExternally(true)
         setSelectedVessel(vessel)
       }
@@ -599,6 +607,7 @@ export default function VesselManager({
           onBack={handleBack}
           initialSection={appliedSection}
           initialSurveyId={appliedSurveyId}
+          initialPolicyId={appliedPolicyId}
           onNavigateToQuotation={onNavigateToQuotation}
         />
         {sanctionsDialog}
@@ -646,18 +655,24 @@ export default function VesselManager({
   if (listTab !== 'list') {
     return (
       <div className="fade-in page">
-        <PageHeader
-          icon={<Ship size={26} />}
-          title="Vessels"
-          subtitle={
-            listTab === 'fleets'
-              ? 'Group vessels into fleets.'
-              : 'Every vessel under the broker or client of its active policies.'
-          }
-        />
-        {listTabs}
         <Suspense fallback={<Spinner label="Loading..." />}>
-          <FleetManager view={listTab} />
+          <FleetManager
+            view={listTab}
+            header={
+              <>
+                <PageHeader
+                  icon={<Ship size={26} />}
+                  title="Vessels"
+                  subtitle={
+                    listTab === 'fleets'
+                      ? 'Group vessels into fleets.'
+                      : 'Every vessel under the broker or client of its active policies.'
+                  }
+                />
+                {listTabs}
+              </>
+            }
+          />
         </Suspense>
       </div>
     )

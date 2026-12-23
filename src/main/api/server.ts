@@ -2,17 +2,19 @@
 //   npm run api:build, then  npm run api             (serve)
 //                            npm run api -- new-token <file for PST Reader>
 //                            npm run api -- revoke
+//                            npm run api -- shared <shared folder>   (for survey files)
 // It listens on 127.0.0.1 only, checks what arrives and puts it in api_requests. It never
 // saves a record: a user approves it in the app. Its MySQL user can only read and add to that
 // table (scripts/api/create-db-user.ps1). It only connects: it must NEVER call initSchema().
 
 import { createServer, IncomingMessage, ServerResponse } from 'http'
-import { createHash, randomBytes, timingSafeEqual } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, resolve } from 'path'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'fs'
+import { dirname, extname, join, resolve } from 'path'
 import { db } from '../mysql/adapter'
 import type { ApiRequestKind } from '../../shared/types'
 import { checkRequest, type CheckResult } from './requests'
+import { fileProblem, HOLDING_FOLDER, MAX_FILE, sha256Of, type FilePayload } from './files'
 
 const ROOT = process.cwd()
 const DB_CONFIG = resolve(process.env.VC_API_DB_CONFIG || `${ROOT}/db/api-db-config.json`)
@@ -23,11 +25,17 @@ interface ServerConfig {
   port: number
   /** SHA-256 of the token; the token itself is not kept here */
   tokenHash: string
+  /** The shared folder as this PC reaches it: sent files wait in a folder of it */
+  sharedFolder: string
 }
 
 const readConfig = (): ServerConfig => {
   const c = existsSync(SERVER_CONFIG) ? JSON.parse(readFileSync(SERVER_CONFIG, 'utf8')) : {}
-  return { port: Number(c.port) || 8765, tokenHash: String(c.tokenHash || '') }
+  return {
+    port: Number(c.port) || 8765,
+    tokenHash: String(c.tokenHash || ''),
+    sharedFolder: String(c.sharedFolder || '')
+  }
 }
 
 const writeJson = (path: string, value: unknown): void => {
@@ -64,15 +72,15 @@ function authorised(req: IncomingMessage): boolean {
   return timingSafeEqual(Buffer.from(sha256(token), 'hex'), Buffer.from(tokenHash, 'hex'))
 }
 
-async function readBody(req: IncomingMessage): Promise<string | null> {
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > MAX_BODY) return null
+    if (size > max) return null
     chunks.push(chunk as Buffer)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
 
 const preview = (c: CheckResult): Record<string, unknown> => ({
@@ -81,7 +89,9 @@ const preview = (c: CheckResult): Record<string, unknown> => ({
   additions: c.additions,
   changes: c.changes,
   warnings: c.warnings,
-  waitsForVessel: c.waitsForVessel
+  waitsForVessel: c.waitsForVessel,
+  waitsForSurvey: c.waitsForSurvey,
+  needsFolder: c.needsFolder
 })
 
 const ROUTES: Record<string, ApiRequestKind> = {
@@ -98,6 +108,17 @@ const oneAtATime = <T>(fn: () => Promise<T>): Promise<T> => {
   return run
 }
 
+/** Answers a request already sent with this key; false when it is new */
+async function repeated(res: ServerResponse, key: string, payloadHash: string): Promise<boolean> {
+  const sent = await db.getApiRequestByKey(key)
+  if (!sent) return false
+  if (sent.payloadHash !== payloadHash)
+    fail(res, 409, 'This Idempotency-Key was used for a different request')
+  else
+    reply(res, 200, { id: sent.id, status: sent.status, repeated: true, note: sent.decisionNote })
+  return true
+}
+
 async function submit(
   req: IncomingMessage,
   res: ServerResponse,
@@ -109,7 +130,7 @@ async function submit(
   const key = String(req.headers['idempotency-key'] || '')
   if (!dryRun && !/^[\w.:-]{8,100}$/.test(key))
     return fail(res, 400, 'Give an Idempotency-Key header: 8-100 letters, digits, . _ : -')
-  const text = await readBody(req)
+  const text = (await readBytes(req, MAX_BODY))?.toString('utf8') ?? null
   if (text === null) return fail(res, 413, 'The body is larger than 2 MB')
   let body: unknown
   try {
@@ -121,19 +142,7 @@ async function submit(
 
   await oneAtATime(async () => {
     // Before the checks: a repeat after approval would otherwise fail on "already exists"
-    if (!dryRun) {
-      const sent = await db.getApiRequestByKey(key)
-      if (sent) {
-        if (sent.payloadHash !== payloadHash)
-          return fail(res, 409, 'This Idempotency-Key was used for a different request')
-        return reply(res, 200, {
-          id: sent.id,
-          status: sent.status,
-          repeated: true,
-          note: sent.decisionNote
-        })
-      }
-    }
+    if (!dryRun && (await repeated(res, key, payloadHash))) return
     const check = await checkRequest(db, kind, body)
     if (check.errors.length > 0)
       return reply(res, 400, { error: 'The request cannot be saved', errors: check.errors })
@@ -149,6 +158,100 @@ async function submit(
   })
 }
 
+const FILE_PARAMS = [
+  'imo',
+  'code',
+  'type',
+  'date',
+  'title',
+  'items',
+  'policyNumber',
+  'endorsementNumber',
+  'name',
+  'dry_run'
+]
+
+/** A survey file: the bytes are the body, the fields are in the query string */
+async function submitFile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  query: URLSearchParams,
+  dryRun: boolean
+): Promise<void> {
+  // Not a type a web form can send: keeps pages in a browser out
+  if (req.headers['content-type'] !== 'application/octet-stream')
+    return fail(res, 415, 'Send Content-Type: application/octet-stream')
+  const key = String(req.headers['idempotency-key'] || '')
+  if (!dryRun && !/^[\w.:-]{8,100}$/.test(key))
+    return fail(res, 400, 'Give an Idempotency-Key header: 8-100 letters, digits, . _ : -')
+  const unknown = [...query.keys()].find((k) => !FILE_PARAMS.includes(k))
+  if (unknown) return fail(res, 400, `Unknown field "${unknown}"`)
+  const data = await readBytes(req, MAX_FILE)
+  if (data === null) return fail(res, 413, 'The file is larger than 25 MB')
+  const get = (k: string): string => (query.get(k) || '').trim()
+  const payload: FilePayload = {
+    imo: get('imo'),
+    code: get('code'),
+    type: get('type'),
+    date: get('date'),
+    title: get('title'),
+    items: [
+      ...new Set(
+        get('items')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    ],
+    policyNumber: get('policyNumber'),
+    endorsementNumber: get('endorsementNumber'),
+    // The last part only: a path in the name is dropped
+    name: get('name').split(/[\\/]/).pop() || '',
+    size: data.length,
+    sha256: sha256Of(data),
+    held: ''
+  }
+  const bad = fileProblem(payload.name, data)
+  if (bad)
+    return reply(res, 400, {
+      error: 'The request cannot be saved',
+      errors: [{ field: 'file', message: bad }]
+    })
+  const payloadHash = sha256(`file\n${stable({ ...payload, held: '' })}`)
+
+  await oneAtATime(async () => {
+    if (!dryRun && (await repeated(res, key, payloadHash))) return
+    const check = await checkRequest(db, 'file', payload)
+    if (check.errors.length > 0)
+      return reply(res, 400, { error: 'The request cannot be saved', errors: check.errors })
+    if (dryRun) return reply(res, 200, { dryRun: true, preview: preview(check) })
+
+    const { sharedFolder } = readConfig()
+    if (!sharedFolder) return fail(res, 503, 'The API has no shared folder set: files are refused')
+    const holding = join(sharedFolder, HOLDING_FOLDER)
+    const held = join(holding, `${randomUUID()}${extname(payload.name).toLowerCase()}`)
+    try {
+      if (!existsSync(holding)) mkdirSync(holding)
+      writeFileSync(held, data, { flag: 'wx' })
+    } catch {
+      return fail(res, 503, 'The shared folder cannot be written to')
+    }
+    try {
+      const id = await db.addApiRequest({
+        idempotencyKey: key,
+        kind: 'file',
+        payload: JSON.stringify({ ...payload, held }),
+        payloadHash,
+        summary: check.summary
+      })
+      reply(res, 201, { id, status: 'pending', preview: preview(check) })
+    } catch (err) {
+      unlinkSync(held)
+      throw err
+    }
+  })
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, port: number): Promise<void> {
   // A web page in a browser must not reach this: no other host name, no cross-origin call
   const host = req.headers.host || ''
@@ -160,7 +263,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
   const kind = ROUTES[url.pathname]
   const status = /^\/v1\/requests\/([\w.:-]{8,100})$/.exec(url.pathname)
   const health = url.pathname === '/v1/health'
-  const allowed = kind ? 'POST' : status || health ? 'GET' : null
+  const file = url.pathname === '/v1/survey-files'
+  const allowed = kind || file ? 'POST' : status || health ? 'GET' : null
   if (!allowed) return fail(res, 404, 'No such endpoint')
   if (req.method !== allowed) return fail(res, 405, `Use ${allowed}`)
 
@@ -186,7 +290,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
         note: sent.decisionNote
       })
     }
-    await submit(req, res, kind, dry === 'true')
+    if (file) await submitFile(req, res, url.searchParams, dry === 'true')
+    else await submit(req, res, kind, dry === 'true')
   } catch (err) {
     const code = (err as { code?: string }).code || ''
     if (code === 'ER_NO_SUCH_TABLE')
@@ -200,9 +305,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
 
 function newToken(target: string): void {
   const token = randomBytes(32).toString('hex')
-  const { port } = readConfig()
-  writeJson(resolve(target), { url: `http://127.0.0.1:${port}`, token })
-  writeJson(SERVER_CONFIG, { port, tokenHash: sha256(token) })
+  const config = readConfig()
+  writeJson(resolve(target), { url: `http://127.0.0.1:${config.port}`, token })
+  writeJson(SERVER_CONFIG, { ...config, tokenHash: sha256(token) })
   console.log(`New token written to ${resolve(target)}. Any earlier token no longer works.`)
 }
 
@@ -211,8 +316,12 @@ if (command === 'new-token') {
   if (!arg) throw new Error('Give the file to write the token to')
   newToken(arg)
 } else if (command === 'revoke') {
-  writeJson(SERVER_CONFIG, { port: readConfig().port, tokenHash: '' })
+  writeJson(SERVER_CONFIG, { ...readConfig(), tokenHash: '' })
   console.log('Token revoked.')
+} else if (command === 'shared') {
+  if (!arg || !existsSync(arg)) throw new Error('Give a shared folder that exists')
+  writeJson(SERVER_CONFIG, { ...readConfig(), sharedFolder: resolve(arg) })
+  console.log(`Sent files will wait in ${join(resolve(arg), HOLDING_FOLDER)}`)
 } else {
   const { port, tokenHash } = readConfig()
   if (!tokenHash) console.warn('No token yet: every request is refused (see new-token)')

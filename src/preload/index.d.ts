@@ -712,8 +712,11 @@ export interface Api {
   approveApiRequest: (
     id: string,
     checkHash: string,
-    sanctions?: Partial<import('../shared/types').Vessel>
+    sanctions?: Partial<import('../shared/types').Vessel>,
+    folder?: string
   ) => Promise<boolean>
+  openApiRequestFile: (id: string) => Promise<boolean | { error: true; message: string }>
+  chooseApiRequestFolder: () => Promise<string | null | { error: true; message: string }>
   rejectApiRequest: (id: string, note: string) => Promise<boolean>
   /** Surveys of a defects Excel; dryRun = only count what would be created / updated */
   importSurveyExcel: (

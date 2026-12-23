@@ -31,7 +31,7 @@ const isDraftNumber = (p: PolicyListItem): boolean =>
 interface PolicyListProps {
   onSelectPolicy: (policyId: string) => void
   /** A policy without a policy page: opens the Policies tab of its vessel */
-  onOpenVessel: (vesselId: string) => void
+  onOpenVessel: (vesselId: string, recordId: string) => void
 }
 
 type SortField =
@@ -558,7 +558,7 @@ export default function PolicyList({
                     key={p.id}
                     className="clickable"
                     title={p.app ? undefined : 'Opens the Policies tab of the vessel'}
-                    onClick={() => (p.app ? onSelectPolicy(p.id) : onOpenVessel(p.vesselId))}
+                    onClick={() => (p.app ? onSelectPolicy(p.id) : onOpenVessel(p.vesselId, p.id))}
                   >
                     {visibleSet.has('policyNo') && (
                       <td

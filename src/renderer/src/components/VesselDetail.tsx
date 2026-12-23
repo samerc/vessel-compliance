@@ -124,6 +124,8 @@ interface VesselDetailProps {
     'documents' | 'assureds' | 'surveys' | 'policies' | 'payments' | 'timeline' | 'quotations'
   /** Survey to open first on the Surveys tab */
   initialSurveyId?: string | null
+  /** With initialSection 'policies': the policy to show */
+  initialPolicyId?: string | null
   onNavigateToQuotation?: (quotationId: string) => void
 }
 
@@ -133,6 +135,7 @@ export default function VesselDetail({
   backLabel = 'Back to Vessels',
   initialSection,
   initialSurveyId,
+  initialPolicyId,
   onNavigateToQuotation
 }: VesselDetailProps): React.JSX.Element {
   // Local copy: saves update it instead of mutating the parent's vessel object
@@ -3722,6 +3725,7 @@ export default function VesselDetail({
             <>
               <DynamicPoliciesView
                 vesselId={vessel.id}
+                showPolicyId={initialPolicyId}
                 vesselName={vessel.name}
                 imoNumber={vessel.imoNumber || null}
                 nameHistory={nameHistory}
@@ -4454,6 +4458,7 @@ type PolicyFormValue = string | number | boolean | null | undefined
 
 function DynamicPoliciesView({
   vesselId,
+  showPolicyId,
   vesselName,
   imoNumber,
   nameHistory,
@@ -4463,6 +4468,8 @@ function DynamicPoliciesView({
   showError
 }: {
   vesselId: string
+  /** Opened for this policy: its type is picked and it is scrolled to */
+  showPolicyId?: string | null
   vesselName: string
   imoNumber: string | null
   nameHistory: VesselNameHistory[]
@@ -4477,6 +4484,22 @@ function DynamicPoliciesView({
   const [conditions, setConditions] = useState<PolicyTypeCondition[]>([])
   const [entities, setEntities] = useState<Entity[]>([])
   const [activeTypeTab, setActiveTypeTab] = useState<string>('current')
+  // Once, when the policies are there (adjust state during render)
+  const [shownPolicyId, setShownPolicyId] = useState<string | null>(null)
+  const policyToShow =
+    showPolicyId && showPolicyId !== shownPolicyId
+      ? dynamicPolicies.find((p) => p.id === showPolicyId)
+      : undefined
+  if (policyToShow) {
+    setShownPolicyId(policyToShow.id)
+    setActiveTypeTab(policyToShow.status === 'active' ? 'current' : policyToShow.policyTypeId)
+  }
+  useEffect(() => {
+    if (shownPolicyId)
+      document
+        .getElementById(`vessel-policy-${shownPolicyId}`)
+        ?.scrollIntoView({ block: 'nearest' })
+  }, [shownPolicyId])
   const [collapsedPolicies, setCollapsedPolicies] = useState<Set<string>>(new Set())
   const { hasPermission } = useAuth()
   /** Vessel policy whose signed scan is being filed; 'new' = the scan adds the policies */
@@ -5037,7 +5060,12 @@ function DynamicPoliciesView({
             const isCollapsed = collapsedPolicies.has(p.id)
             const sc = statusColors[p.status] || statusColors.active
             return (
-              <div key={p.id} className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
+              <div
+                key={p.id}
+                id={`vessel-policy-${p.id}`}
+                className="glass-card"
+                style={{ padding: 0, overflow: 'hidden' }}
+              >
                 {/* Header */}
                 <div
                   onClick={() => toggleCollapse(p.id)}

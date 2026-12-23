@@ -243,7 +243,7 @@ Cross-vessel warranty and endorsement tracking system:
 
 The Fleets and By customer tabs of the Vessels page (fleets:view; `src/renderer/src/components/FleetManager.tsx`, `view` prop):
 
-- One line of counts: fleets, vessels in a fleet, vessels in none
+- One line of counts: fleets, vessels in a fleet, vessels in none. The page title and tabs (`header` prop) are hidden while a fleet or vessel is open
 - **By Fleet view**: toolbar with search + "Add Fleet" button; "Add Fleet" expands an inline form (not a permanent card). Fleet table with slide-in panel (380px):
   - **Panel — Vessels in Fleet**: compact list of assigned vessels with immediate remove button (`UserMinus`) per row and external-link to vessel detail
   - **Panel — Add Vessels**: collapsible section below; shows only vessels NOT in this fleet with checkboxes + search filter. "Add N Vessels" confirm button appears once ≥ 1 is checked; batch API save on confirm

@@ -63,9 +63,12 @@ async function fetchFleetPageData(): Promise<FleetPageData> {
 
 /** The Fleets and By customer tabs of the Vessels page */
 export default function FleetManager({
-  view: viewMode
+  view: viewMode,
+  header
 }: {
   view: 'fleets' | 'customers'
+  /** The page title and tabs: over the lists, not over an opened fleet or vessel */
+  header: React.ReactNode
 }): React.JSX.Element {
   const { showSuccess } = useToast()
   const { hasPermission } = useAuth()
@@ -340,7 +343,7 @@ export default function FleetManager({
     return (
       <VesselDetail
         vessel={selectedVessel}
-        backLabel="Back to Fleet Management"
+        backLabel={viewMode === 'fleets' ? 'Back to Fleets' : 'Back to By customer'}
         onBack={() => {
           setSelectedVessel(null)
           loadData()
@@ -579,6 +582,7 @@ export default function FleetManager({
   // ------- Main render -------
   return (
     <div>
+      {header}
       {viewMode === 'fleets' && (
         <p style={{ margin: '0 0 16px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
           {fleets.length} fleets, {assignedCount} vessels in a fleet, {unassignedCount} in none

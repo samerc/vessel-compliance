@@ -441,8 +441,14 @@ const api: Api = {
   addConditionSurvey: (survey) => ipcRenderer.invoke('db:addConditionSurvey', survey),
   getApiRequestsWaiting: () => ipcRenderer.invoke('apiRequests:waiting'),
   getApiRequests: () => ipcRenderer.invoke('apiRequests:list'),
-  approveApiRequest: (id: string, checkHash: string, sanctions?: Record<string, unknown>) =>
-    ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions),
+  approveApiRequest: (
+    id: string,
+    checkHash: string,
+    sanctions?: Record<string, unknown>,
+    folder?: string
+  ) => ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions, folder),
+  openApiRequestFile: (id: string) => ipcRenderer.invoke('apiRequests:openFile', id),
+  chooseApiRequestFolder: () => ipcRenderer.invoke('apiRequests:chooseFolder'),
   rejectApiRequest: (id: string, note: string) =>
     ipcRenderer.invoke('apiRequests:reject', id, note),
   importSurveyExcel: (file, excelPath, dryRun) =>

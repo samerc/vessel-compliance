@@ -720,7 +720,7 @@ export default function PolicyRenewals({
     ws['!cols'] = colWidths
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Renewals')
-    XLSX.writeFile(wb, `Renewals_${MONTH_NAMES[selectedMonth - 1]}_${selectedYear}.xlsx`)
+    XLSX.writeFile(wb, `Renewals_${periodLabel.replace(/\s+/g, '_')}.xlsx`)
   }
 
   const renderSortIcon = (field: SortField): React.JSX.Element => {

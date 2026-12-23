@@ -718,7 +718,7 @@ export interface SurveyImportResult {
   noteLines: number
 }
 
-export type ApiRequestKind = 'vessel' | 'survey' | 'policy'
+export type ApiRequestKind = 'vessel' | 'survey' | 'policy' | 'file'
 
 export interface ApiRequestRow {
   id: string
@@ -749,6 +749,10 @@ export interface ApiCheck {
   warnings: string[]
   /** It is for a vessel that is itself still waiting for approval */
   waitsForVessel: boolean
+  /** A survey file whose survey (or defect item) is itself still waiting */
+  waitsForSurvey?: boolean
+  /** A survey file whose folder cannot be told: the approver chooses it */
+  needsFolder?: boolean
 }
 
 export interface ApiRequestItem extends ApiRequestRow {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Inbox, RefreshCw, X } from 'lucide-react'
+import { Check, FileText, FolderOpen, Inbox, RefreshCw, X } from 'lucide-react'
 import type { ApiRequestItem } from '../../../shared/types'
 import { displayDates } from '../../../shared/displayDates'
 import { useToast } from '../contexts/ToastContext'
@@ -8,7 +8,9 @@ import { formatDateTime } from '../utils/dateUtils'
 import { promptDialog } from './DialogHost'
 import { EmptyState, PageHeader } from './ui'
 
-const KIND = { vessel: 'Vessel', survey: 'Survey', policy: 'Policy' }
+const KIND = { vessel: 'Vessel', survey: 'Survey', policy: 'Policy', file: 'File' }
+// What a request may wait for comes first in the list
+const ORDER = { vessel: 0, survey: 1, policy: 1, file: 2 }
 
 /** One list of the preview: what would be added, changed, or should be noticed */
 function Lines({
@@ -42,6 +44,8 @@ export default function ApiRequests(): React.JSX.Element {
   const { showError, showSuccess } = useToast()
   const [items, setItems] = useState<ApiRequestItem[] | null>(null)
   const [busy, setBusy] = useState('')
+  // Folders the approver picked, per survey file
+  const [folders, setFolders] = useState<Record<string, string>>({})
 
   const load = useCallback(
     (): Promise<void> =>
@@ -75,7 +79,7 @@ export default function ApiRequests(): React.JSX.Element {
           showError('Possible sanctions match: review it on the vessel page')
         sanctions = scan.fields
       }
-      await window.api.approveApiRequest(item.id, item.checkHash || '', sanctions)
+      await window.api.approveApiRequest(item.id, item.checkHash || '', sanctions, folders[item.id])
       showSuccess('Approved and saved')
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to approve')
@@ -83,6 +87,18 @@ export default function ApiRequests(): React.JSX.Element {
       setBusy('')
       void load()
     }
+  }
+
+  const openFile = async (item: ApiRequestItem): Promise<void> => {
+    const result = await window.api.openApiRequestFile(item.id)
+    if (typeof result === 'object') showError(result.message)
+  }
+
+  const chooseFolder = async (item: ApiRequestItem): Promise<void> => {
+    const result = await window.api.chooseApiRequestFolder()
+    if (!result) return
+    if (typeof result === 'string') setFolders((f) => ({ ...f, [item.id]: result }))
+    else showError(result.message)
   }
 
   const reject = async (item: ApiRequestItem): Promise<void> => {
@@ -103,7 +119,7 @@ export default function ApiRequests(): React.JSX.Element {
   // Vessels first: a survey or policy may be waiting for one of them
   const waiting = (items || [])
     .filter((i) => i.status === 'pending' || i.status === 'applying')
-    .sort((a, b) => Number(b.kind === 'vessel') - Number(a.kind === 'vessel'))
+    .sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
   const decided = (items || []).filter((i) => i.status === 'approved' || i.status === 'rejected')
 
   return (
@@ -123,14 +139,21 @@ export default function ApiRequests(): React.JSX.Element {
         <EmptyState
           icon={<Inbox size={32} />}
           title="Nothing is waiting"
-          text="Vessels, surveys and policies sent by Claude appear here."
+          text="Vessels, surveys, survey files and policies sent by Claude appear here."
         />
       )}
 
       {waiting.map((item) => {
         const check = item.check
         const stuck = item.status === 'applying'
-        const blocked = !check || check.errors.length > 0 || check.waitsForVessel
+        const blocked =
+          !check ||
+          check.errors.length > 0 ||
+          check.waitsForVessel ||
+          !!check.waitsForSurvey ||
+          (!!check.needsFolder && !folders[item.id])
+        // An endorsement goes into the folder chosen itself, the others into its year\Survey
+        const endorsement = item.kind === 'file' && JSON.parse(item.payload).type === 'endorsement'
         return (
           <div key={item.id} className="glass-card" style={{ padding: 16, marginBottom: 12 }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -139,6 +162,21 @@ export default function ApiRequests(): React.JSX.Element {
               <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
                 Sent {formatDateTime(item.createdAt)}
               </span>
+              {item.kind === 'file' && (
+                <>
+                  <button className="btn-secondary btn-sm" onClick={() => void openFile(item)}>
+                    <FileText size={14} /> Open
+                  </button>
+                  <button
+                    className="btn-secondary btn-sm"
+                    disabled={!!busy || stuck}
+                    onClick={() => void chooseFolder(item)}
+                  >
+                    <FolderOpen size={14} />{' '}
+                    {endorsement ? 'Choose policy folder' : 'Choose vessel folder'}
+                  </button>
+                </>
+              )}
               <button
                 className="btn-primary btn-sm"
                 disabled={!!busy || blocked || stuck}
@@ -168,6 +206,17 @@ export default function ApiRequests(): React.JSX.Element {
                 {check.waitsForVessel && (
                   <div style={{ marginTop: 10, color: 'var(--warning)' }}>
                     Approve the vessel first: it is still waiting.
+                  </div>
+                )}
+                {check.waitsForSurvey && (
+                  <div style={{ marginTop: 10, color: 'var(--warning)' }}>
+                    Approve the survey first: it is still waiting.
+                  </div>
+                )}
+                {folders[item.id] && (
+                  <div style={{ marginTop: 10 }}>
+                    Chosen: {folders[item.id]}
+                    {!endorsement && ' (it goes into the year\\Survey folder inside)'}
                   </div>
                 )}
                 <Lines
