@@ -25,6 +25,11 @@ export interface ScanPageReading {
 }
 
 const NUMBER = /(?<![A-Z0-9])([A-Z])\s?(\d{8})(?!\d)/
+/** A policy's title that ends with its number: also a cut or mistyped one (P2621, C262010042) */
+const TITLE_NUMBER = /\b(?:CERTIFICATE|COVER|POLICY|REINSURANCE)\s+([A-Z])\s?(\d{4,12})\W{0,3}$/
+/** "MARINE CARGO POLICY", its number further down */
+const CARGO_TITLE = /^\W{0,3}(?:MARINE\s+)?CARGO\s+(?:POLICY|CERTIFICATE|COVER)\W{0,3}$/
+const POLICY_NO = /\bPOLICY\s+N[O°º]?\s?[.:]*\s*([A-Z])[^\w\n]?\s?(\d{4,12})(?!\d)/i
 /** Lines of a page looked at for its title (the letterhead takes the first six or so) */
 const TITLE_LINES = 30
 
@@ -54,16 +59,29 @@ function titleOf(lines: string[]): { kind: ScanPageKind; endorsementNumber?: str
     if (/\bBUNKER\s+OIL\b/.test(l)) return { kind: 'bbc' }
     // "In connection with / ... Certificate P..." under a title that was not read: not a policy
     if (
-      /\b(?:certificate|policy|cover)\b/i.test(l) &&
-      NUMBER.test(l) &&
+      /\b(?:certificate|policy|cover|reinsurance)\b/i.test(l) &&
+      (NUMBER.test(l) || TITLE_NUMBER.test(l)) &&
       l.length < 110 &&
       !/\bREF\b/.test(l)
     )
       return /connection\s+with/i.test(lines[i - 1] || '') || /connection\s+with|attached/i.test(l)
         ? null
         : { kind: 'policy' }
+    if (CARGO_TITLE.test(l) && !/connection\s+with/i.test(lines[i - 1] || ''))
+      return { kind: 'policy' }
   }
   return null
+}
+
+function policyNumberOf(text: string, lines: string[]): string | null {
+  const m =
+    NUMBER.exec(text) ||
+    lines
+      .slice(0, TITLE_LINES)
+      .map((l) => TITLE_NUMBER.exec(l))
+      .find(Boolean) ||
+    POLICY_NO.exec(text)
+  return m ? m[1].toUpperCase() + m[2] : null
 }
 
 /** `second` = another reading of the same page: the endorsement number must be the same in both */
@@ -73,7 +91,6 @@ export function readScanPage(text: string, blank = false, second?: string): Scan
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
   const title = titleOf(lines)
-  const no = NUMBER.exec(text)
   const page = /\bPage\s+(\d{1,3})\s+of\s+(\d{1,3})\b/i.exec(text)
   let endorsementNumber = title?.endorsementNumber || ''
   if (endorsementNumber && second !== undefined) {
@@ -83,7 +100,7 @@ export function readScanPage(text: string, blank = false, second?: string): Scan
   }
   return {
     kind: title?.kind || null,
-    policyNumber: no ? no[1] + no[2] : null,
+    policyNumber: policyNumberOf(text, lines),
     endorsementNumber,
     subject: title?.kind === 'endorsement' ? SUBJECTS.find(([re]) => re.test(text))?.[1] || '' : '',
     forEndorsement:
@@ -112,7 +129,8 @@ export function groupScanPages(pages: ScanPageReading[]): ScanGroup[] {
     const kind = p.blank ? 'blank' : p.forEndorsement && debits > 1 ? null : p.kind
     if (last && last.kind !== 'blank' && !kind && p.pageOf && p.pageOf.n > 1) return
     if (last && last.kind === kind) {
-      if (kind !== 'endorsement') return
+      // Two advices or two blue cards in a row are copies: each on its own, to leave one out
+      if (!kind || kind === 'policy' || kind === 'blank' || (p.pageOf?.n || 1) > 1) return
       if (last.endorsementNumber === p.endorsementNumber && (p.pageOf?.n || 1) > 1) return
     }
     groups.push({
@@ -149,13 +167,27 @@ export function otherPolicyNumbers(
   pages: ScanPageReading[],
   recordNumber: string
 ): { number: string; pages: number[] }[] {
-  const own = recordNumber.replace(/\s/g, '').toUpperCase()
-  if (!/^[A-Z]\d{8}$/.test(own)) return []
+  const own = /^[A-Z]\d{6,}/.exec(recordNumber.replace(/\s/g, '').toUpperCase())?.[0]
+  if (!own) return []
+  const isOwn = new RegExp(`${own}(?!\\d)`)
   const m = new Map<string, number[]>()
-  pages.forEach((p, i) => {
-    if (!p.policyNumber || p.texts.some((t) => t.replace(/\s/g, '').toUpperCase().includes(own)))
-      return
-    m.set(p.policyNumber, [...(m.get(p.policyNumber) || []), i + 1])
+  const odd = pages.map((p) =>
+    p.policyNumber && !p.texts.some((t) => isOwn.test(t.replace(/[^\S\n]/g, '').toUpperCase()))
+      ? p.policyNumber
+      : null
+  )
+  const pagesWith = (n: string): number => odd.filter((x) => x === n).length
+  odd.forEach((n, i) => {
+    if (!n) return
+    // One digit off a number that several pages show: a misread of it
+    const same = odd.find(
+      (o): o is string =>
+        !!o &&
+        o.length === n.length &&
+        pagesWith(o) > pagesWith(n) &&
+        [...o].filter((c, k) => c !== n[k]).length === 1
+    )
+    m.set(same || n, [...(m.get(same || n) || []), i + 1])
   })
   return [...m].map(([number, pp]) => ({ number, pages: pp }))
 }
@@ -199,6 +231,7 @@ function instalmentsOf(text: string): string | null {
   const near = (re: RegExp): string[] =>
     dates.filter((d) => re.test(text.slice(Math.max(0, d.at - 40), d.at))).map((d) => d.date)
   let list = near(/Instal+ments?\s+(?:due|payable)(?:\s+on)?[\s:]*$/i)
+  if (!list.length) list = near(/\bpayment\s+due[\s:]*$/i).slice(0, 1)
   if (!list.length) list = near(/\bshall\s+be\s+payable\s+(?:in\s+full\s+)?on[\s:]*$/i).slice(0, 1)
   return list.length && list.every((d, i) => !i || d > list[i - 1]) ? list.join('|') : null
 }
@@ -210,6 +243,8 @@ export interface ScanValues {
   currency: string | null
   /** Due dates of the premium */
   instalments: string[]
+  /** The policy speaks of an increased value: its premium may be the total of two */
+  increasedValue: boolean
 }
 
 /** Period, premium and due dates, from the policy and its debit advice (never the credit advice) */
@@ -219,15 +254,17 @@ export function readScanValues(pages: ScanPageReading[]): ScanValues {
       .filter((p) => p.kind && kinds.includes(p.kind) && !p.forEndorsement)
       .flatMap((p) => p.texts)
   const money = texts(['policy', 'debit'])
-  const period = agreed(
-    texts(['policy', 'debit', 'bbc', 'wrc', 'mlc42', 'mlc252']).map(periodOf)
-  )?.split('|')
+  // Blue cards alone may be re-issued ones (change of flag, of owner): not the policy's period
+  const period = !money.length
+    ? undefined
+    : agreed(texts(['policy', 'debit', 'bbc', 'wrc', 'mlc42', 'mlc252']).map(periodOf))?.split('|')
   const premium = agreed(money.map(premiumOf))?.split('|')
   return {
     inception: period?.[0] || null,
     end: period?.[1] || null,
     premium: premium ? Number(premium[0]) : null,
     currency: premium?.[1] || null,
-    instalments: agreed(money.map(instalmentsOf))?.split('|') || []
+    instalments: agreed(money.map(instalmentsOf))?.split('|') || [],
+    increasedValue: money.some((t) => /\bincreased\s+value\b/i.test(t))
   }
 }

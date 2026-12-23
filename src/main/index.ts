@@ -116,6 +116,7 @@ import {
   signedScanFields,
   parseSignedScanSettings,
   signedScanFileName,
+  orderTcs,
   tcTypeTitle,
   typesForCover
 } from '../shared/signedScan'
@@ -9577,24 +9578,29 @@ app.whenReady().then(() => {
   // Pages of the type's default T&C: a policy exported on its own still counts them in
   // "Page X of Y". A Word T&C is counted once (a Word conversion) and kept on the template; a
   // rich-text one is sent rendered (sectionDocx) and counted per content; null = no T&C
-  safeHandle('tc:pageCount', async (event, typeCode: string, sectionDocx?: number[]) => {
-    requireSession(event)
-    const tpl = await db.getDefaultTcTemplate(String(typeCode))
-    if (tpl?.kind === 'html') {
-      if (!Array.isArray(sectionDocx) || !sectionDocx.length) return null
-      const { docxPageCount } = await import('./services/DocxToPdfService')
-      const n = await docxPageCount(Buffer.from(sectionDocx), tmpdir(), `tc_count_${Date.now()}`)
+  safeHandle(
+    'tc:pageCount',
+    async (event, typeCode: string, sectionDocx?: number[], id?: string) => {
+      requireSession(event)
+      const tpl = id
+        ? await db.getTcTemplateById(String(id))
+        : await db.getDefaultTcTemplate(String(typeCode))
+      if (tpl?.kind === 'html') {
+        if (!Array.isArray(sectionDocx) || !sectionDocx.length) return null
+        const { docxPageCount } = await import('./services/DocxToPdfService')
+        const n = await docxPageCount(Buffer.from(sectionDocx), tmpdir(), `tc_count_${Date.now()}`)
+        return n > 0 ? n : null
+      }
+      if (!tpl || !tpl.hasFile) return null
+      if (Number(tpl.pageCount) > 0) return Number(tpl.pageCount)
+      const buf = await db.getTcTemplateFileById(tpl.id)
+      if (!buf) return null
+      const { tcTemplatePageCount } = await import('./services/DocxToPdfService')
+      const n = await tcTemplatePageCount(buf as Buffer, tmpdir(), `tc_count_${Date.now()}`)
+      if (n > 0) await db.setTcTemplatePageCount(tpl.id, n)
       return n > 0 ? n : null
     }
-    if (!tpl || !tpl.hasFile) return null
-    if (Number(tpl.pageCount) > 0) return Number(tpl.pageCount)
-    const buf = await db.getTcTemplateFileById(tpl.id)
-    if (!buf) return null
-    const { tcTemplatePageCount } = await import('./services/DocxToPdfService')
-    const n = await tcTemplatePageCount(buf as Buffer, tmpdir(), `tc_count_${Date.now()}`)
-    if (n > 0) await db.setTcTemplatePageCount(tpl.id, n)
-    return n > 0 ? n : null
-  })
+  )
   safeHandle(
     'convert:buildPolicyWithTC',
     async (
@@ -9830,8 +9836,8 @@ app.whenReady().then(() => {
     place: { folder: string; exists: boolean } | null,
     placeError?: string
   ): Promise<SignedScanTarget> => {
-    const [tpl, characteristics, values, docs] = await Promise.all([
-      db.getDefaultTcTemplate(record.typeCode),
+    const [tcs, characteristics, values, docs] = await Promise.all([
+      db.getTcTemplatesByType(record.typeCode),
       db.getPolicyTypeCharacteristics(record.policyTypeId),
       db.getVesselPolicyValues(vesselPolicyId),
       place ? null : db.getVesselDocumentsFolder(record.vesselId)
@@ -9850,7 +9856,10 @@ app.whenReady().then(() => {
       folder: place?.folder || null,
       folderExists: !!place?.exists,
       folderError: placeError,
-      tc: !tpl ? 'none' : tpl.hasFile ? 'docx' : 'html'
+      tcs: orderTcs(
+        tcs.map((t) => ({ id: t.id, name: t.name, kind: t.kind })),
+        record.policyNumber
+      )
     }
   }
   // The vessel's own folder above its documents (...\\Vessel\\2026\\Documents)
@@ -9927,9 +9936,14 @@ app.whenReady().then(() => {
     let tc: { docx: Buffer; pageCount: number; policyNumber: string; typeTitle: string } | null =
       null
     if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy')) {
-      const tpl = await db.getDefaultTcTemplate(record.typeCode)
+      const tcs = await db.getTcTemplatesByType(record.typeCode)
+      const tpl = req.tcId
+        ? tcs.find((t) => t.id === req.tcId)
+        : orderTcs(tcs, record.policyNumber)[0]
+      if (req.tcId && !tpl)
+        throw new Error('The T&C were changed in Policy Settings. Open the scan again.')
       if (tpl) {
-        const docx = tpl.hasFile ? await db.getTcTemplateFileById(tpl.id) : null
+        const docx = tpl.kind === 'docx' ? await db.getTcTemplateFileById(tpl.id) : null
         if (!docx)
           throw new Error(
             'The T&C of this cover is written in the app. Adding it to a scan needs its Word file: upload it in Policy Settings, T&C Templates.'

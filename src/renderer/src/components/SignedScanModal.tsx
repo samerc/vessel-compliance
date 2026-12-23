@@ -267,7 +267,8 @@ export default function SignedScanModal({
   const [settings, setSettings] = useState<SignedScanSettings | null>(null)
   const [loadError, setLoadError] = useState('')
   const [chosenFolder, setChosenFolder] = useState<string | null>(null)
-  const [tcPages, setTcPages] = useState<number | null>(null)
+  const [tcId, setTcId] = useState('')
+  const [tcCounts, setTcCounts] = useState<Record<string, number>>({})
 
   const [scanFolder, setScanFolder] = useState<string | null>(null)
   const [files, setFiles] = useState<ScanFile[]>([])
@@ -363,14 +364,6 @@ export default function SignedScanModal({
         if (!alive.current) return
         setTarget(t)
         setSettings(parseSignedScanSettings(typeof raw === 'string' ? raw : null))
-        // Counted once per T&C file (a Word conversion the first time), then stored
-        if (t.tc === 'docx')
-          void window.api
-            .tcPageCount(t.typeCode)
-            .then((n) => {
-              if (alive.current && typeof n === 'number') setTcPages(n)
-            })
-            .catch(() => {})
         await loadScans(true)
       } catch (e) {
         if (alive.current) setLoadError(errText(e, 'Could not load the policy'))
@@ -387,6 +380,22 @@ export default function SignedScanModal({
     },
     [doc]
   )
+
+  // The T&C added behind the policy: the one for its number, or another the user picks
+  const tc = target?.tcs.find((t) => t.id === tcId) || target?.tcs[0] || null
+  const tcPages = tc ? tcCounts[tc.id] : undefined
+  const countId = tc?.kind === 'docx' ? tc.id : ''
+  const typeCode = target?.typeCode || ''
+  // Counted once per T&C file (a Word conversion the first time), then stored
+  useEffect(() => {
+    if (!countId) return
+    void window.api
+      .tcPageCount(typeCode, undefined, countId)
+      .then((n) => {
+        if (alive.current && typeof n === 'number') setTcCounts((c) => ({ ...c, [countId]: n }))
+      })
+      .catch(() => {})
+  }, [countId, typeCode])
 
   const chooseScanFolder = async (): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(scanFolder || undefined)
@@ -509,10 +518,15 @@ export default function SignedScanModal({
 
   const nameOf = (p: Part): string =>
     settings && target && p.type
-      ? signedScanFileName(settings, p.type, target, {
-          endorsementNumber: p.number,
-          subject: p.subject
-        })
+      ? signedScanFileName(
+          settings,
+          p.type,
+          { ...target, tc: tc ? 'docx' : 'none' },
+          {
+            endorsementNumber: p.number,
+            subject: p.subject
+          }
+        )
       : ''
 
   const pagesOf = (p: Part): number[] =>
@@ -542,11 +556,17 @@ export default function SignedScanModal({
     : wrongScan
       ? `This scan shows policy ${others.map((o) => o.number).join(', ')}, but the policy here is ${target?.policyNumber}. Check that it is the right scan, or correct the policy number.`
       : `${others
-          .map((o) => `Page ${o.pages.join(', ')} shows ${o.number}`)
+          .map(
+            (o) =>
+              `${o.pages.length > 1 ? `Pages ${o.pages.join(', ')} show` : `Page ${o.pages[0]} shows`} ${o.number}`
+          )
           .join('; ')}, not ${target?.policyNumber}. Check it.`
   // The scan's premium is in one currency; another one on the record is not filled
   const fields = (target?.fields || []).filter(
-    (f) => f.key !== 'premium' || scanValues?.currency === target?.currency
+    (f) =>
+      f.key !== 'premium' ||
+      (scanValues?.currency === target?.currency &&
+        !(target?.typeCode === 'H' && scanValues?.increasedValue))
   )
   const toFill = fields.filter((f) => f.current === null && scanValues?.[f.key])
   const different = fields.filter(
@@ -575,7 +595,7 @@ export default function SignedScanModal({
           ? 'Two different document types give the same file or are both the policy: check the types.'
           : kept.length === 0
             ? 'Nothing to save: every page is left out.'
-            : policyPart && target.tc === 'html'
+            : policyPart && tc?.kind === 'html'
               ? "This cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan."
               : !target.folder
                 ? target.folderError || 'Choose the policy folder.'
@@ -584,7 +604,7 @@ export default function SignedScanModal({
   const save = async (): Promise<void> => {
     if (!scan || !target || problem) return
     const warnings: string[] = numberWarning ? [numberWarning] : []
-    if (policyPart && target.tc === 'none')
+    if (policyPart && !tc)
       warnings.push(
         `There is no T&C for ${target.typeName} in Policy Settings: the policy will be saved without it.`
       )
@@ -601,11 +621,7 @@ export default function SignedScanModal({
       }))
     )
       return
-    setBusy(
-      policyPart && target.tc === 'docx'
-        ? 'Adding the T&C and saving. This can take a minute...'
-        : 'Saving...'
-    )
+    setBusy(policyPart && tc ? 'Adding the T&C and saving. This can take a minute...' : 'Saving...')
     try {
       const r = ok(
         await window.api.scanSave({
@@ -619,6 +635,7 @@ export default function SignedScanModal({
           })),
           leftOut: leftOut.flatMap(pagesOf),
           chosenFolder,
+          tcId: tc?.id,
           fill: toFill.flatMap((f): SignedScanFill[] => {
             const v = fill[f.key]
             if (!v) return []
@@ -668,14 +685,14 @@ export default function SignedScanModal({
   const tcNote = (): React.JSX.Element | null => {
     if (!target) return null
     const n = policyParts.flatMap(pagesOf).length
-    if (target.tc === 'none')
+    if (!tc)
       return (
         <p className="scan-differs">
           <TriangleAlert size={14} /> No T&amp;C will be added: {target.typeName} has none in Policy
           Settings.
         </p>
       )
-    if (target.tc === 'html') return null
+    if (tc.kind === 'html') return null
     if (!tcPages) return <p className="scan-note">The T&amp;C is added. Counting its pages...</p>
     const all = n + tcPages
     if (signedTotal && signedTotal !== all)
@@ -848,7 +865,7 @@ export default function SignedScanModal({
                         {signedScanTypeLabel(t)}
                       </option>
                     ))}
-                    <option value={LEFT_OUT}>Leave out (blank page)</option>
+                    <option value={LEFT_OUT}>Leave out (blank page, copy)</option>
                   </select>
                   {p.type?.kind === 'endorsement' && (
                     <div className="scan-end">
@@ -878,7 +895,25 @@ export default function SignedScanModal({
                         ', joined into one file with the same name'}
                     </span>
                   </div>
+                  {p.type?.kind === 'document' && docs.some((d) => d.indexOf(p) > 0) && (
+                    <p className="scan-note">
+                      The same document as above. If it is a second copy, choose Leave out.
+                    </p>
+                  )}
                   {p.type?.kind === 'policy' && p === policyPart && tcNote()}
+                  {p === policyPart && target && tc && target.tcs.length > 1 && (
+                    <select
+                      aria-label="T&C added behind the policy"
+                      value={tc.id}
+                      onChange={(e) => setTcId(e.target.value)}
+                    >
+                      {target.tcs.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <div className="scan-row-actions">
                     {count > 1 && (
                       <button

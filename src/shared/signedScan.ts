@@ -50,6 +50,8 @@ export interface SignedScanRequest {
   chosenFolder?: string | null
   /** Read from the scan and checked by the user: written where the policy record has no value */
   fill?: SignedScanFill[]
+  /** The T&C to add, one of the target's; none given = the suggested one */
+  tcId?: string
   /** Due dates of the premium read from the scan, for the email */
   instalments?: string[]
 }
@@ -116,8 +118,29 @@ export interface SignedScanTarget {
   suggestedFolder?: string | null
   currency: string
   fields: SignedScanField[]
-  /** none = no T&C for this cover; html = written in the app (cannot be added to a scan) */
-  tc: 'none' | 'docx' | 'html'
+  /** The T&C of this cover (Yacht, FR... beside the default), the suggested one first */
+  tcs: SignedScanTc[]
+}
+
+export interface SignedScanTc {
+  id: string
+  name: string
+  /** html = written in the app: cannot be added to a scan */
+  kind: 'docx' | 'html'
+}
+
+/**
+ * The T&C of a cover with the one for this policy first: R numbers are reinsurance (FR), Y numbers
+ * yachts; the others get the default (`templates` come with the default first).
+ */
+export function orderTcs<T extends { name: string }>(templates: T[], policyNumber: string): T[] {
+  const re = /^\s*R/i.test(policyNumber)
+    ? /\bFR\b|reinsurance/i
+    : /^\s*Y/i.test(policyNumber)
+      ? /\byachts?\b/i
+      : null
+  const own = re && templates.find((t) => re.test(t.name))
+  return own ? [own, ...templates.filter((t) => t !== own)] : templates
 }
 
 export const SIGNED_SCAN_SETTINGS_KEY = 'signed_scan_settings'
@@ -210,7 +233,7 @@ export function vesselFileName(name: string): string {
 export function signedScanFileName(
   settings: SignedScanSettings,
   type: SignedScanType,
-  v: { policyNumber: string; vesselName: string; typeName: string; tc?: SignedScanTarget['tc'] },
+  v: { policyNumber: string; vesselName: string; typeName: string; tc?: 'none' | 'docx' },
   part: { endorsementNumber?: string; subject?: string } = {}
 ): string {
   // Function replacers: a "$" in a subject is not a replacement pattern
@@ -254,8 +277,8 @@ export function tcTypeTitle(typeCode: string, typeName?: string | null): string 
 }
 
 /**
- * The period and premium fields of a policy type. A type with two premiums (Hull: H&M and IV) has
- * none: the scan's single total belongs to neither.
+ * The period and premium fields of a policy type. With two premiums (Hull: H&M and IV) the scan's
+ * single total is the H&M one, unless the record has an increased value.
  */
 export function signedScanFields(
   characteristics: { id: string; name: string; fieldType: string }[],
@@ -266,8 +289,15 @@ export function signedScanFields(
   }[]
 ): SignedScanField[] {
   const out: SignedScanField[] = []
+  const isIv = (name: string): boolean => /\bIV\b|increased/i.test(name)
+  const hasIv = characteristics.some(
+    (x) =>
+      isIv(x.name) && values.some((v) => v.characteristicId === x.id && Number(v.valueAmount) > 0)
+  )
   const add = (key: SignedScanField['key'], type: string, re: RegExp): void => {
-    const c = characteristics.filter((x) => x.fieldType === type && re.test(x.name))
+    const c = characteristics.filter(
+      (x) => x.fieldType === type && re.test(x.name) && (hasIv || !isIv(x.name))
+    )
     if (c.length !== 1) return
     const v = values.find((x) => x.characteristicId === c[0].id)
     out.push({

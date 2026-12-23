@@ -2139,7 +2139,7 @@ export interface Api {
   policyGetInstalments: (policyId: string) => Promise<PolicyDocInstalment[]>
   policyGetAddresses: (policyId: string) => Promise<PolicyDocAddress[]>
   /** Pages of the type's default T&C (null = none); a rich-text one is counted from sectionDocx */
-  tcPageCount: (typeCode: string, sectionDocx?: number[]) => Promise<number | null>
+  tcPageCount: (typeCode: string, sectionDocx?: number[], id?: string) => Promise<number | null>
   policyGetForQuotation: (quotationId: string) => Promise<QuotationPolicySummary[]>
   policyGetConvertedVesselIds: (quotationId: string) => Promise<string[]>
   policyGetBlueCards: (policyId: string) => Promise<PolicyBlueCard[]>

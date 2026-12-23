@@ -1435,8 +1435,8 @@ const api: Api = {
   policyGetById: (id: string) => ipcRenderer.invoke('policy:getById', id),
   policyGetInstalments: (policyId: string) => ipcRenderer.invoke('policy:getInstalments', policyId),
   policyGetAddresses: (policyId: string) => ipcRenderer.invoke('policy:getAddresses', policyId),
-  tcPageCount: (typeCode: string, sectionDocx?: number[]) =>
-    ipcRenderer.invoke('tc:pageCount', typeCode, sectionDocx),
+  tcPageCount: (typeCode: string, sectionDocx?: number[], id?: string) =>
+    ipcRenderer.invoke('tc:pageCount', typeCode, sectionDocx, id),
   policyGetForQuotation: (quotationId: string) =>
     ipcRenderer.invoke('policy:getForQuotation', quotationId),
   policyGetConvertedVesselIds: (quotationId: string) =>
