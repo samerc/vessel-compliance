@@ -93,7 +93,6 @@ import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
 import { addMonthsISO } from '../../../shared/premium'
-import { localTodayISO } from '../../../shared/renewal'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
 type NullableVesselUpdate = { [K in keyof Vessel]?: Vessel[K] | null }
@@ -280,87 +279,54 @@ export default function VesselDetail({
     e.stopPropagation()
     setDragOverId(null)
 
-    const files = e.dataTransfer.files
-    if (files.length === 0) return
-    const file = files[0]
-
-    const filePath = window.api.getFilePath(file)
-
-    if (!filePath) {
-      console.error('Could not retrieve file path. Check Electron security settings.')
-      return
+    const file = e.dataTransfer.files[0]
+    if (!file) return
+    try {
+      // An Outlook attachment has no file on disk: it is saved to a temp folder first
+      const filePath =
+        window.api.getFilePath(file) ||
+        (await window.api.docFilingStage(file.name, new Uint8Array(await file.arrayBuffer())))
+      await linkUpload(docTypeId, filePath)
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The document was not linked')
     }
-
-    // Security: Validate file type
-    const validation = await window.api.fileTypesValidateFile(filePath)
-    if (!validation.valid) {
-      showError(`File rejected: ${validation.reason}`)
-      return
-    }
-
-    const existing = vesselDocs.find((d) => d.documentTypeId === docTypeId)
-    const isCustom = customDocTypes.some((c) => c.id === docTypeId)
-
-    const newDoc: VesselDocument = {
-      id: existing?.id,
-      vesselId: vessel.id,
-      documentTypeId: docTypeId,
-      filePath: filePath,
-      sent: existing?.sent || false,
-      required: existing
-        ? existing.required
-        : isCustom
-          ? true
-          : docTypes.find((t) => t.id === docTypeId)?.required || false,
-      expiryDate: undefined,
-      uploadedDate: new Date().toISOString(),
-      uploadedBy: user?.username || 'Unknown',
-      receivedDate: localTodayISO()
-    }
-
-    if (!newDoc.filePath) {
-      console.error('File path is missing from dropped file')
-      return
-    }
-
-    const linked = await window.api.upsertVesselDocument(newDoc)
-    if (linked?.renameError) showToast(linked.renameError, 'warning')
-    await loadDocuments()
-    askDocDates(docTypeId)
   }
 
   const handleClickUpload = async (docTypeId: string): Promise<void> => {
-    const filePath = await window.api.dialogOpenFileAny()
-    if (!filePath) return
+    try {
+      const filePath = await window.api.dialogOpenFileAny()
+      if (filePath) await linkUpload(docTypeId, filePath)
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The document was not linked')
+    }
+  }
 
+  // One file: moved to the vessel's documents folder, renamed and linked, as when filing several
+  const linkUpload = async (docTypeId: string, filePath: string): Promise<void> => {
     const validation = await window.api.fileTypesValidateFile(filePath)
     if (!validation.valid) {
       showError(`File rejected: ${validation.reason}`)
       return
     }
-
-    const existing = vesselDocs.find((d) => d.documentTypeId === docTypeId)
-    const isCustom = customDocTypes.some((c) => c.id === docTypeId)
-
-    const newDoc: VesselDocument = {
-      id: existing?.id,
-      vesselId: vessel.id,
-      documentTypeId: docTypeId,
-      filePath: filePath,
-      sent: existing?.sent || false,
-      required: existing
-        ? existing.required
-        : isCustom
-          ? true
-          : docTypes.find((t) => t.id === docTypeId)?.required || false,
-      expiryDate: undefined,
-      uploadedDate: new Date().toISOString(),
-      uploadedBy: user?.username || 'Unknown',
-      receivedDate: localTodayISO()
+    const place = await window.api.docFilingVesselInfo(vessel.id)
+    let folder = place.folder
+    if (!folder) {
+      const choose = await confirmDialog(
+        `Choose the folder where the documents of ${vessel.name} are kept. The file is moved there; you are asked only once per vessel.`,
+        { title: 'Documents folder', confirmLabel: 'Choose folder' }
+      )
+      if (!choose) return
+      folder = await window.api.dialogOpenFolder(place.suggestedFolder || undefined)
+      if (!folder) return
     }
-
-    const linked = await window.api.upsertVesselDocument(newDoc)
-    if (linked?.renameError) showToast(linked.renameError, 'warning')
+    const [result] = await window.api.docFilingFile(vessel.id, folder, [
+      { path: filePath, documentTypeId: docTypeId, expiryDate: null }
+    ])
+    if (!result?.ok) {
+      showError(result?.error || 'The document was not linked')
+      return
+    }
+    if (result.renameError) showToast(result.renameError, 'warning')
     await loadDocuments()
     askDocDates(docTypeId)
   }

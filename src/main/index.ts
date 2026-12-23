@@ -522,6 +522,18 @@ async function linkVesselDocument(
   return { filePath: doc.filePath, renameError: named.renameError }
 }
 
+/** Is the file linked to any document (current or earlier)? Then it is neither renamed nor moved */
+async function isLinkedFile(filePath: string): Promise<boolean> {
+  const paths = [filePath, canonicalizeFilePath(filePath)]
+  const [linked] = await db.pool!.query<RowDataPacket[]>(
+    `SELECT 1 FROM vessel_documents WHERE file_path IN (?)
+     UNION ALL SELECT 1 FROM entity_documents WHERE file_path IN (?)
+     UNION ALL SELECT 1 FROM document_history WHERE file_path IN (?) LIMIT 1`,
+    [paths, paths, paths]
+  )
+  return linked.length > 0
+}
+
 /** An empty or damaged file is refused before it is linked ('' = fine) */
 async function fileProblem(filePath: string): Promise<string> {
   let file: Awaited<ReturnType<typeof fsOpen>> | undefined
@@ -556,13 +568,7 @@ async function nameLinkedDocument(
   if (!filePath) return { filePath }
   const onDisk = resolveFilePath(filePath)
   if (!existsSync(onDisk)) return { filePath }
-  const [linked] = await db.pool!.query<RowDataPacket[]>(
-    `SELECT 1 FROM vessel_documents WHERE file_path = ?
-     UNION ALL SELECT 1 FROM entity_documents WHERE file_path = ?
-     UNION ALL SELECT 1 FROM document_history WHERE file_path = ? LIMIT 1`,
-    [filePath, filePath, filePath]
-  )
-  if (linked.length > 0) return { filePath }
+  if (await isLinkedFile(filePath)) return { filePath }
   let owner: string
   let code: string
   if (ownerType === 'vessel') {
@@ -2156,9 +2162,16 @@ app.whenReady().then(() => {
         try {
           const source = resolveFilePath(item.path)
           if (!existsSync(source)) throw new Error('The file is no longer there')
-          // Moved into the vessel folder (a file already there stays); renamed when linked
+          // Moved into the vessel folder; renamed when linked. A file already there (or in a folder
+          // below it) stays, and so does one linked elsewhere: moving it would break that link
+          const root =
+            normalize(dir)
+              .replace(/[\\/]+$/, '')
+              .toLowerCase() + sep
+          const stays =
+            normalize(source).toLowerCase().startsWith(root) || (await isLinkedFile(item.path))
           let target = source
-          if (normalize(dirname(source)).toLowerCase() !== normalize(dir).toLowerCase()) {
+          if (!stays) {
             const ext = extname(source)
             const stem = basename(source, ext)
             target = join(dir, basename(source))
@@ -2177,7 +2190,7 @@ app.whenReady().then(() => {
             id: existing?.id,
             vesselId,
             documentTypeId: item.documentTypeId,
-            filePath: join(folder, basename(target)),
+            filePath: stays ? canonicalizeFilePath(item.path) : join(folder, basename(target)),
             sent: existing?.sent || false,
             required: existing ? existing.required : type ? type.required : true,
             expiryDate: item.expiryDate || undefined,

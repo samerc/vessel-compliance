@@ -44,15 +44,20 @@ function entityDocStatus(
   entity: Entity,
   edTypes: EntityDocumentType[],
   edDocs: EntityDocument[]
-): { name: string; onFile: boolean }[] {
+): { name: string; valid: boolean; status: 'ON FILE' | 'EXPIRED' | 'MISSING' }[] {
   return edTypes
     .filter((t) => t.entityScope === 'both' || t.entityScope === entity.type)
-    .map((t) => ({
-      name: t.name,
-      onFile: edDocs.some(
+    .map((t) => {
+      const files = edDocs.filter(
         (d) => d.entityId === entity.id && d.documentTypeId === t.id && d.filePath
       )
-    }))
+      const valid = files.some((d) => !isExpired(d.expiryDate))
+      return {
+        name: t.name,
+        valid,
+        status: valid ? 'ON FILE' : files.length > 0 ? 'EXPIRED' : 'MISSING'
+      }
+    })
 }
 
 const isExpired = (expiryDate: string | null | undefined): boolean => {
@@ -113,6 +118,14 @@ const getExcelDocStatus = (
   return 'COMPLIANT'
 }
 
+/** Counted in the compliance rate: a file on record that has not expired */
+const countsAsCompliant = (
+  doc: VesselDocument | undefined,
+  annualRenewal?: boolean,
+  policyExpiry?: string | null
+): boolean =>
+  !!doc?.filePath && !isExpired(annualRenewal ? policyExpiry || doc.expiryDate : doc.expiryDate)
+
 const dateOnly = (dateStr: string | null | undefined): string => {
   if (!dateStr) return ''
   return dateStr.split('T')[0]
@@ -134,7 +147,7 @@ export const ReportService = {
       if (isRequired || !!doc?.filePath) {
         if (isRequired) {
           requiredCount++
-          if (doc?.filePath) compliantCount++
+          if (countsAsCompliant(doc, type.annualRenewal, effectiveExpiry)) compliantCount++
         }
 
         const resolvedExpiry = type.annualRenewal
@@ -163,7 +176,7 @@ export const ReportService = {
     customDocTypes.forEach((customType) => {
       const vDoc = docs.find((d) => d.documentTypeId === customType.id)
       requiredCount++
-      if (vDoc?.filePath) compliantCount++
+      if (countsAsCompliant(vDoc)) compliantCount++
       complianceData.push({
         'Document Name': `${customType.name} (Custom)`,
         Description: customType.description || '',
@@ -227,11 +240,11 @@ export const ReportService = {
 
         for (const ds of entityDocStatus(entity, edTypes, edDocs)) {
           requiredCount++
-          if (ds.onFile) compliantCount++
+          if (ds.valid) compliantCount++
           entityDocsData.push({
             'Document Name': `  - ${ds.name}`,
             Description: '',
-            Status: ds.onFile ? 'ON FILE' : 'MISSING',
+            Status: ds.status,
             'Date of Receipt': '',
             'Expiry Date': '',
             'Uploaded Date': ''
@@ -266,11 +279,11 @@ export const ReportService = {
 
             for (const ds of entityDocStatus(ubo, edTypes, edDocs)) {
               requiredCount++
-              if (ds.onFile) compliantCount++
+              if (ds.valid) compliantCount++
               entityDocsData.push({
                 'Document Name': `       - ${ds.name}`,
                 Description: '',
-                Status: ds.onFile ? 'ON FILE' : 'MISSING',
+                Status: ds.status,
                 'Date of Receipt': '',
                 'Expiry Date': '',
                 'Uploaded Date': ''
@@ -322,8 +335,8 @@ export const ReportService = {
         'Uploaded Date': ''
       },
       {
-        'Document Name': 'IMO Number',
-        Description: vessel.imoNumber,
+        'Document Name': vesselNumber(vessel.imoNumber, vessel.registryNumber).label,
+        Description: vesselNumber(vessel.imoNumber, vessel.registryNumber).value,
         Status: '',
         'Date of Receipt': '',
         'Expiry Date': '',
@@ -338,7 +351,7 @@ export const ReportService = {
         'Uploaded Date': ''
       },
       {
-        'Document Name': 'Compliant / Missing',
+        'Document Name': 'Compliant / Missing or expired',
         Description: `${compliantCount} / ${missingCount}`,
         Status: '',
         'Date of Receipt': '',
@@ -382,7 +395,7 @@ export const ReportService = {
       if (isRequired || !!vDoc?.filePath) {
         if (isRequired) {
           requiredCount++
-          if (vDoc?.filePath) compliantCount++
+          if (countsAsCompliant(vDoc, type.annualRenewal, effectiveExpiry)) compliantCount++
         }
 
         const resolvedExpiry = type.annualRenewal
@@ -404,7 +417,7 @@ export const ReportService = {
     pdfCustomDocTypes.forEach((customType) => {
       const vDoc = docs.find((d) => d.documentTypeId === customType.id)
       requiredCount++
-      if (vDoc?.filePath) compliantCount++
+      if (countsAsCompliant(vDoc)) compliantCount++
       tableData.push([
         `${customType.name} (Custom)`,
         customType.description || '',
@@ -432,7 +445,7 @@ export const ReportService = {
 
         for (const ds of entityDocStatus(entity, edTypes, edDocs)) {
           requiredCount++
-          if (ds.onFile) compliantCount++
+          if (ds.valid) compliantCount++
         }
 
         // Count UBO documents
@@ -445,7 +458,7 @@ export const ReportService = {
           if (!ubo) return
           for (const ds of entityDocStatus(ubo, edTypes, edDocs)) {
             requiredCount++
-            if (ds.onFile) compliantCount++
+            if (ds.valid) compliantCount++
           }
         })
       })
@@ -580,8 +593,8 @@ export const ReportService = {
         doc.setTextColor(0, 0, 0)
         for (const ds of entityDocStatus(entity, edTypes, edDocs)) {
           doc.text(`\u2022 ${ds.name}:`, 20, finalY)
-          doc.setTextColor(ds.onFile ? 0 : 255, ds.onFile ? 150 : 0, 0)
-          doc.text(ds.onFile ? 'ON FILE' : 'MISSING', 85, finalY)
+          doc.setTextColor(ds.valid ? 0 : 255, ds.valid ? 150 : 0, 0)
+          doc.text(ds.status, 85, finalY)
           finalY += 5
           doc.setTextColor(0, 0, 0)
         }
@@ -620,8 +633,8 @@ export const ReportService = {
             for (const ds of entityDocStatus(ubo, edTypes, edDocs)) {
               doc.setTextColor(0, 0, 0)
               doc.text(`      - ${ds.name}:`, 30, finalY)
-              doc.setTextColor(ds.onFile ? 0 : 255, ds.onFile ? 150 : 0, 0)
-              doc.text(ds.onFile ? 'ON FILE' : 'MISSING', 105, finalY)
+              doc.setTextColor(ds.valid ? 0 : 255, ds.valid ? 150 : 0, 0)
+              doc.text(ds.status, 105, finalY)
               finalY += 4
             }
           })
@@ -672,7 +685,7 @@ export const ReportService = {
 
         if (isRequired) {
           totalRequired++
-          if (doc?.filePath) totalCompliant++
+          if (countsAsCompliant(doc, type.annualRenewal, effectiveExpiry)) totalCompliant++
 
           const resolvedExpiry = type.annualRenewal
             ? effectiveExpiry || doc?.expiryDate
@@ -776,13 +789,13 @@ export const ReportService = {
         // Entity documents
         for (const ds of entityDocStatus(entity, excelEdTypes, excelEdDocs)) {
           totalRequired++
-          if (ds.onFile) totalCompliant++
+          if (ds.valid) totalCompliant++
           assuredData.push({
             Vessel: '',
             IMO: '',
             'Document Name': `  - ${ds.name}`,
             Description: '',
-            Status: ds.onFile ? 'ON FILE' : 'MISSING',
+            Status: ds.status,
             'Date of Receipt': '',
             'Expiry Date': ''
           })
@@ -819,13 +832,13 @@ export const ReportService = {
 
             for (const ds of entityDocStatus(ubo, excelEdTypes, excelEdDocs)) {
               totalRequired++
-              if (ds.onFile) totalCompliant++
+              if (ds.valid) totalCompliant++
               assuredData.push({
                 Vessel: '',
                 IMO: '',
                 'Document Name': `       - ${ds.name}`,
                 Description: '',
-                Status: ds.onFile ? 'ON FILE' : 'MISSING',
+                Status: ds.status,
                 'Date of Receipt': '',
                 'Expiry Date': ''
               })
@@ -906,7 +919,7 @@ export const ReportService = {
         'Expiry Date': ''
       },
       {
-        Vessel: 'Compliant / Missing',
+        Vessel: 'Compliant / Missing or expired',
         IMO: `${totalCompliant} / ${missingCount}`,
         'Document Name': '',
         Description: '',
@@ -979,7 +992,7 @@ export const ReportService = {
 
         if (isRequired) {
           totalRequired++
-          if (vDoc?.filePath) totalCompliant++
+          if (countsAsCompliant(vDoc, type.annualRenewal, effectiveExpiry)) totalCompliant++
 
           const resolvedExpiry = type.annualRenewal
             ? effectiveExpiry || vDoc?.expiryDate
@@ -1033,7 +1046,7 @@ export const ReportService = {
     for (const [, { entity }] of sortedAssureds) {
       for (const ds of entityDocStatus(entity, fleetEdTypes, fleetEdDocs)) {
         totalRequired++
-        if (ds.onFile) totalCompliant++
+        if (ds.valid) totalCompliant++
       }
 
       const ubos = allEntityUBOs
@@ -1045,7 +1058,7 @@ export const ReportService = {
         if (!ubo) return
         for (const ds of entityDocStatus(ubo, fleetEdTypes, fleetEdDocs)) {
           totalRequired++
-          if (ds.onFile) totalCompliant++
+          if (ds.valid) totalCompliant++
         }
       })
     }
@@ -1184,8 +1197,8 @@ export const ReportService = {
         doc.setTextColor(0, 0, 0)
         for (const ds of entityDocStatus(entity, fleetEdTypes, fleetEdDocs)) {
           doc.text(`\u2022 ${ds.name}:`, 20, finalY)
-          doc.setTextColor(ds.onFile ? 0 : 255, ds.onFile ? 150 : 0, 0)
-          doc.text(ds.onFile ? 'ON FILE' : 'MISSING', 85, finalY)
+          doc.setTextColor(ds.valid ? 0 : 255, ds.valid ? 150 : 0, 0)
+          doc.text(ds.status, 85, finalY)
           finalY += 5
           doc.setTextColor(0, 0, 0)
         }
@@ -1224,8 +1237,8 @@ export const ReportService = {
             for (const ds of entityDocStatus(ubo, fleetEdTypes, fleetEdDocs)) {
               doc.setTextColor(0, 0, 0)
               doc.text(`      - ${ds.name}:`, 30, finalY)
-              doc.setTextColor(ds.onFile ? 0 : 255, ds.onFile ? 150 : 0, 0)
-              doc.text(ds.onFile ? 'ON FILE' : 'MISSING', 105, finalY)
+              doc.setTextColor(ds.valid ? 0 : 255, ds.valid ? 150 : 0, 0)
+              doc.text(ds.status, 105, finalY)
               finalY += 4
             }
           })
