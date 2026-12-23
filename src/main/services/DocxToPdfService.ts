@@ -343,7 +343,8 @@ export async function buildPolicyWithTC(
 // P26210074", "Page 4 of 30", title line). The certificate number and the page total are typed in
 // by hand there. They are filled per policy here, keeping everything else of the footer:
 //  - placeholders {policy_number} / {number}, {total_pages} / {total}, {type} wherever they are
-//  - otherwise: the number after "Certificate" / "Cover", the number after "Page N of", and a
+//  - otherwise: the number after "Certificate" / "Cover" / "Policy" / "Reinsurance"
+//    (added when none is typed), the number after "Page N of", and a
 //    leftover "x" typed in front of "Page" (a cut "H2520x" placeholder)
 // Word splits such text over several runs ("P", "262", "100", "74"), so the text of a paragraph is
 // rebuilt across its runs.
@@ -399,11 +400,21 @@ function tcParagraphEdits(text: string, fill: TcFill, usePlaceholders: boolean):
     }
     return edits
   }
-  // Certificate / cover number: the rest of the paragraph after the word
-  const num = /\b(?:Certificate|Cover)\s+([A-Z]{1,3}\s?\d[\w\-/ ]*?)\s*$/.exec(text)
+  // Certificate / cover / policy / reinsurance number: the rest of the paragraph after the word
+  // (often another policy's number left in the file: it must never stay)
+  const num = /\b(?:Certificate|Cover|Policy|Reinsurance)\s+([A-Z]{1,3}\s?\d[\w\-/ ]*?)\s*$/.exec(
+    text
+  )
   if (num && fill.policyNumber) {
     const s = num.index + num[0].lastIndexOf(num[1])
     add(s, s + num[1].length, fill.policyNumber)
+  }
+  // A title line with no number typed behind it ("FD&D Certificate"): add it. The last letter is
+  // part of the edit because a replacement needs text to replace.
+  const bare = /^[\w&\s]{0,40}\b(?:Certificate|Cover|Policy|Reinsurance)(\s*)$/.exec(text)
+  if (bare && fill.policyNumber) {
+    const end = text.length - bare[1].length
+    add(end - 1, text.length, `${text[end - 1]} ${fill.policyNumber}`)
   }
   // "Page 4 of 30": the typed total
   const tot = /Page\s*\d*\s*of\s*(\d+)/i.exec(text)
