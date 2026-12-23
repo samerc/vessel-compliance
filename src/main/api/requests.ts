@@ -173,7 +173,12 @@ async function checkVessel(db: MySQLAdapter, body: Obj, selfId?: string): Promis
       message: 'A vessel with this number is already waiting for approval'
     })
   const sameRegistry = await db.findVesselByNumber('', v.registryNumber)
-  if (sameRegistry)
+  if (sameRegistry && !v.imoNumber)
+    r.errors.push({
+      field: 'registryNumber',
+      message: `Registry number ${v.registryNumber} already belongs to ${sameRegistry.name}`
+    })
+  else if (sameRegistry)
     r.warnings.push(`Registry number ${v.registryNumber} is also on ${sameRegistry.name}`)
   if (v.name && (await db.findVesselNamesakes(v.name)) > 0)
     r.warnings.push(`A vessel named ${v.name} is already in the app`)
@@ -662,6 +667,21 @@ export async function checkRequest(
   return checkPolicy(db, body, selfId)
 }
 
+/** An audit line that fails after the save must not put the request back to pending */
+const audit = async (
+  db: MySQLAdapter,
+  vesselId: string,
+  field: string,
+  value: string,
+  by: string
+): Promise<void> => {
+  try {
+    await db.addVesselAuditEntry(vesselId, field, null, value, by)
+  } catch (err) {
+    console.error('API approval audit entry failed:', (err as Error).name)
+  }
+}
+
 /** Saves an approved request (in the app only). Returns what to write in the activity log. */
 export async function applyRequest(
   db: MySQLAdapter,
@@ -682,14 +702,14 @@ export async function applyRequest(
       ofacMatchFound: extra.ofacMatchFound,
       ofacCheckedAt: extra.ofacCheckedAt
     } as Parameters<MySQLAdapter['addVessel']>[0])
-    await db.addVesselAuditEntry(saved.id, 'Vessel added', null, saved.name, by)
+    await audit(db, saved.id, 'Vessel added', saved.name, by)
     return { action: 'CREATE', module: 'Vessels', entityType: 'vessel', name: saved.name }
   }
 
   if (resolved.kind === 'policy') {
     await db.addVesselDynamicPolicy(resolved.policy, resolved.values)
     const label = resolved.policy.policyNumber || request.summary
-    await db.addVesselAuditEntry(resolved.policy.vesselId, 'Policy added', null, label, by)
+    await audit(db, resolved.policy.vesselId, 'Policy added', label, by)
     return {
       action: 'CREATE',
       module: 'Policies',
@@ -703,10 +723,10 @@ export async function applyRequest(
     const imo = resolved.file.surveys[i].imo
     const vessel = await db.findVesselByNumber(normalizeImo(imo), imo.trim())
     if (vessel)
-      await db.addVesselAuditEntry(
+      await audit(
+        db,
         vessel.id,
         `Survey ${row.code}`,
-        null,
         `${row.action}: ${row.defectsAdded} defect(s) added, ${row.defectsUpdated} updated`,
         by
       )

@@ -10,7 +10,7 @@ Nothing is saved until a user approves it in the app (Insights > Claude Requests
 | Server (plain Node, `127.0.0.1` only) | `src/main/api/server.ts`, built to `out-api/` (`vite.api.config.ts`) |
 | Checks and saving, one copy for server and app | `src/main/api/requests.ts` |
 | Request table | `api_requests` (schema.sql) |
-| Approval screen | `components/ApiRequests.tsx`, permission `api:review` (admins have it) |
+| Approval screen | `components/ApiRequests.tsx`, permission `api:review` (every admin account has it) |
 | Database user | `scripts/api/create-db-user.sql` |
 
 Rules that must stay true:
@@ -23,6 +23,9 @@ Rules that must stay true:
   `addVesselDynamicPolicy`). The check runs again at approval; if what it shows has changed since the
   user looked, approval is refused.
 - The sanctions check of a new vessel's name runs in the app at approval, as for a vessel added by hand.
+- A policy and its assureds are saved in one transaction. An approval that fails goes back to
+  `pending`; an audit line failing after the save does not. A survey import is not one transaction,
+  but approving it again matches what was already saved.
 - No delete, update-vessel, quotation or policy-document endpoint. A "policy" is a record on the
   vessel's Policies tab, never a converted or issued policy. Vessels, surveys and vessel policies have
   no editing lock (only quotations do).

@@ -9383,9 +9383,13 @@ export class MySQLAdapter {
   }
 
   /** A new policy starts from the vessel's current assureds */
-  private async fillPolicyAssuredsFromVessel(policyId: string, vesselId: string): Promise<void> {
+  private async fillPolicyAssuredsFromVessel(
+    policyId: string,
+    vesselId: string,
+    conn?: PoolConnection
+  ): Promise<void> {
     if (!this.pool) return
-    await this.pool.execute(
+    await (conn || this.pool).execute(
       `INSERT INTO vessel_policy_assureds (id, policy_id, entity_id, entity_name, role)
        SELECT UUID(), ?, va.entity_id, e.name, va.role
          FROM vessel_assureds va JOIN entities e ON e.id = va.entity_id
@@ -11422,7 +11426,7 @@ export class MySQLAdapter {
       for (const d of s.defects) {
         if (!d.item) continue
         const [found] = await pool.query<RowDataPacket[]>(
-          `SELECT sd.id, sd.status, sd.notes, DATE_FORMAT(sd.due_date, '%Y-%m-%d') AS due,
+          `SELECT sd.id, sd.status, sd.notes, sd.description, DATE_FORMAT(sd.due_date, '%Y-%m-%d') AS due,
                   DATE_FORMAT(sd.last_update, '%Y-%m-%d') AS lastUpdate,
                   sd.last_update_by AS lastUpdateBy, sd.last_note AS lastNote, sd.history
              FROM survey_defects sd
@@ -11448,7 +11452,14 @@ export class MySQLAdapter {
           ])
             if (String(old ?? '') !== String(next ?? ''))
               diff.push(`${label}: ${old || '-'} -> ${next || '-'}`)
-          if (diff.length) row.changes!.push(`${d.item}: ${diff.join('; ')}`)
+          // Matched on the item number alone: show the defect the app has under it
+          const stored = String(was.description || '')
+          const tidy = (t: string): string => t.replace(/\s+/g, ' ').trim().toLowerCase()
+          if (diff.length) row.changes!.push(`${d.item} "${stored}": ${diff.join('; ')}`)
+          if (d.text && tidy(d.text) !== tidy(stored))
+            row.changes!.push(
+              `CHECK ${d.item}: the text sent differs from the app's, which is kept. App: "${stored}" Sent: "${d.text}"`
+            )
           if (!write) continue
           const wasOpen = found[0].status === 'OPEN'
           const closing = d.status === 'CLOSED' && wasOpen
@@ -23366,10 +23377,10 @@ export class MySQLAdapter {
         ]
       )
       await this.insertVesselPolicyValues(conn, id, values)
+      // A past policy added by hand is not filled: today's assured may not have been its assured
+      if ((policy.status || 'active') === 'active')
+        await this.fillPolicyAssuredsFromVessel(id, policy.vesselId, conn)
     })
-    // A past policy added by hand is not filled: today's assured may not have been its assured
-    if ((policy.status || 'active') === 'active')
-      await this.fillPolicyAssuredsFromVessel(id, policy.vesselId)
     return id
   }
 
