@@ -77,6 +77,7 @@ import {
   open as fsOpen,
   writeFile as fsWriteFile,
   mkdir as fsMkdir,
+  rm as fsRm,
   stat as fsStat
 } from 'fs/promises'
 import { localTodayISO } from '../shared/renewal'
@@ -122,7 +123,12 @@ import type {
   SignedScanResult,
   SignedScanTarget
 } from '../shared/signedScan'
-import { findExpiryDate, type FoundExpiry } from '../shared/expiryDate'
+import {
+  findExpiryDate,
+  findScannedExpiry,
+  mentionsExpiry,
+  type FoundExpiry
+} from '../shared/expiryDate'
 import { forkWorker } from './workerProcess'
 import { screenParties, screeningAllows, screeningStatus } from './services/partyScreening'
 import Store from 'electron-store'
@@ -140,7 +146,14 @@ type DefectParseResult = { success: boolean; defects?: ParsedDefect[]; error?: s
  * (native crash) on repeated PDF imports. If it dies only that request fails.
  */
 function runFileReader<T extends { success: boolean; error?: string }>(
-  message: { filePath: string; mode?: 'defects' | 'text'; limit?: number },
+  message: {
+    filePath: string
+    mode?: 'defects' | 'text' | 'render'
+    limit?: number
+    page?: number
+    width?: number
+    outPath?: string
+  },
   serviceName: string,
   timeoutMs = 60000
 ): Promise<T> {
@@ -2171,18 +2184,47 @@ app.whenReady().then(() => {
           20000
         )
         const text = (read.success && read.text) || ''
-        // A scanned page has no letters, or only a stamp's
-        if (ext === '.docx' || (text.match(/\p{L}/gu) || []).length >= 80) {
-          const hit = findExpiryDate(text)
-          return hit && { ...hit, scan: false }
-        }
+        const hit = findExpiryDate(text)
+        if (hit) return { ...hit, scan: false }
+        // Read as a picture when it is a scan (no letters, or only a stamp's), or when it speaks of
+        // an expiry whose date is elsewhere in the text (form fields, tables)
+        const written = (text.match(/\p{L}/gu) || []).length >= 80
+        if (ext === '.docx' || (written && !mentionsExpiry(text))) return null
       }
       const scan = expiryScans.then(async () => {
-        for (let page = 0; page < 2; page++) {
-          const r = await sicOcrRequest({ filePath: file, page, rotation: 0 })
-          const hit = findExpiryDate(r.lines.map((l) => l.text).join('\n'))
-          if (hit) return { ...hit, scan: true }
-          if (r.pageCount < 2) break
+        // The page as displayed: turned the right way, all its pictures and form fields together.
+        // OCR now and then takes one digit for another, so a date counts only when two readings at
+        // different sizes agree on it (a third one decides when only one of them saw a date)
+        const dir = join(tmpdir(), 'vc-expiry', randomUUID())
+        await fsMkdir(dir, { recursive: true })
+        let pages = 1
+        const readPage = async (page: number, width: number): Promise<string> => {
+          const outPath = join(dir, `${page}-${width}.png`)
+          const shot = await runFileReader<{
+            success: boolean
+            pageCount?: number
+            error?: string
+          }>({ filePath: file, mode: 'render', page, width, outPath }, 'Document expiry', 30000)
+          if (!shot.success) throw new Error(shot.error || 'Page not drawn')
+          pages = shot.pageCount || 1
+          const r = await sicOcrRequest({ filePath: outPath, page: 0, rotation: 0 })
+          return r.lines.map((l) => l.text).join('\n')
+        }
+        try {
+          for (let page = 1; page <= Math.min(pages, 3); page++) {
+            const first = await readPage(page, 1654)
+            if (!mentionsExpiry(first)) continue
+            const a = findScannedExpiry(first)
+            const b = findScannedExpiry(await readPage(page, 2100))
+            if (a && b && a.date !== b.date) return null
+            const hit = a || b
+            if (!hit) continue
+            if ((a && b) || findScannedExpiry(await readPage(page, 1850))?.date === hit.date)
+              return { ...hit, scan: true }
+            return null
+          }
+        } finally {
+          await fsRm(dir, { recursive: true, force: true }).catch(() => {})
         }
         return null
       })

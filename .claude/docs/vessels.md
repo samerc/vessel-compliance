@@ -70,7 +70,10 @@ Vessel and entity documents keep their earlier files as LINKS (never copies; a f
 ### Expiry date read from the file (2026-12-23)
 - `docFiling:readExpiry(path)` -> `{ date, words, scan } | null`, called by the Document dates window and per row by the filing window AFTER they open: never holds them up, never replaces a date the user typed. The date is filled in with the words it came from; the user checks and saves. Annual types are left out
 - `findExpiryDate` (`src/shared/expiryDate.ts`, pure): only a date that belongs to an expiry label (English / French), day first; tables are matched label by label. Two different expiry dates, captions under their dates, a column of dates, or an expiry not after the issue date = nothing. A wrong date is worse than none; never uses the file name
-- A PDF with almost no text or a jpg / png goes through the SIC letter OCR (first 2 pages, one file at a time as a timeout stops the shared reader). Needs the 8.1.0 installer. Tried on one real set 2026-12-23 (Vanuatu provisional registry, BRS class and SMC: all read, also as scans). "Not later than" counts only in a sentence about validity
+- A PDF without text, one that speaks of an expiry without a readable date in its text (form fields, tables), or a jpg / png is read as a picture: `parser.js` mode `render` draws the page as displayed (first 3 pages, stops at the first with an expiry), then the SIC letter OCR reads it. One file at a time, 10-20 s per scan, in the background. Needs the 8.1.0 installer
+- **Two readings must agree**: the OCR now and then takes one digit for another (seen: 10/09 read as 12/09, "1st" as 15), so each page is read at two sizes (a third decides when only one saw a date); different dates = nothing. "15 day September" without st / nd / rd / th is refused in scans
+- A table row may have a place between its dates (St Kitts: issue date, place of issue, expiry); Panama's Spanish repeats are dropped. "Not later than" counts only in a sentence about validity
+- Tried 2026-12-23 on real certificates of 17 vessels, 16 flags. Handwritten or badly stamped dates stay empty
 
 ### Vessel Document Expiry (Documents tab table; the card view `VesselDocumentsView` was removed 2026-12-04)
 

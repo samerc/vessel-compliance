@@ -33,7 +33,7 @@ const DATE = new RegExp(
   [
     '(?<!\\d)(?<y1>\\d{4})[-/.](?<m1>\\d{1,2})[-/.](?<d1>\\d{1,2})(?!\\d)',
     '(?<![\\d/.-])(?<d2>\\d{1,2})\\s?[-/.]\\s?(?<m2>\\d{1,2})\\s?[-/.]\\s?(?<y2>\\d{4})(?!\\d)',
-    `(?<!\\d)(?<d3>\\d{1,2})(?:st|nd|rd|th|er)?(?:\\s+day)?(?:\\s+of)?[\\s.,/-]*(?<m3>${MONTH})(?![a-z])[\\s.,/-]*(?<y3>\\d{4}|\\d{2})(?!\\d)`,
+    `(?<!\\d)(?<d3>\\d{1,2})(?:st|nd|rd|th|er|["”°'])?(?:\\s+day)?(?:\\s*of)?[\\s.,/-]*(?<m3>${MONTH})(?![a-z])[\\s.,/-]*(?<y3>\\d{4}|\\d{2})(?!\\d)`,
     `(?<![a-z])(?<m4>${MONTH})(?![a-z])[\\s.]*(?<d4>\\d{1,2})(?:st|nd|rd|th)?[\\s,.]+(?<y4>\\d{4})(?!\\d)`
   ].join('|'),
   'gi'
@@ -41,7 +41,7 @@ const DATE = new RegExp(
 
 /** Labels of the expiry date. "valid from X to Y" is a range: its second date counts */
 const EXPIRY =
-  /valid(?:ity)?\s+from|(?:date\s+of\s+)?expir(?:y|es?|ation|ing)(?:\s+date|\s+on)?|valid\s+(?:until|till|til|up\s*to|to|thru|through)|validity(?:\s+(?:date|until|till|to|period))?|not\s+valid\s+after|not?\s+later\s+than|valable\s+jusqu['’]?\s*(?:au|à)?|date\s+d['’]expiration|date\s+of\s+validity/gi
+  /valid(?:ity)?\s+from|(?:date\s+of\s+)?expir(?:y|es?|ation|ing)(?:\s+date|\s+on)?|valid\s+(?:until|till|til|up\s*to|to|thru|through)|validity(?:\s+(?:date|until|till|to|period))?|not\s+valid\s+after|not?\s+later\s+than|valable\s+jusqu['’]?\s*(?:au|à)?|date\s+d['’]expiration|date\s+of\s+validity|for\s+a\s+period\s+of[^.\d]{0,40}?ending\s+on/gi
 /**
  * "Not later than" is an expiry only in a sentence about validity ("the validity of class is
  * confirmed until ... and not later than"), not for a survey or repair to be done by then
@@ -60,14 +60,18 @@ function aboutValidity(text: string, at: number): boolean {
 
 /** Labels of any other date */
 const OTHER =
-  /(?:date\s+of\s+|date\s+)?(?:issue[d]?|issuance)(?:\s+(?:date(?!\s+(?:of|d['’]))|on|at))?|d[ée]livr[ée]e?|date\s+of\s+[a-z]+|dated|(?:initial|last|annual|periodical|intermediate|renewal|special|completion|anniversary|survey|audit|verification|inspection|build|built|keel|birth|registration|registered|stamp|signature|signed|due|effective|commencement|inception|from)\b(?:\s+(?:of|the|on|date(?!\s+(?:of|d['’]))|survey|audit|verification|inspection|due))*/gi
+  /(?:date\s+of\s+|date\s+)?(?:issue[d]?|issuance)(?:\s+(?:date(?!\s+(?:of|d['’]))|on|at))?|d[ée]livr[ée]e?|date\s+of\s+(?:first\s+)?[a-z]+|dated|(?:initial|last|annual|periodical|intermediate|renewal|special|completion|anniversary|survey|audit|verification|inspection|build|built|keel|birth|registration|registered|stamp|signature|signed|due|effective|commencement|inception|from)\b(?:\s+(?:of|the|on|date(?!\s+(?:of|d['’]))|survey|audit|verification|inspection|due))*/gi
+
+/** Stands among the date labels of a table without being a date ("Place of issue") */
+const NO_DATE = /place\s+of\s+(?:issue|issuance)/gi
 
 /** Words that may stand between a label and its date */
 const FILLER =
-  /\b(?:date|on|of|this|the|is|at|to|until|till|up|midnight|noon|gmt|utc|lt|local|time|certificate|document|interim|dd|mm|yyyy|yy|day|month|year|le|au|du|and|including|inclusive|expiry|validity)\b/gi
+  /\b(?:date|on|of|for|this|the|is|at|to|until|till|up|midnight|noon|gmt|utc|lt|local|time|certificate|document|interim|dd|mm|yyyy|yy|day|month|year|le|au|du|and|including|inclusive|expiry|validity)\b/gi
 
 interface Token {
-  kind: 'E' | 'X' | 'D'
+  /** Expiry label, other date label, date, label of something that is no date */
+  kind: 'E' | 'X' | 'D' | 'N'
   at: number
   end: number
   text: string
@@ -93,12 +97,17 @@ export function findExpiryDate(input: string): FoundExpiry | null {
   const text = String(input || '')
     .replace(/\r\n?/g, '\n')
     .replace(/[\u00a0\t]/g, ' ')
+    // Panama: everything twice, "Expiration Date / Fecha de Expiración", "MAY 17, 2026 / 17 DE MAYO DE 2026"
+    .replace(/ ?\/ ?fecha de \p{L}+/giu, '')
+    .replace(/ ?\/ ?\d{1,2} de \p{L}+ de \d{4}/giu, '')
   const tokens: Token[] = []
   const free = (at: number, end: number): boolean => !tokens.some((t) => at < t.end && end > t.at)
   for (const m of text.matchAll(DATE)) {
     const date = readDate(m)
     tokens.push({ kind: 'D', at: m.index, end: m.index + m[0].length, text: m[0], date })
   }
+  for (const m of text.matchAll(NO_DATE))
+    tokens.push({ kind: 'N', at: m.index, end: m.index + m[0].length, text: m[0] })
   for (const m of text.matchAll(EXPIRY)) {
     const end = m.index + m[0].length
     if (/[a-z]/i.test(text[m.index - 1] || '') || !free(m.index, end)) continue
@@ -134,10 +143,31 @@ export function findExpiryDate(input: string): FoundExpiry | null {
       near(tokens[next - 1], tokens[next])
     )
       next++
-    const labels = next - first
+    const isDate = (t: Token): boolean => t.kind !== 'N'
+    const labels = tokens.slice(first, next).filter(isDate).length
+    const index = tokens.slice(first, i).filter(isDate).length
+    const lastLabel = tokens[next - 1]
     const dates: Token[] = []
     while (tokens[next]?.kind === 'D' && near(tokens[next - 1], tokens[next]))
       dates.push(tokens[next++])
+    // A table row with something else between its dates ("14 OCTOBER 2025 London 13 APRIL 2026"):
+    // as many dates as labels, close together, and no other label before the next text
+    if (dates.length > 0 && labels > 1 && dates.length < labels) {
+      const row = [...dates]
+      let k = next
+      while (
+        row.length < labels &&
+        tokens[k]?.kind === 'D' &&
+        tokens[k].at - row[row.length - 1].end <= 40
+      )
+        row.push(tokens[k++])
+      const [from, to] = [row[0]?.date, row[index]?.date]
+      const days = from && to ? (Date.parse(to) - Date.parse(from)) / 86400000 : 0
+      if (row.length === labels && near(lastLabel, row[0]) && index > 0 && days >= 28) {
+        found.push({ date: to as string, at: e.at, end: row[index].end })
+        return
+      }
+    }
     if (dates.length === 0) return
 
     let hit: Token | undefined
@@ -155,7 +185,7 @@ export function findExpiryDate(input: string): FoundExpiry | null {
         doubt = true
         return
       }
-    } else if (dates.length >= labels) hit = dates[i - first]
+    } else if (dates.length >= labels) hit = dates[index]
     else if (next - dates.length === i + 1 && sameLine(e, dates[0])) hit = dates[0]
     if (!hit) return
 
@@ -203,4 +233,16 @@ export function findExpiryDate(input: string): FoundExpiry | null {
     .replace(/\s+/g, ' ')
     .trim()
   return { date, words: words.length > 90 ? `${words.slice(0, 40)}...${words.slice(-40)}` : words }
+}
+
+/** Whether a page read by OCR speaks of an expiry at all */
+export const mentionsExpiry = (text: string): boolean =>
+  /expir|valid|later than|valable|ending\s+on/i.test(text)
+
+/**
+ * The same for a page read by OCR. "15 day September" without st / nd / rd / th is refused: the raised
+ * letters are easily read as a digit (1st -> 15).
+ */
+export function findScannedExpiry(text: string): FoundExpiry | null {
+  return findExpiryDate(String(text || '').replace(/(?<!\d)\d{1,2}(?=\s+day\b)/gi, '?'))
 }

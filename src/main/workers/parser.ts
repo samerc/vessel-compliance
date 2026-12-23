@@ -1,6 +1,7 @@
 import { parentPort } from 'worker_threads'
 import fs from 'fs'
 import path from 'path'
+import { createRequire } from 'module'
 import type { PDFParse as PDFParseType } from 'pdf-parse'
 import * as mammoth from 'mammoth'
 import { parseDefectTables, parseDefectText, type ParsedDefect } from './defectParser'
@@ -21,13 +22,19 @@ if (process.type && process.type !== 'browser') {
 }
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { PDFParse } = require('pdf-parse') as { PDFParse: typeof PDFParseType }
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { createCanvas, loadImage } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas')
 
 interface ParseRequest {
   filePath: string
   /** 'text': only the file's text (document filing guesses the type from it) */
-  mode?: 'defects' | 'text'
+  mode?: 'defects' | 'text' | 'render'
   /** 'text': characters returned at most (default TEXT_LIMIT) */
   limit?: number
+  /** 'render': page (from 1) of a PDF, or a picture, drawn as displayed into this PNG file */
+  page?: number
+  width?: number
+  outPath?: string
 }
 
 /** Text a filed document is matched on: enough for its title, not the whole file */
@@ -52,11 +59,56 @@ const port = {
   }
 }
 
-port.on(async ({ filePath, mode, limit }) => {
+port.on(async ({ filePath, mode, limit, page, width, outPath }) => {
   try {
     const ext = path.extname(filePath).toLowerCase()
     const buffer = fs.readFileSync(filePath)
     let defects: ParsedDefect[]
+
+    if (mode === 'render' && ext !== '.pdf') {
+      const img = await loadImage(buffer)
+      const w = width || img.width
+      const h = Math.round((img.height * w) / img.width)
+      const canvas = createCanvas(w, h)
+      const ctx = canvas.getContext('2d')
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(img, 0, 0, w, h)
+      if (outPath) fs.writeFileSync(outPath, canvas.toBuffer('image/png'))
+      port.post({ success: true, pageCount: 1 })
+      port.close()
+      if (utilityPort) setTimeout(() => process.exit(0), 1000)
+      return
+    }
+
+    if (mode === 'render') {
+      // Fonts and image decoders of pdf.js, needed for form fields and JPEG 2000 / JBIG2 scans
+      const dir = (name: string): string =>
+        path
+          .join(path.dirname(createRequire(__filename).resolve('pdfjs-dist/package.json')), name)
+          .replace(/\\/g, '/') + '/'
+      const parser = new PDFParse({
+        data: buffer,
+        standardFontDataUrl: dir('standard_fonts'),
+        cMapUrl: dir('cmaps'),
+        wasmUrl: dir('wasm')
+      })
+      try {
+        const shot = await parser.getScreenshot({
+          partial: [page || 1],
+          desiredWidth: width || 1654,
+          imageBuffer: true,
+          imageDataUrl: false
+        })
+        const png = shot.pages[0]?.data
+        if (png?.length && outPath) fs.writeFileSync(outPath, Buffer.from(png))
+        port.post({ success: !!png?.length, pageCount: shot.total })
+      } finally {
+        await parser.destroy().catch(() => {})
+      }
+      port.close()
+      if (utilityPort) setTimeout(() => process.exit(0), 1000)
+      return
+    }
 
     if (mode === 'text') {
       let text = ''
