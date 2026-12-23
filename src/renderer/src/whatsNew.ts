@@ -46,6 +46,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         tag: 'New',
         text: 'File documents takes several files of one type: join them into one PDF, or keep the current one and send the older ones to History. The app suggests which, you check. The eye button previews any file before you file it.',
         featureId: 'document-filing'
+      },
+      {
+        tag: 'New',
+        text: 'Add assured in one step: company, role, address and papers together. Drop all the papers at once, the app suggests each type and files them in the vessel folder. Each role of a company can have its own address. The same form is on the Add vessel screen, so a vessel and its assureds are entered in one go.'
       }
     ]
   },

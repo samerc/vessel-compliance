@@ -4,6 +4,7 @@ import {
   normalizeImo,
   particularsProblem
 } from '../../shared/vesselNumbers'
+import { addressForRole } from '../../shared/assuredAddress'
 import { createPool, Pool, PoolConnection } from 'mysql2/promise'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type {
@@ -9347,8 +9348,54 @@ export class MySQLAdapter {
     return rows as VesselAssured[]
   }
 
+  /** A company has a role on a vessel once */
+  private async assertRoleFree(
+    vesselId: string,
+    entityId: string,
+    role: string,
+    exceptId = ''
+  ): Promise<void> {
+    const [rows] = await this.pool!.query<RowDataPacket[]>(
+      `SELECT e.name FROM vessel_assureds va LEFT JOIN entities e ON e.id = va.entity_id
+        WHERE va.vessel_id = ? AND va.entity_id = ? AND LOWER(TRIM(va.role)) = LOWER(TRIM(?))
+          AND va.id <> ? LIMIT 1`,
+      [vesselId, entityId, role || '', exceptId]
+    )
+    if (rows.length > 0)
+      throw new Error(`${rows[0].name || 'This company'} is already ${role} on this vessel`)
+  }
+
+  /** The address (entity_addresses row) of a company in a role on a vessel */
+  private async vesselAssuredAddress(
+    vesselId: string,
+    entityId: string,
+    role: string | null
+  ): Promise<RowDataPacket | undefined> {
+    const [links] = await this.pool!.query<RowDataPacket[]>(
+      'SELECT entity_id AS entityId, role, address_id AS addressId FROM vessel_assureds WHERE vessel_id = ? AND entity_id = ?',
+      [vesselId, entityId]
+    )
+    const [rows] = await this.pool!.query<RowDataPacket[]>(
+      'SELECT * FROM entity_addresses WHERE entity_id = ? ORDER BY created_at',
+      [entityId]
+    )
+    // Without a role (a blue card owner): the Registered Owner's, else one that has an address
+    const owner =
+      links.find((l) => /registered owner/i.test(l.role || '')) ||
+      links.find((l) => l.addressId) ||
+      links[0]
+    const hit = addressForRole(
+      entityId,
+      role ?? owner?.role,
+      links.map((l) => ({ entityId: l.entityId, role: l.role, addressId: l.addressId })),
+      rows.map((r) => ({ id: String(r.id), entityId: String(r.entity_id) }))
+    )
+    return rows.find((r) => r.id === hit?.id)
+  }
+
   async addVesselAssured(assured: Omit<VesselAssured, 'id'>): Promise<VesselAssured> {
     if (!this.pool) throw new Error('DB Not connected')
+    await this.assertRoleFree(assured.vesselId, assured.entityId, assured.role)
     const id = uuidv4()
     await this.pool.execute(
       'INSERT INTO vessel_assureds (id, vessel_id, entity_id, role) VALUES (?, ?, ?, ?)',
@@ -10005,6 +10052,11 @@ export class MySQLAdapter {
 
   async updateVesselAssuredRole(id: string, role: string): Promise<void> {
     if (!this.pool) return
+    const [[va]] = await this.pool.query<RowDataPacket[]>(
+      'SELECT vessel_id, entity_id FROM vessel_assureds WHERE id = ?',
+      [id]
+    )
+    if (va) await this.assertRoleFree(va.vessel_id, va.entity_id, role, id)
     await this.pool.execute('UPDATE vessel_assureds SET role = ? WHERE id = ?', [role, id])
   }
 
@@ -23075,14 +23127,10 @@ export class MySQLAdapter {
             const a = relevantAssureds[ai]
             // Look up address from entity_addresses if available
             let addrText = ''
-            if (a.entityId) {
-              const [addrRows] = await this.pool.query(
-                'SELECT address_line1 FROM entity_addresses WHERE entity_id = ? LIMIT 1',
-                [a.entityId]
-              )
-              if ((addrRows as RowDataPacket[]).length > 0)
-                addrText = (addrRows as RowDataPacket[])[0].address_line1 || ''
-            }
+            if (a.entityId)
+              addrText =
+                (await this.vesselAssuredAddress(actualVesselId, a.entityId, a.role || ''))
+                  ?.address_line1 || ''
             await this.pool.execute(
               `
                         INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, role, address_text, \`order\`)
@@ -23095,23 +23143,26 @@ export class MySQLAdapter {
           // Fallback: use vessel_assureds
           const [assureds] = await this.pool.query(
             `
-                    SELECT va.entity_id, va.role, e.name as entityName,
-                        COALESCE(ea.address_line1, '') as addressText
+                    SELECT va.entity_id, va.role, e.name as entityName
                     FROM vessel_assureds va
                     JOIN entities e ON va.entity_id = e.id
-                    LEFT JOIN entity_addresses ea ON va.address_id = ea.id
                     WHERE va.vessel_id = ?
                     ORDER BY va.id
                 `,
             [actualVesselId]
           )
           for (const assured of assureds as RowDataPacket[]) {
+            const addr = await this.vesselAssuredAddress(
+              actualVesselId,
+              assured.entity_id,
+              assured.role || ''
+            )
             await this.pool.execute(
               `
                         INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, role, address_text)
                         VALUES (?, ?, ?, ?, ?)
                     `,
-              [uuidv4(), policyId, assured.entity_id, assured.role, assured.addressText || '']
+              [uuidv4(), policyId, assured.entity_id, assured.role, addr?.address_line1 || '']
             )
           }
         }
@@ -23241,25 +23292,7 @@ export class MySQLAdapter {
               entId
             ])
             const nm = (eRows as RowDataPacket[])[0]?.name || null
-            let addrRow: RowDataPacket | null = null
-            const [vaRows] = await this.pool!.query(
-              'SELECT address_id FROM vessel_assureds WHERE vessel_id = ? AND entity_id = ? LIMIT 1',
-              [actualVesselId, entId]
-            )
-            const addrId = (vaRows as RowDataPacket[])[0]?.address_id
-            if (addrId) {
-              const [r] = await this.pool!.query('SELECT * FROM entity_addresses WHERE id = ?', [
-                addrId
-              ])
-              addrRow = (r as RowDataPacket[])[0]
-            }
-            if (!addrRow) {
-              const [r2] = await this.pool!.query(
-                'SELECT * FROM entity_addresses WHERE entity_id = ? ORDER BY created_at LIMIT 1',
-                [entId]
-              )
-              addrRow = (r2 as RowDataPacket[])[0]
-            }
+            const addrRow = await this.vesselAssuredAddress(actualVesselId, entId, null)
             let addr: string | null = null
             if (addrRow) {
               const parts = [

@@ -1,0 +1,32 @@
+// Which address of a company goes with its role on a vessel: the same rule for the quotation, the
+// converter, the policy and the blue cards
+
+export interface AssuredLink {
+  entityId: string
+  role?: string | null
+  addressId?: string | null
+}
+
+export const sameRole = (a?: string | null, b?: string | null): boolean =>
+  (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase()
+
+/**
+ * The address chosen for this role on the vessel. A role without one takes the company's first
+ * address, never the one of its other role. A role that is not on the vessel takes the one address
+ * the company uses there, if there is only one. `addresses` are in the order they were added.
+ */
+export function addressForRole<A extends { id: string; entityId: string }>(
+  entityId: string | null | undefined,
+  role: string | null | undefined,
+  links: AssuredLink[],
+  addresses: A[]
+): A | undefined {
+  if (!entityId) return undefined
+  const own = addresses.filter((a) => a.entityId === entityId)
+  const byId = (id?: string | null): A | undefined => own.find((a) => a.id === id)
+  const mine = links.filter((l) => l.entityId === entityId)
+  const same = mine.filter((l) => sameRole(l.role, role))
+  if (same.length > 0) return byId(same.find((l) => byId(l.addressId))?.addressId) || own[0]
+  const used = [...new Set(mine.map((l) => l.addressId).filter((id) => byId(id)))]
+  return (used.length === 1 && byId(used[0])) || own[0]
+}

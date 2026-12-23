@@ -1,42 +1,21 @@
 import { Eye, TriangleAlert } from 'lucide-react'
 import { canJoin } from '../../../shared/documentFiling'
-import type { SameTypeFile } from '../../../shared/documentFiling'
 import { DateInput, DragHandle, moveInArray, useDragSort } from './ui'
 import { formatDate } from '../utils/dateUtils'
-
-export interface SameTypeChoice {
-  mode?: 'join' | 'keep'
-  /** Paths in the order they are joined */
-  order?: string[]
-  /** The file kept as the document */
-  current?: string
-  expiry?: string
-}
-
-/** Files dropped together with one document type (of one vessel) */
-export interface SameType {
-  key: string
-  title: string
-  files: (SameTypeFile & { name: string })[]
-  mode: 'join' | 'keep' | null
-  /** The app's choice, not the user's */
-  suggested: boolean
-  current: string | null
-  /** Why they were not filed */
-  error?: string
-  /** Of the joined file */
-  expiry: string
-}
+import type { SameType, SameTypeChoice } from '../utils/sameType'
 
 /** The choice for them: one PDF in the order shown, or the newest kept and the others in History */
 export default function SameTypeFiles({
   same: s,
   undecided,
+  noDates,
   onChange,
   onPreview
 }: {
   same: SameType
   undecided: boolean
+  /** Documents without an expiry date (company papers) */
+  noDates?: boolean
   onChange: (patch: SameTypeChoice) => void
   onPreview: (f: { path: string; name: string }) => void
 }): React.JSX.Element {
@@ -95,7 +74,7 @@ export default function SameTypeFiles({
             />
           )}
           <span style={{ flex: 1, wordBreak: 'break-all' }}>{f.name}</span>
-          {s.mode !== 'join' && (
+          {s.mode !== 'join' && !noDates && (
             <span className="muted">
               {f.expiry
                 ? `Expires ${formatDate(f.expiry)}`
@@ -120,12 +99,16 @@ export default function SameTypeFiles({
           <span className="muted" style={{ flex: 1 }}>
             Drag to change the order. The original files stay where they are.
           </span>
-          <span>Expiry (optional)</span>
-          <DateInput
-            value={s.expiry}
-            onChange={(e) => onChange({ expiry: e.target.value })}
-            aria-label={`Expiry date of the joined ${s.title}`}
-          />
+          {!noDates && (
+            <>
+              <span>Expiry (optional)</span>
+              <DateInput
+                value={s.expiry}
+                onChange={(e) => onChange({ expiry: e.target.value })}
+                aria-label={`Expiry date of the joined ${s.title}`}
+              />
+            </>
+          )}
         </div>
       )}
     </section>

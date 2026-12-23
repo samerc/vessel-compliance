@@ -80,6 +80,7 @@ import DocumentFiling, { DOCUMENTS_FILED_EVENT } from './DocumentFiling'
 import DocumentDatesModal, { type DocumentDatesRequest } from './DocumentDatesModal'
 import DocumentHistoryModal from './DocumentHistoryModal'
 import AssuredManager from './AssuredManager'
+import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
@@ -318,17 +319,8 @@ export default function VesselDetail({
       showError(`File rejected: ${validation.reason}`)
       return
     }
-    const place = await window.api.docFilingVesselInfo(vessel.id)
-    let folder = place.folder
-    if (!folder) {
-      const choose = await confirmDialog(
-        `Choose the folder where the documents of ${vessel.name} are kept. The file is moved there; you are asked only once per vessel.`,
-        { title: 'Documents folder', confirmLabel: 'Choose folder' }
-      )
-      if (!choose) return
-      folder = await window.api.dialogOpenFolder(place.suggestedFolder || undefined)
-      if (!folder) return
-    }
+    const folder = await askVesselFolder(vessel)
+    if (!folder) return
     const [result] = await window.api.docFilingFile(vessel.id, folder, [
       { path: filePath, documentTypeId: docTypeId, expiryDate: null }
     ])

@@ -69,7 +69,12 @@ export default function FilePreview({
   }, [picture])
 
   const openButton = (
-    <button className="btn-secondary" style={{ marginRight: 'auto' }} onClick={onOpen}>
+    <button
+      type="button"
+      className="btn-secondary"
+      style={{ marginRight: 'auto' }}
+      onClick={onOpen}
+    >
       <ExternalLink size={15} /> Open in its program
     </button>
   )

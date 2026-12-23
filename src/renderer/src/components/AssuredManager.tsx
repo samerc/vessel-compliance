@@ -1,49 +1,35 @@
 import React, { useState, useEffect } from 'react'
-import {
-  Trash2,
-  Users,
-  UserPlus,
-  Check,
-  Building2,
-  User,
-  Loader2,
-  Pencil,
-  X,
-  Save,
-  Plus
-} from 'lucide-react'
+import { Trash2, Users, UserPlus, Building2, User, Loader2, Pencil, X, Save } from 'lucide-react'
 import {
   Vessel,
   Entity,
   AssuredRole,
   VesselAssured,
   EntityUBO,
-  EntityAddress,
   EntityDocumentType,
   EntityDocument,
   VesselAssuredHistory,
   VesselDynamicPolicy
 } from '../../../shared/types'
-import { OfacService } from '../services/OfacService'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-import { Badge, Field, EmptyState, Combobox, Modal, SegmentedControl } from './ui'
+import { Badge, EmptyState, Combobox, Modal, SegmentedControl } from './ui'
 import { RemoveAssuredModal, AddAssuredToPoliciesModal } from './AssuredPolicyDialogs'
 import { isCareOfRole } from '../utils/policyAssureds'
 import { formatDate } from '../utils/dateUtils'
 import EntityEditPanel from './EntityEditPanel'
-import { ok, isIpcError } from '../utils/ipc'
-
-// Role suggestions for what is typed, the exact match first
-function matchRoles(roles: AssuredRole[], typed: string): AssuredRole[] {
-  const t = typed.trim().toLowerCase()
-  if (!t) return roles
-  const hits = roles.filter((r) => r.name.toLowerCase().includes(t))
-  return [
-    ...hits.filter((r) => r.name.toLowerCase() === t),
-    ...hits.filter((r) => r.name.toLowerCase() !== t)
-  ]
-}
+import AssuredFields from './AssuredFields'
+import { askVesselFolder } from '../utils/vesselFolder'
+import {
+  assuredProblem,
+  loadAssuredLists,
+  matchRoles,
+  newAssuredDraft,
+  saveAssured,
+  type AssuredDraft,
+  type AssuredLists
+} from '../utils/assuredDraft'
+import { ok } from '../utils/ipc'
 
 interface AssuredManagerProps {
   vessel: Vessel
@@ -61,15 +47,10 @@ export default function AssuredManager({
   const [entityUBOs, setEntityUBOs] = useState<EntityUBO[]>([])
   const [entityDocTypes, setEntityDocTypes] = useState<EntityDocumentType[]>([])
   const [entityDocs, setEntityDocs] = useState<EntityDocument[]>([])
-  const { showError, showSuccess } = useToast()
+  const { showError, showSuccess, showToast } = useToast()
   const { hasPermission } = useAuth()
   const canManageAssureds = hasPermission('assureds:manage')
 
-  const [showAddForm, setShowAddForm] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newType, setNewType] = useState<'company' | 'person'>('company')
-  const [newRole, setNewRole] = useState('')
-  const [newIdentifier, setNewIdentifier] = useState('')
   const [selectedAssuredId, setSelectedAssuredId] = useState<string | null>(null)
   // Only assureds still missing required documents
   const [onlyMissingDocs, setOnlyMissingDocs] = useState(false)
@@ -77,22 +58,6 @@ export default function AssuredManager({
     onPanelOpenChange?.(!!selectedAssuredId)
   }, [selectedAssuredId, onPanelOpenChange])
   useEffect(() => () => onPanelOpenChange?.(false), [onPanelOpenChange])
-  const [newEmail, setNewEmail] = useState('')
-  const [newPhone, setNewPhone] = useState('')
-
-  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null)
-
-  // Address state (vessel-specific: assigning an entity address to the vessel_assured link)
-  const [allAddresses, setAllAddresses] = useState<EntityAddress[]>([])
-  const [showAddAddressFor, setShowAddAddressFor] = useState<string | null>(null) // vesselAssured id
-  const [addrForm, setAddrForm] = useState({
-    label: '',
-    addressLine1: '',
-    addressLine2: '',
-    city: '',
-    country: '',
-    postalCode: ''
-  })
 
   // Editing state for assured roles
   const [editingVesselAssuredId, setEditingVesselAssuredId] = useState<string | null>(null)
@@ -100,6 +65,10 @@ export default function AssuredManager({
   const [isUpdatingRole, setIsUpdatingRole] = useState(false)
   // Controls the shared EntityEditPanel's core-field edit mode (triggered from the header)
   const [editingEntityCore, setEditingEntityCore] = useState(false)
+
+  // The assured being added, with the lists its form picks from
+  const [draft, setDraft] = useState<AssuredDraft | null>(null)
+  const [addLists, setAddLists] = useState<AssuredLists | null>(null)
 
   // Loading states
   const [isAddingAssured, setIsAddingAssured] = useState(false)
@@ -125,12 +94,11 @@ export default function AssuredManager({
     let alive = true
     const load = async (): Promise<void> => {
       try {
-        const [e, r, va, eu, addrs, edTypes, allDocs, hist, pols] = await Promise.all([
+        const [e, r, va, eu, edTypes, allDocs, hist, pols] = await Promise.all([
           window.api.getEntities(),
           window.api.getAssuredRoles(),
           window.api.getVesselAssureds(vessel.id),
           window.api.getEntityUBOs(),
-          window.api.getAllEntityAddresses(),
           window.api.getEntityDocumentTypes(),
           window.api.getEntityDocuments(),
           window.api.getVesselAssuredHistory(vessel.id),
@@ -143,7 +111,6 @@ export default function AssuredManager({
         setRoles(Array.isArray(r) ? r : [])
         setVesselAssureds(Array.isArray(va) ? va : [])
         setEntityUBOs(Array.isArray(eu) ? eu : [])
-        setAllAddresses(Array.isArray(addrs) ? addrs : [])
         setEntityDocTypes(
           Array.isArray(edTypes) ? (edTypes as EntityDocumentType[]).filter((t) => t.isActive) : []
         )
@@ -158,66 +125,58 @@ export default function AssuredManager({
     }
   }, [vessel.id, reloadKey])
 
-  const matchingEntities = entities.filter(
-    (ent) => newName && ent.name.toLowerCase().includes(newName.toLowerCase())
-  )
+  const openAddForm = async (): Promise<void> => {
+    try {
+      setAddLists(await loadAssuredLists())
+      setDraft(newAssuredDraft())
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The companies could not be loaded')
+    }
+  }
 
-  const handleAddAssured = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    if (!newName.trim() || !newRole.trim()) {
-      showError(!newName.trim() ? 'Enter the entity name' : 'Enter the role on the vessel')
+  const addProblem =
+    draft && addLists
+      ? assuredProblem(draft, addLists, [], vesselAssureds, {
+          createCompany: hasPermission('entities:create'),
+          addRole: hasPermission('admin:settings')
+        })
+      : ''
+
+  const handleAddAssured = async (another: boolean): Promise<void> => {
+    if (!draft || !addLists || isAddingAssured) return
+    if (addProblem) {
+      showError(addProblem)
       return
     }
-
     setIsAddingAssured(true)
     try {
-      let entityId = selectedEntityId
-
-      if (!entityId) {
-        // Check OFAC list
-        const scan = await OfacService.checkNewRecord(newName)
-        if (scan.warning) showError(scan.warning)
-
-        const entity = await window.api.addEntity({
-          name: newName,
-          type: newType,
-          identifier: newIdentifier,
-          email: newEmail,
-          phone: newPhone,
-          ...scan.fields
-        })
-        entityId = entity.id
-      }
-
-      // Auto-register role if it doesn't exist
-      const roleExists = roles.some((r) => r.name.toLowerCase() === newRole.trim().toLowerCase())
-      if (!roleExists) {
-        ok(await window.api.addAssuredRole({ name: newRole.trim() }))
-      }
-
-      await window.api.addVesselAssured({
-        vesselId: vessel.id,
-        entityId: entityId,
-        role: newRole
-      })
-
-      if (!isCareOfRole(newRole) && policies.some((p) => p.status === 'active'))
-        setAddedPrompt({ entityId, entityName: newName, role: newRole })
-
-      setNewName('')
-      setNewRole('')
-      setNewIdentifier('')
-      setNewEmail('')
-      setNewPhone('')
-      setNewType('company')
-      setSelectedEntityId(null)
-      setShowAddForm(false)
-      showSuccess('Assured added successfully')
-      loadData()
-    } catch (error) {
-      showError(
-        (error instanceof Error && error.message) || 'Failed to add assured. Please try again.'
+      const papers = draft.papers.some((p) => !p.error)
+      const folder = papers ? await askVesselFolder(vessel) : null
+      if (papers && !folder) return
+      const linkedBefore = !!draft.saved.linkId
+      const saved = await saveAssured(draft, vessel.id, folder, addLists, undefined, (w) =>
+        showToast(w, 'warning')
       )
+      const entityId = saved.saved.entityId
+      if (
+        !linkedBefore &&
+        saved.saved.linkId &&
+        entityId &&
+        !isCareOfRole(saved.role) &&
+        policies.some((p) => p.status === 'active')
+      )
+        setAddedPrompt({ entityId, entityName: saved.name.trim(), role: saved.role.trim() })
+      loadData()
+      if (saved.error) {
+        showError(saved.error)
+        setDraft(saved)
+        return
+      }
+      showSuccess(`${saved.name.trim()} added as ${saved.role.trim()}`)
+      setDraft(null)
+      if (another) await openAddForm()
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The assured was not added')
     } finally {
       setIsAddingAssured(false)
     }
@@ -248,50 +207,17 @@ export default function AssuredManager({
 
   const handleChangeAddress = async (
     vesselAssuredId: string,
-    addressId: string | null
+    addressId: string | null,
+    role: string
   ): Promise<void> => {
     try {
       await window.api.updateVesselAssuredAddress(vesselAssuredId, addressId)
       setVesselAssureds((prev) =>
         prev.map((va) => (va.id === vesselAssuredId ? { ...va, addressId } : va))
       )
+      showSuccess(`Address used for ${role} of ${vessel.name}`)
     } catch (e) {
       showError((e instanceof Error && e.message) || 'Failed to update address')
-    }
-  }
-
-  const handleAddNewAddress = async (vesselAssuredId: string, entityId: string): Promise<void> => {
-    if (!addrForm.label.trim() || !addrForm.addressLine1.trim()) return
-    try {
-      const newAddr = await window.api.addEntityAddress({
-        entityId,
-        label: addrForm.label.trim(),
-        addressLine1: addrForm.addressLine1.trim(),
-        addressLine2: addrForm.addressLine2.trim() || undefined,
-        city: addrForm.city.trim() || undefined,
-        country: addrForm.country.trim() || undefined,
-        postalCode: addrForm.postalCode.trim() || undefined
-      })
-      if (isIpcError(newAddr)) {
-        showError(newAddr.message || 'Failed to add address')
-        return
-      }
-      if (newAddr && newAddr.id) {
-        setAllAddresses((prev) => [...prev, newAddr])
-        await handleChangeAddress(vesselAssuredId, newAddr.id)
-        showSuccess('Address added and assigned')
-      }
-      setShowAddAddressFor(null)
-      setAddrForm({
-        label: '',
-        addressLine1: '',
-        addressLine2: '',
-        city: '',
-        country: '',
-        postalCode: ''
-      })
-    } catch (e) {
-      showError((e instanceof Error && e.message) || 'Failed to add address')
     }
   }
 
@@ -328,196 +254,65 @@ export default function AssuredManager({
         <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Users size={20} color="var(--accent-primary)" /> Assureds & UBOs
         </h3>
-        {canManageAssureds && (
+        {canManageAssureds && !draft && (
           <button
-            onClick={() => {
-              setShowAddForm(!showAddForm)
-              setSelectedEntityId(null)
-              setIsAddingAssured(false)
-            }}
+            onClick={() => void openAddForm()}
             className="btn-primary"
             style={{ padding: '8px 16px', fontSize: '0.85rem' }}
           >
-            {showAddForm ? (
-              'Cancel'
-            ) : (
-              <>
-                <UserPlus size={16} /> Add Assured
-              </>
-            )}
+            <UserPlus size={16} /> Add Assured
           </button>
         )}
       </header>
 
-      {showAddForm && (
-        <div
+      {draft && addLists && (
+        <form
           className="glass-card"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleAddAssured(false)
+          }}
           style={{
             padding: '24px',
             marginBottom: '24px',
             border: '1px solid var(--accent-border)'
           }}
         >
-          <form onSubmit={handleAddAssured}>
-            <div className="form-grid cols-2">
-              <Field label="Entity name" required>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type="text"
-                    value={newName}
-                    onChange={(e) => {
-                      setNewName(e.target.value)
-                      setSelectedEntityId(null)
-                    }}
-                    style={{ width: '100%', boxSizing: 'border-box' }}
-                    placeholder="Type name to find or create..."
-                    required
-                    aria-label="Entity name"
-                  />
-                  {newName && !selectedEntityId && matchingEntities.length > 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 100,
-                        marginTop: '4px',
-                        padding: '8px',
-                        maxHeight: '200px',
-                        overflowY: 'auto',
-                        background: 'var(--bg-primary)',
-                        border: '1px solid var(--accent-border)',
-                        borderRadius: '8px',
-                        boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
-                        backdropFilter: 'none'
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontSize: '0.7rem',
-                          color: 'var(--text-secondary)',
-                          marginBottom: '8px',
-                          padding: '4px'
-                        }}
-                      >
-                        Existing matches:
-                      </div>
-                      {matchingEntities.map((ent) => (
-                        <div
-                          key={ent.id}
-                          onClick={() => {
-                            setSelectedEntityId(ent.id)
-                            setNewName(ent.name)
-                          }}
-                          style={{
-                            padding: '8px',
-                            borderRadius: '4px',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center'
-                          }}
-                          className="hover-effect"
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            {ent.type === 'company' ? (
-                              <Building2 size={14} opacity={0.5} />
-                            ) : (
-                              <User size={14} opacity={0.5} />
-                            )}
-                            <span>{ent.name}</span>
-                          </div>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--accent-primary)' }}>
-                            {ent.identifier
-                              ? `[${ent.identifier}]`
-                              : '(ID: ' + ent.id.slice(0, 4) + ')'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {selectedEntityId && (
-                  <div
-                    style={{
-                      fontSize: '0.8rem',
-                      color: 'var(--success)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}
-                  >
-                    <Check size={14} /> Linked to existing entity
-                  </div>
-                )}
-              </Field>
-              <Field label="Role on vessel" required>
-                <Combobox
-                  aria-label="Role on vessel"
-                  value={newRole}
-                  onInputChange={setNewRole}
-                  options={roles}
-                  filter={matchRoles}
-                  getKey={(r) => r.id}
-                  getLabel={(r) => r.name}
-                  onSelect={(r) => setNewRole(r.name)}
-                  autoHighlight={false}
-                  emptyText="A new role: it is added to the list"
-                  placeholder="Select or type role..."
-                  required
-                />
-              </Field>
-              {!selectedEntityId && (
-                <>
-                  <Field label="Identifier" hint="Optional">
-                    <input
-                      type="text"
-                      value={newIdentifier}
-                      onChange={(e) => setNewIdentifier(e.target.value)}
-                      placeholder="e.g. Greek Branch..."
-                    />
-                  </Field>
-                  <Field label="Type">
-                    <select
-                      value={newType}
-                      onChange={(e) => setNewType(e.target.value as 'company' | 'person')}
-                    >
-                      <option value="company">Company</option>
-                      <option value="person">Person</option>
-                    </select>
-                  </Field>
-                  <Field label="Email">
-                    <input
-                      type="email"
-                      value={newEmail}
-                      onChange={(e) => setNewEmail(e.target.value)}
-                      placeholder="contact@entity.com"
-                    />
-                  </Field>
-                  <Field label="Phone">
-                    <input
-                      type="text"
-                      value={newPhone}
-                      onChange={(e) => setNewPhone(e.target.value)}
-                      placeholder="+123..."
-                    />
-                  </Field>
-                </>
-              )}
-            </div>
-            <div className="form-actions">
-              <button type="submit" className="btn-primary" disabled={isAddingAssured}>
-                {isAddingAssured && <Loader2 size={16} className="spinner" />}
-                {isAddingAssured
-                  ? 'Adding...'
-                  : selectedEntityId
-                    ? 'Link Existing'
-                    : 'Register & Add'}
-              </button>
-            </div>
-          </form>
-        </div>
+          <AssuredFields
+            key={draft.key}
+            draft={draft}
+            all={[draft]}
+            lists={addLists}
+            onChange={(update) => setDraft((d) => d && update(d))}
+          />
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={isAddingAssured}
+              onClick={() => setDraft(null)}
+            >
+              {draft.saved.linkId ? 'Close' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={isAddingAssured}
+              onClick={() => void handleAddAssured(true)}
+            >
+              Save and add another
+            </button>
+            <button type="submit" className="btn-primary" disabled={isAddingAssured}>
+              {isAddingAssured && <Loader2 size={16} className="spinner" />}
+              {isAddingAssured
+                ? 'Saving...'
+                : draft.saved.linkId
+                  ? 'File the papers again'
+                  : 'Save'}
+            </button>
+          </div>
+        </form>
       )}
 
       <div style={{ marginBottom: '12px' }}>
@@ -698,6 +493,7 @@ export default function AssuredManager({
                           {canManageAssureds && (
                             <button
                               onClick={() => {
+                                setSelectedAssuredId(va.id)
                                 setEditingVesselAssuredId(va.id)
                                 setEditRoleValue(va.role)
                               }}
@@ -903,119 +699,14 @@ export default function AssuredManager({
                 </div>
               )}
 
-              {/* Address */}
-              <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--table-border)' }}>
-                <div
-                  style={{
-                    fontSize: '0.68rem',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.7px',
-                    color: 'var(--text-secondary)',
-                    fontWeight: 600,
-                    marginBottom: '6px'
-                  }}
-                >
-                  Address
-                </div>
-                {(() => {
-                  const entityAddrs = allAddresses.filter((a) => a.entityId === selectedVA.entityId)
-                  return (
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <select
-                          value={selectedVA.addressId || ''}
-                          onChange={(e) =>
-                            handleChangeAddress(selectedVA.id, e.target.value || null)
-                          }
-                          style={{ flex: 1 }}
-                        >
-                          <option value="">— No address —</option>
-                          {entityAddrs.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.label}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          onClick={() => {
-                            setShowAddAddressFor(
-                              showAddAddressFor === selectedVA.id ? null : selectedVA.id
-                            )
-                            setAddrForm({
-                              label: '',
-                              addressLine1: '',
-                              addressLine2: '',
-                              city: '',
-                              country: '',
-                              postalCode: ''
-                            })
-                          }}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            color: 'var(--accent-primary)',
-                            padding: '2px'
-                          }}
-                          title="Add new address"
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                      {showAddAddressFor === selectedVA.id && (
-                        <div
-                          style={{
-                            marginTop: '8px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '5px'
-                          }}
-                        >
-                          <input
-                            placeholder="Label *"
-                            value={addrForm.label}
-                            onChange={(e) => setAddrForm((p) => ({ ...p, label: e.target.value }))}
-                            aria-label="Address label"
-                          />
-                          <textarea
-                            placeholder="Full address *"
-                            value={addrForm.addressLine1}
-                            onChange={(e) =>
-                              setAddrForm((p) => ({ ...p, addressLine1: e.target.value }))
-                            }
-                            rows={2}
-                            aria-label="Full address"
-                            style={{ resize: 'vertical' }}
-                          />
-                          <div style={{ display: 'flex', gap: '5px' }}>
-                            <button
-                              onClick={() =>
-                                handleAddNewAddress(selectedVA.id, selectedVA.entityId)
-                              }
-                              disabled={!addrForm.label.trim() || !addrForm.addressLine1.trim()}
-                              className="btn-primary btn-sm"
-                            >
-                              Save & Assign
-                            </button>
-                            <button
-                              onClick={() => setShowAddAddressFor(null)}
-                              className="btn-secondary btn-sm"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-              </div>
-
               {/* Entity-level editing — shared with the Entity Directory */}
               <EntityEditPanel
                 entityId={selectedVA.entityId}
                 canManage={canManageAssureds}
                 onChanged={loadData}
+                vessel={vessel}
+                usedAddressId={selectedVA.addressId || null}
+                onUseAddress={(id) => handleChangeAddress(selectedVA.id, id, selectedVA.role)}
                 editing={editingEntityCore}
                 onEditingChange={setEditingEntityCore}
               />
@@ -1035,6 +726,7 @@ export default function AssuredManager({
             entityId={formerOpen.entityId}
             canManage={canManageAssureds}
             onChanged={loadData}
+            vessel={vessel}
           />
         </Modal>
       )}

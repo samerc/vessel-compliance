@@ -59,7 +59,13 @@ export default function Modal({
             {icon}
             {title}
           </h3>
-          <button className="btn-ghost btn-icon" title="Close" aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className="btn-ghost btn-icon"
+            title="Close"
+            aria-label="Close"
+            onClick={onClose}
+          >
             <X size={18} />
           </button>
         </div>

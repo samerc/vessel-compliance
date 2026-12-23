@@ -16,8 +16,20 @@ import {
 } from '../../../shared/vesselParticulars'
 import { PasteVesselButton, VesselParticularsFields } from './VesselParticulars'
 import { Combobox, Field } from './ui'
+import AssuredFields from './AssuredFields'
+import { useAuth } from '../contexts/AuthContext'
+import { askVesselFolder } from '../utils/vesselFolder'
+import {
+  assuredProblem,
+  loadAssuredLists,
+  newAssuredDraft,
+  saveAssureds,
+  updateAssureds,
+  type AssuredDraft,
+  type AssuredLists
+} from '../utils/assuredDraft'
 
-/** New vessel in one step: all its particulars (typed or pasted from an email) and its fleet */
+/** New vessel in one step: its particulars (typed or pasted from an email), fleet and assureds */
 export default function AddVesselForm({
   fleets,
   onFleetCreated,
@@ -30,7 +42,16 @@ export default function AddVesselForm({
   /** The saved vessel, with the possible sanctions matches of its name */
   onAdded: (vessel: Vessel, matches: SanctionsMatch[]) => void
 }): React.JSX.Element {
-  const { showError, showSuccess } = useToast()
+  const { showError, showSuccess, showToast } = useToast()
+  const { hasPermission } = useAuth()
+  const [assureds, setAssureds] = useState<AssuredDraft[]>([])
+  const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(null)
+  // The vessel is saved, but not all its assureds: only those are saved again
+  const [added, setAdded] = useState<{
+    vessel: Vessel
+    matches: SanctionsMatch[]
+    folder: string | null
+  } | null>(null)
   const [data, setData] = useState(EMPTY_VESSEL_PARTICULARS)
   const [fleetText, setFleetText] = useState('')
   const [saving, setSaving] = useState(false)
@@ -89,9 +110,71 @@ export default function AddVesselForm({
         : undefined
   }
 
+  // The assureds of a saved vessel; the form stays open on those that failed
+  const saveRest = async (done: NonNullable<typeof added>): Promise<void> => {
+    setSaving(true)
+    setAdded(done)
+    try {
+      if (assuredLists && assureds.length > 0) {
+        const papers = assureds.some((d) => d.papers.some((p) => !p.error))
+        const folder = done.folder || (papers ? await askVesselFolder(done.vessel) : null)
+        if (papers && !folder) return
+        setAdded({ ...done, folder })
+        const saved = await saveAssureds(assureds, done.vessel.id, folder, assuredLists, (w) =>
+          showToast(w, 'warning')
+        )
+        const failed = saved.filter((d) => d.error)
+        if (failed.length > 0) {
+          // Saved ones stay in the list: another one may take its company from them
+          setAssureds(saved)
+          showError(failed[0].error as string)
+          return
+        }
+        showSuccess(`${saved.length} assured${saved.length === 1 ? '' : 's'} added`)
+      }
+      onAdded(done.vessel, done.matches)
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The assureds were not added')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const addAssured = async (): Promise<void> => {
+    try {
+      if (!assuredLists) setAssuredLists(await loadAssuredLists())
+      setAssureds((list) => [...list, newAssuredDraft()])
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The companies could not be loaded')
+    }
+  }
+
   const save = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (saving) return
+    const rights = {
+      createCompany: hasPermission('entities:create'),
+      addRole: hasPermission('admin:settings')
+    }
+    const assuredIssue =
+      assuredLists &&
+      assureds
+        .map((d, i) => {
+          const issue = assuredProblem(
+            d,
+            assuredLists,
+            assureds.filter((x) => x.key !== d.key),
+            [],
+            rights
+          )
+          return issue && `Assured ${i + 1}: ${issue}`
+        })
+        .find(Boolean)
+    if (added) {
+      if (assuredIssue) showError(assuredIssue)
+      else await saveRest(added)
+      return
+    }
     const resolved = resolveParticulars(data, lists)
     const links = {
       flagStateId: resolved.flagStateId,
@@ -100,14 +183,19 @@ export default function AddVesselForm({
     }
     const fleet = fleetOf(fleetText)
     const problem = newVesselProblem(data, lists, fleetText, fleets)?.message
-    if (problem) {
-      showError(problem)
+    if (problem || assuredIssue) {
+      showError(problem || assuredIssue || '')
       return
     }
 
     setSaving(true)
     try {
       const name = data.name.trim()
+      let folder: string | null = null
+      if (assureds.some((d) => d.papers.some((p) => !p.error))) {
+        folder = await askVesselFolder({ name })
+        if (!folder) return
+      }
       const scan = await OfacService.checkNewRecord(name)
       if (scan.warning) showError(scan.warning)
       const result = await window.api.addVessel({
@@ -128,7 +216,11 @@ export default function AddVesselForm({
         return
       }
       showSuccess(`Vessel "${result.data.name}" added`)
-      onAdded(result.data, scan.result?.matchFound ? scan.result.matches : [])
+      await saveRest({
+        vessel: result.data,
+        matches: scan.result?.matchFound ? scan.result.matches : [],
+        folder
+      })
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to add the vessel')
     } finally {
@@ -153,51 +245,103 @@ export default function AddVesselForm({
         }}
       />
       <form onSubmit={save} noValidate>
-        <div className="form-grid">
-          <VesselParticularsFields
-            value={data}
-            onChange={(patch) => setData((p) => ({ ...p, ...patch }))}
-            lists={lists}
-            hints={hints}
-            listOnly
-          />
-          <Field label="Fleet">
-            <Combobox
-              aria-label="Fleet"
-              value={fleetText}
-              onInputChange={setFleetText}
-              options={fleets}
-              getKey={(f) => f.id}
-              getLabel={(f) => f.name}
-              onSelect={(f) => setFleetText(f.name)}
-              placeholder="Standalone"
-              emptyText="No fleet matches"
-              footer={(query, close) =>
-                query.trim() && !fleetOf(query) ? (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ width: '100%', fontSize: '0.8rem' }}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      close()
-                      void createFleet(query)
-                    }}
-                  >
-                    <Plus size={12} /> Create fleet &quot;{query.trim()}&quot;
-                  </button>
-                ) : null
-              }
+        <fieldset disabled={!!added} className="plain-fieldset">
+          <div className="form-grid">
+            <VesselParticularsFields
+              value={data}
+              onChange={(patch) => setData((p) => ({ ...p, ...patch }))}
+              lists={lists}
+              hints={hints}
+              listOnly
             />
-          </Field>
-        </div>
+            <Field label="Fleet">
+              <Combobox
+                aria-label="Fleet"
+                value={fleetText}
+                onInputChange={setFleetText}
+                options={fleets}
+                getKey={(f) => f.id}
+                getLabel={(f) => f.name}
+                onSelect={(f) => setFleetText(f.name)}
+                placeholder="Standalone"
+                emptyText="No fleet matches"
+                footer={(query, close) =>
+                  query.trim() && !fleetOf(query) ? (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ width: '100%', fontSize: '0.8rem' }}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        close()
+                        void createFleet(query)
+                      }}
+                    >
+                      <Plus size={12} /> Create fleet &quot;{query.trim()}&quot;
+                    </button>
+                  ) : null
+                }
+              />
+            </Field>
+          </div>
+        </fieldset>
+        {assuredLists &&
+          assureds.map((d, i) =>
+            added && d.saved.linkId && !d.error ? null : (
+              <div key={d.key} className="assured-card">
+                <div className="assured-card-head">
+                  <strong>Assured {i + 1}</strong>
+                  {!d.saved.linkId && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      aria-label={`Remove assured ${i + 1}`}
+                      onClick={() =>
+                        setAssureds((list) =>
+                          list
+                            .filter((x) => x.key !== d.key)
+                            .map((x) =>
+                              x.fromKey === d.key
+                                ? { ...x, fromKey: '', name: d.name, address: '' }
+                                : x
+                            )
+                        )
+                      }
+                    >
+                      <X size={14} /> Remove
+                    </button>
+                  )}
+                </div>
+                <AssuredFields
+                  draft={d}
+                  all={assureds}
+                  lists={assuredLists}
+                  onChange={(update) => setAssureds((list) => updateAssureds(list, d.key, update))}
+                />
+              </div>
+            )
+          )}
+        {hasPermission('assureds:manage') && !added && (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ marginTop: '16px' }}
+            onClick={() => void addAssured()}
+          >
+            <Plus size={14} /> {assureds.length > 0 ? 'Add another assured' : 'Add an assured'}
+          </button>
+        )}
         <div className="form-actions">
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            <X size={16} /> Cancel
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => (added ? onAdded(added.vessel, added.matches) : onClose())}
+          >
+            <X size={16} /> {added ? 'Go to the vessel' : 'Cancel'}
           </button>
           <button type="submit" className="btn-primary" disabled={saving}>
             {saving && <Loader2 size={16} className="spinner" />}
-            {saving ? 'Adding...' : 'Add vessel'}
+            {saving ? 'Adding...' : added ? 'Save the assureds again' : 'Add vessel'}
           </button>
         </div>
       </form>

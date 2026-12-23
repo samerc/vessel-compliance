@@ -1755,6 +1755,43 @@ tr.drag-row-drop-after > td {
   display: flex;
   gap: 6px;
 }
+/* Assured form */
+.assured-card {
+  border: 1px solid var(--table-border);
+  border-radius: 12px;
+  padding: 14px 16px 16px;
+  margin-top: 16px;
+}
+.assured-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.assured-paper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 0.86rem;
+  border-bottom: 1px solid var(--table-border);
+}
+.plain-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* Filing: several files of one document type */
 .same-type {
   border: 1px solid var(--table-border);

@@ -18,6 +18,7 @@ import {
   PremiumContext
 } from '../../../shared/premium'
 import { isPiLike } from '../../../shared/quotationTypes'
+import { addressForRole } from '../../../shared/assuredAddress'
 import { resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
 
@@ -71,7 +72,8 @@ async function loadQuotationView(policy: PolicyDocument): Promise<QuotationView 
     entitiesRaw,
     addressesRaw,
     subjectivitiesRaw,
-    surveysRaw
+    surveysRaw,
+    linksRaw
   ] = await Promise.all([
     window.api.getQuotationVessels(qid),
     window.api.piGetQuotationAlternatives(qid),
@@ -89,7 +91,8 @@ async function loadQuotationView(policy: PolicyDocument): Promise<QuotationView 
     window.api.getEntities(),
     window.api.getEntityAddresses(),
     window.api.getQuotationSubjectivities(qid),
-    window.api.quotationSurveyWarrantyGetAll(qid)
+    window.api.quotationSurveyWarrantyGetAll(qid),
+    window.api.getVesselAssureds(policy.vesselId)
   ])
   const vessels = asArray(vesselsRaw)
   const piAlts = asArray(piAltsRaw)
@@ -140,7 +143,8 @@ async function loadQuotationView(policy: PolicyDocument): Promise<QuotationView 
     )
   )
 
-  // Insured: the quotation assureds for this vessel, each with its first address
+  // Insured: the quotation assureds for this vessel, each with the address of its role
+  const links = asArray(linksRaw)
   const entName = (id: string): string => entities.find((e) => e.id === id)?.name || ''
   const insuredRows = assureds
     .filter((a) => !a.vesselLabel || a.vesselLabel === qv.vesselLabel)
@@ -148,8 +152,7 @@ async function loadQuotationView(policy: PolicyDocument): Promise<QuotationView 
       entityId: a.entityId || '',
       entityName: a.name || (a.entityId ? entName(a.entityId) : ''),
       role: a.role || '',
-      addressText:
-        (a.entityId ? addresses.find((x) => x.entityId === a.entityId)?.addressLine1 : '') || ''
+      addressText: addressForRole(a.entityId, a.role, links, addresses)?.addressLine1 || ''
     }))
 
   // Survey warranties that apply to this vessel and alternative, in the policy's wording

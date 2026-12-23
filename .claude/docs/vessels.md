@@ -312,10 +312,17 @@ Redesigned to table + slide-in panel layout:
   - Sanctions badge
   - Contact info (email/phone)
   - Role editing
-  - Address selector with add-new
+  - Addresses first (when opened from a vessel): the one used for THIS role carries a badge, "Use for this role" on the others; a new one is used at once when none was chosen
   - Dynamic document list with upload/replace/delete per doc type
   - UBOs section — each UBO as a card with doc score, identifier / contacts, sanctions, documents, edit (pencil: name, type, identifier, email, phone in the card; the UBO is an entity, so the change shows everywhere it is used) and delete buttons. Shared `EntityEditPanel`, so the Directory panel has the same
   - Add UBO form at the bottom
+
+**Assured form (2026-12-23)**: `AssuredFields` (fields only, no `<form>`: every button in it is `type="button"`), draft and saving in `utils/assuredDraft.ts`. Used by the Assured tab (Save / Save and add another) and by `AddVesselForm` (several `.assured-card`, saved after the vessel).
+
+- **Company**: a typed name that exists already IS that company (no duplicate); "It is another company with this name" needs an identifier; several with the same name = the user picks. On Add vessel another card's new company can be picked (`fromKey`): it is created once, papers only on the first card.
+- **Address** is per role (`vessel_assureds.address_id`). `addressForRole` (`src/shared/assuredAddress.ts`) is the only rule for "which address does this role print": quotation export, converter, update-from-quotation; the main process has the same in `vesselAssuredAddress`. A role without a chosen address takes the company's first one, never the one of its other role.
+- **Papers**: `entityDocs:analyze` suggests the types (name, then text), several of one type join / keep one (`SameTypeFiles`), `entityDocs:file` moves them to the vessel folder (`askVesselFolder`, asked once per vessel) unless the file is already linked somewhere, renames and links them. The panel's Upload goes the same way.
+- **Saving** goes step by step and keeps what is saved in `draft.saved`: a second try goes on from there, so a failed paper makes no second company. Checked before anything is written: role twice (`assertRoleFree` in the adapter too), a new role without `admin:settings`, a new company without `entities:create`.
 
 ### Entity Addresses
 

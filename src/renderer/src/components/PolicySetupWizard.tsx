@@ -23,6 +23,7 @@ import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import { useTheme } from '../contexts/ThemeContext'
 import { useToast } from '../contexts/ToastContext'
 import {
+  VesselAssured,
   Quotation,
   QuotationVessel,
   QuotationPIAlternative,
@@ -48,7 +49,8 @@ import {
   PremiumContext,
   PremiumLolOption
 } from '../../../shared/premium'
-import { isIpcError } from '../utils/ipc'
+import { asArray, isIpcError } from '../utils/ipc'
+import { addressForRole } from '../../../shared/assuredAddress'
 import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
 import { parsePeriodStart } from '../../../shared/periodText'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
@@ -488,6 +490,7 @@ export default function PolicySetupWizard({
   const [agreedValueOptions, setAgreedValueOptions] = useState<QuotationAgreedValueOption[]>([])
   // Insured editor data
   const [allEntities, setAllEntities] = useState<{ id: string; name: string }[]>([])
+  const [vesselLinks, setVesselLinks] = useState<Record<string, VesselAssured[]>>({})
   const [entityAddrs, setEntityAddrs] = useState<
     Record<string, { id: string; addressLine1: string; label?: string }[]>
   >({})
@@ -726,19 +729,29 @@ export default function PolicySetupWizard({
         (Array.isArray(entRes) ? entRes : []).find((e) => e.id === id)?.name || ''
       const safeQA = Array.isArray(qaRes) ? qaRes : []
       const insuredByVessel: Record<string, InsuredRow[]> = {}
+      const addrList = Array.isArray(eaRes) ? eaRes : []
+      // The assureds of each vessel: the address chosen for a role there goes on the policy
+      const linkMap: Record<string, VesselAssured[]> = {}
+      await Promise.all(
+        vessels.map(async (v) => {
+          if (v.vesselId)
+            linkMap[v.vesselId] = asArray(await window.api.getVesselAssureds(v.vesselId))
+        })
+      )
+      setVesselLinks(linkMap)
       for (const v of vessels) {
         const vid = (v.vesselId || v.id) as string
         insuredByVessel[vid] = safeQA
           .filter((a) => !a.vesselLabel || a.vesselLabel === v.vesselLabel)
           .map((a): InsuredRow => {
-            const firstAddr = ((a.entityId ? addrMap[a.entityId] : undefined) || [])[0]
+            const addr = addressForRole(a.entityId, a.role, linkMap[vid] || [], addrList)
             return {
               entityId: a.entityId || '',
               entityName: a.name || (a.entityId ? entName(a.entityId) : '') || '',
               role: a.role || '',
-              addressText: firstAddr?.addressLine1 || '',
+              addressText: addr?.addressLine1 || '',
               addressLabel: '',
-              addressId: firstAddr?.id || '',
+              addressId: addr?.id || '',
               isNew: false
             }
           })
@@ -2158,6 +2171,7 @@ export default function PolicySetupWizard({
                 onUpdate={updateScoped}
                 allEntities={allEntities}
                 entityAddrs={entityAddrs}
+                vesselLinks={vesselLinks}
                 qVessels={qVessels}
                 isLight={isLight}
                 labelStyle={labelStyle}
@@ -3473,6 +3487,7 @@ function StepDetails({
   onUpdate,
   allEntities,
   entityAddrs,
+  vesselLinks,
   qVessels,
   labelStyle,
   inputStyle,
@@ -3486,6 +3501,8 @@ function StepDetails({
   onUpdate: (partial: Partial<WizardData>) => void
   allEntities: { id: string; name: string }[]
   entityAddrs: Record<string, { id: string; addressLine1: string; label?: string }[]>
+  /** The assureds of each vessel, with the address of their role */
+  vesselLinks: Record<string, VesselAssured[]>
   qVessels: QuotationVessel[]
   isLight: boolean
   labelStyle: React.CSSProperties
@@ -3517,12 +3534,17 @@ function StepDetails({
   const removeRow = (idx: number): void => setRows(rows.filter((_, i) => i !== idx))
   // Typed value matches an existing entity → link it (and default its address); otherwise keep as a custom name
   const onEntityPick = (idx: number, match: { id: string; name: string }): void => {
-    const first = (entityAddrs[match.id] || [])[0]
+    const addr = addressForRole(
+      match.id,
+      rows[idx]?.role,
+      vesselLinks[vid] || [],
+      (entityAddrs[match.id] || []).map((a) => ({ ...a, entityId: match.id }))
+    )
     updateRow(idx, {
       entityId: match.id,
       entityName: match.name,
-      addressText: first?.addressLine1 || '',
-      addressId: first?.id || '',
+      addressText: addr?.addressLine1 || '',
+      addressId: addr?.id || '',
       isNew: false
     })
   }

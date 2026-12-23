@@ -152,6 +152,9 @@ const api: Api = {
     entityId
       ? ipcRenderer.invoke('entityDocs:getByEntity', entityId)
       : ipcRenderer.invoke('entityDocs:getAll'),
+  analyzeEntityDocuments: (scope, paths) => ipcRenderer.invoke('entityDocs:analyze', scope, paths),
+  fileEntityDocuments: (vesselId, folder, entityId, items) =>
+    ipcRenderer.invoke('entityDocs:file', vesselId, folder, entityId, items),
   upsertEntityDocument: (doc) => ipcRenderer.invoke('entityDocs:upsert', doc),
   updateEntityDocumentExpiry: (
     entityId: string,

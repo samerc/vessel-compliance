@@ -3229,6 +3229,14 @@ export interface DocFilingAnalysis {
   vessels: Record<string, DocFilingVesselInfo>
 }
 
+/** A company / person paper dropped in the assured form */
+export interface PaperCandidate {
+  path: string
+  name: string
+  typeId: string | null
+  error?: string
+}
+
 export interface DocFilingItem {
   path: string
   /** Files (PDF, JPG, PNG) joined into one PDF in this order, `path` the first of them. The

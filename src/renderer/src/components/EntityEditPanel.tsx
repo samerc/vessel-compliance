@@ -39,8 +39,9 @@ import { CaseToggleBtn } from './CaseToggle'
 import MissingFilePath from './MissingFilePath'
 import DocumentHistoryModal from './DocumentHistoryModal'
 import { confirmDialog } from './DialogHost'
-import { SanctionsBadge, Field } from './ui'
+import { Badge, SanctionsBadge, Field } from './ui'
 import { ok, isIpcError } from '../utils/ipc'
+import { askVesselFolder } from '../utils/vesselFolder'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
 
 interface EntityEditPanelProps {
@@ -61,6 +62,11 @@ interface EntityEditPanelProps {
   onEditingChange?: (v: boolean) => void
   /** Leave out the Business section (the Directory shows it in its own tab) */
   hideBusiness?: boolean
+  /** Opened from this vessel: papers go to its folder, and the address used there is chosen */
+  vessel?: { id: string; name: string }
+  /** The address chosen for the assured's role on the vessel (null = none) */
+  usedAddressId?: string | null
+  onUseAddress?: (addressId: string) => Promise<void>
 }
 
 /**
@@ -79,7 +85,10 @@ export default function EntityEditPanel({
   showCommissions = true,
   editing,
   onEditingChange,
-  hideBusiness = false
+  hideBusiness = false,
+  vessel,
+  usedAddressId,
+  onUseAddress
 }: EntityEditPanelProps): React.JSX.Element | null {
   const { showError, showSuccess, showToast } = useToast()
   const { theme } = useTheme()
@@ -398,6 +407,39 @@ export default function EntityEditPanel({
   const handleConfirmMatch = (note: string): Promise<void> => decideFromModal('sanctioned', note)
 
   // ── Document handlers ───────────────────────────────────────────────────────────
+  // From a vessel the paper is moved to the vessel folder; from the Directory it stays in place
+  const linkPaper = async (
+    eId: string,
+    documentTypeId: string,
+    filePath: string,
+    label: string
+  ): Promise<void> => {
+    const validation = await window.api.fileTypesValidateFile(filePath)
+    if (!validation.valid) {
+      showError(`File rejected: ${validation.reason}`)
+      return
+    }
+    let renameError: string | undefined
+    if (vessel) {
+      const folder = await askVesselFolder(vessel)
+      if (!folder) return
+      const [result] = await window.api.fileEntityDocuments(vessel.id, folder, eId, [
+        { path: filePath, documentTypeId, expiryDate: null }
+      ])
+      if (!result?.ok) {
+        showError(result?.error || `Failed to upload ${label}`)
+        return
+      }
+      renameError = result.renameError
+    } else
+      renameError = (
+        await window.api.upsertEntityDocument({ entityId: eId, documentTypeId, filePath })
+      )?.renameError
+    if (renameError) showToast(renameError, 'warning')
+    else showSuccess(`${label} uploaded successfully`)
+    refresh()
+  }
+
   const handleClickUploadDoc = async (
     eId: string,
     documentTypeId: string,
@@ -406,19 +448,7 @@ export default function EntityEditPanel({
     try {
       const filePath = await window.api.dialogOpenFileAny()
       if (!filePath) return
-      const validation = await window.api.fileTypesValidateFile(filePath)
-      if (!validation.valid) {
-        showError(`File rejected: ${validation.reason}`)
-        return
-      }
-      const linked = await window.api.upsertEntityDocument({
-        entityId: eId,
-        documentTypeId,
-        filePath
-      })
-      if (linked?.renameError) showToast(linked.renameError, 'warning')
-      else showSuccess(`${label} uploaded successfully`)
-      refresh()
+      await linkPaper(eId, documentTypeId, filePath, label)
     } catch (error) {
       showError((error instanceof Error && error.message) || `Failed to upload ${label}`)
     }
@@ -433,24 +463,25 @@ export default function EntityEditPanel({
     e.stopPropagation()
     const files = e.dataTransfer.files
     if (files.length === 0) return
-    const filePath = window.api.getFilePath(files[0])
-    if (!filePath) {
-      showError('Could not retrieve file path')
-      return
+    const label = docTypes.find((t) => t.id === documentTypeId)?.name || 'Document'
+    try {
+      // An Outlook attachment has no file on disk: on its way to the vessel folder it is saved first
+      const filePath =
+        window.api.getFilePath(files[0]) ||
+        (vessel
+          ? await window.api.docFilingStage(
+              files[0].name,
+              new Uint8Array(await files[0].arrayBuffer())
+            )
+          : '')
+      if (!filePath) {
+        showError('Save the attachment to a folder first, then drop it here')
+        return
+      }
+      await linkPaper(eId, documentTypeId, filePath, label)
+    } catch (error) {
+      showError((error instanceof Error && error.message) || `Failed to upload ${label}`)
     }
-    const validation = await window.api.fileTypesValidateFile(filePath)
-    if (!validation.valid) {
-      showError(`File rejected: ${validation.reason}`)
-      return
-    }
-    const linked = await window.api.upsertEntityDocument({
-      entityId: eId,
-      documentTypeId,
-      filePath
-    })
-    if (linked?.renameError) showToast(linked.renameError, 'warning')
-    else showSuccess('Document uploaded successfully')
-    refresh()
   }
 
   const handleDeleteDoc = async (eId: string, documentTypeId: string): Promise<void> => {
@@ -507,7 +538,9 @@ export default function EntityEditPanel({
           showError(res.message || 'Failed to add')
           return
         }
-        showSuccess('Address added')
+        // The first address chosen for this role on the vessel; another one is chosen with its button
+        if (onUseAddress && !usedAddressId) await onUseAddress(res.id)
+        else showSuccess('Address added')
       }
       setShowAddAddress(false)
       setEditingAddress(null)
@@ -519,6 +552,11 @@ export default function EntityEditPanel({
   }
 
   const handleDeleteAddress = async (addrId: string): Promise<void> => {
+    const sure = await confirmDialog(
+      "Delete this address? Where it was chosen for a vessel, the company's first address is used instead.",
+      { title: 'Delete address?', confirmLabel: 'Delete' }
+    )
+    if (!sure) return
     try {
       await window.api.deleteEntityAddress(addrId)
       showSuccess('Address deleted')
@@ -817,6 +855,217 @@ export default function EntityEditPanel({
     fontWeight: 600
   }
 
+  const addressSection = (
+    <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--table-border)' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: '10px'
+        }}
+      >
+        <div style={sectionLabel}>
+          Addresses
+          {addresses.length > 0 && (
+            <span
+              style={{
+                marginLeft: '6px',
+                padding: '1px 6px',
+                borderRadius: '8px',
+                background: accentBg,
+                color: 'var(--accent-primary)',
+                fontWeight: 700,
+                fontSize: '0.65rem'
+              }}
+            >
+              {addresses.length}
+            </span>
+          )}
+        </div>
+        {canManage && (
+          <button
+            onClick={() => {
+              resetAddrForm()
+              setEditingAddress(null)
+              setShowAddAddress(!showAddAddress)
+            }}
+            className="btn-secondary"
+            style={{
+              padding: '3px 8px',
+              fontSize: '0.72rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '3px'
+            }}
+          >
+            <Plus size={12} /> Add
+          </button>
+        )}
+      </div>
+
+      {showAddAddress && (
+        <div
+          style={{
+            background: isLight ? '#f0f4f8' : 'rgba(255,255,255,0.04)',
+            borderRadius: '8px',
+            padding: '12px',
+            marginBottom: '10px',
+            border: '1px solid var(--table-border)'
+          }}
+        >
+          <div className="form-grid" style={{ gap: '10px' }}>
+            <Field label="Label" required span="all">
+              <input
+                placeholder="e.g. Registered Office"
+                value={addrForm.label}
+                onChange={(e) => setAddrForm((p) => ({ ...p, label: e.target.value }))}
+              />
+            </Field>
+            <Field label="Address" required span="all">
+              <textarea
+                placeholder="Paste or type full address"
+                value={addrForm.addressLine1}
+                onChange={(e) => setAddrForm((p) => ({ ...p, addressLine1: e.target.value }))}
+                rows={3}
+                style={{ resize: 'vertical', fontFamily: 'inherit' }}
+              />
+            </Field>
+            <div style={{ display: 'flex', gap: '6px', gridColumn: '1 / -1' }}>
+              <button
+                onClick={handleSaveAddress}
+                disabled={!addrForm.label.trim() || !addrForm.addressLine1.trim()}
+                className="btn-primary"
+                style={{
+                  padding: '5px 14px',
+                  fontSize: '0.78rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
+                <Save size={12} /> {editingAddress ? 'Update' : 'Save'}
+              </button>
+              <button
+                onClick={() => {
+                  setShowAddAddress(false)
+                  setEditingAddress(null)
+                  resetAddrForm()
+                }}
+                className="btn-secondary"
+                style={{ padding: '5px 14px', fontSize: '0.78rem' }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {addresses.length === 0 && !showAddAddress ? (
+        <div
+          style={{
+            textAlign: 'center',
+            padding: '12px 0',
+            color: 'var(--text-secondary)',
+            fontSize: '0.8rem',
+            opacity: 0.6
+          }}
+        >
+          <MapPin size={20} style={{ opacity: 0.3, display: 'block', margin: '0 auto 4px' }} />
+          No addresses
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          {addresses.map((addr) => (
+            <div
+              key={addr.id}
+              style={{
+                padding: '8px 10px',
+                borderRadius: '8px',
+                background: 'var(--table-header-bg)',
+                border: '1px solid var(--table-border)',
+                fontSize: '0.8rem'
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '3px'
+                }}
+              >
+                <span
+                  style={{ fontWeight: 600, color: 'var(--accent-primary)', fontSize: '0.75rem' }}
+                >
+                  {addr.label}
+                </span>
+                {canManage && (
+                  <div style={{ display: 'flex', gap: '4px' }}>
+                    <button
+                      title="Edit"
+                      aria-label="Edit"
+                      onClick={() => startEditAddress(addr)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--text-secondary)',
+                        padding: '2px'
+                      }}
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    <button
+                      title="Delete"
+                      aria-label="Delete"
+                      onClick={() => handleDeleteAddress(addr.id)}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--danger)',
+                        padding: '2px'
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div
+                style={{ color: 'var(--text-primary)', lineHeight: 1.4, whiteSpace: 'pre-line' }}
+              >
+                {addr.addressLine1}
+              </div>
+              {onUseAddress &&
+                (addr.id === usedAddressId || (!usedAddressId && addr.id === addresses[0].id) ? (
+                  <div style={{ marginTop: '6px' }}>
+                    <Badge tone={usedAddressId ? 'success' : 'neutral'}>
+                      {usedAddressId
+                        ? 'Used for this role on the vessel'
+                        : 'Used: no address chosen, so the first one'}
+                    </Badge>
+                  </div>
+                ) : (
+                  canManage && (
+                    <button
+                      className="btn-secondary btn-sm"
+                      style={{ marginTop: '6px' }}
+                      onClick={() => void onUseAddress(addr.id)}
+                    >
+                      Use for this role
+                    </button>
+                  )
+                ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div>
       {/* Core fields — identity/name is shown by the parent header; the Edit trigger lives
@@ -932,6 +1181,8 @@ export default function EntityEditPanel({
         </div>
       )}
 
+      {onUseAddress && addressSection}
+
       {/* Sanctions */}
       <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--table-border)' }}>
         {renderOfacBadge(entity)}
@@ -943,195 +1194,7 @@ export default function EntityEditPanel({
         {renderDocRow(entity)}
       </div>
 
-      {/* Addresses */}
-      <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--table-border)' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '10px'
-          }}
-        >
-          <div style={sectionLabel}>
-            Addresses
-            {addresses.length > 0 && (
-              <span
-                style={{
-                  marginLeft: '6px',
-                  padding: '1px 6px',
-                  borderRadius: '8px',
-                  background: accentBg,
-                  color: 'var(--accent-primary)',
-                  fontWeight: 700,
-                  fontSize: '0.65rem'
-                }}
-              >
-                {addresses.length}
-              </span>
-            )}
-          </div>
-          {canManage && (
-            <button
-              onClick={() => {
-                resetAddrForm()
-                setEditingAddress(null)
-                setShowAddAddress(!showAddAddress)
-              }}
-              className="btn-secondary"
-              style={{
-                padding: '3px 8px',
-                fontSize: '0.72rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '3px'
-              }}
-            >
-              <Plus size={12} /> Add
-            </button>
-          )}
-        </div>
-
-        {showAddAddress && (
-          <div
-            style={{
-              background: isLight ? '#f0f4f8' : 'rgba(255,255,255,0.04)',
-              borderRadius: '8px',
-              padding: '12px',
-              marginBottom: '10px',
-              border: '1px solid var(--table-border)'
-            }}
-          >
-            <div className="form-grid" style={{ gap: '10px' }}>
-              <Field label="Label" required span="all">
-                <input
-                  placeholder="e.g. Registered Office"
-                  value={addrForm.label}
-                  onChange={(e) => setAddrForm((p) => ({ ...p, label: e.target.value }))}
-                />
-              </Field>
-              <Field label="Address" required span="all">
-                <textarea
-                  placeholder="Paste or type full address"
-                  value={addrForm.addressLine1}
-                  onChange={(e) => setAddrForm((p) => ({ ...p, addressLine1: e.target.value }))}
-                  rows={3}
-                  style={{ resize: 'vertical', fontFamily: 'inherit' }}
-                />
-              </Field>
-              <div style={{ display: 'flex', gap: '6px', gridColumn: '1 / -1' }}>
-                <button
-                  onClick={handleSaveAddress}
-                  disabled={!addrForm.label.trim() || !addrForm.addressLine1.trim()}
-                  className="btn-primary"
-                  style={{
-                    padding: '5px 14px',
-                    fontSize: '0.78rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
-                >
-                  <Save size={12} /> {editingAddress ? 'Update' : 'Save'}
-                </button>
-                <button
-                  onClick={() => {
-                    setShowAddAddress(false)
-                    setEditingAddress(null)
-                    resetAddrForm()
-                  }}
-                  className="btn-secondary"
-                  style={{ padding: '5px 14px', fontSize: '0.78rem' }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {addresses.length === 0 && !showAddAddress ? (
-          <div
-            style={{
-              textAlign: 'center',
-              padding: '12px 0',
-              color: 'var(--text-secondary)',
-              fontSize: '0.8rem',
-              opacity: 0.6
-            }}
-          >
-            <MapPin size={20} style={{ opacity: 0.3, display: 'block', margin: '0 auto 4px' }} />
-            No addresses
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {addresses.map((addr) => (
-              <div
-                key={addr.id}
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: '8px',
-                  background: 'var(--table-header-bg)',
-                  border: '1px solid var(--table-border)',
-                  fontSize: '0.8rem'
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: '3px'
-                  }}
-                >
-                  <span
-                    style={{ fontWeight: 600, color: 'var(--accent-primary)', fontSize: '0.75rem' }}
-                  >
-                    {addr.label}
-                  </span>
-                  {canManage && (
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <button
-                        title="Edit"
-                        aria-label="Edit"
-                        onClick={() => startEditAddress(addr)}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          color: 'var(--text-secondary)',
-                          padding: '2px'
-                        }}
-                      >
-                        <Pencil size={12} />
-                      </button>
-                      <button
-                        title="Delete"
-                        aria-label="Delete"
-                        onClick={() => handleDeleteAddress(addr.id)}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          color: 'var(--danger)',
-                          padding: '2px'
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div
-                  style={{ color: 'var(--text-primary)', lineHeight: 1.4, whiteSpace: 'pre-line' }}
-                >
-                  {addr.addressLine1}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {!onUseAddress && addressSection}
 
       {/* UBOs */}
       <div style={{ padding: '16px 20px' }}>

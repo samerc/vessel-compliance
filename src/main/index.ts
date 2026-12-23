@@ -57,6 +57,7 @@ import type {
   ScreeningTrigger,
   DocFilingAnalysis,
   DocFilingCandidate,
+  PaperCandidate,
   DocFilingItem,
   DocFilingResult,
   DocFilingVesselInfo,
@@ -565,6 +566,80 @@ async function isLinkedFile(filePath: string): Promise<boolean> {
     [paths, paths, paths]
   )
   return linked.length > 0
+}
+
+/**
+ * Files documents in the vessel folder (remembered for the vessel): each one is moved there (or
+ * several joined into one PDF), then linked by `link`, which gets its new path
+ */
+async function fileDocuments(
+  vesselId: string,
+  folder: string,
+  items: DocFilingItem[],
+  link: (
+    item: DocFilingItem,
+    filePath: string
+  ) => Promise<{ filePath?: string; renameError?: string }>
+): Promise<DocFilingResult[]> {
+  const dir = resolveFilePath(folder)
+  if (!existsSync(dir)) throw new Error(`The folder ${folder} was not found`)
+  await db.setVesselDocumentsFolder(vesselId, canonicalizeFilePath(folder))
+  const results: DocFilingResult[] = []
+  const olderFailed = new Map<string, string>()
+  for (const item of Array.isArray(items) ? items : []) {
+    let joined = ''
+    try {
+      // The current file waits for its older ones: filed alone later, an older one would
+      // take its place
+      const older = olderFailed.get(item.documentTypeId)
+      if (older) throw new Error(`Not filed because ${older} failed: try again, or Skip that one`)
+      // Several files as one: the PDF is made in the vessel folder, the originals are not touched
+      if (item.join && item.join.length > 1) {
+        const bytes = await joinFiles(item.join.map((p) => resolveFilePath(p)))
+        const stem = basename(item.path, extname(item.path))
+        joined = join(dir, `${stem}.pdf`)
+        for (let n = 2; existsSync(joined); n++) joined = join(dir, `${stem} (${n}).pdf`)
+        await fsWriteFile(joined, bytes)
+      }
+      const source = joined || resolveFilePath(item.path)
+      if (!existsSync(source)) throw new Error('The file is no longer there')
+      // Moved into the vessel folder; renamed when linked. A file already there (or in a folder
+      // below it) stays, and so does one linked elsewhere: moving it would break that link
+      const root =
+        normalize(dir)
+          .replace(/[\\/]+$/, '')
+          .toLowerCase() + sep
+      const stays =
+        !!joined ||
+        normalize(source).toLowerCase().startsWith(root) ||
+        (await isLinkedFile(item.path))
+      let target = source
+      if (!stays) {
+        const ext = extname(source)
+        const stem = basename(source, ext)
+        target = join(dir, basename(source))
+        for (let n = 2; existsSync(target); n++) target = join(dir, `${stem} (${n})${ext}`)
+        try {
+          await fsRename(source, target)
+        } catch {
+          // Another drive, or the source cannot be removed (read-only): copy, then try to remove
+          await copyFile(source, target)
+          await fsUnlink(source).catch(() => {})
+        }
+      }
+      const linked = await link(
+        item,
+        stays && !joined ? canonicalizeFilePath(item.path) : join(folder, basename(target))
+      )
+      results.push({ path: item.path, ok: true, ...linked })
+    } catch (err) {
+      if (joined) await fsUnlink(joined).catch(() => {})
+      if (item.earlier && !olderFailed.has(item.documentTypeId))
+        olderFailed.set(item.documentTypeId, basename(item.path))
+      results.push({ path: item.path, ok: false, error: errorMessage(err) })
+    }
+  }
+  return results
 }
 
 /** An empty or damaged file is refused before it is linked ('' = fine) */
@@ -2062,7 +2137,7 @@ app.whenReady().then(() => {
   // ── Filing several documents at once (dropped on a vessel's documents page) ──
   // A dragged Outlook attachment has no file on disk: it is saved to a temp folder first
   safeHandle('docFiling:stage', async (event, name: string, data: Uint8Array) => {
-    await requirePermission(event, 'documents:upload')
+    await requirePermission(event, 'documents:upload', 'entities:edit')
     if (!(data instanceof Uint8Array) || data.byteLength > 100 * 1024 * 1024)
       throw new Error('The file is too large to file')
     const dir = join(tmpdir(), 'vc-filing', randomUUID())
@@ -2095,8 +2170,25 @@ app.whenReady().then(() => {
     }
   }
 
+  // The text of a PDF / Word file, '' when it has none
+  const readText = async (path: string): Promise<string> => {
+    const ext = extname(path).toLowerCase()
+    if (ext !== '.pdf' && ext !== '.docx') return ''
+    const size = await fsStat(resolveFilePath(path)).then(
+      (st) => st.size,
+      () => 0
+    )
+    if (size <= 0 || size >= 30 * 1024 * 1024) return ''
+    const read = await runFileReader<{ success: boolean; text?: string; error?: string }>(
+      { filePath: resolveFilePath(path), mode: 'text' },
+      'Document filing',
+      20000
+    )
+    return read.success ? read.text || '' : ''
+  }
+
   safeHandle('docFiling:vesselInfo', async (event, vesselId: string) => {
-    await requirePermission(event, 'documents:upload')
+    await requirePermission(event, 'documents:upload', 'entities:edit')
     return filingVesselInfo(vesselId)
   })
 
@@ -2120,22 +2212,6 @@ app.whenReady().then(() => {
         }
         return [...base, ...(customByVessel.get(vid) || [])]
       }
-      const readText = async (path: string): Promise<string> => {
-        const ext = extname(path).toLowerCase()
-        if (ext !== '.pdf' && ext !== '.docx') return ''
-        const size = await fsStat(resolveFilePath(path)).then(
-          (st) => st.size,
-          () => 0
-        )
-        if (size <= 0 || size >= 30 * 1024 * 1024) return ''
-        const read = await runFileReader<{ success: boolean; text?: string; error?: string }>(
-          { filePath: resolveFilePath(path), mode: 'text' },
-          'Document filing',
-          20000
-        )
-        return read.success ? read.text || '' : ''
-      }
-
       const files: DocFilingCandidate[] = []
       for (const path of (Array.isArray(paths) ? paths : []).slice(0, 50)) {
         const name = basename(path)
@@ -2262,7 +2338,7 @@ app.whenReady().then(() => {
 
   // A file shown in the filing window before it is filed
   safeHandle('docFiling:read', async (event, path: string) => {
-    await requirePermission(event, 'documents:upload')
+    await requirePermission(event, 'documents:upload', 'entities:edit')
     if (typeof path !== 'string' || !canPreview(path)) throw new Error('No preview of this file')
     const file = resolveFilePath(path)
     const { size } = await fsStat(file)
@@ -2280,85 +2356,83 @@ app.whenReady().then(() => {
     ): Promise<DocFilingResult[]> => {
       const user = await requirePermission(event, 'documents:upload')
       if (typeof folder !== 'string' || !folder) throw new Error('Choose the vessel folder')
-      const dir = resolveFilePath(folder)
-      if (!existsSync(dir)) throw new Error(`The folder ${folder} was not found`)
-      await db.setVesselDocumentsFolder(vesselId, canonicalizeFilePath(folder))
       const [docTypes, current] = await Promise.all([
         db.getDocumentTypes(),
         db.getVesselDocuments(vesselId)
       ])
-      const results: DocFilingResult[] = []
-      const olderFailed = new Map<string, string>()
-      for (const item of Array.isArray(items) ? items : []) {
-        let joined = ''
-        try {
-          // The current file waits for its older ones: filed alone later, an older one would
-          // take its place
-          const older = olderFailed.get(item.documentTypeId)
-          if (older)
-            throw new Error(`Not filed because ${older} failed: try again, or Skip that one`)
-          // Several files as one: the PDF is made in the vessel folder, the originals are not touched
-          if (item.join && item.join.length > 1) {
-            const bytes = await joinFiles(item.join.map((p) => resolveFilePath(p)))
-            const stem = basename(item.path, extname(item.path))
-            joined = join(dir, `${stem}.pdf`)
-            for (let n = 2; existsSync(joined); n++) joined = join(dir, `${stem} (${n}).pdf`)
-            await fsWriteFile(joined, bytes)
-          }
-          const source = joined || resolveFilePath(item.path)
-          if (!existsSync(source)) throw new Error('The file is no longer there')
-          // Moved into the vessel folder; renamed when linked. A file already there (or in a folder
-          // below it) stays, and so does one linked elsewhere: moving it would break that link
-          const root =
-            normalize(dir)
-              .replace(/[\\/]+$/, '')
-              .toLowerCase() + sep
-          const stays =
-            !!joined ||
-            normalize(source).toLowerCase().startsWith(root) ||
-            (await isLinkedFile(item.path))
-          let target = source
-          if (!stays) {
-            const ext = extname(source)
-            const stem = basename(source, ext)
-            target = join(dir, basename(source))
-            for (let n = 2; existsSync(target); n++) target = join(dir, `${stem} (${n})${ext}`)
-            try {
-              await fsRename(source, target)
-            } catch {
-              // Another drive, or the source cannot be removed (read-only): copy, then try to remove
-              await copyFile(source, target)
-              await fsUnlink(source).catch(() => {})
-            }
-          }
-          const existing = current.find((d) => d.documentTypeId === item.documentTypeId)
-          const type = docTypes.find((t) => t.id === item.documentTypeId)
-          const linked = await linkVesselDocument(
-            user,
-            {
-              id: existing?.id,
-              vesselId,
-              documentTypeId: item.documentTypeId,
-              filePath:
-                stays && !joined ? canonicalizeFilePath(item.path) : join(folder, basename(target)),
-              sent: existing?.sent || false,
-              required: existing ? existing.required : type ? type.required : true,
-              expiryDate: item.expiryDate || undefined,
-              receivedDate: localTodayISO(),
-              uploadedDate: new Date().toISOString(),
-              uploadedBy: user.username
-            },
-            !!item.earlier
-          )
-          results.push({ path: item.path, ok: true, ...linked })
-        } catch (err) {
-          if (joined) await fsUnlink(joined).catch(() => {})
-          if (item.earlier && !olderFailed.has(item.documentTypeId))
-            olderFailed.set(item.documentTypeId, basename(item.path))
-          results.push({ path: item.path, ok: false, error: errorMessage(err) })
-        }
+      return fileDocuments(vesselId, folder, items, (item, filePath) => {
+        const existing = current.find((d) => d.documentTypeId === item.documentTypeId)
+        const type = docTypes.find((t) => t.id === item.documentTypeId)
+        return linkVesselDocument(
+          user,
+          {
+            id: existing?.id,
+            vesselId,
+            documentTypeId: item.documentTypeId,
+            filePath,
+            sent: existing?.sent || false,
+            required: existing ? existing.required : type ? type.required : true,
+            expiryDate: item.expiryDate || undefined,
+            receivedDate: localTodayISO(),
+            uploadedDate: new Date().toISOString(),
+            uploadedBy: user.username
+          },
+          !!item.earlier
+        )
+      })
+    }
+  )
+
+  // The type of each company / person paper, from its name, then its text
+  safeHandle(
+    'entityDocs:analyze',
+    async (event, scope: 'company' | 'person', paths: string[]): Promise<PaperCandidate[]> => {
+      await requirePermission(event, 'entities:edit')
+      const types = (await db.getEntityDocumentTypes())
+        .filter((t) => t.isActive && (t.entityScope === 'both' || t.entityScope === scope))
+        .map((t) => ({ id: t.id, name: t.name, shortCode: t.shortCode }))
+      const found: PaperCandidate[] = []
+      for (const path of (Array.isArray(paths) ? paths : []).slice(0, 30)) {
+        const name = basename(path)
+        const allowed = await db.validateFileExtension(path)
+        const error = allowed.valid ? await fileProblem(path) : allowed.reason || 'Not accepted'
+        let guess = guessDocumentType(name, '', types)
+        if (!error && !guess.typeId) guess = guessDocumentType(name, await readText(path), types)
+        found.push(
+          error ? { path, name, typeId: null, error } : { path, name, typeId: guess.typeId }
+        )
       }
-      return results
+      return found
+    }
+  )
+
+  // The papers of a vessel's assureds: kept in the vessel folder like its own documents. A paper
+  // already linked (from another vessel's folder) stays where it is
+  safeHandle(
+    'entityDocs:file',
+    async (
+      event,
+      vesselId: string,
+      folder: string,
+      entityId: string,
+      items: DocFilingItem[]
+    ): Promise<DocFilingResult[]> => {
+      const user = await requirePermission(event, 'entities:edit')
+      if (typeof folder !== 'string' || !folder) throw new Error('Choose the vessel folder')
+      return fileDocuments(vesselId, folder, items, async (item, filePath) => {
+        const named = await nameLinkedDocument(
+          'entity',
+          entityId,
+          item.documentTypeId,
+          filePath,
+          !!item.earlier
+        )
+        await db.upsertEntityDocument(
+          { entityId, documentTypeId: item.documentTypeId, filePath: named.filePath },
+          user.username
+        )
+        return named
+      })
     }
   )
   safeHandle(

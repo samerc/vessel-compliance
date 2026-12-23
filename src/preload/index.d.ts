@@ -17,6 +17,7 @@ import {
   VesselDocument,
   DocFilingAnalysis,
   DocFilingItem,
+  PaperCandidate,
   DocFilingResult,
   DocFilingVesselInfo,
   SettingsItemKind,
@@ -406,6 +407,17 @@ export interface Api {
 
   // Entity Documents
   getEntityDocuments: (entityId?: string) => Promise<EntityDocument[]>
+  analyzeEntityDocuments: (
+    scope: 'company' | 'person',
+    paths: string[]
+  ) => Promise<PaperCandidate[]>
+  /** Papers of a vessel's assured: moved to the vessel folder, renamed and linked */
+  fileEntityDocuments: (
+    vesselId: string,
+    folder: string,
+    entityId: string,
+    items: DocFilingItem[]
+  ) => Promise<DocFilingResult[]>
   upsertEntityDocument: (doc: {
     entityId: string
     documentTypeId: string

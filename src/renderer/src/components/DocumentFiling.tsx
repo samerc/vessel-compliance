@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Eye, FolderOpen, Inbox, Loader2 } from 'lucide-react'
 import type {
   DocFilingCandidate,
@@ -8,14 +8,19 @@ import type {
   DocumentType,
   Vessel
 } from '../../../shared/types'
-import { canPreview, latestFile, suggestSameType } from '../../../shared/documentFiling'
 import SameTypeFiles from './SameTypeFiles'
-import type { SameType, SameTypeChoice } from './SameTypeFiles'
+import { filePaths } from '../utils/filePaths'
+import { useFilePreview } from './useFilePreview'
+import {
+  sameTypeItems,
+  sameTypeState,
+  sameTypeUndecided,
+  type SameType,
+  type SameTypeChoice
+} from '../utils/sameType'
 import { Badge, Modal, FileDrop, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-
-const FilePreview = lazy(() => import('./FilePreview'))
 
 // Filing several documents at once: dropped files (from Outlook, Downloads, a folder) get a guessed
 // vessel and document type; the user reviews the list, then each file is moved into its vessel's
@@ -27,18 +32,6 @@ export const OPEN_FILING_EVENT = 'vc-open-document-filing'
 export const UNHANDLED_DROP_EVENT = 'vc-unhandled-file-drop'
 /** Sent after filing, detail = the vessel ids: an open vessel page reloads its documents */
 export const DOCUMENTS_FILED_EVENT = 'vc-documents-filed'
-
-/** Paths of dropped / chosen files; a file without one (an Outlook attachment) is saved to temp */
-async function filePaths(files: File[]): Promise<string[]> {
-  const paths: string[] = []
-  for (const f of files) {
-    const p = window.api.getFilePath(f)
-    paths.push(
-      p || (await window.api.docFilingStage(f.name, new Uint8Array(await f.arrayBuffer())))
-    )
-  }
-  return paths
-}
 
 type Row = DocFilingCandidate & {
   choice: string
@@ -89,21 +82,7 @@ function FilingReview({
   // Several files of one type: what the user chose, by vessel and type
   const [sameChoice, setSameChoice] = useState<Record<string, SameTypeChoice>>({})
   const sameRef = useRef<HTMLDivElement>(null)
-  const [preview, setPreview] = useState<{ path: string; name: string } | null>(null)
-  const openFile = async (path: string): Promise<void> => {
-    try {
-      const res: unknown = await window.api.fsOpen(path)
-      if (typeof res === 'string' && res) showError(res)
-      else if (res && typeof res === 'object' && 'error' in res && res.error)
-        showError('The file could not be opened')
-    } catch (e) {
-      showError((e instanceof Error && e.message) || 'The file could not be opened')
-    }
-  }
-  const showFile = (f: { path: string; name: string }): void => {
-    if (canPreview(f.path)) setPreview({ path: f.path, name: f.name })
-    else void openFile(f.path)
-  }
+  const { showFile, preview } = useFilePreview()
 
   useEffect(() => {
     let alive = true
@@ -192,11 +171,6 @@ function FilingReview({
     const mine = chosen.filter((r) => r.vesselChoice === vid)
     return [...new Set(mine.map((r) => r.choice))].flatMap((typeId): SameType[] => {
       const key = `${vid}|${typeId}`
-      const chose = sameChoice[key] || {}
-      const at = (p: string): number => {
-        const n = chose.order?.indexOf(p) ?? -1
-        return n < 0 ? 1000 : n
-      }
       const list = mine
         .filter((r) => r.choice === typeId)
         .map((r) => ({
@@ -205,29 +179,25 @@ function FilingReview({
           expiry: expiryOf(r),
           reading: !!r.reading && !isAnnual(r)
         }))
-        .sort((x, y) => at(x.path) - at(y.path))
       if (list.length < 2) return []
       const typeName = typesOf(vid).find((x) => x.id === typeId)?.name || ''
-      const mode = chose.mode || suggestSameType(typeName, list)
-      const dates = list.map((f) => f.expiry).filter(Boolean)
       return [
         {
-          key,
-          title: fixedVessel ? typeName : `${typeName}, ${vesselName(vid)}`,
-          files: list,
-          mode,
-          suggested: !chose.mode && !!mode,
-          error: mine.find((r) => r.choice === typeId && r.result)?.result,
-          current:
-            (list.some((f) => f.path === chose.current) && chose.current) || latestFile(list),
-          expiry: chose.expiry ?? (dates.sort().pop() || '')
+          ...sameTypeState(
+            key,
+            fixedVessel ? typeName : `${typeName}, ${vesselName(vid)}`,
+            typeName,
+            list,
+            sameChoice[key]
+          ),
+          error: mine.find((r) => r.choice === typeId && r.result)?.result
         }
       ]
     })
   })
   const sameOf = (r: Row): SameType | undefined =>
     chosen.includes(r) ? same.find((s) => s.key === `${r.vesselChoice}|${r.choice}`) : undefined
-  const undecided = same.filter((s) => !s.mode || (s.mode === 'keep' && !s.current))
+  const undecided = same.filter(sameTypeUndecided)
   /** What is sent for a vessel: joined files as one, a kept file after its earlier ones */
   const itemsOf = (vid: string): DocFilingItem[] => {
     const done = new Set<string>()
@@ -238,25 +208,7 @@ function FilingReview({
         if (!s) return [{ path: r.path, documentTypeId: r.choice, expiryDate: expiryOf(r) || null }]
         if (done.has(s.key)) return []
         done.add(s.key)
-        if (s.mode === 'join')
-          return [
-            {
-              path: s.files[0].path,
-              join: s.files.map((f) => f.path),
-              documentTypeId: r.choice,
-              expiryDate: s.expiry || null
-            }
-          ]
-        return [...s.files]
-          .sort((x, y) =>
-            x.path === s.current ? 1 : y.path === s.current ? -1 : x.expiry.localeCompare(y.expiry)
-          )
-          .map((f) => ({
-            path: f.path,
-            documentTypeId: r.choice,
-            expiryDate: f.expiry || null,
-            earlier: f.path !== s.current
-          }))
+        return sameTypeItems(s, r.choice)
       })
   }
   const count =
@@ -602,17 +554,7 @@ function FilingReview({
           </tbody>
         </table>
       </div>
-      {preview && (
-        <Suspense fallback={null}>
-          <FilePreview
-            key={preview.path}
-            path={preview.path}
-            name={preview.name}
-            onOpen={() => void openFile(preview.path)}
-            onClose={() => setPreview(null)}
-          />
-        </Suspense>
-      )}
+      {preview}
     </Modal>
   )
 }

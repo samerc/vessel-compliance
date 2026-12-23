@@ -1,4 +1,5 @@
 import { vesselNumber } from '../../../shared/vesselNumbers'
+import { addressForRole } from '../../../shared/assuredAddress'
 import { saveFile } from '../utils/saveFile'
 import { latestIdResolver } from '../utils/settingsItems'
 import {
@@ -402,11 +403,7 @@ async function gatherData(quotation: Quotation): Promise<QuotationData> {
         const qv =
           qvs.find((v) => v.vesselLabel === a.vesselLabel) || (qvs.length === 1 ? qvs[0] : null)
         const links = (qv?.vesselId && vesselAssureds.get(qv.vesselId)) || []
-        const link =
-          links.find((l) => l.entityId === a.entityId && l.role === a.role && l.addressId) ||
-          links.find((l) => l.entityId === a.entityId && l.addressId)
-        const addr = (link && addrs.find((x) => x.id === link.addressId)) || firstOf(a.entityId)
-        const text = formatEntityAddress(addr)
+        const text = formatEntityAddress(addressForRole(a.entityId, a.role, links, addrs))
         if (text) assuredAddresses[a.id] = text
       }
       if (quotation.customerEntityId)
