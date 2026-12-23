@@ -41,6 +41,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       {
         tag: 'New',
         text: 'The email of signed documents can hold several policies of the vessel: tick them under "Also in this email". Each keeps its own premium dates.'
+      },
+      {
+        tag: 'New',
+        text: 'File documents takes several files of one type: join them into one PDF, or keep the current one and send the older ones to History. The app suggests which, you check. The eye button previews any file before you file it.',
+        featureId: 'document-filing'
       }
     ]
   },

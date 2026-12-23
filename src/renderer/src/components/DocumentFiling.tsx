@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, Inbox, Loader2 } from 'lucide-react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { Eye, FolderOpen, Inbox, Loader2 } from 'lucide-react'
 import type {
   DocFilingCandidate,
+  DocFilingItem,
   DocFilingResult,
   DocFilingVesselInfo,
   DocumentType,
   Vessel
 } from '../../../shared/types'
+import { canPreview, latestFile, suggestSameType } from '../../../shared/documentFiling'
+import SameTypeFiles from './SameTypeFiles'
+import type { SameType, SameTypeChoice } from './SameTypeFiles'
 import { Badge, Modal, FileDrop, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
+
+const FilePreview = lazy(() => import('./FilePreview'))
 
 // Filing several documents at once: dropped files (from Outlook, Downloads, a folder) get a guessed
 // vessel and document type; the user reviews the list, then each file is moved into its vessel's
@@ -80,6 +86,24 @@ function FilingReview({
   const [docTypes, setDocTypes] = useState<DocumentType[]>([])
   const [vessels, setVessels] = useState<Vessel[]>(fixedVessel ? [fixedVessel] : [])
   const [filing, setFiling] = useState(false)
+  // Several files of one type: what the user chose, by vessel and type
+  const [sameChoice, setSameChoice] = useState<Record<string, SameTypeChoice>>({})
+  const sameRef = useRef<HTMLDivElement>(null)
+  const [preview, setPreview] = useState<{ path: string; name: string } | null>(null)
+  const openFile = async (path: string): Promise<void> => {
+    try {
+      const res: unknown = await window.api.fsOpen(path)
+      if (typeof res === 'string' && res) showError(res)
+      else if (res && typeof res === 'object' && 'error' in res && res.error)
+        showError('The file could not be opened')
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The file could not be opened')
+    }
+  }
+  const showFile = (f: { path: string; name: string }): void => {
+    if (canPreview(f.path)) setPreview({ path: f.path, name: f.name })
+    else void openFile(f.path)
+  }
 
   useEffect(() => {
     let alive = true
@@ -158,25 +182,92 @@ function FilingReview({
     }
   }
 
-  const open = rows.filter((r) => !r.error && !r.result && r.choice !== 'skip')
+  // One that failed stays open: another choice (or the same again) can be filed
+  const open = rows.filter((r) => !r.error && r.choice !== 'skip')
   const chosen = open.filter((r) => r.choice && r.vesselChoice)
   const incomplete = open.filter((r) => !r.choice || !r.vesselChoice)
   const groups = [...new Set(chosen.map((r) => r.vesselChoice))]
-  const doubled = groups.flatMap((vid) => {
-    const seen = new Map<string, number>()
-    chosen
-      .filter((r) => r.vesselChoice === vid)
-      .forEach((r) => seen.set(r.choice, (seen.get(r.choice) || 0) + 1))
-    return [...seen.entries()]
-      .filter(([, n]) => n > 1)
-      .map(([t]) => `${typesOf(vid).find((x) => x.id === t)?.name} (${vesselName(vid)})`)
+  // Files of one vessel with the same type: joined, or one kept and the others in History
+  const same: SameType[] = groups.flatMap((vid) => {
+    const mine = chosen.filter((r) => r.vesselChoice === vid)
+    return [...new Set(mine.map((r) => r.choice))].flatMap((typeId): SameType[] => {
+      const key = `${vid}|${typeId}`
+      const chose = sameChoice[key] || {}
+      const at = (p: string): number => {
+        const n = chose.order?.indexOf(p) ?? -1
+        return n < 0 ? 1000 : n
+      }
+      const list = mine
+        .filter((r) => r.choice === typeId)
+        .map((r) => ({
+          path: r.path,
+          name: r.name,
+          expiry: expiryOf(r),
+          reading: !!r.reading && !isAnnual(r)
+        }))
+        .sort((x, y) => at(x.path) - at(y.path))
+      if (list.length < 2) return []
+      const typeName = typesOf(vid).find((x) => x.id === typeId)?.name || ''
+      const mode = chose.mode || suggestSameType(typeName, list)
+      const dates = list.map((f) => f.expiry).filter(Boolean)
+      return [
+        {
+          key,
+          title: fixedVessel ? typeName : `${typeName}, ${vesselName(vid)}`,
+          files: list,
+          mode,
+          suggested: !chose.mode && !!mode,
+          error: mine.find((r) => r.choice === typeId && r.result)?.result,
+          current:
+            (list.some((f) => f.path === chose.current) && chose.current) || latestFile(list),
+          expiry: chose.expiry ?? (dates.sort().pop() || '')
+        }
+      ]
+    })
   })
+  const sameOf = (r: Row): SameType | undefined =>
+    chosen.includes(r) ? same.find((s) => s.key === `${r.vesselChoice}|${r.choice}`) : undefined
+  const undecided = same.filter((s) => !s.mode || (s.mode === 'keep' && !s.current))
+  /** What is sent for a vessel: joined files as one, a kept file after its earlier ones */
+  const itemsOf = (vid: string): DocFilingItem[] => {
+    const done = new Set<string>()
+    return chosen
+      .filter((r) => r.vesselChoice === vid)
+      .flatMap((r): DocFilingItem[] => {
+        const s = sameOf(r)
+        if (!s) return [{ path: r.path, documentTypeId: r.choice, expiryDate: expiryOf(r) || null }]
+        if (done.has(s.key)) return []
+        done.add(s.key)
+        if (s.mode === 'join')
+          return [
+            {
+              path: s.files[0].path,
+              join: s.files.map((f) => f.path),
+              documentTypeId: r.choice,
+              expiryDate: s.expiry || null
+            }
+          ]
+        return [...s.files]
+          .sort((x, y) =>
+            x.path === s.current ? 1 : y.path === s.current ? -1 : x.expiry.localeCompare(y.expiry)
+          )
+          .map((f) => ({
+            path: f.path,
+            documentTypeId: r.choice,
+            expiryDate: f.expiry || null,
+            earlier: f.path !== s.current
+          }))
+      })
+  }
+  const count =
+    chosen.length -
+    same.filter((s) => s.mode === 'join').reduce((n, s) => n + s.files.length - 1, 0)
   const noFolder = groups.filter((vid) => !folders[vid])
   const problem =
     incomplete.length > 0
       ? `Choose the ${fixedVessel ? 'type' : 'vessel and type'} of ${plural(incomplete.length, 'file')} (or Skip).`
-      : doubled.length > 0
-        ? `Only one file per type: ${doubled.join(', ')}.`
+      : undecided.length > 0
+        ? `Several files of one type: choose what to do with ${undecided.map((s) => s.title).join(', ')}.`
         : noFolder.length > 0
           ? `Choose the folder of ${noFolder.map(vesselName).join(', ')}.`
           : ''
@@ -191,25 +282,18 @@ function FilingReview({
 
   const file = async (): Promise<void> => {
     setFiling(true)
+    const sent = new Set(chosen.map((r) => r.path))
     // Dates still being read are not filled in any more
     filingRef.current = true
-    setRows((rs) => rs.map((x) => ({ ...x, reading: false })))
+    setRows((rs) => rs.map((x) => ({ ...x, reading: false, result: undefined })))
     try {
       const results: DocFilingResult[] = []
       for (const vid of groups)
-        results.push(
-          ...(await window.api.docFilingFile(
-            vid,
-            folders[vid] as string,
-            chosen
-              .filter((r) => r.vesselChoice === vid)
-              .map((r) => ({
-                path: r.path,
-                documentTypeId: r.choice,
-                expiryDate: expiryOf(r) || null
-              }))
-          ))
-        )
+        results.push(...(await window.api.docFilingFile(vid, folders[vid] as string, itemsOf(vid))))
+      // A joined document answers for each of its files
+      const joinedWith = (path: string): string =>
+        same.find((s) => s.mode === 'join' && s.files.some((f) => f.path === path))?.files[0]
+          .path || path
       results
         .filter((r) => r.renameError)
         .forEach((r) => showToast(r.renameError as string, 'warning'))
@@ -218,7 +302,9 @@ function FilingReview({
       if (done.length > 0) {
         const filedVessels = [
           ...new Set(
-            chosen.filter((r) => done.some((d) => d.path === r.path)).map((r) => r.vesselChoice)
+            chosen
+              .filter((r) => done.some((d) => d.path === joinedWith(r.path)))
+              .map((r) => r.vesselChoice)
           )
         ]
         showSuccess(
@@ -234,10 +320,10 @@ function FilingReview({
       else
         setRows((rs) =>
           rs
-            .filter((x) => !done.some((d) => d.path === x.path))
+            .filter((x) => !sent.has(x.path) || !done.some((d) => d.path === joinedWith(x.path)))
             .map((x) => ({
               ...x,
-              result: failed.find((f) => f.path === x.path)?.error || x.result
+              result: failed.find((f) => f.path === joinedWith(x.path))?.error || x.result
             }))
         )
     } catch (e) {
@@ -251,6 +337,21 @@ function FilingReview({
     if (r.error) return <Badge tone="danger">{r.error}</Badge>
     if (r.result) return <Badge tone="danger">{r.result}</Badge>
     if (r.choice === 'skip') return null
+    const s = sameOf(r)
+    if (s) {
+      if (undecided.includes(s))
+        return <Badge tone="warning">{s.files.length} files of this type</Badge>
+      const n = s.files.findIndex((f) => f.path === r.path) + 1
+      return (
+        <Badge tone="info">
+          {s.mode === 'join'
+            ? `Joined, part ${n} of ${s.files.length}`
+            : r.path === s.current
+              ? 'Kept as the document'
+              : 'Goes to History'}
+        </Badge>
+      )
+    }
     if (r.source && r.choice === r.typeId)
       return (
         <Badge tone="success">
@@ -272,6 +373,15 @@ function FilingReview({
         <>
           <span style={{ marginRight: 'auto', fontSize: '0.82rem', color: 'var(--danger)' }}>
             {problem}
+            {undecided.length > 0 && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => sameRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                Show
+              </button>
+            )}
           </span>
           <button type="button" className="btn-secondary" disabled={filing} onClick={onClose}>
             Cancel
@@ -283,7 +393,7 @@ function FilingReview({
             onClick={() => void file()}
           >
             {filing ? <Loader2 size={14} className="spinner" /> : null}
-            File {plural(chosen.length, 'document')}
+            File {plural(count, 'document')}
           </button>
         </>
       }
@@ -324,6 +434,20 @@ function FilingReview({
         </div>
       )}
 
+      <div ref={sameRef}>
+        {same.map((s) => (
+          <SameTypeFiles
+            key={s.key}
+            same={s}
+            undecided={undecided.includes(s)}
+            onChange={(patch) =>
+              setSameChoice((m) => ({ ...m, [s.key]: { ...m[s.key], ...patch } }))
+            }
+            onPreview={showFile}
+          />
+        ))}
+      </div>
+
       <div className="table-wrap">
         <table className="data-table">
           <thead>
@@ -343,7 +467,22 @@ function FilingReview({
               return (
                 <tr key={r.path}>
                   <td style={{ maxWidth: '300px' }}>
-                    <div style={{ wordBreak: 'break-all', fontWeight: 600 }}>{r.name}</div>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                      <div style={{ wordBreak: 'break-all', fontWeight: 600, flex: 1 }}>
+                        {r.name}
+                      </div>
+                      {!r.error && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          title="Preview"
+                          aria-label={`Preview ${r.name}`}
+                          onClick={() => showFile(r)}
+                        >
+                          <Eye size={15} />
+                        </button>
+                      )}
+                    </div>
                     <div
                       style={{ marginTop: '4px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}
                     >
@@ -429,7 +568,11 @@ function FilingReview({
                     )}
                   </td>
                   <td>
-                    {!r.error && r.choice && r.choice !== 'skip' && (
+                    {sameOf(r)?.mode === 'join' ? (
+                      <span className="muted" style={{ fontSize: '0.78rem' }}>
+                        One date for the joined file
+                      </span>
+                    ) : !r.error && r.choice && r.choice !== 'skip' ? (
                       <>
                         <DateInput
                           value={expiryOf(r)}
@@ -451,7 +594,7 @@ function FilingReview({
                           </div>
                         )}
                       </>
-                    )}
+                    ) : null}
                   </td>
                 </tr>
               )
@@ -459,6 +602,17 @@ function FilingReview({
           </tbody>
         </table>
       </div>
+      {preview && (
+        <Suspense fallback={null}>
+          <FilePreview
+            key={preview.path}
+            path={preview.path}
+            name={preview.name}
+            onOpen={() => void openFile(preview.path)}
+            onClose={() => setPreview(null)}
+          />
+        </Suspense>
+      )}
     </Modal>
   )
 }

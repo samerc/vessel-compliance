@@ -7,7 +7,7 @@ export function displayDates(text: string | null | undefined): string | null | u
 export function displayDates(text: string | null | undefined): string | null | undefined {
   if (!text) return text
   return text.replace(
-    /(?<![\w./\\-])(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.\d+)?)?Z?)?(?![\w-]|:\d)(?!\s*(?:\(\d+\)\s*)?\.[a-z]{3,4}\b)/gi,
+    /(?<![\w./\\-])(\d{4})-(\d{2})-(\d{2})(?:[T ]00:00(?::00(?:\.\d+)?)?Z?)?(?![\w-]|:\d)(?!\s*(?:earlier\s*)?(?:\(\d+\)\s*)?\.[a-z]{3,4}\b)/gi,
     '$3/$2/$1'
   )
 }

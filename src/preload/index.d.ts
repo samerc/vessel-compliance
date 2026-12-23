@@ -307,6 +307,8 @@ export interface Api {
   docFilingReadExpiry: (
     path: string
   ) => Promise<{ date: string; words: string; scan: boolean } | null>
+  /** The bytes of a PDF or picture, for the preview */
+  docFilingRead: (path: string) => Promise<Uint8Array>
   docFilingFile: (
     vesselId: string,
     folder: string,

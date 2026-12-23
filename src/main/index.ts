@@ -1,4 +1,6 @@
 import { app, shell, BrowserWindow, ipcMain, screen, Menu, utilityProcess, dialog } from 'electron'
+import { joinFiles } from './services/JoinFilesService'
+import { canPreview } from '../shared/documentFiling'
 import { API_ACTOR, applyRequest, checkRequest, type CheckResult } from './api/requests'
 import type {
   ApiRequestItem,
@@ -507,13 +509,15 @@ async function keepConfirmedSanctions(
  */
 async function linkVesselDocument(
   user: { id: string; username: string },
-  input: VesselDocument & { docTypeId?: string }
+  input: VesselDocument & { docTypeId?: string },
+  earlier = false
 ): Promise<{ filePath?: string; renameError?: string }> {
   const named = await nameLinkedDocument(
     'vessel',
     input.vesselId,
     input.documentTypeId || input.docTypeId || '',
-    input.filePath || ''
+    input.filePath || '',
+    earlier
   )
   const doc = { ...input, filePath: input.filePath ? named.filePath : input.filePath }
   const { previous, changed } = await db.upsertVesselDocument(doc, user.username)
@@ -592,7 +596,9 @@ async function nameLinkedDocument(
   ownerType: 'vessel' | 'entity',
   ownerId: string,
   docTypeId: string,
-  filePath: string
+  filePath: string,
+  /** An older version filed with the current one, which gets the plain name */
+  earlier = false
 ): Promise<{ filePath: string; renameError?: string }> {
   if (!filePath) return { filePath }
   const onDisk = resolveFilePath(filePath)
@@ -624,7 +630,10 @@ async function nameLinkedDocument(
   }
   if (!owner || !code) return { filePath }
   try {
-    const renamed = await renameToDocumentName(onDisk, documentFileBase(owner, code))
+    const renamed = await renameToDocumentName(
+      onDisk,
+      documentFileBase(owner, code) + (earlier ? ' earlier' : '')
+    )
     // Same folder form as given (network path for a remote user, local otherwise)
     return { filePath: join(dirname(filePath), basename(renamed)) }
   } catch (err) {
@@ -2251,6 +2260,16 @@ app.whenReady().then(() => {
     }
   )
 
+  // A file shown in the filing window before it is filed
+  safeHandle('docFiling:read', async (event, path: string) => {
+    await requirePermission(event, 'documents:upload')
+    if (typeof path !== 'string' || !canPreview(path)) throw new Error('No preview of this file')
+    const file = resolveFilePath(path)
+    const { size } = await fsStat(file)
+    if (size > 100 * 1024 * 1024) throw new Error('The file is too large to show')
+    return new Uint8Array(readFileSync(file))
+  })
+
   safeHandle(
     'docFiling:file',
     async (
@@ -2270,8 +2289,17 @@ app.whenReady().then(() => {
       ])
       const results: DocFilingResult[] = []
       for (const item of Array.isArray(items) ? items : []) {
+        let joined = ''
         try {
-          const source = resolveFilePath(item.path)
+          // Several files as one: the PDF is made in the vessel folder, the originals are not touched
+          if (item.join && item.join.length > 1) {
+            const bytes = await joinFiles(item.join.map((p) => resolveFilePath(p)))
+            const stem = basename(item.path, extname(item.path))
+            joined = join(dir, `${stem}.pdf`)
+            for (let n = 2; existsSync(joined); n++) joined = join(dir, `${stem} (${n}).pdf`)
+            await fsWriteFile(joined, bytes)
+          }
+          const source = joined || resolveFilePath(item.path)
           if (!existsSync(source)) throw new Error('The file is no longer there')
           // Moved into the vessel folder; renamed when linked. A file already there (or in a folder
           // below it) stays, and so does one linked elsewhere: moving it would break that link
@@ -2280,7 +2308,9 @@ app.whenReady().then(() => {
               .replace(/[\\/]+$/, '')
               .toLowerCase() + sep
           const stays =
-            normalize(source).toLowerCase().startsWith(root) || (await isLinkedFile(item.path))
+            !!joined ||
+            normalize(source).toLowerCase().startsWith(root) ||
+            (await isLinkedFile(item.path))
           let target = source
           if (!stays) {
             const ext = extname(source)
@@ -2297,20 +2327,26 @@ app.whenReady().then(() => {
           }
           const existing = current.find((d) => d.documentTypeId === item.documentTypeId)
           const type = docTypes.find((t) => t.id === item.documentTypeId)
-          const linked = await linkVesselDocument(user, {
-            id: existing?.id,
-            vesselId,
-            documentTypeId: item.documentTypeId,
-            filePath: stays ? canonicalizeFilePath(item.path) : join(folder, basename(target)),
-            sent: existing?.sent || false,
-            required: existing ? existing.required : type ? type.required : true,
-            expiryDate: item.expiryDate || undefined,
-            receivedDate: localTodayISO(),
-            uploadedDate: new Date().toISOString(),
-            uploadedBy: user.username
-          })
+          const linked = await linkVesselDocument(
+            user,
+            {
+              id: existing?.id,
+              vesselId,
+              documentTypeId: item.documentTypeId,
+              filePath:
+                stays && !joined ? canonicalizeFilePath(item.path) : join(folder, basename(target)),
+              sent: existing?.sent || false,
+              required: existing ? existing.required : type ? type.required : true,
+              expiryDate: item.expiryDate || undefined,
+              receivedDate: localTodayISO(),
+              uploadedDate: new Date().toISOString(),
+              uploadedBy: user.username
+            },
+            !!item.earlier
+          )
           results.push({ path: item.path, ok: true, ...linked })
         } catch (err) {
+          if (joined) await fsUnlink(joined).catch(() => {})
           results.push({ path: item.path, ok: false, error: errorMessage(err) })
         }
       }

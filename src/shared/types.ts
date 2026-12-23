@@ -3231,6 +3231,11 @@ export interface DocFilingAnalysis {
 
 export interface DocFilingItem {
   path: string
+  /** Files (PDF, JPG, PNG) joined into one PDF in this order, `path` the first of them. The
+   *  originals stay where they are */
+  join?: string[]
+  /** An older version, filed before the current one: named "... earlier" */
+  earlier?: boolean
   documentTypeId: string
   expiryDate?: string | null
 }
