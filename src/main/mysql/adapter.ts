@@ -1,4 +1,9 @@
-import { assertDocumentDate, isValidImo, normalizeImo } from '../../shared/vesselNumbers'
+import {
+  assertDocumentDate,
+  isValidImo,
+  normalizeImo,
+  particularsProblem
+} from '../../shared/vesselNumbers'
 import { createPool, Pool, PoolConnection } from 'mysql2/promise'
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type {
@@ -7258,32 +7263,69 @@ export class MySQLAdapter {
       )
   }
 
-  async addVessel(vessel: Omit<Vessel, 'id'>): Promise<Vessel> {
+  /** A new vessel with all its particulars and class links, saved together or not at all */
+  async addVessel(
+    vessel: Omit<Vessel, 'id'> & { classificationSocietyIds?: string[] }
+  ): Promise<Vessel> {
     if (!this.pool) throw new Error('DB Not connected')
 
     const name = String(vessel.name || '').trim()
     if (!name) throw new Error('Enter the vessel name')
     const imo = normalizeImo(vessel.imoNumber)
+    const problem = particularsProblem({
+      built: vessel.builtYear ? String(vessel.builtYear) : '',
+      rebuilt: vessel.rebuiltYear ? String(vessel.rebuiltYear) : '',
+      grossTonnage: vessel.grossTonnage ? String(vessel.grossTonnage) : ''
+    })
+    if (problem) throw new Error(problem)
     await this.assertImoFree(imo)
 
     const id = uuidv4()
-    await this.pool.execute(
-      'INSERT INTO vessels (id, name, imo_number, registry_number, fleet_id, ofac_checked_at, ofac_match_found, ofac_status, is_active, customer_id, customer_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        id,
-        name,
-        imo,
-        (vessel.registryNumber || '').trim() || null,
-        vessel.fleetId || null,
-        formatDateForMySQL(vessel.ofacCheckedAt),
-        vessel.ofacMatchFound || false,
-        vessel.ofacStatus || 'PENDING',
-        vessel.isActive !== undefined ? vessel.isActive : true,
-        vessel.customerId || null,
-        vessel.customerType || null
-      ]
-    )
-    return { ...vessel, name, imoNumber: imo, id }
+    const classIds = [...new Set(vessel.classificationSocietyIds || [])]
+    const conn = await this.pool.getConnection()
+    try {
+      await conn.beginTransaction()
+      await conn.execute(
+        `INSERT INTO vessels (id, name, imo_number, registry_number, fleet_id, ofac_checked_at,
+         ofac_match_found, ofac_status, is_active, customer_id, customer_type, flag_state_id,
+         vessel_type_id, built_year, rebuilt_year, gross_tonnage, call_sign)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          name,
+          imo,
+          (vessel.registryNumber || '').trim() || null,
+          vessel.fleetId || null,
+          formatDateForMySQL(vessel.ofacCheckedAt),
+          vessel.ofacMatchFound || false,
+          vessel.ofacStatus || 'PENDING',
+          vessel.isActive !== undefined ? vessel.isActive : true,
+          vessel.customerId || null,
+          vessel.customerType || null,
+          vessel.flagStateId || null,
+          vessel.vesselTypeId || null,
+          vessel.builtYear || null,
+          vessel.rebuiltYear || null,
+          vessel.grossTonnage || null,
+          (vessel.callSign || '').trim() || null
+        ]
+      )
+      for (const csId of classIds)
+        await conn.execute(
+          'INSERT INTO vessel_classifications (id, vessel_id, classification_society_id) VALUES (?, ?, ?)',
+          [uuidv4(), id, csId]
+        )
+      await conn.commit()
+    } catch (err) {
+      await conn.rollback()
+      throw err
+    } finally {
+      conn.release()
+    }
+    if (classIds.length > 0) await this.syncVesselClassText({ vesselId: id })
+    // As stored, with the type's name and the class text
+    const saved = (await this.getVessels([id]))[0]
+    return saved || { ...vessel, name, imoNumber: imo, id }
   }
 
   async updateVessel(

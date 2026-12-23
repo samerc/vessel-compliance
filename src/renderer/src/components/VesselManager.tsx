@@ -1,6 +1,4 @@
-import { imoWarning } from '../../../shared/vesselNumbers'
 import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import {
   Ship,
   ChevronRight,
@@ -33,12 +31,13 @@ import { useAuth } from '../contexts/AuthContext'
 import SanctionsModal from './SanctionsModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, SanctionsBadge, EmptyState, Field, Badge } from './ui'
+import { PageHeader, SanctionsBadge, EmptyState, Badge } from './ui'
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
 import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import { useRequestedSubTab, type SubTabProps } from '../utils/useRequestedSubTab'
+import AddVesselForm from './AddVesselForm'
 import VesselCompareModal from './VesselCompareModal'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
 
@@ -87,7 +86,6 @@ export default function VesselManager({
   const [vessels, setVessels] = useState<Vessel[]>([])
   const [fleets, setFleets] = useState<Fleet[]>([])
   const [selectedVessel, setSelectedVessel] = useState<Vessel | null>(null)
-  const [openInEditMode, setOpenInEditMode] = useState(false)
   const { showError, showSuccess } = useToast()
   const { hasPermission } = useAuth()
   // "More filters" panel instead of the plain list (stays on when coming back from a vessel)
@@ -124,16 +122,6 @@ export default function VesselManager({
   const [fleetComboCreating, setFleetComboCreating] = useState(false)
   const [fleetComboNewName, setFleetComboNewName] = useState('')
 
-  // Add Mode
-  const [newVessel, setNewVessel] = useState({
-    name: '',
-    imo: '',
-    registry: '',
-    fleetId: '',
-    customerId: '',
-    customerType: '' as '' | 'broker' | 'direct'
-  })
-  const [isAdding, setIsAdding] = useState(false)
   const [showQuickAdd, setShowQuickAdd] = useState(false)
   // Open the quick-add form when the parent requests it (adjust state during render on prop change)
   const [prevOpenCreate, setPrevOpenCreate] = useState<boolean | undefined>(undefined)
@@ -156,10 +144,6 @@ export default function VesselManager({
   useEffect(() => {
     if (openCreate) onCreateConsumedRef.current?.()
   }, [openCreate])
-
-  // Add-form fleet combo trigger position (dropdown rendered via portal to avoid clipping)
-  const addFleetBtnRef = useRef<HTMLButtonElement>(null)
-  const [addFleetRect, setAddFleetRect] = useState<DOMRect | null>(null)
 
   const [flagStates, setFlagStates] = useState<FlagState[]>([])
 
@@ -232,7 +216,6 @@ export default function VesselManager({
         setAppliedSection(sectionToApply)
         setAppliedSurveyId(surveyToApply)
         setNavigatedExternally(true)
-        setOpenInEditMode(false)
         setSelectedVessel(vessel)
       }
       onClearInitialVesselRef.current?.()
@@ -346,68 +329,18 @@ export default function VesselManager({
     return c
   })()
 
-  const handleAddVessel = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    if (!newVessel.name.trim() || (!newVessel.imo.trim() && !newVessel.registry.trim())) {
-      showError(
-        !newVessel.name.trim()
-          ? 'Enter the vessel name'
-          : 'Enter the IMO number or, for a vessel without one, its registry number'
-      )
-      return
-    }
-
-    setIsAdding(true)
-    try {
-      // Scan OFAC
-      const scan = await OfacService.checkNewRecord(newVessel.name)
-      if (scan.warning) showError(scan.warning)
-
-      const result = await window.api.addVessel({
-        name: newVessel.name.trim(),
-        imoNumber: newVessel.imo.trim(),
-        registryNumber: newVessel.registry.trim() || undefined,
-        fleetId: newVessel.fleetId,
-        customerId: newVessel.customerId || undefined,
-        customerType: newVessel.customerType || undefined,
-        ...scan.fields,
-        isActive: true
+  const handleVesselAdded = (vessel: Vessel, matches: SanctionsMatch[]): void => {
+    setShowQuickAdd(false)
+    loadData()
+    setSelectedVessel(vessel)
+    // Show the potential matches found when it was added
+    if (matches.length > 0)
+      setSanctionsModal({
+        show: true,
+        searchedName: vessel.name,
+        matches,
+        vesselId: vessel.id
       })
-
-      if (!result.success || !result.data) {
-        showError(result.message || 'Failed to register vessel')
-        return
-      }
-
-      const vessel = result.data
-      setNewVessel({
-        name: '',
-        imo: '',
-        registry: '',
-        fleetId: '',
-        customerId: '',
-        customerType: ''
-      })
-      showSuccess(`Vessel "${vessel.name}" registered successfully`)
-      loadData()
-      setOpenInEditMode(true)
-      setSelectedVessel(vessel)
-
-      // Show modal if potential matches found
-      if (scan.result?.matchFound && scan.result.matches.length > 0) {
-        setSanctionsModal({
-          show: true,
-          searchedName: newVessel.name,
-          matches: scan.result.matches,
-          vesselId: vessel.id
-        })
-      }
-    } catch (error) {
-      console.error('Add vessel error:', error)
-      showError('An unexpected error occurred')
-    } finally {
-      setIsAdding(false)
-    }
   }
 
   const handleUpdateFleet = async (vesselId: string, fleetId: string): Promise<void> => {
@@ -612,13 +545,11 @@ export default function VesselManager({
             setSelectedVessel(null)
             setAppliedSection(undefined)
             setNavigatedExternally(false)
-            setOpenInEditMode(false)
           }
         : () => {
             setSelectedVessel(null)
             setAppliedSection(undefined)
             setNavigatedExternally(false)
-            setOpenInEditMode(false)
             loadData()
           }
     const backLabel =
@@ -638,7 +569,6 @@ export default function VesselManager({
           onBack={handleBack}
           initialSection={appliedSection}
           initialSurveyId={appliedSurveyId}
-          initialEditing={openInEditMode}
           onNavigateToQuotation={onNavigateToQuotation}
         />
       </Suspense>
@@ -656,7 +586,6 @@ export default function VesselManager({
       }
       setAppliedSection(undefined)
       setNavigatedExternally(false)
-      setOpenInEditMode(false)
       setSelectedVessel(vessel)
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to open the vessel')
@@ -725,310 +654,12 @@ export default function VesselManager({
       )}
 
       {showQuickAdd && (
-        <section
-          className="glass-card fade-in"
-          style={{
-            padding: '24px',
-            marginBottom: '32px',
-            border: '1px solid var(--accent-border)'
-          }}
-        >
-          <h3 style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Ship size={20} color="var(--accent-primary)" /> Quick Register
-          </h3>
-          <form onSubmit={handleAddVessel}>
-            <div className="form-grid">
-              <Field label="Vessel name" htmlFor="qr-vessel-name">
-                <input
-                  id="qr-vessel-name"
-                  type="text"
-                  value={newVessel.name}
-                  onChange={(e) =>
-                    setNewVessel({ ...newVessel, name: e.target.value.toUpperCase() })
-                  }
-                  style={{ textTransform: 'uppercase' }}
-                  placeholder="Vessel Name"
-                />
-              </Field>
-              <Field
-                label="IMO number"
-                htmlFor="qr-vessel-imo"
-                hint={imoWarning(newVessel.imo) || undefined}
-              >
-                <input
-                  id="qr-vessel-imo"
-                  type="text"
-                  value={newVessel.imo}
-                  onChange={(e) => setNewVessel({ ...newVessel, imo: e.target.value })}
-                  placeholder="IMO No."
-                />
-              </Field>
-              <Field
-                label="Registry No."
-                htmlFor="qr-vessel-registry"
-                hint={
-                  !newVessel.imo.trim() && !newVessel.registry.trim()
-                    ? 'Fill in the IMO number or, for a vessel without one, its registry number'
-                    : undefined
-                }
-              >
-                <input
-                  id="qr-vessel-registry"
-                  type="text"
-                  value={newVessel.registry}
-                  onChange={(e) =>
-                    setNewVessel({ ...newVessel, registry: e.target.value.toUpperCase() })
-                  }
-                  placeholder="Registry / official No."
-                />
-              </Field>
-              <Field label="Fleet">
-                <div style={{ position: 'relative' }}>
-                  <button
-                    ref={addFleetBtnRef}
-                    type="button"
-                    onClick={() => {
-                      if (fleetComboOpen === '__add__') {
-                        setFleetComboOpen(null)
-                        return
-                      }
-                      setAddFleetRect(addFleetBtnRef.current?.getBoundingClientRect() || null)
-                      setFleetComboOpen('__add__')
-                      setFleetComboSearch('')
-                      setFleetComboCreating(false)
-                      setFleetComboNewName('')
-                    }}
-                    style={{
-                      width: '100%',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      fontSize: '0.9rem',
-                      background: 'var(--input-bg)',
-                      border: '1px solid var(--input-border)',
-                      color: 'var(--text-primary)',
-                      fontFamily: 'inherit',
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center'
-                    }}
-                    aria-label="Fleet assignment"
-                  >
-                    <span>
-                      {newVessel.fleetId
-                        ? fleets.find((f) => f.id === newVessel.fleetId)?.name || 'Unknown'
-                        : 'Standalone'}
-                    </span>
-                    <ChevronDown size={14} style={{ opacity: 0.5 }} />
-                  </button>
-                  {fleetComboOpen === '__add__' &&
-                    addFleetRect &&
-                    createPortal(
-                      <>
-                        <div
-                          style={{ position: 'fixed', inset: 0, zIndex: 2999 }}
-                          onClick={() => setFleetComboOpen(null)}
-                        />
-                        <div
-                          style={{
-                            position: 'fixed',
-                            top: addFleetRect.bottom + 2,
-                            left: addFleetRect.left,
-                            width: addFleetRect.width,
-                            zIndex: 3000,
-                            background: 'var(--bg-primary)',
-                            border: '1px solid var(--input-border)',
-                            borderRadius: '8px',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
-                            maxHeight: '360px',
-                            overflow: 'hidden',
-                            display: 'flex',
-                            flexDirection: 'column'
-                          }}
-                        >
-                          <input
-                            type="text"
-                            value={fleetComboSearch}
-                            onChange={(e) => setFleetComboSearch(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') e.preventDefault()
-                            }}
-                            placeholder="Search fleets..."
-                            autoFocus
-                            style={{
-                              padding: '6px 10px',
-                              border: 'none',
-                              borderBottom: '1px solid var(--table-border)',
-                              fontSize: '0.82rem',
-                              background: 'transparent',
-                              color: 'var(--text-primary)',
-                              outline: 'none'
-                            }}
-                          />
-                          <div style={{ overflowY: 'auto', flex: 1 }}>
-                            <div
-                              onClick={() => {
-                                setNewVessel({ ...newVessel, fleetId: '' })
-                                setFleetComboOpen(null)
-                              }}
-                              style={{
-                                padding: '6px 10px',
-                                fontSize: '0.85rem',
-                                cursor: 'pointer',
-                                background: !newVessel.fleetId
-                                  ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                                  : 'transparent',
-                                fontWeight: !newVessel.fleetId ? 600 : 400
-                              }}
-                              onMouseEnter={(e) =>
-                                (e.currentTarget.style.background =
-                                  'rgba(var(--accent-primary-rgb), 0.06)')
-                              }
-                              onMouseLeave={(e) =>
-                                (e.currentTarget.style.background = !newVessel.fleetId
-                                  ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                                  : 'transparent')
-                              }
-                            >
-                              Standalone
-                            </div>
-                            {[...fleets]
-                              .sort((a, b) => a.name.localeCompare(b.name))
-                              .filter(
-                                (f) =>
-                                  !fleetComboSearch ||
-                                  f.name.toLowerCase().includes(fleetComboSearch.toLowerCase())
-                              )
-                              .map((f) => (
-                                <div
-                                  key={f.id}
-                                  onClick={() => {
-                                    setNewVessel({ ...newVessel, fleetId: f.id })
-                                    setFleetComboOpen(null)
-                                  }}
-                                  style={{
-                                    padding: '6px 10px',
-                                    fontSize: '0.85rem',
-                                    cursor: 'pointer',
-                                    background:
-                                      newVessel.fleetId === f.id
-                                        ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                                        : 'transparent',
-                                    fontWeight: newVessel.fleetId === f.id ? 600 : 400
-                                  }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.background =
-                                      'rgba(var(--accent-primary-rgb), 0.06)')
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.background =
-                                      newVessel.fleetId === f.id
-                                        ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                                        : 'transparent')
-                                  }
-                                >
-                                  {f.name}
-                                </div>
-                              ))}
-                          </div>
-                          <div
-                            style={{
-                              borderTop: '1px solid var(--table-border)',
-                              padding: '4px 6px'
-                            }}
-                          >
-                            {fleetComboCreating ? (
-                              <input
-                                type="text"
-                                value={fleetComboNewName}
-                                onChange={(e) => setFleetComboNewName(e.target.value)}
-                                placeholder="New fleet name..."
-                                autoFocus
-                                style={{
-                                  width: '100%',
-                                  padding: '4px 8px',
-                                  fontSize: '0.82rem',
-                                  borderRadius: '4px',
-                                  border: '1px solid var(--input-border)',
-                                  background: 'var(--input-bg)',
-                                  color: 'var(--text-primary)'
-                                }}
-                                onKeyDown={async (e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault()
-                                    if (fleetComboNewName.trim()) {
-                                      const newFleet = ok(
-                                        await window.api.addFleet({
-                                          name: fleetComboNewName.trim()
-                                        })
-                                      )
-                                      setFleets((prev) => [...prev, newFleet])
-                                      setNewVessel({ ...newVessel, fleetId: newFleet.id })
-                                      setFleetComboOpen(null)
-                                    }
-                                  }
-                                  if (e.key === 'Escape') setFleetComboCreating(false)
-                                }}
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setFleetComboCreating(true)
-                                  setFleetComboNewName('')
-                                }}
-                                style={{
-                                  width: '100%',
-                                  padding: '4px 8px',
-                                  fontSize: '0.78rem',
-                                  background: 'transparent',
-                                  border: '1px dashed var(--input-border)',
-                                  borderRadius: '4px',
-                                  cursor: 'pointer',
-                                  color: 'var(--accent-primary)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  justifyContent: 'center'
-                                }}
-                              >
-                                <Plus size={12} /> Create Fleet
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </>,
-                      document.body
-                    )}
-                </div>
-              </Field>
-            </div>
-            <div className="form-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  setShowQuickAdd(false)
-                  setNewVessel({
-                    name: '',
-                    imo: '',
-                    registry: '',
-                    fleetId: '',
-                    customerId: '',
-                    customerType: ''
-                  })
-                }}
-              >
-                <X size={16} /> Cancel
-              </button>
-              <button type="submit" className="btn-primary" disabled={isAdding}>
-                {isAdding && <Loader2 size={16} className="spinner" />}
-                {isAdding ? 'Registering...' : 'Register'}
-              </button>
-            </div>
-          </form>
-        </section>
+        <AddVesselForm
+          fleets={fleets}
+          onFleetCreated={(f) => setFleets((prev) => [...prev, f])}
+          onClose={() => setShowQuickAdd(false)}
+          onAdded={handleVesselAdded}
+        />
       )}
 
       <div style={{ display: 'flex', gap: '16px', marginBottom: '24px', flexWrap: 'wrap' }}>
@@ -1547,7 +1178,6 @@ export default function VesselManager({
                           </div>
                           <span
                             onClick={() => {
-                              setOpenInEditMode(false)
                               setSelectedVessel(v)
                             }}
                             style={{
@@ -1611,7 +1241,6 @@ export default function VesselManager({
                               type="button"
                               title="Open the vessel's documents"
                               onClick={() => {
-                                setOpenInEditMode(false)
                                 setAppliedSection('documents')
                                 setSelectedVessel(v)
                               }}
@@ -1847,7 +1476,6 @@ export default function VesselManager({
                       <td style={{ textAlign: 'right' }}>
                         <button
                           onClick={() => {
-                            setOpenInEditMode(false)
                             setSelectedVessel(v)
                           }}
                           className="btn-secondary"

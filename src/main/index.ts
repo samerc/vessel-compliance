@@ -1802,25 +1802,28 @@ app.whenReady().then(() => {
     requireSession(event)
     return db.getVesselsPaginated(params)
   })
-  safeHandle('db:addVessel', async (event, vessel: Omit<Vessel, 'id'> & { id?: string }) => {
-    const user = await requirePermission(event, 'vessels:create')
-    try {
-      const result = await db.addVessel(vessel)
-      db.logActivity({
-        userId: user.id,
-        username: user.username,
-        action: 'CREATE',
-        module: 'Vessels',
-        entityType: 'vessel',
-        entityId: result?.id || vessel.id,
-        entityName: vessel.name,
-        details: `Created vessel ${vessel.name}`
-      }).catch(() => {})
-      return { success: true, data: result }
-    } catch (error) {
-      return { success: false, message: errorMessage(error) }
+  safeHandle(
+    'db:addVessel',
+    async (event, vessel: Parameters<typeof db.addVessel>[0] & { id?: string }) => {
+      const user = await requirePermission(event, 'vessels:create')
+      try {
+        const result = await db.addVessel(vessel)
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'CREATE',
+          module: 'Vessels',
+          entityType: 'vessel',
+          entityId: result?.id || vessel.id,
+          entityName: vessel.name,
+          details: `Created vessel ${vessel.name}`
+        }).catch(() => {})
+        return { success: true, data: result }
+      } catch (error) {
+        return { success: false, message: errorMessage(error) }
+      }
     }
-  })
+  )
   safeHandle(
     'db:updateVessel',
     async (

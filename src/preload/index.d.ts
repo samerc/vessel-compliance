@@ -268,8 +268,9 @@ export interface Api {
   /** All vessels, or only the ones with these ids */
   getVessels: (ids?: string[]) => Promise<Vessel[]>
   getVesselsPaginated: (params: VesselQueryParams) => Promise<PaginatedResult<Vessel>>
+  /** The particulars and the class links are saved with it; the saved record comes back */
   addVessel: (
-    vessel: Omit<Vessel, 'id'>
+    vessel: Omit<Vessel, 'id'> & { classificationSocietyIds?: string[] }
   ) => Promise<{ success: boolean; data?: Vessel; message?: string }>
   updateVessel: (
     id: string,

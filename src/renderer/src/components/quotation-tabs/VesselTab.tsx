@@ -1,6 +1,5 @@
-import { imoWarning } from '../../../../shared/vesselNumbers'
-import { useState, useEffect, useCallback, Fragment } from 'react'
-import { Plus, Trash2, Layers, RefreshCw, Pencil, Check, X, ClipboardPaste } from 'lucide-react'
+import { useState, useEffect, useCallback } from 'react'
+import { Plus, Trash2, Layers, RefreshCw, Pencil, Check, X } from 'lucide-react'
 import {
   Quotation,
   Vessel,
@@ -15,39 +14,10 @@ import {
 import { ok } from '../../utils/ipc'
 import { addRegistryVessel } from '../../utils/addRegistryVessel'
 import { confirmDialog } from '../DialogHost'
-import { Combobox, Field, Modal, useDragSort, DragHandle, moveInArray } from '../ui'
-import { parseVesselText, ParsedField } from '../../utils/parseVesselText'
+import { Combobox, useDragSort, DragHandle, moveInArray } from '../ui'
+import { EMPTY_VESSEL_PARTICULARS } from '../../utils/vesselParticulars'
+import { PasteVesselButton, VesselParticularsFields } from '../VesselParticulars'
 import { masterData } from './masterDataCache'
-
-const EMPTY_NEW_VESSEL = {
-  name: '',
-  imoNumber: '',
-  registryNumber: '',
-  builtYear: '',
-  rebuiltYear: '',
-  grossTonnage: '',
-  flag: '',
-  vesselType: '',
-  classification: '',
-  callSign: ''
-}
-
-/** Flags whose name or 3-letter code contains the typed text (all when nothing is typed) */
-function filterFlags(flags: FlagState[], typed: string): FlagState[] {
-  const q = typed.trim().toLowerCase()
-  return flags
-    .filter((f) => f.name?.toLowerCase().includes(q) || f.iso3Code?.toLowerCase().includes(q))
-    .slice(0, 50)
-}
-
-/** Types whose short name or description ("BC" / "Bulk Carrier") contains the typed text */
-function filterTypes(types: VesselType[], typed: string): VesselType[] {
-  const q = typed.trim().toLowerCase()
-  if (!q) return types
-  return types.filter(
-    (t) => t.name?.toLowerCase().includes(q) || t.description?.toLowerCase().includes(q)
-  )
-}
 
 async function fetchLookupLists(): Promise<{
   flagStates: FlagState[]
@@ -91,166 +61,6 @@ async function fetchClassificationNames(
   return classMap
 }
 
-// Classification society picker: finds a society by its name or abbreviation ("BV", "RINA");
-// an abbreviation typed in full becomes the society's name when the field is left
-function matchSocieties(q: string, societies: ClassificationSociety[]): ClassificationSociety[] {
-  const t = q.trim().toLowerCase()
-  if (!t) return societies
-  const rank = (c: ClassificationSociety): number => {
-    const abbr = (c.abbreviation || '').toLowerCase()
-    const name = (c.name || '').toLowerCase()
-    if (abbr === t) return 0
-    if (abbr.startsWith(t)) return 1
-    if (name.startsWith(t)) return 2
-    if (name.includes(t) || abbr.includes(t)) return 3
-    return -1
-  }
-  return societies
-    .map((c) => ({ c, r: rank(c) }))
-    .filter((x) => x.r >= 0)
-    .sort((a, b) => a.r - b.r)
-    .map((x) => x.c)
-}
-
-const PASTE_FIELDS: [ParsedField, string][] = [
-  ['name', 'Name'],
-  ['imoNumber', 'IMO number'],
-  ['registryNumber', 'Registry No.'],
-  ['builtYear', 'Built year'],
-  ['rebuiltYear', 'Rebuilt year'],
-  ['grossTonnage', 'Gross tonnage'],
-  ['callSign', 'Call sign'],
-  ['flag', 'Flag'],
-  ['vesselType', 'Vessel type'],
-  ['classification', 'Classification']
-]
-
-/** Paste a broker's / owner's text; what is read from it is shown before the form is filled */
-function PasteVesselModal({
-  text,
-  onTextChange,
-  lists,
-  onClose,
-  onFill
-}: {
-  text: string
-  onTextChange: (t: string) => void
-  lists: Parameters<typeof parseVesselText>[1]
-  onClose: () => void
-  onFill: (found: Partial<typeof EMPTY_NEW_VESSEL>) => void
-}): React.JSX.Element {
-  const { values, inList } = parseVesselText(text, lists)
-  const found = PASTE_FIELDS.filter(([f]) => values[f])
-  return (
-    <Modal
-      title="Paste vessel details"
-      icon={<ClipboardPaste size={18} />}
-      onClose={onClose}
-      closeOnOverlay={false}
-      width={640}
-      footer={
-        <>
-          <button onClick={onClose} className="btn-secondary">
-            Cancel
-          </button>
-          <button
-            onClick={() => onFill(Object.fromEntries(found.map(([f]) => [f, values[f] || ''])))}
-            className="btn-primary"
-            disabled={found.length === 0}
-          >
-            Fill{' '}
-            {found.length > 0
-              ? `${found.length} field${found.length === 1 ? '' : 's'}`
-              : 'the form'}
-          </button>
-        </>
-      }
-    >
-      <textarea
-        autoFocus
-        value={text}
-        onChange={(e) => onTextChange(e.target.value)}
-        rows={9}
-        placeholder={
-          'Paste the email text here, e.g.\nVessel: MV OCEAN STAR\nIMO: 9123456\nFlag: Togo\nBuilt: 1998\nGT: 2,345\nClass: BV'
-        }
-        style={{ width: '100%', resize: 'vertical', fontFamily: 'inherit', fontSize: '0.85rem' }}
-      />
-      <div style={{ marginTop: '12px', fontSize: '0.85rem' }}>
-        <div style={{ fontWeight: 600, marginBottom: '6px' }}>Read from the text</div>
-        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px 12px' }}>
-          {PASTE_FIELDS.map(([f, label]) => (
-            <Fragment key={f}>
-              <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
-              <span>
-                {values[f] ? (
-                  <>
-                    {values[f]}
-                    {inList[f] === false && (
-                      <span style={{ color: 'var(--text-secondary)', marginLeft: '6px' }}>
-                        (not in the list, kept as written)
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <span style={{ color: 'var(--text-secondary)' }}>-</span>
-                )}
-              </span>
-            </Fragment>
-          ))}
-        </div>
-        <div style={{ color: 'var(--text-secondary)', marginTop: '8px', fontSize: '0.8rem' }}>
-          Only the fields found are filled; the others keep what you typed.
-        </div>
-      </div>
-    </Modal>
-  )
-}
-
-function ClassSocietyInput({
-  value,
-  onChange,
-  societies,
-  placeholder
-}: {
-  value: string
-  onChange: (v: string) => void
-  societies: ClassificationSociety[]
-  placeholder?: string
-}): React.JSX.Element {
-  return (
-    <Combobox
-      aria-label="Classification society"
-      value={value}
-      onInputChange={onChange}
-      options={societies}
-      filter={(list, typed) => matchSocieties(typed, list)}
-      maxResults={10}
-      getKey={(c) => c.id}
-      getLabel={(c) => c.name}
-      renderOption={(c) => (
-        <span style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-          <span>{c.name}</span>
-          {c.abbreviation && (
-            <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-              {c.abbreviation}
-            </span>
-          )}
-        </span>
-      )}
-      onSelect={(c) => onChange(c.name)}
-      // A typed abbreviation (e.g. BV) becomes the society's name
-      onBlur={(text) => {
-        const t = text.trim().toLowerCase()
-        const exact = societies.find((c) => c.abbreviation && c.abbreviation.toLowerCase() === t)
-        if (exact) onChange(exact.name)
-      }}
-      emptyText="No society matches: the text is kept as typed"
-      placeholder={placeholder || 'Name or abbreviation (e.g. BV)'}
-    />
-  )
-}
-
 export default function VesselTab({
   quotation,
   vessels,
@@ -272,10 +82,9 @@ export default function VesselTab({
   const [addMode, setAddMode] = useState<'existing' | 'new' | 'fleet'>('existing')
   const [selectedVesselId, setSelectedVesselId] = useState('')
   const [vesselSearch, setVesselSearch] = useState('')
-  const [newData, setNewData] = useState(EMPTY_NEW_VESSEL)
-  const [pasteText, setPasteText] = useState<string | null>(null)
+  const [newData, setNewData] = useState(EMPTY_VESSEL_PARTICULARS)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [editData, setEditData] = useState(EMPTY_NEW_VESSEL)
+  const [editData, setEditData] = useState(EMPTY_VESSEL_PARTICULARS)
   const [flagStatesLocal, setFlagStatesLocal] = useState<FlagState[]>([])
   const [classSocietiesLocal, setClassSocietiesLocal] = useState<ClassificationSociety[]>([])
   const [vesselTypesLocal, setVesselTypesLocal] = useState<VesselType[]>([])
@@ -317,6 +126,12 @@ export default function VesselTab({
     }
   }, [loadData])
 
+  const lists = {
+    flags: flagStatesLocal,
+    types: vesselTypesLocal,
+    societies: classSocietiesLocal
+  }
+
   const nextLabel = (list: QuotationVessel[]): string => `V${list.length + 1}`
 
   const resolveClassification = async (vesselId: string): Promise<string> => {
@@ -355,7 +170,7 @@ export default function VesselTab({
 
       setSelectedVesselId('')
       setVesselSearch('')
-      setNewData(EMPTY_NEW_VESSEL)
+      setNewData(EMPTY_VESSEL_PARTICULARS)
       setShowAddForm(false)
       showSuccess(`Vessel added${assuredsAdded > 0 ? ` — ${assuredsAdded} assured(s) loaded` : ''}`)
       loadData()
@@ -410,7 +225,7 @@ export default function VesselTab({
         classification: newData.classification || undefined,
         callSign: newData.callSign || undefined
       })
-      setNewData(EMPTY_NEW_VESSEL)
+      setNewData(EMPTY_VESSEL_PARTICULARS)
       setShowAddForm(false)
       showSuccess('Vessel added')
       loadData()
@@ -928,131 +743,20 @@ export default function VesselTab({
             </div>
           ) : (
             <div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  marginBottom: '12px'
+              <PasteVesselButton
+                lists={lists}
+                onFill={(found) => {
+                  setNewData((p) => ({ ...p, ...found }))
+                  const n = Object.keys(found).length
+                  showSuccess(`${n} field${n === 1 ? '' : 's'} filled: check them, then Add Vessel`)
                 }}
-              >
-                <button
-                  onClick={() => setPasteText('')}
-                  className="btn-secondary"
-                  style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px' }}
-                >
-                  <ClipboardPaste size={13} /> Paste from email
-                </button>
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                  Paste the vessel details a broker or owner sent and the fields below fill in
-                </span>
-              </div>
-              {pasteText !== null && (
-                <PasteVesselModal
-                  text={pasteText}
-                  onTextChange={setPasteText}
-                  lists={{
-                    flags: flagStatesLocal,
-                    types: vesselTypesLocal,
-                    societies: classSocietiesLocal
-                  }}
-                  onClose={() => setPasteText(null)}
-                  onFill={(found) => {
-                    setNewData((p) => ({ ...p, ...found }))
-                    setPasteText(null)
-                    const n = Object.keys(found).length
-                    showSuccess(
-                      `${n} field${n === 1 ? '' : 's'} filled: check them, then Add Vessel`
-                    )
-                  }}
-                />
-              )}
+              />
               <div className="form-grid cols-2" style={{ maxWidth: '600px', marginBottom: '12px' }}>
-                {(
-                  [
-                    ['name', 'Name', 'text', true],
-                    ['imoNumber', 'IMO number', 'text', false],
-                    ['registryNumber', 'Registry No.', 'text', true],
-                    ['builtYear', 'Built year', 'number', false],
-                    ['rebuiltYear', 'Rebuilt year', 'number', false],
-                    ['grossTonnage', 'Gross tonnage', 'number', false],
-                    ['callSign', 'Call sign', 'text', false]
-                  ] as [keyof typeof EMPTY_NEW_VESSEL, string, string, boolean][]
-                ).map(([field, label, type, upper]) => (
-                  <Field
-                    key={field}
-                    label={label}
-                    required={field === 'name'}
-                    hint={
-                      field === 'imoNumber' ? imoWarning(newData.imoNumber) || undefined : undefined
-                    }
-                  >
-                    <input
-                      type={type}
-                      value={newData[field]}
-                      onChange={(e) =>
-                        setNewData((p) => ({
-                          ...p,
-                          [field]: upper ? e.target.value.toUpperCase() : e.target.value
-                        }))
-                      }
-                      style={upper ? { textTransform: 'uppercase' } : undefined}
-                    />
-                  </Field>
-                ))}
-                {/* Flag combobox */}
-                <Field label="Flag">
-                  <Combobox
-                    aria-label="Flag"
-                    value={newData.flag}
-                    onInputChange={(t) => setNewData((p) => ({ ...p, flag: t }))}
-                    options={flagStatesLocal}
-                    filter={filterFlags}
-                    getKey={(f) => f.id}
-                    getLabel={(f) => f.name}
-                    getDetail={(f) => (f.iso3Code ? `(${f.iso3Code})` : null)}
-                    onSelect={(f) => setNewData((p) => ({ ...p, flag: f.name }))}
-                    // A typed name or code that is a flag becomes that flag's name
-                    onBlur={() =>
-                      setNewData((p) => {
-                        const typed = p.flag.trim().toLowerCase()
-                        const hit = flagStatesLocal.find(
-                          (f) =>
-                            f.name?.toLowerCase() === typed || f.iso3Code?.toLowerCase() === typed
-                        )
-                        return hit && hit.name !== p.flag ? { ...p, flag: hit.name } : p
-                      })
-                    }
-                    placeholder="Search flag states..."
-                    emptyText="No flag matches. Check the spelling or type the 3-letter code."
-                  />
-                </Field>
-                {/* Vessel Type combobox */}
-                <Field label="Vessel type">
-                  <Combobox
-                    aria-label="Vessel type"
-                    value={newData.vesselType}
-                    onInputChange={(t) => setNewData((p) => ({ ...p, vesselType: t }))}
-                    options={vesselTypesLocal}
-                    filter={filterTypes}
-                    getDetail={(t) => t.description || null}
-                    maxResults={10}
-                    getKey={(t) => t.id}
-                    getLabel={(t) => t.name || ''}
-                    onSelect={(t) => setNewData((p) => ({ ...p, vesselType: t.name }))}
-                    autoHighlight={false}
-                    emptyText="No type matches: the text is kept as typed"
-                    placeholder="Search vessel types..."
-                  />
-                </Field>
-                {/* Classification: by name or abbreviation */}
-                <Field label="Classification">
-                  <ClassSocietyInput
-                    value={newData.classification}
-                    onChange={(v) => setNewData((p) => ({ ...p, classification: v }))}
-                    societies={classSocietiesLocal}
-                  />
-                </Field>
+                <VesselParticularsFields
+                  value={newData}
+                  onChange={(patch) => setNewData((p) => ({ ...p, ...patch }))}
+                  lists={lists}
+                />
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
@@ -1065,7 +769,7 @@ export default function VesselTab({
                 <button
                   onClick={() => {
                     setShowAddForm(false)
-                    setNewData(EMPTY_NEW_VESSEL)
+                    setNewData(EMPTY_VESSEL_PARTICULARS)
                   }}
                   className="btn-secondary"
                   style={{ fontSize: '0.82rem' }}
@@ -1139,93 +843,11 @@ export default function VesselTab({
             {isEditing ? (
               <div style={{ flex: 1 }}>
                 <div className="form-grid cols-2">
-                  {(
-                    [
-                      ['name', 'Name', true],
-                      ['imoNumber', 'IMO number', true],
-                      ['registryNumber', 'Registry No.', true],
-                      ['builtYear', 'Built year', false],
-                      ['rebuiltYear', 'Rebuilt year', false],
-                      ['grossTonnage', 'Gross tonnage', false],
-                      ['callSign', 'Call sign', true],
-                      ['flag', 'Flag', false],
-                      ['vesselType', 'Vessel type', false],
-                      ['classification', 'Classification', false]
-                    ] as [keyof typeof EMPTY_NEW_VESSEL, string, boolean][]
-                  ).map(([field, label, upper]) => (
-                    <Field
-                      key={field}
-                      label={label}
-                      required={field === 'name'}
-                      hint={
-                        field === 'imoNumber'
-                          ? imoWarning(editData.imoNumber) || undefined
-                          : undefined
-                      }
-                    >
-                      {field === 'classification' ? (
-                        <ClassSocietyInput
-                          value={editData.classification}
-                          onChange={(v) => setEditData((p) => ({ ...p, classification: v }))}
-                          societies={classSocietiesLocal}
-                        />
-                      ) : field === 'flag' ? (
-                        // Same pick-lists as New Vessel
-                        <Combobox
-                          aria-label="Flag"
-                          value={editData.flag}
-                          onInputChange={(t) => setEditData((p) => ({ ...p, flag: t }))}
-                          options={flagStatesLocal}
-                          filter={filterFlags}
-                          getKey={(f) => f.id}
-                          getLabel={(f) => f.name}
-                          getDetail={(f) => (f.iso3Code ? `(${f.iso3Code})` : null)}
-                          onSelect={(f) => setEditData((p) => ({ ...p, flag: f.name }))}
-                          onBlur={() =>
-                            setEditData((p) => {
-                              const typed = p.flag.trim().toLowerCase()
-                              const hit = flagStatesLocal.find(
-                                (f) =>
-                                  f.name?.toLowerCase() === typed ||
-                                  f.iso3Code?.toLowerCase() === typed
-                              )
-                              return hit && hit.name !== p.flag ? { ...p, flag: hit.name } : p
-                            })
-                          }
-                          placeholder="Search flag states..."
-                          emptyText="No flag matches. Check the spelling or type the 3-letter code."
-                        />
-                      ) : field === 'vesselType' ? (
-                        <Combobox
-                          aria-label="Vessel type"
-                          value={editData.vesselType}
-                          onInputChange={(t) => setEditData((p) => ({ ...p, vesselType: t }))}
-                          options={vesselTypesLocal}
-                          filter={filterTypes}
-                          maxResults={10}
-                          getKey={(t) => t.id}
-                          getLabel={(t) => t.name || ''}
-                          getDetail={(t) => t.description || null}
-                          onSelect={(t) => setEditData((p) => ({ ...p, vesselType: t.name }))}
-                          autoHighlight={false}
-                          emptyText="No type matches: the text is kept as typed"
-                          placeholder="Search vessel types..."
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          value={editData[field]}
-                          onChange={(e) =>
-                            setEditData((p) => ({
-                              ...p,
-                              [field]: upper ? e.target.value.toUpperCase() : e.target.value
-                            }))
-                          }
-                          style={upper ? { textTransform: 'uppercase' } : undefined}
-                        />
-                      )}
-                    </Field>
-                  ))}
+                  <VesselParticularsFields
+                    value={editData}
+                    onChange={(patch) => setEditData((p) => ({ ...p, ...patch }))}
+                    lists={lists}
+                  />
                 </div>
                 <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
                   <button

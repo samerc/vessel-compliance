@@ -448,6 +448,22 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
         break
       }
       case 'classification': {
+        // Dual class: "NK / INTLREG", when each part is a society of its own
+        const parts = v
+          .split(/\s*[/+&,]\s*/)
+          .filter(Boolean)
+          .map((p) => matchSociety(p, lists.societies))
+        const names = [...new Set(parts.map((p) => p?.name))]
+        if (
+          !values.classification &&
+          parts.length > 1 &&
+          names.length > 1 &&
+          !names.includes(undefined)
+        ) {
+          values.classification = names.join(' / ')
+          inList.classification = true
+          break
+        }
         const hit = matchSociety(v, lists.societies)
         if (!values.classification) {
           values.classification = hit ? hit.name : v

@@ -105,7 +105,6 @@ interface VesselDetailProps {
   backLabel?: string
   initialSection?:
     'documents' | 'assureds' | 'surveys' | 'policies' | 'payments' | 'timeline' | 'quotations'
-  initialEditing?: boolean
   /** Survey to open first on the Surveys tab */
   initialSurveyId?: string | null
   onNavigateToQuotation?: (quotationId: string) => void
@@ -116,7 +115,6 @@ export default function VesselDetail({
   onBack,
   backLabel = 'Back to Vessels',
   initialSection,
-  initialEditing = false,
   initialSurveyId,
   onNavigateToQuotation
 }: VesselDetailProps): React.JSX.Element {
@@ -409,12 +407,7 @@ export default function VesselDetail({
     }
   }
 
-  const [isEditing, setIsEditing] = useState(initialEditing)
-  const [prevInitialEditing, setPrevInitialEditing] = useState(initialEditing)
-  if (initialEditing !== prevInitialEditing) {
-    setPrevInitialEditing(initialEditing)
-    if (initialEditing) setIsEditing(true)
-  }
+  const [isEditing, setIsEditing] = useState(false)
   const [editName, setEditName] = useState(vessel.name)
   const [editImo, setEditImo] = useState(vessel.imoNumber)
   const [editRegistry, setEditRegistry] = useState(vessel.registryNumber || '')
