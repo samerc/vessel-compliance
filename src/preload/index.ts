@@ -1559,8 +1559,10 @@ const api: Api = {
   // Bulk Operations
   bulkAssignFleet: (vesselIds: string[], fleetId: string) =>
     ipcRenderer.invoke('bulk:assignFleet', vesselIds, fleetId),
-  bulkSetVesselStatus: (vesselIds: string[], isActive: boolean) =>
-    ipcRenderer.invoke('bulk:setVesselStatus', vesselIds, isActive),
+  bulkSetVesselStatus: (vesselIds: string[], isActive: boolean, restorePolicyIds?: string[]) =>
+    ipcRenderer.invoke('bulk:setVesselStatus', vesselIds, isActive, restorePolicyIds),
+  getInactiveVesselPolicies: (vesselIds: string[]) =>
+    ipcRenderer.invoke('db:getInactiveVesselPolicies', vesselIds),
   bulkDeleteEntities: (entityIds: string[]) => ipcRenderer.invoke('bulk:deleteEntities', entityIds),
 
   // Report Builder

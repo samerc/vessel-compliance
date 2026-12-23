@@ -20,9 +20,9 @@ import {
 } from '../../../shared/types'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import { formatDateShort, formatDateOrDash } from '../utils/dateUtils'
+import { formatDate, formatDateOrDash } from '../utils/dateUtils'
 import { confirmDialog } from './DialogHost'
-import { Field, Modal, EmptyState } from './ui'
+import { Field, Modal, EmptyState, DateInput } from './ui'
 import { ok, isIpcError } from '../utils/ipc'
 
 interface WarrantyManagerProps {
@@ -545,7 +545,7 @@ export default function WarrantyManager({
       const remaining = daysRemaining(deadlineDate)
       const isOverdue = remaining < 0
       const urgentSoon = remaining >= 0 && remaining <= 7
-      const deadlineDateStr = formatDateShort(deadlineDate)
+      const deadlineDateStr = formatDate(deadlineDate)
 
       deadlineInfo = (
         <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem' }}>
@@ -1203,8 +1203,7 @@ export default function WarrantyManager({
               />
             </Field>
             <Field label="Inception date" required>
-              <input
-                type="date"
+              <DateInput
                 value={formInceptionDate}
                 onChange={(e) => setFormInceptionDate(e.target.value)}
               />
@@ -1313,11 +1312,7 @@ export default function WarrantyManager({
               </select>
             </Field>
             <Field label="Survey date" required span="all">
-              <input
-                type="date"
-                value={convertDate}
-                onChange={(e) => setConvertDate(e.target.value)}
-              />
+              <DateInput value={convertDate} onChange={(e) => setConvertDate(e.target.value)} />
             </Field>
             <Field label="Survey type" span="all">
               {surveyTypesList.length > 0 ? (
@@ -1367,8 +1362,7 @@ export default function WarrantyManager({
         >
           <div className="form-grid">
             <Field label="Sent on" required span="all">
-              <input
-                type="date"
+              <DateInput
                 value={reminderSentAt}
                 onChange={(e) => setReminderSentAt(e.target.value)}
                 autoFocus
@@ -1399,8 +1393,7 @@ export default function WarrantyManager({
               />
             </Field>
             <Field label="Next reminder date" span="all">
-              <input
-                type="date"
+              <DateInput
                 value={reminderNextDate}
                 onChange={(e) => setReminderNextDate(e.target.value)}
               />
@@ -1594,7 +1587,7 @@ export default function WarrantyManager({
                           color: 'var(--text-primary)'
                         }}
                       >
-                        {formatDateShort(s.surveyDate)} · {s.surveyType || 'Survey'}
+                        {formatDate(s.surveyDate)} · {s.surveyType || 'Survey'}
                       </div>
                       <div
                         style={{

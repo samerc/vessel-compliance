@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useToast } from '../contexts/ToastContext'
 import type { VesselAuditEntry, VesselNote } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
+import { displayDates } from '../../../shared/displayDates'
 
 // Notes and recent activity beside the vessel tabs. The full notes (replies, mentions)
 // stay in the notes window; the full history is the Activity tab.
@@ -23,16 +25,12 @@ function ago(s: string): string {
   if (days <= 0) return 'today'
   if (days === 1) return 'yesterday'
   if (days < 30) return `${days} days ago`
-  return new Date(s).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric'
-  })
+  return formatDate(s)
 }
 
 // "Assured Added", "Former Name Removed" etc. read as they are; other fields get "changed"
 function auditTitle(e: VesselAuditEntry): string {
-  return /^Assured |\bremoved$/i.test(e.fieldName) ? e.fieldName : `${e.fieldName} changed`
+  return /^Assured |\b(removed|linked)$/i.test(e.fieldName) ? e.fieldName : `${e.fieldName} changed`
 }
 
 const sectionTitle: React.CSSProperties = { margin: 0, fontSize: '0.95rem', fontWeight: 600 }
@@ -259,7 +257,7 @@ export default function VesselSidePanel({
                 <span style={{ display: 'block' }}>{auditTitle(e)}</span>
                 {e.newValue && (
                   <span
-                    title={e.newValue}
+                    title={displayDates(e.newValue)}
                     style={{
                       display: '-webkit-box',
                       WebkitLineClamp: 2,
@@ -269,7 +267,7 @@ export default function VesselSidePanel({
                       color: 'var(--text-secondary)'
                     }}
                   >
-                    {e.newValue}
+                    {displayDates(e.newValue)}
                   </span>
                 )}
                 <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>

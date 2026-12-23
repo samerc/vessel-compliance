@@ -619,8 +619,9 @@ export default function CustomerComplianceReport(): React.JSX.Element {
             const docReceived = doc.receivedDate || doc.uploadedDate?.split('T')[0]
             if (dt.annualRenewal && docReceived && shortCycle(expiryDate, docReceived)) continue
             const exp = new Date(expiryDate + 'T00:00:00')
-            if (exp < today) issues.push(`${dt.name} — EXPIRED (${expiryDate})`)
-            else if (exp <= threshold) issues.push(`${dt.name} — EXPIRING SOON (${expiryDate})`)
+            if (exp < today) issues.push(`${dt.name} — EXPIRED (${formatDate(expiryDate)})`)
+            else if (exp <= threshold)
+              issues.push(`${dt.name} — EXPIRING SOON (${formatDate(expiryDate)})`)
           }
         }
         if (issues.length > 0) {

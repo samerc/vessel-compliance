@@ -213,6 +213,7 @@ import {
   VesselClassification,
   VesselCustomDocType,
   VesselDocument,
+  InactiveVesselPolicy,
   VesselDynamicPolicy,
   VesselInsurancePolicy,
   VesselNameHistory,
@@ -7542,14 +7543,6 @@ export class MySQLAdapter {
         [id]
       )
     }
-
-    // When vessel is reactivated, restore cascade-deactivated policies (status = 'inactive') to active
-    if (updates.isActive === true && current && !current.is_active) {
-      await this.pool.execute(
-        "UPDATE vessel_dynamic_policies SET status = 'active' WHERE vessel_id = ? AND status = 'inactive'",
-        [id]
-      )
-    }
   }
 
   async getVesselNameHistory(vesselId: string): Promise<VesselNameHistory[]> {
@@ -7819,8 +7812,12 @@ export class MySQLAdapter {
     ])
   }
 
-  async upsertVesselDocument(doc: VesselDocument, by?: string): Promise<string | null> {
-    if (!this.pool) return null
+  /** `changed` = another file (or none) is linked now; `previous` = the file it replaced */
+  async upsertVesselDocument(
+    doc: VesselDocument,
+    by?: string
+  ): Promise<{ previous: string | null; changed: boolean }> {
+    if (!this.pool) return { previous: null, changed: false }
 
     // Security: Validate file extension
     if (doc.filePath) {
@@ -7838,11 +7835,11 @@ export class MySQLAdapter {
       [doc.vesselId, doc.documentTypeId, doc.id || '']
     )
 
-    let replaced: string | null = null
+    const previous: string | null = existing[0]?.file_path || null
+    const changed = (previous || '') !== (doc.filePath || '')
     if (existing.length > 0) {
       const old = existing[0]
-      if (old.file_path && old.file_path !== (doc.filePath || '')) {
-        replaced = old.file_path
+      if (previous && changed) {
         await this.archiveDocument('vessel', doc.vesselId, doc.documentTypeId, old, {
           action: doc.filePath ? 'replaced' : 'removed',
           by: by || doc.uploadedBy
@@ -7883,7 +7880,7 @@ export class MySQLAdapter {
         ]
       )
     }
-    return replaced
+    return { previous, changed }
   }
 
   // --- Document history (earlier files of a vessel / entity document; links only, never copies) ---
@@ -27436,19 +27433,74 @@ export class MySQLAdapter {
     ])
   }
 
-  async bulkSetVesselStatus(vesselIds: string[], isActive: boolean): Promise<void> {
-    if (!this.pool || vesselIds.length === 0) return
-    const placeholders = vesselIds.map(() => '?').join(',')
-    await this.pool.execute(`UPDATE vessels SET is_active = ? WHERE id IN (${placeholders})`, [
-      isActive,
-      ...vesselIds
-    ])
-    // If deactivating, also deactivate their policies
-    if (!isActive) {
-      await this.pool.execute(
-        `UPDATE vessel_dynamic_policies SET status = 'inactive' WHERE vessel_id IN (${placeholders}) AND status = 'active'`,
-        vesselIds
+  /** Inactive policies of the vessels, with their end date (what a reactivation may bring back) */
+  async getInactiveVesselPolicies(vesselIds: string[]): Promise<InactiveVesselPolicy[]> {
+    if (!this.pool || vesselIds.length === 0) return []
+    const [rows] = await this.pool.query(
+      `SELECT vdp.id, vdp.vessel_id AS vesselId, v.name AS vesselName, pt.name AS policyTypeName,
+              vdp.policy_number AS policyNumber,
+              (SELECT DATE_FORMAT(MAX(vpv.value_date), '%Y-%m-%d') FROM vessel_policy_values vpv
+               JOIN policy_type_characteristics ptc ON ptc.id = vpv.characteristic_id
+               WHERE vpv.policy_id = vdp.id AND ptc.field_type = 'date'
+                 AND LOWER(ptc.name) LIKE '%end%') AS endDate
+       FROM vessel_dynamic_policies vdp
+       JOIN vessels v ON v.id = vdp.vessel_id
+       LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
+       WHERE vdp.vessel_id IN (?) AND vdp.status = 'inactive'
+       ORDER BY v.name, pt.order_index, endDate DESC`,
+      [vesselIds]
+    )
+    return rows as Row<InactiveVesselPolicy>[]
+  }
+
+  /**
+   * Sets vessels active / inactive. Inactive: their active policies become inactive. Active: only
+   * the inactive policies in `restorePolicyIds` come back. Returns the vessels that changed.
+   */
+  async bulkSetVesselStatus(
+    vesselIds: string[],
+    isActive: boolean,
+    changedBy: string,
+    restorePolicyIds: string[] = []
+  ): Promise<{ id: string; name: string }[]> {
+    if (!this.pool || vesselIds.length === 0) return []
+    const conn = await this.pool.getConnection()
+    try {
+      await conn.beginTransaction()
+      const [rows] = await conn.query<RowDataPacket[]>(
+        'SELECT id, name FROM vessels WHERE id IN (?) AND is_active = ? FOR UPDATE',
+        [vesselIds, !isActive]
       )
+      const changed = rows.map((r) => ({ id: String(r.id), name: String(r.name) }))
+      if (changed.length > 0) {
+        const ids = changed.map((v) => v.id)
+        await conn.query('UPDATE vessels SET is_active = ? WHERE id IN (?)', [isActive, ids])
+        if (!isActive)
+          await conn.query(
+            "UPDATE vessel_dynamic_policies SET status = 'inactive' WHERE vessel_id IN (?) AND status = 'active'",
+            [ids]
+          )
+        else if (restorePolicyIds.length > 0)
+          await conn.query(
+            "UPDATE vessel_dynamic_policies SET status = 'active' WHERE vessel_id IN (?) AND id IN (?) AND status = 'inactive'",
+            [ids, restorePolicyIds]
+          )
+      }
+      await conn.commit()
+      for (const v of changed)
+        await this.addVesselAuditEntry(
+          v.id,
+          'Status',
+          isActive ? '0' : '1',
+          isActive ? '1' : '0',
+          changedBy
+        ).catch(() => {})
+      return changed
+    } catch (e) {
+      await conn.rollback()
+      throw e
+    } finally {
+      conn.release()
     }
   }
 

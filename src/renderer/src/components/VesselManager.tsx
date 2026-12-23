@@ -40,6 +40,7 @@ import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import { useRequestedSubTab, type SubTabProps } from '../utils/useRequestedSubTab'
 import VesselCompareModal from './VesselCompareModal'
+import ReactivateVesselsModal from './ReactivateVesselsModal'
 
 // "More filters" panel (the former Vessel Filter page), loaded when first opened
 const VesselFilter = lazy(() => import('./VesselFilter'))
@@ -164,6 +165,7 @@ export default function VesselManager({
 
   // Bulk selection state
   const [selectMode, setSelectMode] = useState(false)
+  const [bulkActivating, setBulkActivating] = useState(false)
   const [selectedVesselIds, setSelectedVesselIds] = useState<Set<string>>(new Set())
   const [bulkFleetDropdown, setBulkFleetDropdown] = useState(false)
   const [newFleetInput, setNewFleetInput] = useState(false)
@@ -517,22 +519,23 @@ export default function VesselManager({
   const handleBulkChangeStatus = async (isActive: boolean): Promise<void> => {
     const n = selectedVesselIds.size
     if (n === 0) return
-    const what = `${n} vessel${n === 1 ? '' : 's'}`
+    if (isActive) {
+      setBulkActivating(true)
+      return
+    }
     if (
       !(await confirmDialog(
-        isActive
-          ? `Set ${what} active?`
-          : `Set ${what} inactive? Their active policies become inactive too, and they leave renewals, survey lists and compliance alerts.`,
-        {
-          title: isActive ? 'Set active' : 'Set inactive',
-          confirmLabel: isActive ? 'Set active' : 'Set inactive',
-          isDangerous: !isActive
-        }
+        `Set ${n} vessel${n === 1 ? '' : 's'} inactive? Their active policies become inactive too, and they leave renewals, survey lists and compliance alerts.`,
+        { title: 'Set inactive', confirmLabel: 'Set inactive', isDangerous: true }
       ))
     )
       return
+    await applyBulkStatus(false)
+  }
+
+  const applyBulkStatus = async (isActive: boolean, policyIds?: string[]): Promise<void> => {
     try {
-      await window.api.bulkSetVesselStatus([...selectedVesselIds], isActive)
+      await window.api.bulkSetVesselStatus([...selectedVesselIds], isActive, policyIds)
       showSuccess(
         `Updated ${selectedVesselIds.size} vessel(s) to ${isActive ? 'active' : 'inactive'}`
       )
@@ -711,6 +714,15 @@ export default function VesselManager({
           </>
         }
       />
+
+      {bulkActivating && (
+        <ReactivateVesselsModal
+          vesselIds={[...selectedVesselIds]}
+          title={`Set ${selectedVesselIds.size} vessel${selectedVesselIds.size === 1 ? '' : 's'} active?`}
+          onClose={() => setBulkActivating(false)}
+          onConfirm={(ids) => applyBulkStatus(true, ids)}
+        />
+      )}
 
       {showQuickAdd && (
         <section

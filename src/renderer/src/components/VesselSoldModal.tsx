@@ -7,7 +7,7 @@ import type {
   SalePolicy,
   VesselAssured
 } from '../../../shared/types'
-import { Combobox, Field, Modal } from './ui'
+import { Combobox, Field, Modal, DateInput } from './ui'
 import { StrMoneyInput } from './quotation-tabs/shared'
 import { OfacService } from '../services/OfacService'
 import { asArray } from '../utils/ipc'
@@ -344,7 +344,7 @@ export default function VesselSoldModal({
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <div className="form-grid cols-3">
           <Field label="Date of sale" required>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <DateInput value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
           <Field label="Time of sale" required hint="In the policies' time zone">
             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />

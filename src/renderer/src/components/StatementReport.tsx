@@ -2,7 +2,16 @@ import { useEffect, useState } from 'react'
 import { FileText, X, AlertCircle, Settings, Plus, Trash2, Save, Scissors } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import { Modal, Field, useDragSort, DragHandle, moveInArray, FileDrop, Combobox } from './ui'
+import {
+  Modal,
+  Field,
+  useDragSort,
+  DragHandle,
+  moveInArray,
+  FileDrop,
+  Combobox,
+  DateInput
+} from './ui'
 import type { Entity, EntityAddress } from '../../../shared/types'
 import { asArray } from '../utils/ipc'
 import {
@@ -825,7 +834,7 @@ export default function StatementReport(): React.JSX.Element {
                   <input value={reference} onChange={(e) => setReference(e.target.value)} />
                 </Field>
                 <Field label="Date">
-                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                  <DateInput value={date} onChange={(e) => setDate(e.target.value)} />
                 </Field>
                 <Field
                   label={

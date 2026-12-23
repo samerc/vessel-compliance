@@ -6,6 +6,8 @@ import type { ActivityLogEntry, EntityNote } from '../../../shared/types'
 import { Badge, EmptyState, Spinner } from './ui'
 import type { BadgeTone } from './ui'
 import { confirmDialog } from './DialogHost'
+import { formatDateTime } from '../utils/dateUtils'
+import { displayDates } from '../../../shared/displayDates'
 
 // "Notes & history" tab of the Directory entity panel: free notes (@username notifies that user)
 // and every activity-log entry recorded against the entity (edits, documents, sanctions...).
@@ -13,13 +15,7 @@ import { confirmDialog } from './DialogHost'
 function when(s: string): string {
   const d = new Date(s)
   if (isNaN(d.getTime())) return ''
-  return d.toLocaleString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  return formatDateTime(d)
 }
 
 const ACTION_TONES: Record<string, BadgeTone> = {
@@ -227,7 +223,7 @@ export default function EntityNotesHistory({
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: '0.82rem', wordBreak: 'break-word' }}>
-                    {h.details || `${h.module} ${h.action.toLowerCase()}`}
+                    {displayDates(h.details) || `${h.module} ${h.action.toLowerCase()}`}
                   </div>
                   <div className="muted" style={{ fontSize: '0.72rem', marginTop: '2px' }}>
                     {h.username || 'system'} · {when(h.createdAt)}

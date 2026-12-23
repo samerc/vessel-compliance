@@ -17,6 +17,8 @@ import {
 import { PageHeader, Badge, SegmentedControl, EmptyState, Spinner } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import type { Notification } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
+import { displayDates } from '../../../shared/displayDates'
 
 interface NotificationsPageProps {
   onNavigate?: (linkType: string, linkId: string) => void
@@ -86,6 +88,12 @@ function getTypeColor(type: string): string {
   }
 }
 
+/** Dates in the text read dd/mm/yyyy */
+const withDisplayDates = (n: Notification): Notification => ({
+  ...n,
+  message: displayDates(n.message)
+})
+
 function relativeTime(dateStr: string): string {
   const now = new Date()
   const date = new Date(dateStr)
@@ -98,7 +106,7 @@ function relativeTime(dateStr: string): string {
   const diffDay = Math.floor(diffHour / 24)
   if (diffDay === 1) return 'yesterday'
   if (diffDay < 30) return `${diffDay} days ago`
-  return date.toLocaleDateString()
+  return formatDate(date)
 }
 
 export default function NotificationsPage({
@@ -121,7 +129,7 @@ export default function NotificationsPage({
       try {
         const result = await window.api.notificationsGet({ limit: PAGE })
         if (alive && result && !('error' in result)) {
-          setNotifications(result.data || [])
+          setNotifications((result.data || []).map(withDisplayDates))
           setUnreadCount(result.unreadCount || 0)
           setHasMore((result.data || []).length === PAGE)
         }
@@ -146,7 +154,7 @@ export default function NotificationsPage({
         offset: notifications.length
       })
       if (result && !('error' in result)) {
-        const more = result.data || []
+        const more = (result.data || []).map(withDisplayDates)
         setNotifications((prev) => [
           ...prev,
           ...more.filter((m) => !prev.some((p) => p.id === m.id))

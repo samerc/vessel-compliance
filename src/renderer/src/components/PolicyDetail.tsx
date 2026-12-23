@@ -38,7 +38,7 @@ import { createPortal } from 'react-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
-import { formatDateShort, formatDate } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import type { DeclarationFields, BlueCardData } from '../services/PolicyExportService'
 import BlueCardPeriod from './BlueCardPeriod'
 import { getReportSettings } from '../services/ReportSettingsService'
@@ -87,7 +87,7 @@ import { ok, asArray } from '../utils/ipc'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
-import { Modal, Field, Tabs } from './ui'
+import { Modal, Field, Tabs, DateInput } from './ui'
 import RenewDialog from './RenewDialog'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
@@ -243,7 +243,7 @@ function formatAmount(amount?: number | null, currency?: string): string {
 
 function formatPeriod(date?: string | null, time?: string | null): string {
   if (!date) return '-'
-  const formatted = formatDateShort(date)
+  const formatted = formatDate(date)
   if (time) return `${formatted} ${time}`
   return formatted
 }
@@ -2241,15 +2241,15 @@ export default function PolicyDetail({
               }}
               title={
                 policy.signedMethod === 'hand'
-                  ? `Signed by hand, recorded by ${policy.signedByName || 'unknown'} on ${policy.signedAt ? formatDateShort(policy.signedAt) : 'unknown date'}`
-                  : `Signed by ${policy.signedByName || 'unknown'} on ${policy.signedAt ? formatDateShort(policy.signedAt) : 'unknown date'}`
+                  ? `Signed by hand, recorded by ${policy.signedByName || 'unknown'} on ${policy.signedAt ? formatDate(policy.signedAt) : 'unknown date'}`
+                  : `Signed by ${policy.signedByName || 'unknown'} on ${policy.signedAt ? formatDate(policy.signedAt) : 'unknown date'}`
               }
             >
               <PenTool size={14} />
               {policy.signedMethod === 'hand'
                 ? `Signed by hand (recorded by ${policy.signedByName || 'unknown'})`
                 : `Signed by ${policy.signedByName || 'unknown'}`}
-              {policy.signedAt && ` · ${formatDateShort(policy.signedAt)}`}
+              {policy.signedAt && ` · ${formatDate(policy.signedAt)}`}
             </span>
           )}
           {isSigned && user?.role === 'admin' && (
@@ -2765,8 +2765,7 @@ export default function PolicyDetail({
               {/* Editable period */}
               <div className="form-grid cols-2" style={{ marginBottom: '16px' }}>
                 <Field label="Inception date">
-                  <input
-                    type="date"
+                  <DateInput
                     value={editInception}
                     onChange={(e) => setEditInception(e.target.value)}
                     style={{ width: '100%' }}
@@ -2781,8 +2780,7 @@ export default function PolicyDetail({
                   />
                 </Field>
                 <Field label="Expiry date">
-                  <input
-                    type="date"
+                  <DateInput
                     value={editExpiry}
                     onChange={(e) => setEditExpiry(e.target.value)}
                     style={{ width: '100%' }}
@@ -3264,8 +3262,7 @@ export default function PolicyDetail({
                           <tr key={idx}>
                             <td>{inst.instalmentNumber}</td>
                             <td>
-                              <input
-                                type="date"
+                              <DateInput
                                 value={inst.dueDate}
                                 onChange={(e) =>
                                   setEditInstalments((prev) =>
@@ -4400,7 +4397,7 @@ export default function PolicyDetail({
                               title={receiptSummary.receipts
                                 .map(
                                   (r) =>
-                                    `${r.receiptNumber} · ${formatDateShort(r.receiptDate)} · ${formatAmount(r.amount, r.currency)}`
+                                    `${r.receiptNumber} · ${formatDate(r.receiptDate)} · ${formatAmount(r.amount, r.currency)}`
                                 )
                                 .join('\n')}
                             >
@@ -4412,7 +4409,7 @@ export default function PolicyDetail({
                               <span className="muted">
                                 ({receiptSummary.receipts.length} receipt
                                 {receiptSummary.receipts.length === 1 ? '' : 's'}, last{' '}
-                                {formatDateShort(
+                                {formatDate(
                                   receiptSummary.receipts[receiptSummary.receipts.length - 1]
                                     .receiptDate
                                 )}
@@ -4487,7 +4484,7 @@ export default function PolicyDetail({
                                   <tr key={inst.instalmentNumber}>
                                     <td style={td}>{inst.instalmentNumber}</td>
                                     <td style={td}>
-                                      {inst.dueDate ? formatDateShort(inst.dueDate) : '-'}
+                                      {inst.dueDate ? formatDate(inst.dueDate) : '-'}
                                     </td>
                                     <td style={{ ...td, textAlign: 'right', fontWeight: 600 }}>
                                       {num(inst.premiumAmount)}
@@ -4844,12 +4841,11 @@ export default function PolicyDetail({
                                 marginBottom: '4px'
                               }}
                             >
-                              Period:{' '}
-                              {card.inceptionDate ? formatDateShort(card.inceptionDate) : '?'}{' '}
-                              {'\u2192'} {card.expiryDate ? formatDateShort(card.expiryDate) : '?'}
+                              Period: {card.inceptionDate ? formatDate(card.inceptionDate) : '?'}{' '}
+                              {'\u2192'} {card.expiryDate ? formatDate(card.expiryDate) : '?'}
                               {card.issuedDate && (
                                 <span style={{ marginLeft: '12px' }}>
-                                  Issued: {formatDateShort(card.issuedDate)}
+                                  Issued: {formatDate(card.issuedDate)}
                                 </span>
                               )}
                             </div>
@@ -5059,16 +5055,14 @@ export default function PolicyDetail({
               />
               <div className="form-grid cols-2" style={{ marginBottom: '14px' }}>
                 <Field label="Inception date">
-                  <input
-                    type="date"
+                  <DateInput
                     value={bcForm.inceptionDate}
                     onChange={(e) => updateBcDate('inceptionDate', e.target.value)}
                     style={{ width: '100%' }}
                   />
                 </Field>
                 <Field label="Expiry date">
-                  <input
-                    type="date"
+                  <DateInput
                     value={bcForm.expiryDate}
                     onChange={(e) => updateBcDate('expiryDate', e.target.value)}
                     style={{ width: '100%' }}
@@ -6043,8 +6037,7 @@ export default function PolicyDetail({
                 <div style={{ marginBottom: '16px' }}>
                   <div className="form-grid cols-2">
                     <Field label="Cancellation effective date">
-                      <input
-                        type="date"
+                      <DateInput
                         value={cancelDate}
                         onChange={(e) => setCancelDate(e.target.value)}
                       />
@@ -6282,7 +6275,7 @@ export default function PolicyDetail({
                         >
                           <span>
                             #{inst.instalmentNumber} —{' '}
-                            {inst.dueDate ? formatDateShort(inst.dueDate) : '—'}
+                            {inst.dueDate ? formatDate(inst.dueDate) : '—'}
                           </span>
                           <span>
                             {currency}{' '}

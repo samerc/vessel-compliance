@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { VesselNameHistory } from '../../../shared/types'
-import { Field, Modal } from './ui'
+import { Field, Modal, DateInput } from './ui'
 import { confirmDialog } from './DialogHost'
 import { formatDate } from '../utils/dateUtils'
 import { todayIso } from '../utils/policyAssureds'
@@ -81,7 +81,7 @@ export function RenameVesselModal({
         {kind === 'rename' && (
           <div className="form-grid cols-2">
             <Field label="Renamed on" required>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <DateInput value={date} onChange={(e) => setDate(e.target.value)} />
             </Field>
           </div>
         )}
@@ -157,8 +157,7 @@ export function FormerNamesModal({
                 <td style={{ fontWeight: 600 }}>{h.previousName}</td>
                 <td>
                   {editing === h.id ? (
-                    <input
-                      type="date"
+                    <DateInput
                       aria-label={`Date of ${h.previousName}`}
                       value={date}
                       onChange={(e) => setDate(e.target.value)}

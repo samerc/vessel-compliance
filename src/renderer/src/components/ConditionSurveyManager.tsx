@@ -28,7 +28,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import DefectManager from './DefectManager'
 import ConfirmationModal from './ConfirmationModal'
-import { Field, Modal, FileDrop } from './ui'
+import { Field, Modal, FileDrop, DateInput } from './ui'
 import { ok } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 
@@ -434,7 +434,7 @@ export default function ConditionSurveyManager({
   const exportSurveyHistory = async (): Promise<void> => {
     const data = await window.api.getSurveyHistory(vessel.id)
     const rows = data.map((s) => ({
-      'Survey Date': s.surveyDate,
+      'Survey Date': formatDate(s.surveyDate),
       Reference: s.reference || '',
       Surveyor: s.surveyorName,
       Company: s.surveyorCompany || '',
@@ -549,8 +549,7 @@ export default function ConditionSurveyManager({
             <div className="form-section">
               <div className="form-grid">
                 <Field label="Survey date" required>
-                  <input
-                    type="date"
+                  <DateInput
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
                     required
@@ -1006,8 +1005,7 @@ export default function ConditionSurveyManager({
                                 <h4 className="form-section-title">Edit survey details</h4>
                                 <div className="form-grid">
                                   <Field label="Survey date" required>
-                                    <input
-                                      type="date"
+                                    <DateInput
                                       value={editDate}
                                       onChange={(e) => setEditDate(e.target.value)}
                                       required

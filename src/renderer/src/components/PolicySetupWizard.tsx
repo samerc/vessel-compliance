@@ -58,7 +58,7 @@ import { formatDate } from '../utils/dateUtils'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { MoneyInput } from './quotation-tabs/shared'
 import { isPiLike } from '../../../shared/quotationTypes'
-import { TypeChip, Combobox } from './ui'
+import { TypeChip, Combobox, DateInput } from './ui'
 import { useUnsavedGuard } from '../utils/useUnsavedGuard'
 import { htmlToPlainText } from '../utils/htmlToDocx'
 import { ScreeningPanel } from './ScreeningPanel'
@@ -2862,8 +2862,7 @@ function StepPeriodPremium({
       >
         <div>
           <label style={labelStyle}>Inception Date</label>
-          <input
-            type="date"
+          <DateInput
             value={data.inceptionDate}
             onChange={(e) => onUpdate({ inceptionDate: e.target.value })}
             style={inputStyle}
@@ -2907,8 +2906,7 @@ function StepPeriodPremium({
       >
         <div>
           <label style={labelStyle}>Expiry Date</label>
-          <input
-            type="date"
+          <DateInput
             value={data.expiryDate}
             onChange={(e) => onUpdate({ expiryDate: e.target.value })}
             style={inputStyle}
@@ -3311,8 +3309,7 @@ function StepInstalments({
                 >
                   #{i + 1}
                 </span>
-                <input
-                  type="date"
+                <DateInput
                   value={date}
                   onChange={(e) => {
                     const updated = [...data.instalmentDates]
@@ -3987,8 +3984,7 @@ function StepBlueCards({
               >
                 Inception
               </div>
-              <input
-                type="date"
+              <DateInput
                 value={data.blueCardInception}
                 onChange={(e) => onUpdate({ blueCardInception: e.target.value })}
                 style={inputStyle}
@@ -4000,8 +3996,7 @@ function StepBlueCards({
               >
                 Expiry
               </div>
-              <input
-                type="date"
+              <DateInput
                 value={data.blueCardExpiry}
                 onChange={(e) => onUpdate({ blueCardExpiry: e.target.value })}
                 style={inputStyle}

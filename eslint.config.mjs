@@ -74,6 +74,11 @@ export default defineConfig(
           message: 'Use <FileDrop> from components/ui (drop or click / Enter to browse).'
         },
         {
+          selector:
+            'JSXOpeningElement[name.name="input"]:has(JSXAttribute[name.name="type"][value.value=/^(date|datetime-local|month)$/])',
+          message: 'Use <DateInput> from components/ui (always dd/mm/yyyy, whatever Windows shows).'
+        },
+        {
           selector: 'JSXAttribute[name.name="draggable"]:not([value.expression.value=false])',
           message: 'Use useDragSort + <DragHandle> from components/ui for reorderable lists.'
         },

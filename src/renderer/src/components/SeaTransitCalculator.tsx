@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeftRight, CheckCircle, Copy, RotateCcw } from 'lucide-react'
-import { Combobox, Field } from './ui'
+import { Combobox, Field, DateInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
 import {
   findSeaRoute,
@@ -222,8 +222,7 @@ export default function SeaTransitCalculator(): React.JSX.Element {
           />
         </Field>
         <Field label="Departure date" hint="Optional: gives the estimated arrival date">
-          <input
-            type="date"
+          <DateInput
             value={departure}
             onChange={(e) => setDeparture(e.target.value)}
             aria-label="Departure date"

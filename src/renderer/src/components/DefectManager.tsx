@@ -34,7 +34,7 @@ import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { formatDate } from '../utils/dateUtils'
 import ConfirmationModal from './ConfirmationModal'
-import { Field, Modal, EmptyState, Combobox, FileDrop } from './ui'
+import { Field, Modal, EmptyState, Combobox, FileDrop, DateInput } from './ui'
 
 interface DefectManagerProps {
   survey: ConditionSurvey
@@ -432,7 +432,7 @@ export default function DefectManager({
       Description: d.description,
       Severity: d.severity || 'Not Set',
       Status: d.status,
-      'Due Date': d.dueDate || '',
+      'Due Date': formatDate(d.dueDate),
       'Due Event': d.dueEvent || '',
       'Closed By': d.closedBy || '',
       'Closed At': d.closedAt ? formatDate(d.closedAt) : '',
@@ -452,7 +452,7 @@ export default function DefectManager({
 
   const formatDueDate = (dateStr: string): string => {
     const d = new Date(dateStr + 'T00:00:00')
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    return formatDate(d)
   }
 
   return (
@@ -746,8 +746,7 @@ export default function DefectManager({
               </select>
             </Field>
             <Field label="Due date">
-              <input
-                type="date"
+              <DateInput
                 placeholder="Due Date"
                 value={newDueDate}
                 onChange={(e) => setNewDueDate(e.target.value)}
@@ -866,8 +865,7 @@ export default function DefectManager({
                       </select>
                     </Field>
                     <Field label="Due date">
-                      <input
-                        type="date"
+                      <DateInput
                         placeholder="Due Date"
                         value={editDueDate}
                         onChange={(e) => setEditDueDate(e.target.value)}

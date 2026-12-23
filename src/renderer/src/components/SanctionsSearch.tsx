@@ -26,7 +26,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useToast } from '../contexts/ToastContext'
 import SanctionsCheckReport from './SanctionsCheckReport'
 import SicLetterImport from './SicLetterImport'
-import { PageHeader, Modal, Field, Tabs } from './ui'
+import { PageHeader, Modal, Field, Tabs, DateInput } from './ui'
 import { ok, isIpcError } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { hasArabic } from '../utils/arabicNames'
@@ -41,6 +41,7 @@ import {
   updatedAgo,
   type DetailCheck
 } from '../utils/sanctionsDetails'
+import { displayDates } from '../../../shared/displayDates'
 
 interface SicEntry {
   id: number
@@ -363,7 +364,7 @@ export default function SanctionsSearch({
         Kind: m.target_type,
         'Score %': Math.round((m.score || 0) * 100),
         Strength: scoreBand(m.score).label,
-        Born: m.date_of_birth || '',
+        Born: displayDates(m.date_of_birth) || '',
         Nationality: nationalityName(m.nationality),
         IMO: m.imo_number || '',
         'Listed on': m.listed_on || '',
@@ -1127,7 +1128,7 @@ export default function SanctionsSearch({
                           c === 'match' ? ' ✓' : c === 'differs' ? ' ✗' : ''
                         const facts = [
                           match.date_of_birth
-                            ? `Born ${match.date_of_birth}${tick(checks.birth)}`
+                            ? `Born ${displayDates(match.date_of_birth)}${tick(checks.birth)}`
                             : '',
                           match.nationality
                             ? `${nationalityName(match.nationality)}${tick(checks.nat)}`
@@ -1405,7 +1406,7 @@ export default function SanctionsSearch({
                       <td className="muted">{entry.father_name || '—'}</td>
                       <td className="muted">{entry.mother_name || '—'}</td>
                       <td className="muted">{entry.nationality || '—'}</td>
-                      <td className="muted">{entry.date_of_birth || '—'}</td>
+                      <td className="muted">{displayDates(entry.date_of_birth) || '—'}</td>
                       <td className="muted">
                         {formatDate(entry.listed_date) || entry.listed_date || '—'}
                       </td>
@@ -1551,8 +1552,7 @@ export default function SanctionsSearch({
               />
             </Field>
             <Field label="Date added">
-              <input
-                type="date"
+              <DateInput
                 value={sicForm.listed_date || ''}
                 onChange={(e) => setSicForm((p) => ({ ...p, listed_date: e.target.value }))}
               />

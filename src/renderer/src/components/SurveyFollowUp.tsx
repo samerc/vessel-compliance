@@ -14,7 +14,7 @@ import {
   Download,
   CheckSquare
 } from 'lucide-react'
-import { PageHeader, Badge, Field, Modal, Tabs } from './ui'
+import { PageHeader, Badge, Field, Modal, Tabs, DateInput } from './ui'
 import type { BadgeTone } from './ui'
 import {
   SurveyWarranty,
@@ -1433,8 +1433,7 @@ export default function SurveyFollowUp({
           </p>
           <div className="form-grid">
             <Field label="Sent on" required>
-              <input
-                type="date"
+              <DateInput
                 value={reminderSentAt}
                 onChange={(e) => setReminderSentAt(e.target.value)}
                 autoFocus
@@ -1465,8 +1464,7 @@ export default function SurveyFollowUp({
               />
             </Field>
             <Field label="Next reminder date">
-              <input
-                type="date"
+              <DateInput
                 value={reminderNextDate}
                 onChange={(e) => setReminderNextDate(e.target.value)}
               />

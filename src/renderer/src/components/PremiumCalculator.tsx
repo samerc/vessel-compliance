@@ -13,7 +13,7 @@ import {
 import { givenFromQuotation } from '../utils/givenFromQuotation'
 import { asArray } from '../utils/ipc'
 import { StrMoneyInput } from './quotation-tabs/shared'
-import { Combobox, Field } from './ui'
+import { Combobox, DateInput, Field } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { getReportSettings } from '../services/ReportSettingsService'
@@ -821,20 +821,50 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
 
         <div className="form-grid cols-2">
           <Field label="Start date & time">
-            <input
-              type="datetime-local"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              aria-label="Policy start date and time"
-            />
+            <span style={{ display: 'flex', gap: '8px' }}>
+              <DateInput
+                value={startDate}
+                onChange={(e) =>
+                  setStartDate(
+                    e.target.value ? `${e.target.value}T${startDate.slice(11, 16) || '12:00'}` : ''
+                  )
+                }
+                aria-label="Policy start date"
+                style={{ flex: 1 }}
+              />
+              <input
+                type="time"
+                value={startDate.slice(11, 16)}
+                disabled={!startDate}
+                onChange={(e) =>
+                  e.target.value && setStartDate(`${startDate.slice(0, 10)}T${e.target.value}`)
+                }
+                aria-label="Policy start time"
+              />
+            </span>
           </Field>
           <Field label="End date & time">
-            <input
-              type="datetime-local"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              aria-label="Policy end date and time"
-            />
+            <span style={{ display: 'flex', gap: '8px' }}>
+              <DateInput
+                value={endDate}
+                onChange={(e) =>
+                  setEndDate(
+                    e.target.value ? `${e.target.value}T${endDate.slice(11, 16) || '12:00'}` : ''
+                  )
+                }
+                aria-label="Policy end date"
+                style={{ flex: 1 }}
+              />
+              <input
+                type="time"
+                value={endDate.slice(11, 16)}
+                disabled={!endDate}
+                onChange={(e) =>
+                  e.target.value && setEndDate(`${endDate.slice(0, 10)}T${e.target.value}`)
+                }
+                aria-label="Policy end time"
+              />
+            </span>
           </Field>
           <Field label="Annual premium">
             <StrMoneyInput

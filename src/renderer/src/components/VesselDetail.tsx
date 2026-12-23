@@ -80,7 +80,8 @@ import VesselSoldModal from './VesselSoldModal'
 import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import VesselSummaryTiles from './VesselSummaryTiles'
 import VesselSidePanel from './VesselSidePanel'
-import { TypeChip, Modal, Field, EmptyState, Combobox, MultiSelect } from './ui'
+import ReactivateVesselsModal from './ReactivateVesselsModal'
+import { TypeChip, Modal, Field, EmptyState, Combobox, MultiSelect, DateInput } from './ui'
 import { addRegistryVessel } from '../utils/addRegistryVessel'
 import ConditionSurveyManager from './ConditionSurveyManager'
 import WarrantyManager from './WarrantyManager'
@@ -93,6 +94,7 @@ import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
 import { addMonthsISO } from '../../../shared/premium'
+import { displayDates } from '../../../shared/displayDates'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
 type NullableVesselUpdate = { [K in keyof Vessel]?: Vessel[K] | null }
@@ -145,6 +147,7 @@ export default function VesselDetail({
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const [fileStatus, setFileStatus] = useState<Record<string, boolean>>({})
   const [vesselActive, setVesselActive] = useState(vessel.isActive)
+  const [activating, setActivating] = useState(false)
   const [showRemapModal, setShowRemapModal] = useState(false)
   const [remapEntityIds, setRemapEntityIds] = useState<string[]>([])
 
@@ -377,16 +380,6 @@ export default function VesselDetail({
     })
   }
 
-  const handleDuplicateDoc = async (doc: VesselDocument): Promise<void> => {
-    try {
-      await window.api.duplicateVesselDocument(doc.id!, user?.username || 'Unknown')
-      showSuccess('Document duplicated')
-      loadDocuments()
-    } catch (error) {
-      showError((error instanceof Error && error.message) || 'Failed to duplicate document')
-    }
-  }
-
   const handleDeleteDocById = async (doc: VesselDocument): Promise<void> => {
     setConfirmation({
       show: true,
@@ -615,6 +608,22 @@ export default function VesselDetail({
       annualRenewal: t.annualRenewal,
       receivedDate: doc?.receivedDate
     })
+  }
+  // A custom document is always required and follows its own date
+  const customDocStatus = (t: VesselCustomDocType): DocStatus => {
+    const doc = vesselDocs.find((d) => d.documentTypeId === t.id)
+    return getDocStatus({
+      hasFile: !!doc?.filePath && fileStatus[t.id] !== false,
+      expiryDate: doc?.expiryDate,
+      required: true
+    })
+  }
+  // One count for the Documents tile and the filter buttons
+  const docStatuses = [...docTypes.map(docTypeStatus), ...customDocTypes.map(customDocStatus)]
+  const docCounts = {
+    missing: docStatuses.filter((x) => x === 'missing').length,
+    expired: docStatuses.filter((x) => x === 'expired').length,
+    expiring: docStatuses.filter((x) => x === 'expiring').length
   }
   const docStatusMatches = (f: typeof docTableFilter, st: DocStatus): boolean =>
     f === 'all' ||
@@ -1104,25 +1113,29 @@ export default function VesselDetail({
   }
 
   const handleToggleVesselActive = async (): Promise<void> => {
-    const newStatus = !vesselActive
-    // The vessel's policies follow it: active ones end with it, inactive ones come back with it
-    const follow = dynamicPolicies.filter((p) => p.status === (newStatus ? 'inactive' : 'active'))
+    if (!vesselActive) {
+      // Its inactive policies come back only when ticked
+      if (dynamicPolicies.some((p) => p.status === 'inactive')) setActivating(true)
+      else await applyVesselActive(true, [])
+      return
+    }
+    // The vessel's active policies end with it
+    const follow = dynamicPolicies.filter((p) => p.status === 'active')
     if (follow.length > 0) {
       const list = follow
         .map((p) => [p.policyTypeName, p.policyNumber].filter(Boolean).join(' '))
         .join(', ')
-      const ok = await confirmDialog(
-        newStatus
-          ? `This also makes its inactive policies active again: ${list}. Check afterwards that each one is still in force.`
-          : `This also makes its active policies inactive: ${list}.`,
-        {
-          title: newStatus ? `Set ${vessel.name} active?` : `Set ${vessel.name} inactive?`,
-          confirmLabel: newStatus ? 'Set active' : 'Set inactive'
-        }
-      )
+      const ok = await confirmDialog(`This also makes its active policies inactive: ${list}.`, {
+        title: `Set ${vessel.name} inactive?`,
+        confirmLabel: 'Set inactive'
+      })
       if (!ok) return
     }
-    await window.api.updateVessel(vessel.id, { isActive: newStatus })
+    await applyVesselActive(false)
+  }
+
+  const applyVesselActive = async (newStatus: boolean, policyIds?: string[]): Promise<void> => {
+    await window.api.bulkSetVesselStatus([vessel.id], newStatus, policyIds)
     setVesselActive(newStatus)
     setVessel((v) => ({ ...v, isActive: newStatus }))
     showSuccess(`Vessel is now ${newStatus ? 'ACTIVE' : 'INACTIVE'}`)
@@ -2242,9 +2255,11 @@ export default function VesselDetail({
                                 }
                                 const exp = new Date(expiryDate + 'T00:00:00')
                                 if (exp < today) {
-                                  issues.push(`${dt.name} — EXPIRED (${expiryDate})`)
+                                  issues.push(`${dt.name} — EXPIRED (${formatDate(expiryDate)})`)
                                 } else if (exp <= threshold) {
-                                  issues.push(`${dt.name} — EXPIRING SOON (${expiryDate})`)
+                                  issues.push(
+                                    `${dt.name} — EXPIRING SOON (${formatDate(expiryDate)})`
+                                  )
                                 }
                               }
                             }
@@ -2422,9 +2437,7 @@ export default function VesselDetail({
           <div style={{ flexBasis: '100%' }}>
             <VesselSummaryTiles
               vessel={vessel}
-              docTypes={docTypes}
-              vesselDocs={vesselDocs}
-              customDocTypes={customDocTypes}
+              docs={docCounts}
               dynamicPolicies={dynamicPolicies}
               onOpen={(tab) => {
                 setDetailView(tab)
@@ -2639,7 +2652,7 @@ export default function VesselDetail({
                     {label}
                     {key !== 'all' && (
                       <span className="chip-count">
-                        {docTypes.filter((t) => docStatusMatches(key, docTypeStatus(t))).length}
+                        {docStatuses.filter((x) => docStatusMatches(key, x)).length}
                       </span>
                     )}
                   </button>
@@ -2861,8 +2874,7 @@ export default function VesselDetail({
                             </td>
                             <td>
                               {rowHasFile ? (
-                                <input
-                                  type="date"
+                                <DateInput
                                   title="Click to change received date"
                                   value={
                                     editingReceived[rowKey] !== undefined
@@ -2954,9 +2966,7 @@ export default function VesselDetail({
                                           gap: '6px'
                                         }}
                                       >
-                                        <Calendar size={14} color="var(--text-secondary)" />
-                                        <input
-                                          type="date"
+                                        <DateInput
                                           value={
                                             editingExpiry[rowKey] !== undefined
                                               ? editingExpiry[rowKey]
@@ -3035,9 +3045,7 @@ export default function VesselDetail({
                                 </span>
                               ) : !rowDoc?.expiryDate || rowDoc.expiryDate === '0000-00-00' ? (
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <Calendar size={14} color="var(--text-secondary)" />
-                                  <input
-                                    type="date"
+                                  <DateInput
                                     placeholder="Set expiry"
                                     value={
                                       editingExpiry[rowKey] !== undefined
@@ -3080,9 +3088,7 @@ export default function VesselDetail({
                                 </div>
                               ) : (
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                  <Calendar size={14} color="var(--text-secondary)" />
-                                  <input
-                                    type="date"
+                                  <DateInput
                                     value={
                                       editingExpiry[rowKey] !== undefined
                                         ? editingExpiry[rowKey]
@@ -3205,15 +3211,6 @@ export default function VesselDetail({
                                     >
                                       <FolderOpen size={18} />
                                     </button>
-                                    <button
-                                      onClick={() => handleDuplicateDoc(rowDoc!)}
-                                      className="btn-secondary"
-                                      style={{ padding: '6px' }}
-                                      title="Duplicate Document"
-                                      aria-label="Duplicate document"
-                                    >
-                                      <Copy size={18} />
-                                    </button>
                                     {isExtra ? (
                                       <button
                                         onClick={() => handleDeleteDocById(rowDoc!)}
@@ -3249,6 +3246,8 @@ export default function VesselDetail({
                       ]
                     })}
                     {customDocTypes.map((customType) => {
+                      if (!docStatusMatches(docTableFilter, customDocStatus(customType)))
+                        return null
                       const doc = vesselDocs.find((d) => d.documentTypeId === customType.id)
                       const rowHasFile = !!doc?.filePath
                       const rowExists = fileStatus[customType.id]
@@ -3385,8 +3384,7 @@ export default function VesselDetail({
                           </td>
                           <td>
                             {rowHasFile ? (
-                              <input
-                                type="date"
+                              <DateInput
                                 title="Click to change received date"
                                 value={
                                   editingReceived[customType.id] !== undefined
@@ -3442,9 +3440,7 @@ export default function VesselDetail({
                               </span>
                             ) : (
                               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <Calendar size={14} color="var(--text-secondary)" />
-                                <input
-                                  type="date"
+                                <DateInput
                                   value={
                                     editingExpiry[customType.id] !== undefined
                                       ? editingExpiry[customType.id]
@@ -3783,6 +3779,14 @@ export default function VesselDetail({
         )}
       </div>
 
+      {activating && (
+        <ReactivateVesselsModal
+          vesselIds={[vessel.id]}
+          title={`Set ${vessel.name} active?`}
+          onClose={() => setActivating(false)}
+          onConfirm={(ids) => applyVesselActive(true, ids)}
+        />
+      )}
       {confirmation.show && (
         <ConfirmationModal
           title={confirmation.title}
@@ -5420,9 +5424,8 @@ function DynamicPoliciesView({
                         />
                       )}
                       {c.fieldType === 'date' && (
-                        <input
-                          type="date"
-                          value={(formValues[c.id] as string | number) || ''}
+                        <DateInput
+                          value={String(formValues[c.id] || '')}
                           onChange={(e) =>
                             setFormValues((prev) => ({ ...prev, [c.id]: e.target.value }))
                           }
@@ -5687,7 +5690,7 @@ function formatAuditValue(val: string | null | undefined): string {
   if (!val) return ''
   const num = Number(val)
   if (!isNaN(num) && String(num) === val.trim()) return num.toLocaleString()
-  return val
+  return displayDates(val)
 }
 
 interface TimelineEvent {
@@ -5777,13 +5780,13 @@ function VesselTimeline({
           for (const entry of auditLog) {
             const isAssured = entry.fieldName?.toLowerCase().includes('assured')
             // Already says what happened ("Former Name Removed"): no "changed" after it
-            const isEvent = isAssured || /\bremoved$/i.test(entry.fieldName || '')
+            const isEvent = isAssured || /\b(removed|linked)$/i.test(entry.fieldName || '')
             allEvents.push({
               date: entry.changedAt || '',
               type: 'audit',
               title: isEvent ? entry.fieldName : `${entry.fieldName} changed`,
               subtitle: isEvent
-                ? entry.newValue || entry.oldValue || undefined
+                ? displayDates(entry.newValue || entry.oldValue) || undefined
                 : entry.oldValue && entry.newValue
                   ? `${entry.oldValue} → ${entry.newValue}`
                   : entry.newValue
@@ -5800,11 +5803,26 @@ function VesselTimeline({
 
         // Document uploads
         const allDocTypes = await window.api.getDocumentTypes().catch((): DocumentType[] => [])
-        const docTypeMap = new Map(allDocTypes.map((dt) => [dt.id, dt.name] as const))
+        const customTypes = await window.api
+          .getVesselCustomDocTypes(vesselId)
+          .catch((): VesselCustomDocType[] => [])
+        const docTypeMap = new Map(
+          [...allDocTypes, ...asArray<VesselCustomDocType>(customTypes)].map(
+            (dt) => [dt.id, dt.name] as const
+          )
+        )
         if (Array.isArray(docs)) {
           for (const doc of docs) {
             if (doc.uploadedDate) {
               const docTypeName = docTypeMap.get(doc.documentTypeId) || 'Document'
+              // Its "... linked" entry of the same day says the same: shown once
+              const same = allEvents.findIndex(
+                (ev) =>
+                  ev.type === 'audit' &&
+                  ev.title === `${docTypeName} linked` &&
+                  ev.date.slice(0, 10) === doc.uploadedDate!.slice(0, 10)
+              )
+              if (same >= 0) allEvents.splice(same, 1)
               allEvents.push({
                 date: doc.uploadedDate,
                 type: 'document',
@@ -6160,8 +6178,7 @@ function VesselTimeline({
         <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
           From
         </span>
-        <input
-          type="date"
+        <DateInput
           value={dateFrom}
           onChange={(e) => {
             setDateFrom(e.target.value)
@@ -6180,8 +6197,7 @@ function VesselTimeline({
         <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
           To
         </span>
-        <input
-          type="date"
+        <DateInput
           value={dateTo}
           onChange={(e) => {
             setDateTo(e.target.value)

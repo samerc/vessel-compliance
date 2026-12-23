@@ -1,3 +1,4 @@
+import DateInput from './DateInput'
 import { X } from 'lucide-react'
 
 /** yyyy-mm-dd of a local date (toISOString would shift it to UTC) */
@@ -74,8 +75,7 @@ export default function DateRange({
 }): React.JSX.Element {
   return (
     <div className="date-range" role="group" aria-label={`${label} range`}>
-      <input
-        type="date"
+      <DateInput
         value={from}
         max={to || undefined}
         onChange={(e) => onChange(e.target.value, to)}
@@ -84,8 +84,7 @@ export default function DateRange({
         style={inputStyle}
       />
       <span className="muted">to</span>
-      <input
-        type="date"
+      <DateInput
         value={to}
         min={from || undefined}
         onChange={(e) => onChange(from, e.target.value)}

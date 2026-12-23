@@ -16,10 +16,10 @@ import {
   Eye
 } from 'lucide-react'
 import { useToast } from '../contexts/ToastContext'
-import { formatDateShort, formatDateLong } from '../utils/dateUtils'
+import { formatDate, formatDateLong } from '../utils/dateUtils'
 import { asArray } from '../utils/ipc'
 import { StrMoneyInput } from './quotation-tabs/shared'
-import { Field, Modal, EmptyState } from './ui'
+import { Field, Modal, EmptyState, DateInput } from './ui'
 import { confirmDialog } from './DialogHost'
 import type { WarBreachRecord } from '../../../shared/types'
 
@@ -881,17 +881,15 @@ export default function WarBreachCalculator(): React.JSX.Element {
                     />
                   </Field>
                   <Field label="From">
-                    <input
+                    <DateInput
                       style={dateScheme}
-                      type="date"
                       value={v.periodFrom}
                       onChange={(e) => updateVessel(v.id, 'periodFrom', e.target.value)}
                     />
                   </Field>
                   <Field label="To">
-                    <input
+                    <DateInput
                       style={dateScheme}
-                      type="date"
                       value={v.periodTo}
                       onChange={(e) => updateVessel(v.id, 'periodTo', e.target.value)}
                     />
@@ -1104,7 +1102,7 @@ export default function WarBreachCalculator(): React.JSX.Element {
                       }
                     })()
                     const vesselCount = vessels.filter((v) => v.calc !== null).length
-                    const date = formatDateShort(rec.createdAt)
+                    const date = formatDate(rec.createdAt)
                     const isConfirming = deleteConfirmId === rec.id
                     return (
                       <tr key={rec.id}>

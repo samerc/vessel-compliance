@@ -1843,6 +1843,17 @@ export interface VesselDynamicPolicy {
   renewedByPolicyNumber?: string | null
 }
 
+/** An inactive policy of a vessel being set active again (the user ticks those that come back) */
+export interface InactiveVesselPolicy {
+  id: string
+  vesselId: string
+  vesselName: string
+  policyTypeName: string | null
+  policyNumber: string | null
+  /** YYYY-MM-DD */
+  endDate: string | null
+}
+
 export interface VesselPolicyValue {
   id: string
   policyId: string

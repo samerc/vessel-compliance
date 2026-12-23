@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import type { SicLetterPage, SicOcrLine } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
-import { Badge, SegmentedControl, Field } from './ui'
+import { Badge, SegmentedControl, Field, DateInput } from './ui'
 import { confirmDialog } from './DialogHost'
 import {
   parseLetterHeader,
@@ -1105,11 +1105,7 @@ export default function SicLetterImport({
                 />
               </Field>
               <Field label="Letter date">
-                <input
-                  type="date"
-                  value={letterDate}
-                  onChange={(e) => setLetterDate(e.target.value)}
-                />
+                <DateInput value={letterDate} onChange={(e) => setLetterDate(e.target.value)} />
               </Field>
               <div
                 style={{

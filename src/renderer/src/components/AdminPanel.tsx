@@ -113,7 +113,7 @@ const SECTION_KEYWORDS: Record<string, string> = {
   logRetention: 'activity log cleanup',
   reminders: 'grace annual renewal'
 }
-import { formatDateTime } from '../utils/dateUtils'
+import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
 import { PageHeader, Modal, Field, SaveStatus, useDragSort, DragHandle, moveInArray } from './ui'
 import type { SubTabProps } from '../utils/useRequestedSubTab'
@@ -6750,14 +6750,6 @@ function SanctionsDataSection({
     }
   }
 
-  const formatDate = (d: string | null | undefined): string => {
-    if (!d) return '—'
-    const dt = new Date(d)
-    return isNaN(dt.getTime())
-      ? d
-      : dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-  }
-
   const sourceColors: Record<string, string> = {
     OFAC: '#00aac8',
     EU: '#6464ff',
@@ -6926,7 +6918,7 @@ function SanctionsDataSection({
                   >
                     Last Update
                   </div>
-                  <div style={{ fontWeight: 600 }}>{formatDate(src.updated_at)}</div>
+                  <div style={{ fontWeight: 600 }}>{formatDate(src.updated_at) || '—'}</div>
                 </div>
                 {src.release_date && (
                   <div style={{ gridColumn: '1 / -1' }}>
@@ -6940,7 +6932,7 @@ function SanctionsDataSection({
                     >
                       Release Date
                     </div>
-                    <div style={{ fontWeight: 600 }}>{formatDate(src.release_date)}</div>
+                    <div style={{ fontWeight: 600 }}>{formatDate(src.release_date) || '—'}</div>
                   </div>
                 )}
               </div>

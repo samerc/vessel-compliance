@@ -13,6 +13,7 @@ import type {
   Vessel,
   VesselDocument
 } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
 
 // Home: what needs the user today
 
@@ -51,7 +52,7 @@ function isoDate(d: Date): string {
 function shortDate(s: string): string {
   const d = new Date(s)
   if (isNaN(d.getTime())) return s
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  return formatDate(d)
 }
 
 function greeting(): string {
@@ -468,12 +469,7 @@ export default function HomePage({
       >
         <div>
           <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            {new Date().toLocaleDateString('en-GB', {
-              weekday: 'long',
-              day: 'numeric',
-              month: 'long',
-              year: 'numeric'
-            })}
+            {new Date().toLocaleDateString('en-GB', { weekday: 'long' })} {formatDate(new Date())}
           </div>
           <h1 style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 600 }}>
             {greeting()}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { VesselAssured, VesselDynamicPolicy } from '../../../shared/types'
-import { Combobox, Field, Modal } from './ui'
+import { Combobox, Field, Modal, DateInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
 import { todayIso } from '../utils/policyAssureds'
 
@@ -194,7 +194,7 @@ export function RemoveAssuredModal({
           <>
             <div className="form-grid cols-2">
               <Field label="Ended on" required>
-                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                <DateInput value={endDate} onChange={(e) => setEndDate(e.target.value)} />
               </Field>
               <Field label="Replaced by (optional)">
                 <Combobox
@@ -296,7 +296,7 @@ export function AddAssuredToPoliciesModal({
         </div>
         <div className="form-grid cols-2">
           <Field label="From">
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            <DateInput value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
           </Field>
         </div>
         <PolicyChoices

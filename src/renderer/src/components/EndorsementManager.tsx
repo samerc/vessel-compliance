@@ -15,8 +15,8 @@ import {
 } from 'lucide-react'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-import { Field, Combobox, useDragSort, DragHandle, moveInArray } from './ui'
-import { formatDateShort } from '../utils/dateUtils'
+import { Field, Combobox, useDragSort, DragHandle, moveInArray, DateInput } from './ui'
+import { formatDate } from '../utils/dateUtils'
 import RichTextEditor from './RichTextEditor'
 import ConfirmationModal from './ConfirmationModal'
 import type {
@@ -385,7 +385,7 @@ export default function EndorsementManager({
     const eff = editState.effectiveDate.slice(0, 10)
     if ((inc && eff < inc) || (exp && eff > exp)) {
       const ok = await confirmDialog(
-        `The effective date ${formatDateShort(eff)} is outside the policy period (${formatDateShort(inc)} to ${formatDateShort(exp)}).\n\nSave the endorsement anyway?`,
+        `The effective date ${formatDate(eff)} is outside the policy period (${formatDate(inc)} to ${formatDate(exp)}).\n\nSave the endorsement anyway?`,
         { title: 'Effective date', confirmLabel: 'Save anyway', isDangerous: false }
       )
       if (!ok) return
@@ -887,8 +887,7 @@ export default function EndorsementManager({
           {/* Top fields */}
           <div className="form-grid cols-3" style={{ marginBottom: '16px' }}>
             <Field label="Effective date">
-              <input
-                type="date"
+              <DateInput
                 value={editState.effectiveDate}
                 onChange={(e) => {
                   const newDate = e.target.value
@@ -1384,8 +1383,7 @@ export default function EndorsementManager({
                     >
                       #{i + 1}
                     </span>
-                    <input
-                      type="date"
+                    <DateInput
                       value={inst.dueDate}
                       onChange={(e) =>
                         setEditState((prev) => ({
@@ -1564,7 +1562,7 @@ export default function EndorsementManager({
                 </span>
               )}
               <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                {end.effectiveDate ? formatDateShort(end.effectiveDate) : '—'}
+                {end.effectiveDate ? formatDate(end.effectiveDate) : '—'}
               </span>
               {end.premiumAmount != null && Number(end.premiumAmount) !== 0 && (
                 <span

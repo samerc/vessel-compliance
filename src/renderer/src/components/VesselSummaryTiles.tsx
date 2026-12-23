@@ -1,14 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { resolveEffectivePolicyExpiry } from '../utils/policyUtils'
+import { useEffect, useState } from 'react'
 import type {
-  DocumentType,
   SurveyHistoryRow,
   Vessel,
-  VesselCustomDocType,
-  VesselDocument,
   VesselDynamicPolicy,
   VesselQuotationRow
 } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
 
 // Summary tiles under the vessel header: one per related area, each opens its tab
 
@@ -16,20 +13,17 @@ export type VesselTab = 'documents' | 'policies' | 'quotations' | 'surveys' | 'a
 
 interface Props {
   vessel: Vessel
-  docTypes: DocumentType[]
-  vesselDocs: VesselDocument[]
-  customDocTypes: VesselCustomDocType[]
+  /** The status counts of the Documents tab (same as its filter buttons) */
+  docs: Record<'missing' | 'expired' | 'expiring', number>
   dynamicPolicies: VesselDynamicPolicy[]
   onOpen: (tab: VesselTab) => void
 }
-
-const DAY = 86400000
 
 function fmt(s?: string | null): string {
   if (!s) return ''
   const d = new Date(s)
   if (isNaN(d.getTime())) return s
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  return formatDate(d)
 }
 
 const OPEN_QUOTATION = new Set(['draft', 'sent', 'approved', 'exported'])
@@ -117,9 +111,7 @@ function Tile({
 
 export default function VesselSummaryTiles({
   vessel,
-  docTypes,
-  vesselDocs,
-  customDocTypes,
+  docs,
   dynamicPolicies,
   onOpen
 }: Props): React.JSX.Element {
@@ -141,36 +133,6 @@ export default function VesselSummaryTiles({
     }
   }, [vessel.id])
 
-  // Same rule as the documents tab: required without a file = missing; annual documents
-  // follow the P&I (else H&M) policy end date
-  const docs = useMemo(() => {
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    const soon = new Date(today.getTime() + 30 * DAY)
-    const policyExpiry = resolveEffectivePolicyExpiry(dynamicPolicies)
-    let missing = 0
-    let expired = 0
-    let expiring = 0
-    const types = [
-      ...docTypes,
-      ...customDocTypes.map((c) => ({ id: c.id, required: true, annualRenewal: false }))
-    ]
-    for (const t of types) {
-      const doc = vesselDocs.find((d) => d.documentTypeId === t.id)
-      const required = doc ? doc.required : t.required
-      if (!doc?.filePath) {
-        if (required) missing++
-        continue
-      }
-      const exp = t.annualRenewal && policyExpiry ? policyExpiry : doc.expiryDate
-      if (!exp) continue
-      const e = new Date(exp)
-      if (e < today) expired++
-      else if (e <= soon) expiring++
-    }
-    return { missing, expired, expiring }
-  }, [docTypes, customDocTypes, vesselDocs, dynamicPolicies])
-
   const active = dynamicPolicies.filter((p) => p.status === 'active')
   const openQuotes = (quotations ?? []).filter((q) => OPEN_QUOTATION.has(q.status))
   const openDefects = (surveys ?? []).reduce((n, s) => n + Number(s.openDefects || 0), 0)
@@ -181,7 +143,7 @@ export default function VesselSummaryTiles({
   const docDetail = [
     docs.expired && `${docs.expired} expired`,
     docs.missing && `${docs.missing} missing`,
-    docs.expiring && `${docs.expiring} expiring in 30 days`
+    docs.expiring && `${docs.expiring} expiring in 60 days`
   ]
     .filter(Boolean)
     .join(', ')

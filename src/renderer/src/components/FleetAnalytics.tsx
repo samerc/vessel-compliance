@@ -37,6 +37,7 @@ import { getReportSettings } from '../services/ReportSettingsService'
 import { getFlagClass } from '../utils/countryCodeMap'
 import { isIpcError } from '../utils/ipc'
 import 'flag-icons/css/flag-icons.min.css'
+import { formatDate } from '../utils/dateUtils'
 
 const currentYear = new Date().getFullYear()
 type DocWithAutoTable = jsPDF & { lastAutoTable: { finalY: number } }
@@ -708,7 +709,7 @@ export default function FleetAnalytics(): React.JSX.Element {
       const settings = await getReportSettings()
       const navy: [number, number, number] = [10, 22, 40]
       const accent: [number, number, number] = settings.primaryColor ?? [0, 170, 200]
-      const date = new Date().toLocaleDateString()
+      const date = formatDate(new Date())
       const { jsPDF } = await import('jspdf')
       const autoTable = (await import('jspdf-autotable')).default
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
@@ -999,7 +1000,7 @@ export default function FleetAnalytics(): React.JSX.Element {
         const summaryData = [
           ['Fleet Analytics Report'],
           [],
-          ['Generated:', new Date().toLocaleDateString()],
+          ['Generated:', formatDate(new Date())],
           ['Vessels in Selection:', kpis.total],
           [],
           ['Metric', 'Value'],

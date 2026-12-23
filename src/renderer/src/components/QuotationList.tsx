@@ -38,7 +38,7 @@ import {
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
-import { formatDateOrDash } from '../utils/dateUtils'
+import { formatDate, formatDateOrDash } from '../utils/dateUtils'
 import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
@@ -1298,9 +1298,7 @@ export default function QuotationList({
                     </td>
                     <td>{q.quotationTypeName || '—'}</td>
                     <td className="muted">{q.title || q.coName || '—'}</td>
-                    <td className="muted">
-                      {q.deletedAt ? new Date(q.deletedAt).toLocaleDateString() : '—'}
-                    </td>
+                    <td className="muted">{formatDate(q.deletedAt) || '—'}</td>
                     <td className="muted">{q.deletedByName || '—'}</td>
                     <td style={{ textAlign: 'center' }}>
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'center' }}>

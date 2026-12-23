@@ -73,6 +73,7 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
 import { SanctionsBadge, EmptyState, Modal, Field, SegmentedControl, Tabs } from './ui'
 import { confirmDialog } from './DialogHost'
+import { formatDate } from '../utils/dateUtils'
 
 /** Sanctions screening older than this counts as out of date */
 const SCREENING_MAX_AGE_MS = 182 * 86400000
@@ -918,7 +919,7 @@ export default function EntityDirectory({
     const stale = Date.now() - d.getTime() > SCREENING_MAX_AGE_MS
     return (
       <span style={{ color: stale ? 'var(--warning)' : 'var(--text-secondary)' }}>
-        {d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatDate(d)}
       </span>
     )
   }

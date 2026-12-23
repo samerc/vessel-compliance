@@ -18,12 +18,13 @@ import {
   Database,
   FolderOpen
 } from 'lucide-react'
-import { Modal, Field, Badge, EmptyState, SegmentedControl } from './ui'
+import { Modal, Field, Badge, EmptyState, SegmentedControl, DateInput } from './ui'
 import { useTheme } from '../contexts/ThemeContext'
 import { useToast } from '../contexts/ToastContext'
 import { getReportSettings } from '../services/ReportSettingsService'
 import { isIpcError, type IpcErrorValue } from '../utils/ipc'
 import type { SavedReport, ReportConfig, ReportResultRow } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
 
 // ── Data Source Definitions ─────────────────────────────────────────────────
 
@@ -525,7 +526,7 @@ const NUMBER_FIELDS = new Set([
 function formatCellValue(value: ReportResultRow[string] | undefined, colKey: string): string {
   if (value === null || value === undefined) return ''
   if (colKey === 'isActive') return value ? 'Active' : 'Inactive'
-  if (DATE_FIELDS.has(colKey)) {
+  if (DATE_FIELDS.has(colKey) || /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(String(value))) {
     const d = new Date(value)
     if (!isNaN(d.getTime())) {
       const day = String(d.getDate()).padStart(2, '0')
@@ -931,7 +932,7 @@ export default function ReportBuilder(): React.JSX.Element {
       // Date + row count
       doc.setTextColor(100, 100, 100)
       doc.setFontSize(8)
-      doc.text(`Generated: ${new Date().toLocaleDateString()} | Rows: ${results.length}`, 14, 24)
+      doc.text(`Generated: ${formatDate(new Date())} | Rows: ${results.length}`, 14, 24)
 
       autoTable(doc, {
         head: [headers],
@@ -1304,8 +1305,7 @@ export default function ReportBuilder(): React.JSX.Element {
                       />
                     )}
                     {f.type === 'date' && (
-                      <input
-                        type="date"
+                      <DateInput
                         value={filters[f.key] || ''}
                         onChange={(e) => updateFilter(f.key, e.target.value)}
                       />

@@ -7,7 +7,7 @@ import type {
   DocumentType,
   Vessel
 } from '../../../shared/types'
-import { Badge, Modal, FileDrop } from './ui'
+import { Badge, Modal, FileDrop, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -383,8 +383,7 @@ function FilingReview({
                   </td>
                   <td>
                     {!r.error && r.choice && r.choice !== 'skip' && (
-                      <input
-                        type="date"
+                      <DateInput
                         value={r.expiry}
                         onChange={(e) => setRow(r.path, { expiry: e.target.value })}
                         aria-label={`Expiry date of ${r.name}`}

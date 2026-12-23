@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CalendarClock } from 'lucide-react'
-import { Field, Modal } from './ui'
+import { Field, Modal, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
 import { localTodayISO } from '../../../shared/renewal'
@@ -86,9 +86,8 @@ export default function DocumentDatesModal({
       </p>
       <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <Field label="Received" htmlFor="doc-dates-received">
-          <input
+          <DateInput
             id="doc-dates-received"
-            type="date"
             value={received}
             onChange={(e) => setReceived(e.target.value)}
             min="1900-01-01"
@@ -104,9 +103,8 @@ export default function DocumentDatesModal({
               : 'Leave empty if it does not expire'
           }
         >
-          <input
+          <DateInput
             id="doc-dates-expiry"
-            type="date"
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
             min="1900-01-01"

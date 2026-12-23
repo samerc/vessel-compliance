@@ -126,11 +126,6 @@ const countsAsCompliant = (
 ): boolean =>
   !!doc?.filePath && !isExpired(annualRenewal ? policyExpiry || doc.expiryDate : doc.expiryDate)
 
-const dateOnly = (dateStr: string | null | undefined): string => {
-  if (!dateStr) return ''
-  return dateStr.split('T')[0]
-}
-
 export const ReportService = {
   exportVesselToExcel: async (vessel: Vessel, docTypes: DocumentType[], docs: VesselDocument[]) => {
     const complianceData: ExcelRow[] = []
@@ -153,7 +148,7 @@ export const ReportService = {
         const resolvedExpiry = type.annualRenewal
           ? effectiveExpiry || doc?.expiryDate
           : doc?.expiryDate
-        const expiryToShow = !!doc?.filePath && resolvedExpiry ? dateOnly(resolvedExpiry) : 'N/A'
+        const expiryToShow = !!doc?.filePath && resolvedExpiry ? formatDate(resolvedExpiry) : 'N/A'
 
         complianceData.push({
           'Document Name': type.name + (!isRequired ? ' (Optional)' : ''),
@@ -164,7 +159,7 @@ export const ReportService = {
             type.annualRenewal,
             doc?.receivedDate
           ),
-          'Date of Receipt': doc?.receivedDate || 'N/A',
+          'Date of Receipt': formatDate(doc?.receivedDate) || 'N/A',
           'Expiry Date': expiryToShow,
           'Uploaded Date': doc?.uploadedDate ? formatDate(doc.uploadedDate) : 'N/A'
         })
@@ -181,8 +176,8 @@ export const ReportService = {
         'Document Name': `${customType.name} (Custom)`,
         Description: customType.description || '',
         Status: getExcelDocStatus(!!vDoc?.filePath, vDoc?.expiryDate),
-        'Date of Receipt': vDoc?.receivedDate || 'N/A',
-        'Expiry Date': vDoc?.expiryDate || 'N/A',
+        'Date of Receipt': formatDate(vDoc?.receivedDate) || 'N/A',
+        'Expiry Date': formatDate(vDoc?.expiryDate) || 'N/A',
         'Uploaded Date': vDoc?.uploadedDate ? formatDate(vDoc.uploadedDate) : 'N/A'
       })
     })
@@ -401,7 +396,8 @@ export const ReportService = {
         const resolvedExpiry = type.annualRenewal
           ? effectiveExpiry || vDoc?.expiryDate
           : vDoc?.expiryDate
-        const pdfExpiryToShow = !!vDoc?.filePath && resolvedExpiry ? dateOnly(resolvedExpiry) : '-'
+        const pdfExpiryToShow =
+          !!vDoc?.filePath && resolvedExpiry ? formatDate(resolvedExpiry) : '-'
 
         tableData.push([
           type.name + (!isRequired ? ' (Optional)' : ''),
@@ -422,7 +418,7 @@ export const ReportService = {
         `${customType.name} (Custom)`,
         customType.description || '',
         getDocStatus(!!vDoc?.filePath, vDoc?.expiryDate),
-        vDoc?.expiryDate || '-'
+        formatDate(vDoc?.expiryDate) || '-'
       ])
     })
 
@@ -690,7 +686,8 @@ export const ReportService = {
           const resolvedExpiry = type.annualRenewal
             ? effectiveExpiry || doc?.expiryDate
             : doc?.expiryDate
-          const expiryToShow = !!doc?.filePath && resolvedExpiry ? dateOnly(resolvedExpiry) : 'N/A'
+          const expiryToShow =
+            !!doc?.filePath && resolvedExpiry ? formatDate(resolvedExpiry) : 'N/A'
 
           data.push({
             Vessel: v.name,
@@ -703,7 +700,7 @@ export const ReportService = {
               type.annualRenewal,
               doc?.receivedDate
             ),
-            'Date of Receipt': doc?.receivedDate || 'N/A',
+            'Date of Receipt': formatDate(doc?.receivedDate) || 'N/A',
             'Expiry Date': expiryToShow
           })
         }
@@ -997,7 +994,8 @@ export const ReportService = {
           const resolvedExpiry = type.annualRenewal
             ? effectiveExpiry || vDoc?.expiryDate
             : vDoc?.expiryDate
-          const fleetPdfExpiry = !!vDoc?.filePath && resolvedExpiry ? dateOnly(resolvedExpiry) : '-'
+          const fleetPdfExpiry =
+            !!vDoc?.filePath && resolvedExpiry ? formatDate(resolvedExpiry) : '-'
 
           tableData.push([
             v.name,

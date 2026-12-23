@@ -79,13 +79,14 @@ import {
   clearMasterDataCache,
   masterData
 } from './quotation-tabs/masterDataCache'
-import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox } from './ui'
+import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox, DateInput } from './ui'
 import { ScreeningBadge } from './ScreeningPanel'
 import { ReadOnlyContext } from '../contexts/ReadOnlyContext'
 import { ok, asArray } from '../utils/ipc'
 import { hullConditionsMissingAmount } from '../utils/hullConditionAmounts'
 import { confirmDialog } from './DialogHost'
 import { isPiLike, textsForType } from '../../../shared/quotationTypes'
+import { formatDate } from '../utils/dateUtils'
 
 // A safeHandle IPC call resolved with { error, message } instead of the value
 const hasIpcError = (r: unknown): boolean =>
@@ -1667,7 +1668,7 @@ export default function QuotationEditor({
                         <span style={{ fontWeight: 600 }}>{entry.toStepName}</span>
                       </div>
                       <div style={{ color: 'var(--text-secondary)' }}>
-                        {entry.username} · {new Date(entry.createdAt).toLocaleDateString()}
+                        {entry.username} · {formatDate(entry.createdAt)}
                         {entry.comment ? ` · "${entry.comment}"` : ''}
                       </div>
                     </div>
@@ -1814,8 +1815,7 @@ export default function QuotationEditor({
           {/* Date + Currency inline */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: '8px' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Date:</span>
-            <input
-              type="date"
+            <DateInput
               value={q.quotationDate || ''}
               onChange={(e) => {
                 setQ((prev) => ({ ...prev, quotationDate: e.target.value }))

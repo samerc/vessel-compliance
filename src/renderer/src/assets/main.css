@@ -1473,6 +1473,54 @@ body.density-spacious .glass-card {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
+/* ===== Date field, always dd/mm/yyyy (ui/DateInput) ===== */
+.date-input {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.field > .date-input {
+  display: flex;
+  width: 100%;
+}
+.date-input > input[type='text'] {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-right: 28px !important;
+  font-variant-numeric: tabular-nums;
+}
+.date-input-button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  padding: 4px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.date-input-button:hover {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+/* Only its calendar is used, opened from the button */
+.date-input-picker {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  padding: 0;
+  border: none;
+}
+
 /* ===== From / to date filter (ui/DateRange) ===== */
 .date-range {
   display: inline-flex;

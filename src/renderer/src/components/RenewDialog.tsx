@@ -4,6 +4,7 @@ import { Modal, Spinner, Badge } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { confirmDialog } from './DialogHost'
 import type { RenewalChoice, RenewalPlan, RenewalVesselPlan } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
 
 interface Props {
   vesselId: string
@@ -346,11 +347,5 @@ function RenewRow({
 }
 
 function fmtDate(iso: string): string {
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
-  if (!y || !m || !d) return iso
-  return new Date(y, m - 1, d).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric'
-  })
+  return formatDate(iso) || iso
 }

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { FileNode } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
-import { formatDateShort } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import { Modal, Field } from './ui'
 
 // ---------------------------------------------------------------------------
@@ -33,10 +33,6 @@ const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const formatDate = (iso?: string): string => {
-  return formatDateShort(iso) || ''
 }
 
 /** safeHandle returns `{ error: true, message }` instead of throwing; null when the call succeeded. */

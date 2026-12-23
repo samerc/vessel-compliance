@@ -233,7 +233,7 @@ export default function ConditionSurveyList({ onNavigateToVessel }: Props): Reac
       Vessel: vesselMap.get(s.vesselId)?.name || '',
       IMO: vesselMap.get(s.vesselId)?.imoNumber || '',
       Reference: s.reference || '',
-      Date: s.surveyDate,
+      Date: formatDate(s.surveyDate),
       Type: s.surveyType || '',
       Surveyor: surveyorMap.get(s.surveyorId)?.companyName || '',
       Location: s.location || '',

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-import { formatDateShort } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
@@ -258,8 +258,8 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
 
   const formatPeriod = (inception?: string | null, expiry?: string | null): string => {
     if (!inception && !expiry) return '-'
-    const i = inception ? formatDateShort(inception) : '?'
-    const e = expiry ? formatDateShort(expiry) : '?'
+    const i = inception ? formatDate(inception) : '?'
+    const e = expiry ? formatDate(expiry) : '?'
     return `${i} - ${e}`
   }
 
@@ -624,7 +624,7 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                     )}
                     {visibleSet.has('converted') && (
                       <td className="muted" style={{ whiteSpace: 'nowrap' }}>
-                        {p.createdAt ? formatDateShort(p.createdAt) : '-'}
+                        {p.createdAt ? formatDate(p.createdAt) : '-'}
                       </td>
                     )}
                     {visibleSet.has('exported') && (
@@ -635,7 +635,7 @@ export default function PolicyList({ onSelectPolicy }: PolicyListProps): React.J
                         }}
                       >
                         {p.exportedAt ? (
-                          formatDateShort(p.exportedAt)
+                          formatDate(p.exportedAt)
                         ) : (
                           <span style={{ fontStyle: 'italic' }}>Not exported</span>
                         )}

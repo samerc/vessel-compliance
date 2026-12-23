@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
 import { Feature, NavTarget, searchFeatures } from '../features'
+import { formatDate } from '../utils/dateUtils'
 
 // Shown when the box is empty (those the user can use)
 const SUGGESTED = [
@@ -578,7 +579,7 @@ export default function GlobalSearch({
                       </div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
                         {q.quotationTypeName || q.quotationTypeCode}
-                        {q.quotationDate ? ` — ${q.quotationDate}` : ''}
+                        {q.quotationDate ? ` — ${formatDate(q.quotationDate)}` : ''}
                       </div>
                     </div>
                   </div>

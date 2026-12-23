@@ -27,7 +27,7 @@ import { asArray, ok } from '../utils/ipc'
 import { sanitizeHtml } from '../utils/sanitize'
 import { findMissingDocTypes } from './quotation-tabs/subjectivityDefaults'
 import { masterData } from './quotation-tabs/masterDataCache'
-import { CheckList, Field, Modal } from './ui'
+import { CheckList, Field, Modal, DateInput } from './ui'
 
 // The email that goes out with the signed documents: the parts are ticked, the preview shows the
 // message, and the button opens it in Outlook. The user adds the recipients and sends it there.
@@ -322,9 +322,8 @@ export default function SignedScanEmail({
           <Part title="Premium payment" on={premiumOn} onToggle={setPremiumOn}>
             <div className="form-grid">
               <Field label="First instalment due" htmlFor="scan-mail-first">
-                <input
+                <DateInput
                   id="scan-mail-first"
-                  type="date"
                   value={first}
                   onChange={(e) => {
                     setFirst(e.target.value)
@@ -353,8 +352,7 @@ export default function SignedScanEmail({
                 {dates.map((d, i) => (
                   <label key={i}>
                     <span className="muted">{i + 1}</span>
-                    <input
-                      type="date"
+                    <DateInput
                       aria-label={`Instalment ${i + 1} due`}
                       value={d}
                       onChange={(e) =>

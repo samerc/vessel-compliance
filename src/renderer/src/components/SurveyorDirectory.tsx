@@ -30,7 +30,7 @@ import {
 } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-import { formatDateShort } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
@@ -1167,7 +1167,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
                               fontWeight: 600
                             }}
                           >
-                            {formatDateShort(survey.surveyDate)}
+                            {formatDate(survey.surveyDate)}
                           </span>
                           {survey.reference && (
                             <span

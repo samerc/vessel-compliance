@@ -11,6 +11,7 @@ import type {
   VesselDocument
 } from '../../../shared/types'
 import { effectiveDocExpiry, getDocStatus } from './docStatus'
+import { formatDate } from './dateUtils'
 
 /** One row of the Document Alerts tab */
 export interface DocAlert {
@@ -257,7 +258,7 @@ export function buildDocAlerts(
       id: `endorsement-${e.surveyId}`,
       vesselId: e.vesselId,
       vessel: e.vesselName || 'Unknown',
-      document: `Endorsement (${e.surveyType || 'Survey'}${e.surveyDate ? ` - ${e.surveyDate}` : ''})`,
+      document: `Endorsement (${e.surveyType || 'Survey'}${e.surveyDate ? ` - ${formatDate(e.surveyDate)}` : ''})`,
       category: 'endorsement',
       type: 'missing',
       date: date || '-',

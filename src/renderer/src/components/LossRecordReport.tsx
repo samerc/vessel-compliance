@@ -3,7 +3,7 @@ import type { RowInput, Styles } from 'jspdf-autotable'
 import { FileText, X, AlertCircle } from 'lucide-react'
 import { FileDrop, Field } from './ui'
 import { getReportSettings, tintColor } from '../services/ReportSettingsService'
-import { formatDateShort, formatDate } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import type { ReportSettings, Vessel, VesselAssured } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { asArray } from '../utils/ipc'
@@ -185,7 +185,7 @@ function withManual(p: VesselParticulars, m?: ManualParticulars): VesselParticul
 function excelSerialToDate(serial: number): string {
   // Excel date serial: days since 1900-01-01, with Lotus 123 leap-year bug correction
   const date = new Date((serial - 25569) * 86400 * 1000)
-  return formatDateShort(date)
+  return formatDate(date)
 }
 
 /** -$39,813.00: the minus goes before the currency sign */

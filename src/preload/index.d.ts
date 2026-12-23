@@ -2388,7 +2388,15 @@ export interface Api {
 
   // Bulk Operations
   bulkAssignFleet: (vesselIds: string[], fleetId: string) => Promise<void>
-  bulkSetVesselStatus: (vesselIds: string[], isActive: boolean) => Promise<void>
+  /** Setting active: `restorePolicyIds` = the inactive policies that become active again */
+  bulkSetVesselStatus: (
+    vesselIds: string[],
+    isActive: boolean,
+    restorePolicyIds?: string[]
+  ) => Promise<void>
+  getInactiveVesselPolicies: (
+    vesselIds: string[]
+  ) => Promise<import('../shared/types').InactiveVesselPolicy[]>
   bulkDeleteEntities: (entityIds: string[]) => Promise<number>
 
   // Report Builder

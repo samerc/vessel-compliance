@@ -34,6 +34,7 @@ import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import SignedScanEmail from './SignedScanEmail'
 import { EmptyState, Modal } from './ui'
+import { formatDateTime } from '../utils/dateUtils'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -169,12 +170,7 @@ function ScanPicker({
               {files.map((f) => (
                 <tr key={f.name} className="clickable" onClick={() => onOpen(f)}>
                   <td>{f.name}</td>
-                  <td>
-                    {new Date(f.modified).toLocaleString('en-GB', {
-                      dateStyle: 'medium',
-                      timeStyle: 'short'
-                    })}
-                  </td>
+                  <td>{formatDateTime(new Date(f.modified))}</td>
                   <td className="num">{(f.size / 1024 / 1024).toFixed(1)} MB</td>
                   <td style={{ textAlign: 'right' }}>
                     <button

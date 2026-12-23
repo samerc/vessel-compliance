@@ -47,6 +47,7 @@ import {
   policyNumberCode,
   policyNumberCodeError
 } from '../../../shared/policyNumber'
+import { formatDate } from '../utils/dateUtils'
 
 // ── Loaders shared by a tab's mount effect and its reload-after-save handlers ──
 
@@ -2580,7 +2581,7 @@ function SignaturesTab({
                       marginTop: '2px'
                     }}
                   >
-                    {sig.fileName} &middot; uploaded {new Date(sig.uploadedAt).toLocaleDateString()}
+                    {sig.fileName} &middot; uploaded {formatDate(sig.uploadedAt)}
                   </div>
                 )}
               </div>

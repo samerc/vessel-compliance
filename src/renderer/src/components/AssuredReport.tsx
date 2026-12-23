@@ -6,6 +6,7 @@ import { useToast } from '../contexts/ToastContext'
 import { getReportSettings } from '../services/ReportSettingsService'
 import type { jsPDF } from 'jspdf'
 import type { CellHookData } from 'jspdf-autotable'
+import { formatDate } from '../utils/dateUtils'
 
 type DocWithAutoTable = jsPDF & { lastAutoTable: { finalY: number } }
 
@@ -241,7 +242,7 @@ export default function AssuredReport(): React.JSX.Element {
         doc.line(margin, ph - 12, pw - margin, ph - 12)
         doc.setFontSize(7)
         doc.setTextColor(140)
-        doc.text(`Generated ${new Date().toLocaleDateString()}`, margin, ph - 7)
+        doc.text(`Generated ${formatDate(new Date())}`, margin, ph - 7)
         doc.text(s.companyName || '', pw / 2, ph - 7, { align: 'center' })
         doc.text(`Page ${pageNum} / ${totalPages}`, pw - margin, ph - 7, { align: 'right' })
       }

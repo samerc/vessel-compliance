@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { Quotation, QuotationNote } from '../../../../shared/types'
 import { useAuth } from '../../contexts/AuthContext'
 import { confirmDialog } from '../DialogHost'
+import { formatDate } from '../../utils/dateUtils'
 
 export default function NotesTab({
   quotation,
@@ -205,7 +206,7 @@ export default function NotesTab({
     if (diffMin < 60) return `${diffMin}m ago`
     const diffHour = Math.floor(diffMin / 60)
     if (diffHour < 24) return `${diffHour}h ago`
-    return d.toLocaleDateString()
+    return formatDate(d)
   }
 
   return (

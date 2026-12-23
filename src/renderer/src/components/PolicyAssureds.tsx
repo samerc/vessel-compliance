@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Plus, RefreshCw, X } from 'lucide-react'
 import type { AssuredRole, VesselPolicyAssured } from '../../../shared/types'
-import { Combobox, Field } from './ui'
+import { Combobox, Field, DateInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
 import { asArray } from '../utils/ipc'
 import { dayBefore, invertedAssuredDates, isCareOfRole, todayIso } from '../utils/policyAssureds'
@@ -239,16 +239,14 @@ export function PolicyAssuredsEditor({
                   <td style={{ fontWeight: 500 }}>{r.entityName}</td>
                   <td className="muted">{r.role}</td>
                   <td>
-                    <input
-                      type="date"
+                    <DateInput
                       aria-label={`From date of ${r.entityName}`}
                       value={r.fromDate || ''}
                       onChange={(e) => patch(r.id, 'fromDate', e.target.value)}
                     />
                   </td>
                   <td>
-                    <input
-                      type="date"
+                    <DateInput
                       aria-label={`To date of ${r.entityName}`}
                       value={r.toDate || ''}
                       onChange={(e) => patch(r.id, 'toDate', e.target.value)}
@@ -302,11 +300,7 @@ export function PolicyAssuredsEditor({
                 {entityPicker(changeText, setChangeText, setChangeEntity, 'New company')}
               </Field>
               <Field label="From">
-                <input
-                  type="date"
-                  value={changeDate}
-                  onChange={(e) => setChangeDate(e.target.value)}
-                />
+                <DateInput value={changeDate} onChange={(e) => setChangeDate(e.target.value)} />
               </Field>
               {changeTooEarly(row) && (
                 <div

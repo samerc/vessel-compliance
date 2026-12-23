@@ -28,15 +28,7 @@ export function formatDateTime(dateStr: string | Date | null | undefined): strin
   return `${day}/${month}/${year} ${hours}:${mins}`
 }
 
-/** 16 Mar 2026 — short display with month name */
-export function formatDateShort(dateStr: string | Date | null | undefined): string {
-  if (!dateStr) return ''
-  const d = typeof dateStr === 'string' ? new Date(dateStr) : dateStr
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-}
-
-/** May 1, 2026 — long display with full month name, no leading zero on day */
+/** May 1, 2026 — the wording of issued documents (quotations, statements), not for screens */
 export function formatDateLong(dateStr: string | Date | null | undefined): string {
   if (!dateStr) return ''
   let d: Date
@@ -55,9 +47,9 @@ export function formatDateLong(dateStr: string | Date | null | undefined): strin
   return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
 }
 
-/** 16 Mar 2026 or '-' — short display with dash fallback for empty values */
+/** dd/mm/yyyy or '-' for an empty value */
 export function formatDateOrDash(dateStr: string | Date | null | undefined): string {
-  return formatDateShort(dateStr) || '-'
+  return formatDate(dateStr) || '-'
 }
 
 /** YYYY-MM-DD — ISO format for filenames and storage */

@@ -15,12 +15,13 @@ import {
 import { ActivityLogEntry, ActivityLogFilters } from '../../../shared/types'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import { formatDateTime } from '../utils/dateUtils'
+import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { getReportSettings } from '../services/ReportSettingsService'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { PageHeader, EmptyState, DateRange } from './ui'
 import { confirmDialog } from './DialogHost'
+import { displayDates } from '../../../shared/displayDates'
 
 const ACTION_COLORS: Record<string, { bg: string; color: string }> = {
   CREATE: { bg: 'rgba(16,185,129,0.15)', color: '#10b981' },
@@ -74,6 +75,12 @@ const openableType = (t?: string | null): string | null =>
     : t === 'policy' || t === 'policy_document'
       ? 'policy'
       : null
+
+/** Dates in the details read dd/mm/yyyy */
+const withDisplayDates = (e: ActivityLogEntry): ActivityLogEntry => ({
+  ...e,
+  details: displayDates(e.details) || undefined
+})
 
 export default function ActivityLog(): React.JSX.Element {
   const { hasPermission } = useAuth()
@@ -185,7 +192,7 @@ function ActivityLogView(): React.JSX.Element {
         const result = await window.api.activityGetLog(filters)
         if (!alive) return
         if (result && Array.isArray(result.data)) {
-          setEntries(result.data)
+          setEntries(result.data.map(withDisplayDates))
           setTotal(result.total)
           setTotalPages(result.totalPages)
         } else {
@@ -241,7 +248,7 @@ function ActivityLogView(): React.JSX.Element {
       if (search) filters.search = search
 
       const result = await window.api.activityGetLog(filters)
-      const allEntries: ActivityLogEntry[] = result?.data || []
+      const allEntries = (result?.data || []).map(withDisplayDates)
       if (allEntries.length === 0) {
         showError('No entries to export')
         return
@@ -264,7 +271,9 @@ function ActivityLogView(): React.JSX.Element {
       doc.setFont('helvetica', 'normal')
       doc.text('Activity Audit Report', pageW - 14, 10, { align: 'right' })
       const rangeLabel =
-        dateFrom || dateTo ? `${dateFrom || 'Start'} to ${dateTo || 'Present'}` : 'All Time'
+        dateFrom || dateTo
+          ? `${formatDate(dateFrom) || 'Start'} to ${formatDate(dateTo) || 'Present'}`
+          : 'All Time'
       doc.text(rangeLabel, pageW - 14, 16, { align: 'right' })
 
       const tableData = allEntries.map((e) => [
@@ -288,7 +297,7 @@ function ActivityLogView(): React.JSX.Element {
 
       // Footer on each page
       const pageCount = doc.getNumberOfPages()
-      const now = new Date().toLocaleDateString()
+      const now = formatDate(new Date())
       for (let i = 1; i <= pageCount; i++) {
         doc.setPage(i)
         const pageH = doc.internal.pageSize.getHeight()
@@ -326,7 +335,7 @@ function ActivityLogView(): React.JSX.Element {
         Action: e.action || '',
         Module: e.module || '',
         Entity: e.entityName || '',
-        Details: e.details || ''
+        Details: displayDates(e.details) || ''
       }))
       const XLSX = (await import('xlsx-js-style')).default
       const ws = XLSX.utils.json_to_sheet(rows)

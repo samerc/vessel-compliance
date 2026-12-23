@@ -26,7 +26,7 @@ import { formatDate, formatDateTime } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { PageHeader, Modal } from './ui'
+import { PageHeader, Modal, DateInput } from './ui'
 import RenewDialog from './RenewDialog'
 import type { PolicyRenewalRow, PolicyRenewalNote, RenewalStatusType } from '../../../shared/types'
 
@@ -685,12 +685,12 @@ export default function PolicyRenewals({
       Fleet: r.fleetName || '-',
       'Policy Type': r.policyTypeName,
       'Policy Number': r.policyNumber || '',
-      'End Date': r.endDate || '',
+      'End Date': formatDate(r.endDate),
       Premium: r.premium != null ? Number(r.premium) : '',
       Currency: r.currency || 'USD',
       'Days Until Expiry': r.endDate ? daysUntil(r.endDate) : '',
       'Renewal Status': r.renewalStatusName || '',
-      'Quotation Sent': r.quotationSentDate || '',
+      'Quotation Sent': formatDate(r.quotationSentDate),
       Notes: notesByKey.get(`${r.id}::${r.policyNumber || ''}`) || ''
     }))
     const XLSX = (await import('xlsx-js-style')).default
@@ -931,8 +931,7 @@ export default function PolicyRenewals({
       )}
       {rnVisSet.has('quotSent') && (
         <td>
-          <input
-            type="date"
+          <DateInput
             value={
               editingQuotDate[r.id] !== undefined
                 ? editingQuotDate[r.id]

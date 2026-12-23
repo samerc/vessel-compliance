@@ -3,7 +3,7 @@ import { Receipt, Vessel, VesselAssured, ReceiptInput } from '../../../shared/ty
 import { isIpcError } from '../utils/ipc'
 import { useToast } from '../contexts/ToastContext'
 import { confirmDialog } from './DialogHost'
-import { PageHeader, EmptyState, Modal, Field, Spinner, Combobox, DateRange } from './ui'
+import { PageHeader, EmptyState, Modal, Field, Spinner, Combobox, DateRange, DateInput } from './ui'
 import { ordinal, formatReceiptAmount } from '../services/receiptFormat'
 import { numberToWords } from '../utils/numberToWords'
 import { useAuth } from '../contexts/AuthContext'
@@ -869,7 +869,7 @@ function ReceiptModal({
           </div>
         </Field>
         <Field label="Date">
-          <input type="date" value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} />
+          <DateInput value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} />
         </Field>
 
         {/* Vessel */}

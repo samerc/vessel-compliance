@@ -346,6 +346,8 @@ async function assignRegistryNumberLocked(
 
 // Force hardware acceleration even over Remote Desktop (RDP)
 // RDP disables GPU by default, causing fuzzy SVG/text rendering
+// Dates written with the default format read dd/mm/yyyy
+app.commandLine.appendSwitch('lang', 'en-GB')
 app.commandLine.appendSwitch('enable-gpu-rasterization')
 app.commandLine.appendSwitch('enable-zero-copy')
 app.commandLine.appendSwitch('ignore-gpu-blocklist')
@@ -489,7 +491,7 @@ async function linkVesselDocument(
     input.filePath || ''
   )
   const doc = { ...input, filePath: input.filePath ? named.filePath : input.filePath }
-  const replaced = await db.upsertVesselDocument(doc, user.username)
+  const { previous, changed } = await db.upsertVesselDocument(doc, user.username)
   const [vDocRows] = await db.pool!.query<RowDataPacket[]>(
     'SELECT name FROM vessels WHERE id = ?',
     [doc.vesselId]
@@ -511,14 +513,16 @@ async function linkVesselDocument(
     details: `Uploaded ${docTypeName} for vessel ${vDocName}`
   }).catch(() => {})
   // The earlier file stays in the document's history; the Activity tab shows the change
-  if (replaced)
-    db.addVesselAuditEntry(
-      doc.vesselId,
-      `${docTypeName} file`,
-      basename(replaced),
-      doc.filePath ? basename(doc.filePath) : 'unlinked',
-      user.username
-    ).catch(() => {})
+  if (changed)
+    await db
+      .addVesselAuditEntry(
+        doc.vesselId,
+        previous ? `${docTypeName} file` : `${docTypeName} linked`,
+        previous ? basename(previous) : null,
+        doc.filePath ? basename(doc.filePath) : 'unlinked',
+        user.username
+      )
+      .catch(() => {})
   return { filePath: doc.filePath, renameError: named.renameError }
 }
 
@@ -8876,10 +8880,33 @@ app.whenReady().then(() => {
     }
   })
 
-  safeHandle('bulk:setVesselStatus', async (event, vesselIds: string[], isActive: boolean) => {
-    await requirePermission(event, 'vessels:edit')
-    await db.bulkSetVesselStatus(vesselIds, isActive)
+  safeHandle('db:getInactiveVesselPolicies', (event, vesselIds: string[]) => {
+    requireSession(event)
+    return db.getInactiveVesselPolicies(Array.isArray(vesselIds) ? vesselIds : [])
   })
+  safeHandle(
+    'bulk:setVesselStatus',
+    async (event, vesselIds: string[], isActive: boolean, restorePolicyIds?: string[]) => {
+      const user = await requirePermission(event, 'vessels:edit')
+      const changed = await db.bulkSetVesselStatus(
+        vesselIds,
+        isActive,
+        user.username,
+        restorePolicyIds
+      )
+      for (const v of changed)
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'UPDATE',
+          module: 'Vessels',
+          entityType: 'vessel',
+          entityId: v.id,
+          entityName: v.name,
+          details: `Updated vessel ${v.name}: ${isActive ? 'Activated' : 'Deactivated'}`
+        }).catch(() => {})
+    }
+  )
 
   safeHandle('bulk:deleteEntities', async (event, entityIds: string[]) => {
     await requirePermission(event, 'entities:delete')
