@@ -264,6 +264,22 @@ function premiumOf(text: string): string | null {
   return n > 0 ? `${n}|${cur}` : null
 }
 
+/** "USD 50,000": the yearly premium a pro-rata premium comes from */
+function annualPremiumOf(text: string): string | null {
+  const m = new RegExp(
+    `Pro[-\\s]{0,2}Rata\\W{0,3}(?:of\\s+)?${CURRENCY}\\s?([\\d,]+(?:\\.\\d\\d)?)\\s*per\\s+(?:annum|year)`,
+    'i'
+  ).exec(text)
+  if (!m || !/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d)?$/.test(m[2])) return null
+  const cur = /US/i.test(m[1]) ? 'USD' : /EUR|€/i.test(m[1]) ? 'EUR' : 'GBP'
+  const n = Number(m[2].replace(/,/g, ''))
+  return n > 0 ? `${cur} ${n.toLocaleString('en-US')}` : null
+}
+
+/** For the notes of the policy record: its premium is the pro-rata one */
+export const annualPremiumNote = (v: ScanValues | null): string =>
+  v?.annualPremium ? `Annual premium: ${v.annualPremium} (the premium here is pro-rata)` : ''
+
 function instalmentsOf(text: string): string | null {
   const dates = findDates(text)
   const near = (re: RegExp): string[] =>
@@ -283,6 +299,8 @@ export interface ScanValues {
   instalments: string[]
   /** The policy speaks of an increased value: its premium may be the total of two */
   increasedValue: boolean
+  /** "(Pro-Rata USD 50,000 per annum)" beside the premium of a policy shorter than a year */
+  annualPremium: string | null
 }
 
 /** Period, premium and due dates, from the policy and its debit advice (never the credit advice) */
@@ -303,7 +321,8 @@ export function readScanValues(pages: ScanPageReading[]): ScanValues {
     premium: premium ? Number(premium[0]) : null,
     currency: premium?.[1] || null,
     instalments: agreed(money.map(instalmentsOf))?.split('|') || [],
-    increasedValue: money.some((t) => /\bincreased\s+value\b/i.test(t))
+    increasedValue: money.some((t) => /\bincreased\s+value\b/i.test(t)),
+    annualPremium: agreed(money.map(annualPremiumOf))
   }
 }
 

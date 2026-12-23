@@ -85,6 +85,7 @@ export default function ScanPolicyForm({
       {s?.last && (
         <p className="muted" style={{ margin: '0 0 10px', fontSize: '0.82rem' }}>
           Last policy: {s.last.policyNumber} ({periodOfRecord(s.last)})
+          {s.last.notes?.trim() && ` · Notes: ${s.last.notes.trim()}`}
         </p>
       )}
       <div className="form-grid">
@@ -291,6 +292,21 @@ export default function ScanPolicyForm({
                 />
               </div>
             </div>
+          </Field>
+        )}
+        {s && (
+          <Field
+            label="Notes"
+            span="all"
+            hint={s.notes && edits.notes === undefined ? 'Read from the scan' : undefined}
+          >
+            <textarea
+              aria-label="Notes"
+              rows={2}
+              style={{ resize: 'vertical' }}
+              value={edits.notes ?? s.notes}
+              onChange={(e) => onEdit({ notes: e.target.value })}
+            />
           </Field>
         )}
       </div>

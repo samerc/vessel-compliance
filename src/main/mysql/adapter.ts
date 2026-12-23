@@ -17382,6 +17382,16 @@ export class MySQLAdapter {
     }[]
   }
 
+  /** Adds a line to the notes of a policy record, unless they already have it */
+  async addVesselPolicyNoteLine(vesselPolicyId: string, line: string): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.pool.execute(
+      `UPDATE vessel_dynamic_policies SET notes = CONCAT_WS('\n', NULLIF(notes, ''), ?)
+        WHERE id = ? AND (notes IS NULL OR LOCATE(?, notes) = 0)`,
+      [line, vesselPolicyId, line]
+    )
+  }
+
   /** Writes values only where the record has none; every other value stays as it is */
   async fillVesselPolicyValues(vesselPolicyId: string, fill: SignedScanFill[]): Promise<void> {
     if (!this.pool) throw new Error('DB not connected')

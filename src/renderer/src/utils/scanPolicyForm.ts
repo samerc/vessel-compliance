@@ -6,7 +6,7 @@ import type {
 } from '../../../shared/types'
 import type { SignedScanNewPolicy } from '../../../shared/signedScan'
 import type { ScanPageReading, ScanValues } from '../../../shared/scanReading'
-import { readScanValues } from '../../../shared/scanReading'
+import { annualPremiumNote, readScanValues } from '../../../shared/scanReading'
 import { readPolicyDetails, sameCompany, scanKeyOf } from '../../../shared/scanPolicies'
 import type { ScanPolicyDetails } from '../../../shared/scanPolicies'
 import { formatDate } from './dateUtils'
@@ -37,6 +37,8 @@ export interface PolicySuggestions {
   unknownCustomer: string | null
   /** The scan's premium is the total of H&M and IV: not put in either */
   totalPremium: number | null
+  /** The yearly premium of a pro-rata one */
+  notes: string
   scan: ScanValues & ScanPolicyDetails
 }
 
@@ -47,6 +49,7 @@ export interface PolicyEdits {
   conditionId?: string
   customerId?: string
   customerType?: 'broker' | 'direct'
+  notes?: string
 }
 
 const dateOf = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
@@ -168,6 +171,7 @@ export function suggestPolicy(
     lastCustomer: last?.customerName || last?.brokerName || '',
     unknownCustomer: named && !match ? named : null,
     totalPremium: total ? scan.premium : null,
+    notes: annualPremiumNote(scan),
     scan
   }
 }
@@ -223,6 +227,7 @@ export function newPolicyOf(
     currency: e.currency ?? String(s.currency.value || 'USD'),
     customerEntityId: customerId || undefined,
     customerType: customerId ? e.customerType || s.customerType || 'broker' : undefined,
+    notes: (e.notes ?? s.notes).trim() || undefined,
     values: characteristics
       .filter((c) => c.id in s.fields)
       .flatMap((c): SignedScanNewPolicy['values'] => {

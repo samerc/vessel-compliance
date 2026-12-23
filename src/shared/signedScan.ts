@@ -57,6 +57,8 @@ export interface SignedScanPolicyRequest {
   parts: SignedScanPart[]
   /** Read from the scan and checked by the user: written where the policy record has no value */
   fill?: SignedScanFill[]
+  /** Added to the notes of the existing record, unless they already say it */
+  note?: string
   /** The T&C to add, one of the target's; none given = the suggested one */
   tcId?: string
   /** Due dates of the premium read from the scan, for the email */
@@ -73,6 +75,7 @@ export interface SignedScanNewPolicy {
   currency: string
   customerEntityId?: string
   customerType?: 'broker' | 'direct'
+  notes?: string
   values: {
     characteristicId: string
     valueText?: string

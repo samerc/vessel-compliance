@@ -35,6 +35,7 @@ import type {
   SignedScanTarget
 } from '../../../shared/signedScan'
 import {
+  annualPremiumNote,
   groupScanPages,
   nearNumber,
   otherPolicyNumbers,
@@ -831,6 +832,9 @@ export default function SignedScanModal({
     const different = fields.filter(
       (f) => f.current !== null && values?.[f.key] && values[f.key] !== f.current
     )
+    const annual = recordId ? annualPremiumNote(values) : ''
+    const note =
+      annual && !records.find((r) => r.id === recordId)?.notes?.includes(annual) ? annual : ''
     const fillValue = (f: SignedScanField): string | number | null => {
       const e = fills[slot.key]
       return e && f.key in e ? (e[f.key] ?? null) : values?.[f.key] || null
@@ -902,6 +906,7 @@ export default function SignedScanModal({
       vesselWarning,
       numberWarning,
       toFill,
+      note,
       different,
       fillValue,
       signedTotal,
@@ -972,6 +977,7 @@ export default function SignedScanModal({
                 ? [{ characteristicId: f.characteristicId, valueAmount: x }]
                 : [{ characteristicId: f.characteristicId, valueDate: x }]
             }),
+            note: v.note || undefined,
             instalments: v.values?.instalments || []
           }))
         })
@@ -1053,7 +1059,7 @@ export default function SignedScanModal({
 
   /** Values for the empty fields of a record the vessel already has */
   const recordValues = (v: View): React.JSX.Element | null =>
-    v.toFill.length > 0 || v.different.length > 0 ? (
+    v.toFill.length > 0 || v.different.length > 0 || v.note ? (
       <section className="scan-values">
         {v.toFill.length > 0 && (
           <>
@@ -1083,6 +1089,11 @@ export default function SignedScanModal({
               })}
             </div>
           </>
+        )}
+        {v.note && (
+          <p className="muted" style={{ margin: '6px 0 0' }}>
+            Added to the policy&apos;s notes: {v.note}
+          </p>
         )}
         {v.different.map((f) => (
           <p key={f.key} className="scan-differs">

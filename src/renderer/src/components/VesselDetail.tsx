@@ -5151,7 +5151,8 @@ function DynamicPoliciesView({
                           fontSize: '0.8rem',
                           color: 'var(--text-secondary)',
                           marginTop: '8px',
-                          fontStyle: 'italic'
+                          fontStyle: 'italic',
+                          whiteSpace: 'pre-line'
                         }}
                       >
                         {p.notes}

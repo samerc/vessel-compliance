@@ -10161,7 +10161,8 @@ app.whenReady().then(() => {
               currency: String(create.currency || 'USD'),
               brokerEntityId: create.customerEntityId || undefined,
               customerEntityId: create.customerEntityId || undefined,
-              customerType: create.customerType || undefined
+              customerType: create.customerType || undefined,
+              notes: create.notes?.trim() || undefined
             },
             await scanRecordValues(create)
           )
@@ -10228,6 +10229,8 @@ app.whenReady().then(() => {
               : []
           })
           if (fill.length) await db.fillVesselPolicyValues(id, fill)
+          const note = req.policies[i].note?.trim()
+          if (note) await db.addVesselPolicyNoteLine(id, note)
         } catch (err) {
           fillError = (err as Error).message
         }
