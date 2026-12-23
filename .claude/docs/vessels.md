@@ -70,7 +70,7 @@ Vessel and entity documents keep their earlier files as LINKS (never copies; a f
 ### Expiry date read from the file (2026-12-23)
 - `docFiling:readExpiry(path)` -> `{ date, words, scan } | null`, called by the Document dates window and per row by the filing window AFTER they open: never holds them up, never replaces a date the user typed. The date is filled in with the words it came from; the user checks and saves. Annual types are left out
 - `findExpiryDate` (`src/shared/expiryDate.ts`, pure): only a date that belongs to an expiry label (English / French), day first; tables are matched label by label. Two different expiry dates, captions under their dates, a column of dates, or an expiry not after the issue date = nothing. A wrong date is worse than none; never uses the file name
-- A PDF with almost no text or a jpg / png goes through the SIC letter OCR (first 2 pages, one file at a time as a timeout stops the shared reader). Needs the 8.1.0 installer. Not yet tried on real certificates
+- A PDF with almost no text or a jpg / png goes through the SIC letter OCR (first 2 pages, one file at a time as a timeout stops the shared reader). Needs the 8.1.0 installer. Tried on one real set 2026-12-23 (Vanuatu provisional registry, BRS class and SMC: all read, also as scans). "Not later than" counts only in a sentence about validity
 
 ### Vessel Document Expiry (Documents tab table; the card view `VesselDocumentsView` was removed 2026-12-04)
 

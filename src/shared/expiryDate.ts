@@ -41,7 +41,23 @@ const DATE = new RegExp(
 
 /** Labels of the expiry date. "valid from X to Y" is a range: its second date counts */
 const EXPIRY =
-  /valid(?:ity)?\s+from|(?:date\s+of\s+)?expir(?:y|es|ation|ing)(?:\s+date|\s+on)?|valid\s+(?:until|till|til|up\s*to|to|thru|through)|validity(?:\s+(?:date|until|till|to|period))?|not\s+valid\s+after|valable\s+jusqu['’]?\s*(?:au|à)?|date\s+d['’]expiration|date\s+of\s+validity/gi
+  /valid(?:ity)?\s+from|(?:date\s+of\s+)?expir(?:y|es?|ation|ing)(?:\s+date|\s+on)?|valid\s+(?:until|till|til|up\s*to|to|thru|through)|validity(?:\s+(?:date|until|till|to|period))?|not\s+valid\s+after|not?\s+later\s+than|valable\s+jusqu['’]?\s*(?:au|à)?|date\s+d['’]expiration|date\s+of\s+validity/gi
+/**
+ * "Not later than" is an expiry only in a sentence about validity ("the validity of class is
+ * confirmed until ... and not later than"), not for a survey or repair to be done by then
+ */
+function aboutValidity(text: string, at: number): boolean {
+  const sentence = text
+    .slice(Math.max(0, at - 250), at)
+    .split(/[.;]\s/)
+    .pop() as string
+  const from = sentence.search(/\bvalid/i)
+  return (
+    from >= 0 &&
+    !/survey|audit|verif|inspect|recommend|complet|rectif|repair|dock/i.test(sentence.slice(from))
+  )
+}
+
 /** Labels of any other date */
 const OTHER =
   /(?:date\s+of\s+|date\s+)?(?:issue[d]?|issuance)(?:\s+(?:date(?!\s+(?:of|d['’]))|on|at))?|d[ée]livr[ée]e?|date\s+of\s+[a-z]+|dated|(?:initial|last|annual|periodical|intermediate|renewal|special|completion|anniversary|survey|audit|verification|inspection|build|built|keel|birth|registration|registered|stamp|signature|signed|due|effective|commencement|inception|from)\b(?:\s+(?:of|the|on|date(?!\s+(?:of|d['’]))|survey|audit|verification|inspection|due))*/gi
@@ -86,6 +102,7 @@ export function findExpiryDate(input: string): FoundExpiry | null {
   for (const m of text.matchAll(EXPIRY)) {
     const end = m.index + m[0].length
     if (/[a-z]/i.test(text[m.index - 1] || '') || !free(m.index, end)) continue
+    if (/later/i.test(m[0]) && !aboutValidity(text, m.index)) continue
     tokens.push({ kind: 'E', at: m.index, end, text: m[0], range: /from$/i.test(m[0]) })
   }
   for (const m of text.matchAll(OTHER)) {
