@@ -6,9 +6,10 @@ import type {
 } from '../../../shared/types'
 import type { SignedScanNewPolicy } from '../../../shared/signedScan'
 import type { ScanPageReading, ScanValues } from '../../../shared/scanReading'
-import { annualPremiumNote, readScanValues } from '../../../shared/scanReading'
+import { readScanValues } from '../../../shared/scanReading'
 import { readPolicyDetails, sameCompany, scanKeyOf } from '../../../shared/scanPolicies'
 import type { ScanPolicyDetails } from '../../../shared/scanPolicies'
+import { shortPeriodDays } from '../../../shared/premium'
 import { formatDate } from './dateUtils'
 
 // A policy record filled from its scan: what the pages say comes first; what they do not say is
@@ -38,7 +39,7 @@ export interface PolicySuggestions {
   /** The scan's premium is the total of H&M and IV: not put in either */
   totalPremium: number | null
   /** The yearly premium of a pro-rata one */
-  notes: string
+  annualPremium: number | null
   scan: ScanValues & ScanPolicyDetails
 }
 
@@ -50,6 +51,7 @@ export interface PolicyEdits {
   customerId?: string
   customerType?: 'broker' | 'direct'
   notes?: string
+  annualPremium?: number | null
 }
 
 const dateOf = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
@@ -171,7 +173,7 @@ export function suggestPolicy(
     lastCustomer: last?.customerName || last?.brokerName || '',
     unknownCustomer: named && !match ? named : null,
     totalPremium: total ? scan.premium : null,
-    notes: annualPremiumNote(scan),
+    annualPremium: total ? null : scan.annualPremium,
     scan
   }
 }
@@ -189,6 +191,21 @@ export function formDate(
 ): { exists: boolean; value: string } {
   const c = characteristics.find((x) => x.id in s.fields && scanKeyOf(x) === key)
   return { exists: !!c, value: c ? String(shownValue(s, e, c.id) || '') : '' }
+}
+
+/** A period shorter than a year: its days, the premium charged and the yearly one */
+export function shortPeriodOf(
+  s: PolicySuggestions,
+  e: PolicyEdits,
+  characteristics: PolicyTypeCharacteristic[]
+): { days: number; charged: number | null; annual: number | null } {
+  const at = (key: 'inception' | 'end'): string => formDate(s, e, characteristics, key).value
+  const c = characteristics.find((x) => x.id in s.fields && scanKeyOf(x) === 'premium')
+  return {
+    days: c ? shortPeriodDays(at('inception'), at('end')) : 0,
+    charged: c ? Number(shownValue(s, e, c.id)) || null : null,
+    annual: e.annualPremium !== undefined ? e.annualPremium : s.annualPremium
+  }
 }
 
 /** What is missing in the form; '' = it can be saved */
@@ -220,6 +237,7 @@ export function newPolicyOf(
 ): SignedScanNewPolicy {
   const end = formDate(s, e, characteristics, 'end').value
   const customerId = e.customerId ?? String(s.customerId.value || '')
+  const short = shortPeriodOf(s, e, characteristics)
   return {
     ...of,
     conditionId: e.conditionId ?? (String(s.conditionId.value || '') || undefined),
@@ -227,7 +245,8 @@ export function newPolicyOf(
     currency: e.currency ?? String(s.currency.value || 'USD'),
     customerEntityId: customerId || undefined,
     customerType: customerId ? e.customerType || s.customerType || 'broker' : undefined,
-    notes: (e.notes ?? s.notes).trim() || undefined,
+    notes: e.notes?.trim() || undefined,
+    annualPremium: short.days ? short.annual : null,
     values: characteristics
       .filter((c) => c.id in s.fields)
       .flatMap((c): SignedScanNewPolicy['values'] => {

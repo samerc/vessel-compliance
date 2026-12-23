@@ -1878,6 +1878,9 @@ export interface VesselDynamicPolicy {
   customerType?: 'broker' | 'direct'
   customerName?: string
   notes?: string
+  /** A policy shorter than a year: the yearly premium its (pro-rata) premium comes from. The
+   *  renewal quotation takes it as last year's premium */
+  annualPremium?: number | null
   createdAt?: string
   updatedAt?: string
   values?: VesselPolicyValue[]

@@ -205,6 +205,25 @@ export function splitInstalments(total: number, count: number): number[] {
   )
 }
 
+/** Days of a policy period shorter than a year, 0 = a full year (or no usable dates). A year ends
+ *  on the same day of the next year or the day before it. */
+export function shortPeriodDays(start?: string | null, end?: string | null): number {
+  const day = (s?: string | null): number =>
+    /^\d{4}-\d\d-\d\d/.test(s || '') ? Date.parse(`${String(s).slice(0, 10)}T00:00:00Z`) : NaN
+  const from = day(start)
+  const to = day(end)
+  if (!(to > from)) return 0
+  const year = day(addMonthsISO(String(start).slice(0, 10), 12))
+  return year - to > 86400000 ? Math.round((to - from) / 86400000) : 0
+}
+
+/** The yearly premium behind a premium charged for some days (33,000, not 32,999.99) */
+export function yearlyFromDays(charged: number, days: number): number {
+  const yearly = (charged * 365) / days
+  const whole = Math.round(yearly)
+  return Math.abs(yearly - whole) < 0.05 ? whole : round2(yearly)
+}
+
 /** Add whole months to an ISO date, clamping to the last day of the target month
  *  (31 Jan + 1 month = 28/29 Feb, never 2/3 Mar). */
 export function addMonthsISO(iso: string, months: number): string {

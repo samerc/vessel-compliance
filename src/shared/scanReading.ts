@@ -264,7 +264,7 @@ function premiumOf(text: string): string | null {
   return n > 0 ? `${n}|${cur}` : null
 }
 
-/** "USD 50,000": the yearly premium a pro-rata premium comes from */
+/** "50000|USD": the yearly premium a pro-rata premium comes from */
 function annualPremiumOf(text: string): string | null {
   const m = new RegExp(
     `Pro[-\\s]{0,2}Rata\\W{0,3}(?:of\\s+)?${CURRENCY}\\s?([\\d,]+(?:\\.\\d\\d)?)\\s*per\\s+(?:annum|year)`,
@@ -273,12 +273,8 @@ function annualPremiumOf(text: string): string | null {
   if (!m || !/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d\d)?$/.test(m[2])) return null
   const cur = /US/i.test(m[1]) ? 'USD' : /EUR|€/i.test(m[1]) ? 'EUR' : 'GBP'
   const n = Number(m[2].replace(/,/g, ''))
-  return n > 0 ? `${cur} ${n.toLocaleString('en-US')}` : null
+  return n > 0 ? `${n}|${cur}` : null
 }
-
-/** For the notes of the policy record: its premium is the pro-rata one */
-export const annualPremiumNote = (v: ScanValues | null): string =>
-  v?.annualPremium ? `Annual premium: ${v.annualPremium} (the premium here is pro-rata)` : ''
 
 function instalmentsOf(text: string): string | null {
   const dates = findDates(text)
@@ -300,7 +296,7 @@ export interface ScanValues {
   /** The policy speaks of an increased value: its premium may be the total of two */
   increasedValue: boolean
   /** "(Pro-Rata USD 50,000 per annum)" beside the premium of a policy shorter than a year */
-  annualPremium: string | null
+  annualPremium: number | null
 }
 
 /** Period, premium and due dates, from the policy and its debit advice (never the credit advice) */
@@ -315,6 +311,7 @@ export function readScanValues(pages: ScanPageReading[]): ScanValues {
     ? undefined
     : agreed(texts(['policy', 'debit', 'bbc', 'wrc', 'mlc42', 'mlc252']).map(periodOf))?.split('|')
   const premium = agreed(money.map(premiumOf))?.split('|')
+  const annual = agreed(money.map(annualPremiumOf))?.split('|')
   return {
     inception: period?.[0] || null,
     end: period?.[1] || null,
@@ -322,7 +319,7 @@ export function readScanValues(pages: ScanPageReading[]): ScanValues {
     currency: premium?.[1] || null,
     instalments: agreed(money.map(instalmentsOf))?.split('|') || [],
     increasedValue: money.some((t) => /\bincreased\s+value\b/i.test(t)),
-    annualPremium: agreed(money.map(annualPremiumOf))
+    annualPremium: annual && annual[1] === premium?.[1] ? Number(annual[0]) : null
   }
 }
 

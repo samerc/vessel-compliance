@@ -36,6 +36,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Annual premium on a policy shorter than a year (vessel page, Policies tab): enter it, or let the app work it out from the days, and the renewal quotation takes it as the previous premium. Add from scan reads it from the pages.'
+      },
+      {
+        tag: 'New',
         text: 'The email of signed documents can hold several policies of the vessel: tick them under "Also in this email". Each keeps its own premium dates.'
       }
     ]

@@ -10162,7 +10162,8 @@ app.whenReady().then(() => {
               brokerEntityId: create.customerEntityId || undefined,
               customerEntityId: create.customerEntityId || undefined,
               customerType: create.customerType || undefined,
-              notes: create.notes?.trim() || undefined
+              notes: create.notes?.trim() || undefined,
+              annualPremium: Number(create.annualPremium) > 0 ? Number(create.annualPremium) : null
             },
             await scanRecordValues(create)
           )
@@ -10229,8 +10230,8 @@ app.whenReady().then(() => {
               : []
           })
           if (fill.length) await db.fillVesselPolicyValues(id, fill)
-          const note = req.policies[i].note?.trim()
-          if (note) await db.addVesselPolicyNoteLine(id, note)
+          const yearly = Number(req.policies[i].annualPremium)
+          if (yearly > 0) await db.fillVesselPolicyAnnualPremium(id, yearly)
         } catch (err) {
           fillError = (err as Error).message
         }

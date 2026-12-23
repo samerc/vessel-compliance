@@ -6,8 +6,9 @@ import type {
   PolicyTypeCharacteristic,
   PolicyTypeCondition
 } from '../../../shared/types'
-import { periodOfRecord, shownValue } from '../utils/scanPolicyForm'
+import { periodOfRecord, shortPeriodOf, shownValue } from '../utils/scanPolicyForm'
 import type { FormValue, FromWhere, PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
+import { AnnualPremiumField } from './AnnualPremiumField'
 import { Combobox, DateInput, Field, MoneyInput } from './ui'
 
 // The record of a policy that the scan adds to the vessel: filled from the pages, the rest
@@ -69,6 +70,7 @@ export default function ScanPolicyForm({
   const setValue = (id: string, v: FormValue): void =>
     onEdit({ values: { ...edits.values, [id]: v } })
   const fields = s ? characteristics.filter((c) => c.id in s.fields) : []
+  const short = s ? shortPeriodOf(s, edits, characteristics) : null
   const conds = conditions.filter((c) => c.policyTypeId === typeId)
   const customerId = edits.customerId ?? String(s?.customerId.value || '')
   const customerType = edits.customerType || s?.customerType || ''
@@ -85,6 +87,8 @@ export default function ScanPolicyForm({
       {s?.last && (
         <p className="muted" style={{ margin: '0 0 10px', fontSize: '0.82rem' }}>
           Last policy: {s.last.policyNumber} ({periodOfRecord(s.last)})
+          {!!s.last.annualPremium &&
+            ` · Annual premium ${Number(s.last.annualPremium).toLocaleString('en-US')}`}
           {s.last.notes?.trim() && ` · Notes: ${s.last.notes.trim()}`}
         </p>
       )}
@@ -176,6 +180,19 @@ export default function ScanPolicyForm({
               </Field>
             )
           })}
+        {s && !!short?.days && (
+          <AnnualPremiumField
+            days={short.days}
+            charged={short.charged}
+            value={short.annual}
+            note={
+              edits.annualPremium === undefined && s.annualPremium
+                ? 'Read from the scan'
+                : undefined
+            }
+            onChange={(n) => onEdit({ annualPremium: n })}
+          />
+        )}
         {s && (
           <Field
             label="Currency"
@@ -295,16 +312,12 @@ export default function ScanPolicyForm({
           </Field>
         )}
         {s && (
-          <Field
-            label="Notes"
-            span="all"
-            hint={s.notes && edits.notes === undefined ? 'Read from the scan' : undefined}
-          >
+          <Field label="Notes" span="all">
             <textarea
               aria-label="Notes"
               rows={2}
               style={{ resize: 'vertical' }}
-              value={edits.notes ?? s.notes}
+              value={edits.notes ?? ''}
               onChange={(e) => onEdit({ notes: e.target.value })}
             />
           </Field>

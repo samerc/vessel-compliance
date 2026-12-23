@@ -17,7 +17,13 @@ import type { MySQLAdapter } from './adapter'
 import type { QuotationLolOption } from './rowTypes'
 
 type Val = string | number | boolean | null
-import { fleetShare, premiumBreakdown, round2, vesselTechnical } from '../../shared/premium'
+import {
+  fleetShare,
+  premiumBreakdown,
+  round2,
+  shortPeriodDays,
+  vesselTechnical
+} from '../../shared/premium'
 import type { PremiumContext, PremiumDiscountSource } from '../../shared/premium'
 import { localTodayISO, renewalPeriodText } from '../../shared/renewal'
 import type {
@@ -158,6 +164,8 @@ interface RecordValues {
   currency: string | null
   start: string | null
   end: string | null
+  /** Yearly premium of a policy shorter than a year, when entered */
+  annualPremium: number | null
   values: Record<string, { amount: number | null; text: string | null }>
 }
 
@@ -266,7 +274,7 @@ export class RenewalEngine {
   /** The vessel's active record of this cover with its values by characteristic name */
   private async loadRecord(vesselId: string, typeId: string): Promise<RecordValues | null> {
     const recs = await this.rows(
-      `SELECT vdp.id, vdp.currency, vdp.policy_document_id,
+      `SELECT vdp.id, vdp.currency, vdp.policy_document_id, vdp.annual_premium,
               (SELECT vpv.value_date FROM vessel_policy_values vpv
                  JOIN policy_type_characteristics c ON c.id = vpv.characteristic_id
                 WHERE vpv.policy_id = vdp.id AND c.field_type = 'date' AND LOWER(c.name) LIKE '%end%'
@@ -302,7 +310,14 @@ export class RenewalEngine {
           v.value_text != null && String(v.value_text).trim() !== '' ? String(v.value_text) : null
       }
     }
-    return { vdpId: r.id, currency: r.currency || null, start, end, values }
+    return {
+      vdpId: r.id,
+      currency: r.currency || null,
+      start,
+      end,
+      annualPremium: num(r.annual_premium) || null,
+      values
+    }
   }
 
   private recAmount(rec: RecordValues | null, name: string): number | null {
@@ -729,11 +744,26 @@ export class RenewalEngine {
     if (plan.source === 'blank' && record) {
       const qid = await this.lastQuotationFor(vesselId, typeId, plan.imo, plan.name)
       const src = qid ? await this.loadSource(qid) : null
-      const recMain =
+      const charged =
         this.recAmount(record, 'H&M Premium') ??
         this.recAmount(record, 'Premium') ??
         this.recAmount(record, 'War Premium')
-      const recIv = this.recAmount(record, 'IV Premium')
+      const chargedIv = this.recAmount(record, 'IV Premium')
+      // A policy shorter than a year with its yearly premium on the record: that is last year's
+      // premium, and the IV premium goes up by the same rate
+      const yearly = record.annualPremium
+      const recMain = yearly ?? charged
+      const recIv =
+        yearly && charged && chargedIv ? round2((chargedIv * yearly) / charged) : chargedIv
+      const shortDays = yearly ? 0 : shortPeriodDays(record.start, record.end)
+      const yearlyNote =
+        yearly && charged && !near(yearly, charged)
+          ? `Pro-rata last year: ${money(charged)} was charged, the full year is ${money(yearly)}`
+          : null
+      const shortNote =
+        shortDays && charged
+          ? `Last year’s policy ran ${shortDays} days: check that ${money(charged)} is the yearly premium`
+          : null
       const rn = parseRecordRate(record.values['NCB']?.text ?? record.values['NCB']?.amount)
       const ru = parseRecordRate(record.values['UPCC']?.text ?? record.values['UPCC']?.amount)
       w.ncb = rn.pct
@@ -767,12 +797,14 @@ export class RenewalEngine {
         let rIv = recIv
         // (only when it is nearer the part-year charge than the annual figure: a different annual
         // premium is not doubled)
-        const charged = src.annualFactor ? quoted.main / src.annualFactor : quoted.main
-        if (
+        const quotedCharge = src.annualFactor ? quoted.main / src.annualFactor : quoted.main
+        if (yearlyNote) plan.premiumNote = yearlyNote
+        else if (
           src.annualFactor !== 1 &&
+          !yearly &&
           rMain != null &&
           !near(rMain, quoted.main) &&
-          Math.abs(rMain - charged) < Math.abs(rMain - quoted.main)
+          Math.abs(rMain - quotedCharge) < Math.abs(rMain - quoted.main)
         ) {
           rMain = round2(rMain * src.annualFactor)
           rIv = rIv != null ? round2(rIv * src.annualFactor) : null
@@ -798,6 +830,7 @@ export class RenewalEngine {
           } else {
             if (looksPayable) plan.payableDetected = true
             w.main = rMain
+            plan.premiumNote = plan.premiumNote || shortNote
           }
         }
         // Record and quotation disagree: the record wins, the user sees where
@@ -854,6 +887,7 @@ export class RenewalEngine {
         // A record and no quotation to start from: the vessel comes in with the record's figures
         w.main = recMain
         w.iv = recIv
+        plan.premiumNote = yearlyNote || shortNote
         plan.note = 'No recent quotation of this cover: only the vessel and the record’s figures'
       }
     }

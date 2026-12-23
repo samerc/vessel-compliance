@@ -99,7 +99,8 @@ import { ok, asArray } from '../utils/ipc'
 import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
-import { addMonthsISO } from '../../../shared/premium'
+import { addMonthsISO, shortPeriodDays } from '../../../shared/premium'
+import { AnnualPremiumField } from './AnnualPremiumField'
 import { displayDates } from '../../../shared/displayDates'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
@@ -236,6 +237,7 @@ export default function VesselDetail({
           Inception: getVal(inceptionChar?.id),
           Expiry: getVal(expiryChar?.id),
           Premium: getVal(premiumChar?.id),
+          'Annual Premium': p.annualPremium ? String(p.annualPremium) : '',
           Currency: p.currency || '',
           'Customer/Broker': p.customerName || p.brokerName || '',
           Deductible: getVal(deductibleChar?.id),
@@ -4515,6 +4517,7 @@ function DynamicPoliciesView({
     }
   }
   const [formNotes, setFormNotes] = useState('')
+  const [formAnnual, setFormAnnual] = useState<number | null>(null)
   const [formValues, setFormValues] = useState<Record<string, PolicyFormValue>>({})
   const [formAssureds, setFormAssureds] = useState<VesselPolicyAssured[]>([])
 
@@ -4601,6 +4604,7 @@ function DynamicPoliciesView({
     setFormBrokerId('')
     setFormCustomerType('')
     setFormNotes('')
+    setFormAnnual(null)
     setFormValues({})
 
     setShowAddModal(true)
@@ -4618,6 +4622,7 @@ function DynamicPoliciesView({
     setFormBrokerId(p.customerEntityId || p.brokerEntityId || '')
     setFormCustomerType(p.customerType || (p.brokerEntityId ? 'broker' : ''))
     setFormNotes(p.notes || '')
+    setFormAnnual(p.annualPremium ? Number(p.annualPremium) : null)
     const vals: Record<string, PolicyFormValue> = {}
     if (p.values) {
       for (const v of p.values) {
@@ -4660,6 +4665,22 @@ function DynamicPoliciesView({
     }
   }
 
+  const typeCharsForForm = characteristics.filter((c) => c.policyTypeId === formTypeId)
+  // A period shorter than a year: the premium is the pro-rata one, the yearly one is asked too
+  const formShort = ((): { days: number; charged: number | null } => {
+    const dateOf = (re: RegExp): string => {
+      const c = typeCharsForForm.find((x) => x.fieldType === 'date' && re.test(x.name))
+      return c ? String(formValues[c.id] || '') : ''
+    }
+    const prem = typeCharsForForm.find(
+      (c) => c.fieldType === 'amount' && /premium/i.test(c.name) && !/^iv\b/i.test(c.name)
+    )
+    return {
+      days: prem ? shortPeriodDays(dateOf(/inception|start/i), dateOf(/end|expir/i)) : 0,
+      charged: prem ? Number(formValues[prem.id]) || null : null
+    }
+  })()
+
   const handleSavePolicy = async (thenScan = false): Promise<void> => {
     if (!formTypeId) return
     if (thenScan && !hasRealPolicyNumber(formNumber)) {
@@ -4683,7 +4704,8 @@ function DynamicPoliciesView({
             brokerEntityId: formBrokerId || undefined,
             customerEntityId: formBrokerId || undefined,
             customerType: formCustomerType || undefined,
-            notes: formNotes
+            notes: formNotes,
+            annualPremium: formShort.days ? formAnnual : null
           })
         )
         const vals = typeChars.map((c) => ({
@@ -4716,7 +4738,8 @@ function DynamicPoliciesView({
           brokerEntityId: formBrokerId || undefined,
           customerEntityId: formBrokerId || undefined,
           customerType: formCustomerType || undefined,
-          notes: formNotes
+          notes: formNotes,
+          annualPremium: formShort.days ? formAnnual : null
         })
         const vals = typeChars.map((c) => ({
           characteristicId: c.id,
@@ -4808,6 +4831,32 @@ function DynamicPoliciesView({
           const addOneYear = (iso: string): string =>
             /^\d{4}-\d{2}-\d{2}/.test(iso) ? addMonthsISO(iso.slice(0, 10), 12) : iso
 
+          // A policy shorter than a year with its yearly premium: the renewal is a full year from
+          // its end, at the yearly premium
+          const period = periodOf(p)
+          const yearly =
+            p.annualPremium && shortPeriodDays(period.inc, period.end)
+              ? Number(p.annualPremium)
+              : null
+          const oldEnd = String(period.end || '').slice(0, 10)
+          const isIv = (name?: string): boolean => /^iv\b/i.test(name || '')
+          const charged = Number(
+            p.values?.find(
+              (v) =>
+                v.fieldType === 'amount' &&
+                /premium/i.test(v.characteristicName || '') &&
+                !isIv(v.characteristicName)
+            )?.valueAmount
+          )
+          const renewedAmount = (v: NonNullable<typeof p.values>[number]): number | undefined => {
+            if (!yearly || !v.valueAmount || !/premium/i.test(v.characteristicName || ''))
+              return v.valueAmount
+            if (!isIv(v.characteristicName)) return yearly
+            return charged
+              ? Math.round(((Number(v.valueAmount) * yearly) / charged) * 100) / 100
+              : v.valueAmount
+          }
+
           // New inception = existing inception + 1 year — used for the new policy number's year
           const inceptionChar = policyTypeCharsAll.find((c) => {
             const n = c.name.toLowerCase()
@@ -4820,7 +4869,7 @@ function DynamicPoliciesView({
           let newInception: string | null = null
           if (inceptionChar && p.values) {
             const iv = p.values.find((v) => v.characteristicId === inceptionChar.id)
-            if (iv?.valueDate) newInception = addOneYear(iv.valueDate)
+            if (iv?.valueDate) newInception = yearly ? oldEnd : addOneYear(iv.valueDate)
           }
 
           // New policy number: type letter + the year code of the new inception (Policy
@@ -4856,11 +4905,12 @@ function DynamicPoliciesView({
               let valDate = v.valueDate
               if (v.fieldType === 'date') {
                 valDate = v.valueDate ? addOneYear(v.valueDate) : undefined
+                if (yearly && v.characteristicId === inceptionChar?.id) valDate = oldEnd
               }
               return {
                 characteristicId: v.characteristicId,
                 valueText: v.valueText,
-                valueAmount: v.valueAmount,
+                valueAmount: renewedAmount(v),
                 valueDate: valDate,
                 valueBoolean: v.valueBoolean
               }
@@ -4878,7 +4928,6 @@ function DynamicPoliciesView({
     })
   }
 
-  const typeCharsForForm = characteristics.filter((c) => c.policyTypeId === formTypeId)
   const typeCondsForForm = conditions.filter((c) => c.policyTypeId === formTypeId)
 
   const statusColors: Record<string, { bg: string; color: string }> = {
@@ -5138,6 +5187,16 @@ function DynamicPoliciesView({
                             </div>
                           </div>
                         ))}
+                      {!!p.annualPremium && (
+                        <div style={{ fontSize: '0.85rem' }}>
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                            Annual premium
+                          </span>
+                          <div style={{ fontWeight: '500' }}>
+                            {formatCurrency(p.annualPremium, p.currency)}
+                          </div>
+                        </div>
+                      )}
                       <div style={{ fontSize: '0.85rem' }}>
                         <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
                           Currency
@@ -5550,6 +5609,14 @@ function DynamicPoliciesView({
                       )}
                     </Field>
                   ))}
+                  {formShort.days > 0 && !editingLinked && (
+                    <AnnualPremiumField
+                      days={formShort.days}
+                      charged={formShort.charged}
+                      value={formAnnual}
+                      onChange={setFormAnnual}
+                    />
+                  )}
                 </div>
               </div>
             )}
