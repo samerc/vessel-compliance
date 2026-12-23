@@ -10093,6 +10093,7 @@ app.whenReady().then(() => {
       })
     }
   }
+  const positive = (n: unknown): number | null => (Number(n) > 0 ? Number(n) : null)
   /** The new record's fields, only those of its policy type and with a usable value */
   const scanRecordValues = async (
     create: SignedScanNewPolicy
@@ -10163,7 +10164,8 @@ app.whenReady().then(() => {
               customerEntityId: create.customerEntityId || undefined,
               customerType: create.customerType || undefined,
               notes: create.notes?.trim() || undefined,
-              annualPremium: Number(create.annualPremium) > 0 ? Number(create.annualPremium) : null
+              annualPremium: positive(create.annualPremium),
+              premiumBeforeDiscount: positive(create.premiumBeforeDiscount)
             },
             await scanRecordValues(create)
           )
@@ -10230,8 +10232,9 @@ app.whenReady().then(() => {
               : []
           })
           if (fill.length) await db.fillVesselPolicyValues(id, fill)
-          const yearly = Number(req.policies[i].annualPremium)
-          if (yearly > 0) await db.fillVesselPolicyAnnualPremium(id, yearly)
+          const yearly = positive(req.policies[i].annualPremium)
+          const before = positive(req.policies[i].premiumBeforeDiscount)
+          if (yearly || before) await db.fillVesselPolicyPremiums(id, yearly, before)
         } catch (err) {
           fillError = (err as Error).message
         }

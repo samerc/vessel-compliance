@@ -99,8 +99,8 @@ import { ok, asArray } from '../utils/ipc'
 import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
-import { addMonthsISO, shortPeriodDays } from '../../../shared/premium'
-import { AnnualPremiumField } from './AnnualPremiumField'
+import { addMonthsISO, parseRecordRate, shortPeriodDays } from '../../../shared/premium'
+import { AnnualPremiumField, BeforeDiscountField } from './AnnualPremiumField'
 import { displayDates } from '../../../shared/displayDates'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
@@ -238,6 +238,7 @@ export default function VesselDetail({
           Expiry: getVal(expiryChar?.id),
           Premium: getVal(premiumChar?.id),
           'Annual Premium': p.annualPremium ? String(p.annualPremium) : '',
+          'Premium Before Discount': p.premiumBeforeDiscount ? String(p.premiumBeforeDiscount) : '',
           Currency: p.currency || '',
           'Customer/Broker': p.customerName || p.brokerName || '',
           Deductible: getVal(deductibleChar?.id),
@@ -4518,6 +4519,7 @@ function DynamicPoliciesView({
   }
   const [formNotes, setFormNotes] = useState('')
   const [formAnnual, setFormAnnual] = useState<number | null>(null)
+  const [formBefore, setFormBefore] = useState<number | null>(null)
   const [formValues, setFormValues] = useState<Record<string, PolicyFormValue>>({})
   const [formAssureds, setFormAssureds] = useState<VesselPolicyAssured[]>([])
 
@@ -4605,6 +4607,7 @@ function DynamicPoliciesView({
     setFormCustomerType('')
     setFormNotes('')
     setFormAnnual(null)
+    setFormBefore(null)
     setFormValues({})
 
     setShowAddModal(true)
@@ -4622,7 +4625,8 @@ function DynamicPoliciesView({
     setFormBrokerId(p.customerEntityId || p.brokerEntityId || '')
     setFormCustomerType(p.customerType || (p.brokerEntityId ? 'broker' : ''))
     setFormNotes(p.notes || '')
-    setFormAnnual(p.annualPremium ? Number(p.annualPremium) : null)
+    setFormAnnual(p.annualPremium ?? null)
+    setFormBefore(p.premiumBeforeDiscount ?? null)
     const vals: Record<string, PolicyFormValue> = {}
     if (p.values) {
       for (const v of p.values) {
@@ -4667,7 +4671,19 @@ function DynamicPoliciesView({
 
   const typeCharsForForm = characteristics.filter((c) => c.policyTypeId === formTypeId)
   // A period shorter than a year: the premium is the pro-rata one, the yearly one is asked too
-  const formShort = ((): { days: number; charged: number | null } => {
+  // With an NCB / UPCC, the premium before the discount as well
+  const formShort = ((): {
+    days: number
+    charged: number | null
+    ncb: number | null
+    upcc: number | null
+  } => {
+    const rate = (name: string): number | null => {
+      const c = typeCharsForForm.find(
+        (x) => x.name.trim().toUpperCase() === name && x.fieldType !== 'amount'
+      )
+      return c && prem ? parseRecordRate(formValues[c.id]).pct : null
+    }
     const dateOf = (re: RegExp): string => {
       const c = typeCharsForForm.find((x) => x.fieldType === 'date' && re.test(x.name))
       return c ? String(formValues[c.id] || '') : ''
@@ -4677,7 +4693,9 @@ function DynamicPoliciesView({
     )
     return {
       days: prem ? shortPeriodDays(dateOf(/inception|start/i), dateOf(/end|expir/i)) : 0,
-      charged: prem ? Number(formValues[prem.id]) || null : null
+      charged: prem ? Number(formValues[prem.id]) || null : null,
+      ncb: rate('NCB'),
+      upcc: rate('UPCC')
     }
   })()
 
@@ -4705,7 +4723,8 @@ function DynamicPoliciesView({
             customerEntityId: formBrokerId || undefined,
             customerType: formCustomerType || undefined,
             notes: formNotes,
-            annualPremium: formShort.days ? formAnnual : null
+            annualPremium: formShort.days ? formAnnual : null,
+            premiumBeforeDiscount: formShort.ncb || formShort.upcc ? formBefore : null
           })
         )
         const vals = typeChars.map((c) => ({
@@ -4739,7 +4758,8 @@ function DynamicPoliciesView({
           customerEntityId: formBrokerId || undefined,
           customerType: formCustomerType || undefined,
           notes: formNotes,
-          annualPremium: formShort.days ? formAnnual : null
+          annualPremium: formShort.days ? formAnnual : null,
+          premiumBeforeDiscount: formShort.ncb || formShort.upcc ? formBefore : null
         })
         const vals = typeChars.map((c) => ({
           characteristicId: c.id,
@@ -4896,7 +4916,8 @@ function DynamicPoliciesView({
             brokerEntityId: p.brokerEntityId,
             customerEntityId: p.customerEntityId,
             customerType: p.customerType,
-            notes: p.notes
+            notes: p.notes,
+            premiumBeforeDiscount: p.premiumBeforeDiscount
           })
 
           // 4. Copy values — every date field keeps its day/month and advances 1 year
@@ -5194,6 +5215,18 @@ function DynamicPoliciesView({
                           </span>
                           <div style={{ fontWeight: '500' }}>
                             {formatCurrency(p.annualPremium, p.currency)}
+                          </div>
+                        </div>
+                      )}
+                      {!!p.premiumBeforeDiscount && (
+                        <div style={{ fontSize: '0.85rem' }}>
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                            {p.annualPremium
+                              ? 'Annual premium before discount'
+                              : 'Premium before discount'}
+                          </span>
+                          <div style={{ fontWeight: '500' }}>
+                            {formatCurrency(p.premiumBeforeDiscount, p.currency)}
                           </div>
                         </div>
                       )}
@@ -5614,7 +5647,18 @@ function DynamicPoliciesView({
                       days={formShort.days}
                       charged={formShort.charged}
                       value={formAnnual}
+                      discounted={!!(formShort.ncb || formShort.upcc)}
                       onChange={setFormAnnual}
+                    />
+                  )}
+                  {!!(formShort.ncb || formShort.upcc) && !editingLinked && (
+                    <BeforeDiscountField
+                      short={formShort.days > 0}
+                      payable={formShort.days ? formAnnual : formShort.charged}
+                      ncb={formShort.ncb}
+                      upcc={formShort.upcc}
+                      value={formBefore}
+                      onChange={setFormBefore}
                     />
                   )}
                 </div>

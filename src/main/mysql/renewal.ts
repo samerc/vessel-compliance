@@ -19,6 +19,7 @@ import type { QuotationLolOption } from './rowTypes'
 type Val = string | number | boolean | null
 import {
   fleetShare,
+  parseRecordRate,
   premiumBreakdown,
   round2,
   shortPeriodDays,
@@ -117,20 +118,6 @@ const parseMap = (raw: unknown): Record<string, number> => {
   }
 }
 
-/** A record's NCB / UPCC: "10%", "10", "0.1" (a value of 1 or less without % is a fraction).
- *  Empty = none. Anything above 100 (an amount typed in) is not a rate. */
-export function parseRecordRate(raw: unknown): { pct: number | null; bad: boolean } {
-  if (raw == null) return { pct: null, bad: false }
-  const s = String(raw).replace(',', '.').trim()
-  if (s === '') return { pct: null, bad: false }
-  const hasPct = s.includes('%')
-  const n = Number(s.replace('%', '').trim())
-  if (!Number.isFinite(n)) return { pct: null, bad: true }
-  const pct = !hasPct && n <= 1 ? round2(n * 100) : n
-  if (pct < 0 || pct > 100) return { pct: null, bad: true }
-  return { pct: pct || null, bad: false }
-}
-
 /** A record's war rate as the quotation keeps it (a percent: 0.03 = 0.03%): "0.03%", "0.0003"
  *  (a fraction) or "0.03" */
 export function parseWarRate(raw: unknown): number | null {
@@ -166,6 +153,8 @@ interface RecordValues {
   end: string | null
   /** Yearly premium of a policy shorter than a year, when entered */
   annualPremium: number | null
+  /** Yearly premium before NCB / UPCC, when the record's premium is the one after them */
+  beforeDiscount: number | null
   values: Record<string, { amount: number | null; text: string | null }>
 }
 
@@ -275,6 +264,7 @@ export class RenewalEngine {
   private async loadRecord(vesselId: string, typeId: string): Promise<RecordValues | null> {
     const recs = await this.rows(
       `SELECT vdp.id, vdp.currency, vdp.policy_document_id, vdp.annual_premium,
+              vdp.premium_before_discount,
               (SELECT vpv.value_date FROM vessel_policy_values vpv
                  JOIN policy_type_characteristics c ON c.id = vpv.characteristic_id
                 WHERE vpv.policy_id = vdp.id AND c.field_type = 'date' AND LOWER(c.name) LIKE '%end%'
@@ -316,6 +306,7 @@ export class RenewalEngine {
       start,
       end,
       annualPremium: num(r.annual_premium) || null,
+      beforeDiscount: num(r.premium_before_discount) || null,
       values
     }
   }
@@ -751,14 +742,18 @@ export class RenewalEngine {
       const chargedIv = this.recAmount(record, 'IV Premium')
       // A policy shorter than a year with its yearly premium on the record: that is last year's
       // premium, and the IV premium goes up by the same rate
-      const yearly = record.annualPremium
+      // The premium before NCB / UPCC, when entered, is what the renewal starts from
+      const before = record.beforeDiscount
+      const yearly = before ?? record.annualPremium
       const recMain = yearly ?? charged
       const recIv =
         yearly && charged && chargedIv ? round2((chargedIv * yearly) / charged) : chargedIv
       const shortDays = yearly ? 0 : shortPeriodDays(record.start, record.end)
       const yearlyNote =
         yearly && charged && !near(yearly, charged)
-          ? `Pro-rata last year: ${money(charged)} was charged, the full year is ${money(yearly)}`
+          ? before
+            ? `Last year ${money(charged)} was charged: the yearly premium before NCB / UPCC is ${money(before)}`
+            : `Pro-rata last year: ${money(charged)} was charged, the full year is ${money(yearly)}`
           : null
       const shortNote =
         shortDays && charged
@@ -821,6 +816,7 @@ export class RenewalEngine {
           const payableOf = (n: number | null, u: number | null): number =>
             premiumBreakdown(quoted.main, this.rateSource(n, u)).payable
           const looksPayable =
+            !before &&
             (w.ncb != null || w.upcc != null || qr.ncb != null || qr.upcc != null) &&
             (near(rMain, payableOf(w.ncb, w.upcc)) || near(rMain, payableOf(qr.ncb, qr.upcc)))
           if (looksPayable && !choice.recordPremiumAsIs) {

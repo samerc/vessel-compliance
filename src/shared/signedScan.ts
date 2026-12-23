@@ -59,6 +59,8 @@ export interface SignedScanPolicyRequest {
   fill?: SignedScanFill[]
   /** Yearly premium of a pro-rata policy, for an existing record that has none */
   annualPremium?: number
+  /** Premium before NCB / UPCC, for an existing record that has none */
+  premiumBeforeDiscount?: number
   /** The T&C to add, one of the target's; none given = the suggested one */
   tcId?: string
   /** Due dates of the premium read from the scan, for the email */
@@ -77,6 +79,7 @@ export interface SignedScanNewPolicy {
   customerType?: 'broker' | 'direct'
   notes?: string
   annualPremium?: number | null
+  premiumBeforeDiscount?: number | null
   values: {
     characteristicId: string
     valueText?: string

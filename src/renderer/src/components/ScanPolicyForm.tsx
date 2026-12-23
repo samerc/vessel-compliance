@@ -6,9 +6,14 @@ import type {
   PolicyTypeCharacteristic,
   PolicyTypeCondition
 } from '../../../shared/types'
-import { periodOfRecord, shortPeriodOf, shownValue } from '../utils/scanPolicyForm'
+import {
+  beforeDiscountOf,
+  periodOfRecord,
+  shortPeriodOf,
+  shownValue
+} from '../utils/scanPolicyForm'
 import type { FormValue, FromWhere, PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
-import { AnnualPremiumField } from './AnnualPremiumField'
+import { AnnualPremiumField, BeforeDiscountField } from './AnnualPremiumField'
 import { Combobox, DateInput, Field, MoneyInput } from './ui'
 
 // The record of a policy that the scan adds to the vessel: filled from the pages, the rest
@@ -71,6 +76,7 @@ export default function ScanPolicyForm({
     onEdit({ values: { ...edits.values, [id]: v } })
   const fields = s ? characteristics.filter((c) => c.id in s.fields) : []
   const short = s ? shortPeriodOf(s, edits, characteristics) : null
+  const before = s ? beforeDiscountOf(s, edits, characteristics) : null
   const conds = conditions.filter((c) => c.policyTypeId === typeId)
   const customerId = edits.customerId ?? String(s?.customerId.value || '')
   const customerType = edits.customerType || s?.customerType || ''
@@ -89,6 +95,8 @@ export default function ScanPolicyForm({
           Last policy: {s.last.policyNumber} ({periodOfRecord(s.last)})
           {!!s.last.annualPremium &&
             ` · Annual premium ${Number(s.last.annualPremium).toLocaleString('en-US')}`}
+          {!!s.last.premiumBeforeDiscount &&
+            ` · Before discount ${s.last.premiumBeforeDiscount.toLocaleString('en-US')}`}
           {s.last.notes?.trim() && ` · Notes: ${s.last.notes.trim()}`}
         </p>
       )}
@@ -185,12 +193,26 @@ export default function ScanPolicyForm({
             days={short.days}
             charged={short.charged}
             value={short.annual}
+            discounted={!!(before?.ncb || before?.upcc)}
             note={
               edits.annualPremium === undefined && s.annualPremium
                 ? 'Read from the scan'
                 : undefined
             }
             onChange={(n) => onEdit({ annualPremium: n })}
+          />
+        )}
+        {short && before && !!(before.ncb || before.upcc) && (
+          <BeforeDiscountField
+            short={short.days > 0}
+            payable={short.days ? short.annual : short.charged}
+            ncb={before.ncb}
+            upcc={before.upcc}
+            value={before.value}
+            note={
+              edits.premiumBeforeDiscount === undefined && before.worked ? 'Worked out' : undefined
+            }
+            onChange={(n) => onEdit({ premiumBeforeDiscount: n })}
           />
         )}
         {s && (

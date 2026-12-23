@@ -205,6 +205,37 @@ export function splitInstalments(total: number, count: number): number[] {
   )
 }
 
+/** A record's NCB / UPCC: "10%", "10", "0.1" (a value of 1 or less without % is a fraction).
+ *  Empty = none. Anything above 100 (an amount typed in) is not a rate. */
+export function parseRecordRate(raw: unknown): { pct: number | null; bad: boolean } {
+  if (raw == null) return { pct: null, bad: false }
+  const s = String(raw).replace(',', '.').trim()
+  if (s === '') return { pct: null, bad: false }
+  const hasPct = s.includes('%')
+  const n = Number(s.replace('%', '').trim())
+  if (!Number.isFinite(n)) return { pct: null, bad: true }
+  const pct = !hasPct && n <= 1 ? round2(n * 100) : n
+  if (pct < 0 || pct > 100) return { pct: null, bad: true }
+  return { pct: pct || null, bad: false }
+}
+
+/** A premium after NCB / UPCC taken back to the one before them (whole when the cents are only
+ *  rounding); null without a rate */
+export function premiumBeforeDiscount(
+  payable: number | null | undefined,
+  ncb: number | null,
+  upcc: number | null
+): number | null {
+  if (!payable || !(ncb || upcc) || (ncb || 0) >= 100 || (upcc || 0) >= 100) return null
+  const t = discountGivenFromPayable(
+    payable,
+    ncb ? { type: 'pct', value: ncb } : null,
+    upcc ? { type: 'pct', value: upcc } : null
+  ).technical
+  const whole = Math.round(t)
+  return Math.abs(t - whole) < 0.05 ? whole : t
+}
+
 /** Days of a policy period shorter than a year, 0 = a full year (or no usable dates). A year ends
  *  on the same day of the next year or the day before it. */
 export function shortPeriodDays(start?: string | null, end?: string | null): number {

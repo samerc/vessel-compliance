@@ -9,7 +9,7 @@ import type { ScanPageReading, ScanValues } from '../../../shared/scanReading'
 import { readScanValues } from '../../../shared/scanReading'
 import { readPolicyDetails, sameCompany, scanKeyOf } from '../../../shared/scanPolicies'
 import type { ScanPolicyDetails } from '../../../shared/scanPolicies'
-import { shortPeriodDays } from '../../../shared/premium'
+import { parseRecordRate, premiumBeforeDiscount, shortPeriodDays } from '../../../shared/premium'
 import { formatDate } from './dateUtils'
 
 // A policy record filled from its scan: what the pages say comes first; what they do not say is
@@ -52,6 +52,7 @@ export interface PolicyEdits {
   customerType?: 'broker' | 'direct'
   notes?: string
   annualPremium?: number | null
+  premiumBeforeDiscount?: number | null
 }
 
 const dateOf = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
@@ -208,6 +209,31 @@ export function shortPeriodOf(
   }
 }
 
+/** The NCB / UPCC of the form and the premium before them, worked back from the scan's premium
+ *  (the debit advice's is after the discount) unless the user typed another */
+export function beforeDiscountOf(
+  s: PolicySuggestions,
+  e: PolicyEdits,
+  characteristics: PolicyTypeCharacteristic[]
+): { ncb: number | null; upcc: number | null; worked: number | null; value: number | null } {
+  const rate = (name: string): number | null => {
+    const c = characteristics.find(
+      (x) => x.id in s.fields && x.name.trim().toUpperCase() === name && x.fieldType !== 'amount'
+    )
+    return c ? parseRecordRate(shownValue(s, e, c.id)).pct : null
+  }
+  const ncb = rate('NCB')
+  const upcc = rate('UPCC')
+  const short = shortPeriodOf(s, e, characteristics)
+  const worked = premiumBeforeDiscount(short.days ? short.annual : short.charged, ncb, upcc)
+  return {
+    ncb,
+    upcc,
+    worked,
+    value: e.premiumBeforeDiscount !== undefined ? e.premiumBeforeDiscount : worked
+  }
+}
+
 /** What is missing in the form; '' = it can be saved */
 export function formProblem(
   s: PolicySuggestions,
@@ -238,6 +264,7 @@ export function newPolicyOf(
   const end = formDate(s, e, characteristics, 'end').value
   const customerId = e.customerId ?? String(s.customerId.value || '')
   const short = shortPeriodOf(s, e, characteristics)
+  const before = beforeDiscountOf(s, e, characteristics)
   return {
     ...of,
     conditionId: e.conditionId ?? (String(s.conditionId.value || '') || undefined),
@@ -247,6 +274,7 @@ export function newPolicyOf(
     customerType: customerId ? e.customerType || s.customerType || 'broker' : undefined,
     notes: e.notes?.trim() || undefined,
     annualPremium: short.days ? short.annual : null,
+    premiumBeforeDiscount: before.ncb || before.upcc ? before.value : null,
     values: characteristics
       .filter((c) => c.id in s.fields)
       .flatMap((c): SignedScanNewPolicy['values'] => {

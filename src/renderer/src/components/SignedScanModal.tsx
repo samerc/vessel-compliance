@@ -42,6 +42,7 @@ import {
   typeForKind
 } from '../../../shared/scanReading'
 import type { ScanPageReading } from '../../../shared/scanReading'
+import { parseRecordRate, premiumBeforeDiscount, shortPeriodDays } from '../../../shared/premium'
 import { coverOf, plainNumber, policiesOfScan, vesselProblem } from '../../../shared/scanPolicies'
 import type {
   Entity,
@@ -839,6 +840,26 @@ export default function SignedScanModal({
       !records.find((r) => r.id === recordId)?.annualPremium
         ? values?.annualPremium || null
         : null
+    // The premium before NCB / UPCC, when the record's premium is (or becomes) the scan's
+    const rec = recordId ? records.find((r) => r.id === recordId) : undefined
+    const rateOf = (name: string): number | null =>
+      parseRecordRate(
+        rec?.values?.find((x) => (x.characteristicName || '').trim().toUpperCase() === name)
+          ?.valueText
+      ).pct
+    const premiumField = fields.find((f) => f.key === 'premium')
+    const shortScan = shortPeriodDays(values?.inception, values?.end) > 0
+    const beforeDiscount =
+      rec &&
+      !rec.premiumBeforeDiscount &&
+      premiumField &&
+      (premiumField.current === null || premiumField.current === values?.premium)
+        ? premiumBeforeDiscount(
+            shortScan ? values?.annualPremium : values?.premium,
+            rateOf('NCB'),
+            rateOf('UPCC')
+          )
+        : null
     const fillValue = (f: SignedScanField): string | number | null => {
       const e = fills[slot.key]
       return e && f.key in e ? (e[f.key] ?? null) : values?.[f.key] || null
@@ -911,6 +932,7 @@ export default function SignedScanModal({
       numberWarning,
       toFill,
       annual,
+      beforeDiscount,
       different,
       fillValue,
       signedTotal,
@@ -982,6 +1004,7 @@ export default function SignedScanModal({
                 : [{ characteristicId: f.characteristicId, valueDate: x }]
             }),
             annualPremium: v.annual || undefined,
+            premiumBeforeDiscount: v.beforeDiscount || undefined,
             instalments: v.values?.instalments || []
           }))
         })
@@ -1063,7 +1086,7 @@ export default function SignedScanModal({
 
   /** Values for the empty fields of a record the vessel already has */
   const recordValues = (v: View): React.JSX.Element | null =>
-    v.toFill.length > 0 || v.different.length > 0 || v.annual ? (
+    v.toFill.length > 0 || v.different.length > 0 || v.annual || v.beforeDiscount ? (
       <section className="scan-values">
         {v.toFill.length > 0 && (
           <>
@@ -1097,6 +1120,11 @@ export default function SignedScanModal({
         {v.annual && (
           <p className="muted" style={{ margin: '6px 0 0' }}>
             Pro-rata policy: the annual premium {fieldText(v.annual)} is added too.
+          </p>
+        )}
+        {v.beforeDiscount && (
+          <p className="muted" style={{ margin: '6px 0 0' }}>
+            The premium before discount, worked out as {fieldText(v.beforeDiscount)}, is added too.
           </p>
         )}
         {v.different.map((f) => (

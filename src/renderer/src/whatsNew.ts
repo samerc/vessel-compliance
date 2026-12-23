@@ -36,7 +36,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'Annual premium on a policy shorter than a year (vessel page, Policies tab): enter it, or let the app work it out from the days, and the renewal quotation takes it as the previous premium. Add from scan reads it from the pages.'
+        text: 'Annual premium on a policy shorter than a year (vessel page, Policies tab): enter it, or let the app work it out from the days, and the renewal quotation takes it as the previous premium. Add from scan reads it from the pages. With an NCB or UPCC there is also the premium before the discount, worked out from the debit advice and open to change.'
       },
       {
         tag: 'New',

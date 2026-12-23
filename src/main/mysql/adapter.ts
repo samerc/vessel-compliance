@@ -5936,6 +5936,15 @@ export class MySQLAdapter {
             'ALTER TABLE vessel_dynamic_policies ADD COLUMN annual_premium DECIMAL(15,2) NULL'
           )
         }
+        // The premium before NCB / UPCC, when the record's premium is the one after them
+        const [pbdCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'premium_before_discount'"
+        )) as QueryRows
+        if ((pbdCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE vessel_dynamic_policies ADD COLUMN premium_before_discount DECIMAL(15,2) NULL'
+          )
+        }
         // The files a signed scan gave (JSON, SignedScanInfo): the email can be written later
         const [ssiCol] = (await this.pool.query(
           "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'signed_info'"
@@ -14706,7 +14715,7 @@ export class MySQLAdapter {
       if (!qv.vessel_id) continue
       // The active policy (else the latest not cancelled) of this cover, latest end first
       const [pol] = await this.pool.query<RowDataPacket[]>(
-        `SELECT vdp.id, vdp.currency, vdp.annual_premium,
+        `SELECT vdp.id, vdp.currency, vdp.annual_premium, vdp.premium_before_discount,
                 IF(q.is_pro_rata, pd.per_annum_premium / NULLIF(pd.premium_amount, 0), NULL) AS docFactor
            FROM vessel_dynamic_policies vdp
            LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id
@@ -14737,8 +14746,8 @@ export class MySQLAdapter {
         if (/^iv\b/.test(name)) iv += amount(r.value_amount)
         else if (!main) main = amount(r.value_amount)
       }
-      // A policy shorter than a year: the renewal is compared with its yearly premium
-      const yearly = amount(p.annual_premium)
+      // The renewal is compared with the yearly premium before NCB / UPCC
+      const yearly = amount(p.premium_before_discount) || amount(p.annual_premium)
       const factor = yearly ? (main ? yearly / main : 1) : Number(p.docFactor) || 1
       main = yearly || amount(main * factor)
       iv = amount(iv * factor)
@@ -17399,12 +17408,19 @@ export class MySQLAdapter {
     }[]
   }
 
-  /** The yearly premium of a pro-rata policy, only where the record has none */
-  async fillVesselPolicyAnnualPremium(vesselPolicyId: string, amount: number): Promise<void> {
+  /** The yearly premium and the one before NCB / UPCC, each only where the record has none */
+  async fillVesselPolicyPremiums(
+    vesselPolicyId: string,
+    annual: number | null,
+    beforeDiscount: number | null
+  ): Promise<void> {
     if (!this.pool) throw new Error('DB not connected')
     await this.pool.execute(
-      'UPDATE vessel_dynamic_policies SET annual_premium = ? WHERE id = ? AND annual_premium IS NULL',
-      [amount, vesselPolicyId]
+      `UPDATE vessel_dynamic_policies
+          SET annual_premium = COALESCE(annual_premium, ?),
+              premium_before_discount = COALESCE(premium_before_discount, ?)
+        WHERE id = ?`,
+      [annual, beforeDiscount, vesselPolicyId]
     )
   }
 
@@ -20569,6 +20585,7 @@ export class MySQLAdapter {
                     vdp.customer_entity_id as customerEntityId, vdp.customer_type as customerType,
                     ce.name as customerName,
                     vdp.notes, vdp.annual_premium as annualPremium,
+                    vdp.premium_before_discount as premiumBeforeDiscount,
                     vdp.created_at as createdAt, vdp.updated_at as updatedAt,
                     vdp.policy_document_id as policyDocumentId, vdp.signed_folder as signedFolder,
                     pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
@@ -20614,6 +20631,8 @@ export class MySQLAdapter {
     for (const p of policies) {
       p.values = byPolicy.get(p.id) || []
       p.annualPremium = p.annualPremium == null ? null : Number(p.annualPremium)
+      p.premiumBeforeDiscount =
+        p.premiumBeforeDiscount == null ? null : Number(p.premiumBeforeDiscount)
     }
 
     // Who is assured under each: current first, owners, then managers, then the others
@@ -23419,8 +23438,8 @@ export class MySQLAdapter {
     const id = uuidv4()
     await this.inTransaction(async (conn) => {
       await conn.execute(
-        `INSERT INTO vessel_dynamic_policies (id, vessel_id, policy_type_id, policy_number, condition_id, status, currency, broker_entity_id, customer_entity_id, customer_type, notes, annual_premium)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO vessel_dynamic_policies (id, vessel_id, policy_type_id, policy_number, condition_id, status, currency, broker_entity_id, customer_entity_id, customer_type, notes, annual_premium, premium_before_discount)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           policy.vesselId,
@@ -23433,7 +23452,8 @@ export class MySQLAdapter {
           policy.customerEntityId || null,
           policy.customerType || null,
           policy.notes || null,
-          policy.annualPremium || null
+          policy.annualPremium || null,
+          policy.premiumBeforeDiscount || null
         ]
       )
       await this.insertVesselPolicyValues(conn, id, values)
@@ -23495,6 +23515,10 @@ export class MySQLAdapter {
     if (updates.annualPremium !== undefined) {
       fields.push('annual_premium = ?')
       values.push(updates.annualPremium || null)
+    }
+    if (updates.premiumBeforeDiscount !== undefined) {
+      fields.push('premium_before_discount = ?')
+      values.push(updates.premiumBeforeDiscount || null)
     }
     if (fields.length === 0) return
     values.push(id)

@@ -1881,6 +1881,9 @@ export interface VesselDynamicPolicy {
   /** A policy shorter than a year: the yearly premium its (pro-rata) premium comes from. The
    *  renewal quotation takes it as last year's premium */
   annualPremium?: number | null
+  /** Yearly premium before NCB / UPCC, when the premium is the one after them (as on the debit
+   *  advice). Empty: the premium is taken as it stands */
+  premiumBeforeDiscount?: number | null
   createdAt?: string
   updatedAt?: string
   values?: VesselPolicyValue[]
