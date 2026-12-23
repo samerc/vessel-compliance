@@ -5,7 +5,8 @@
 // sees it comes in as `disk`, which only the app gives.
 
 import { createHash } from 'crypto'
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'fs'
+import { constants, copyFileSync, existsSync, mkdirSync, unlinkSync } from 'fs'
+import { readFile, stat } from 'fs/promises'
 import { basename, dirname, extname, join, normalize } from 'path'
 import type { MySQLAdapter } from '../mysql/adapter'
 import type { ApiRequestRow } from '../../shared/types'
@@ -81,15 +82,40 @@ export function fileProblem(name: string, data: Buffer): string {
   return ''
 }
 
-/** A held file is only ever one the API wrote: its own folder, a random name, the same bytes */
-export function heldFile(p: FilePayload, disk: FileDisk): string {
+/**
+ * A held file is only ever one the API wrote: its own folder, a random name, the size sent.
+ * Cheap (nothing is read): for the list, which looks at every waiting file
+ */
+export async function heldPath(p: FilePayload, disk: FileDisk): Promise<string> {
   const path = normalize(disk.local(disk.stored(p.held)))
   const ok =
     basename(dirname(path)) === HOLDING_FOLDER &&
     /^[0-9a-f-]{36}\.[a-z0-9]+$/.test(basename(path)) &&
     extOf(path) === extOf(p.name)
-  if (!ok || !existsSync(path) || sha256Of(readFileSync(path)) !== p.sha256) return ''
-  return path
+  if (!ok) return ''
+  const info = await stat(path).catch(() => null)
+  return info?.size === p.size ? path : ''
+}
+
+/** The same and the same bytes: before it is opened, moved or removed */
+export async function heldFile(p: FilePayload, disk: FileDisk): Promise<string> {
+  const path = await heldPath(p, disk)
+  if (!path) return ''
+  return sha256Of(await readFile(path)) === p.sha256 ? path : ''
+}
+
+/** Whether one of the files is these bytes. Only one of the same size is read */
+async function sameAs(p: FilePayload, paths: string[], disk: FileDisk): Promise<boolean> {
+  for (const stored of new Set(paths)) {
+    try {
+      const path = disk.local(stored)
+      if ((await stat(path)).size === p.size && sha256Of(await readFile(path)) === p.sha256)
+        return true
+    } catch {
+      /* gone or offline: nothing to compare with */
+    }
+  }
+  return false
 }
 
 /** The folder named after the vessel above each stored folder; one answer, or none */
@@ -117,7 +143,7 @@ function inPolicyFolder(folder: string, ext: string): string {
 function buildName(p: FilePayload, type: FileKind, vesselName: string, surveyType: string): string {
   const parts =
     type === 'endorsement' && p.policyNumber
-      ? [p.policyNumber, vesselName, `End ${p.endorsementNumber || '1'}`]
+      ? [p.policyNumber, vesselName, `End ${p.endorsementNumber}`]
       : [
           vesselName,
           type === 'report'
@@ -212,6 +238,8 @@ function readPayload(r: CheckResult, p: FilePayload): void {
   if (p.policyNumber.length > 100) error('policyNumber', 'policyNumber is too long')
   if (p.endorsementNumber && !/^\d{1,3}$/.test(p.endorsementNumber))
     error('endorsementNumber', 'endorsementNumber is a number')
+  if (p.type === 'endorsement' && !p.policyNumber !== !p.endorsementNumber)
+    error('endorsementNumber', 'Give policyNumber and endorsementNumber together, or neither')
   if (p.type !== 'endorsement' && (p.policyNumber || p.endorsementNumber))
     error('policyNumber', 'policyNumber and endorsementNumber are for an endorsement only')
 }
@@ -261,14 +289,8 @@ export async function checkFile(
     const attached = (await db.getSurveyAttachments(survey.id)).map((a) => a.filePath)
     for (const id of survey.items.values())
       attached.push(...(await db.getDefectAttachments(id)).map((a) => a.filePath))
-    const same = [...new Set(attached)].some((path) => {
-      try {
-        return sha256Of(readFileSync(disk.local(path))) === p.sha256
-      } catch {
-        return false // gone or offline: nothing to compare with
-      }
-    })
-    if (same) error('file', 'This file is already attached to the survey')
+    if (await sameAs(p, attached, disk))
+      error('file', 'This file is already attached to the survey')
   }
 
   // Where it goes
@@ -300,7 +322,8 @@ export async function checkFile(
     for (let n = 2; existsSync(join(disk.local(folder), shownName)); n++)
       shownName = numbered(fileName, n)
 
-  if (disk && !heldFile(p, disk)) error('file', 'The file sent is gone or was changed: reject this')
+  if (disk && !(await heldPath(p, disk)))
+    error('file', 'The file sent is gone or was changed: reject this')
   // The app's own file type settings: said on the card, not only when approving fails
   if (disk) {
     const allowed = await db.validateFileExtension(fileName)
@@ -357,11 +380,11 @@ export async function fileSurveyFile(
   uploadedBy: string,
   chosen?: string
 ): Promise<string> {
-  const source = heldFile(f.payload, disk)
+  const source = await heldFile(f.payload, disk)
   if (!source) throw new Error('The file sent is gone or was changed')
   const folder = chosen
     ? f.type === 'endorsement'
-      ? chosen
+      ? inPolicyFolder(chosen, extOf(f.payload.name))
       : surveyFolder(chosen, f.year, f.type)
     : f.folder
   if (!folder) throw new Error('Choose the folder first')

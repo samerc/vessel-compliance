@@ -158,7 +158,7 @@ UTF-8. `Content-Type: application/octet-stream`.
 | `name` | the file's own name; only its extension is used: pdf, jpg, jpeg, png, doc, docx, xls, xlsx, txt, zip, mp4, mov |
 | `title` | evidence: required, short ("Hatch 1 seal") |
 | `items` | evidence: optional, `D1,D4`. The file is stored once and linked to each |
-| `policyNumber`, `endorsementNumber` | endorsement: optional, but without the number the approver picks the folder |
+| `policyNumber`, `endorsementNumber` | endorsement: both or neither. Without them the approver picks the folder and it is named `VESSEL - Survey Endorsement - date` |
 
 Filed as `<vessel folder>\<survey year>\Survey\` (evidence: `...\Survey\Rectification\`), named
 `VESSEL - Condition Survey Report - date`, `VESSEL - Follow-up Report - date`,

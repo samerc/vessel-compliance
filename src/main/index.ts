@@ -3593,7 +3593,7 @@ app.whenReady().then(() => {
     // A rejected file leaves the holding folder (only one the API itself wrote there)
     if (request?.kind === 'file') {
       try {
-        const held = heldFile(JSON.parse(request.payload) as FilePayload, apiDisk)
+        const held = await heldFile(JSON.parse(request.payload) as FilePayload, apiDisk)
         if (held) unlinkSync(held)
       } catch (err) {
         console.error('Held API file not removed:', (err as NodeJS.ErrnoException).code)
@@ -3605,9 +3605,19 @@ app.whenReady().then(() => {
     await requirePermission(event, 'api:review')
     const request = await db.getApiRequest(id)
     if (request?.kind !== 'file') throw new Error('No file to open')
-    const held = heldFile(JSON.parse(request.payload) as FilePayload, apiDisk)
+    const payload = JSON.parse(request.payload) as FilePayload
+    const held = await heldFile(payload, apiDisk)
     if (!held) throw new Error('The file sent is gone or was changed')
-    const err = await shell.openPath(held)
+    // A copy is opened: Word or a PDF viewer keeps the file locked, or saves over it, and the
+    // held one must still be movable and unchanged when approving
+    const dir = join(app.getPath('temp'), 'vc-api-open', basename(held, extname(held)))
+    mkdirSync(dir, { recursive: true })
+    const copy = join(dir, `Claude file${extname(held)}`)
+    // Already open from before: the copy there is the same file
+    await copyFile(held, copy).catch((e) => {
+      if (!existsSync(copy)) throw e
+    })
+    const err = await shell.openPath(copy)
     if (err) throw new Error(err)
     return true
   })
