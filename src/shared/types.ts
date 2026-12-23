@@ -1841,6 +1841,8 @@ export interface VesselDynamicPolicy {
   /** The policy that renews this record (it stays active until its own end date) */
   renewedByPolicyId?: string | null
   renewedByPolicyNumber?: string | null
+  /** Folder of the signed files filed from a scan */
+  signedFolder?: string | null
 }
 
 /** An inactive policy of a vessel being set active again (the user ticks those that come back) */

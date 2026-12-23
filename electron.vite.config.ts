@@ -15,6 +15,7 @@ export default defineConfig({
           workerBoot: resolve(__dirname, 'src/main/workers/boot.ts'),
           parser: resolve(__dirname, 'src/main/workers/parser.ts'),
           sicOcr: resolve(__dirname, 'src/main/workers/sicOcr.ts'),
+          pageReader: resolve(__dirname, 'src/main/workers/pageReader.ts'),
           sanctionsSearch: resolve(__dirname, 'src/main/workers/sanctionsSearch.ts')
         },
         external: ['mysql2', 'mysql2/promise', 'better-sqlite3']

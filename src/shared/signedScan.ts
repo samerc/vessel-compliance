@@ -48,6 +48,38 @@ export interface SignedScanRequest {
   leftOut: number[]
   /** A folder chosen by the user instead of the suggested one */
   chosenFolder?: string | null
+  /** Read from the scan and checked by the user: written where the policy record has no value */
+  fill?: SignedScanFill[]
+  /** Due dates of the premium read from the scan, for the email */
+  instalments?: string[]
+}
+
+export interface SignedScanFill {
+  characteristicId: string
+  valueDate?: string
+  valueAmount?: number
+}
+
+/** A value of the policy record the scan can fill */
+export interface SignedScanField {
+  key: 'inception' | 'end' | 'premium'
+  characteristicId: string
+  name: string
+  /** ISO date or amount; null = empty */
+  current: string | number | null
+}
+
+/** What was filed for a policy record, kept on it for the email and for a later endorsement */
+export interface SignedScanInfo {
+  files: { name: string; typeId: string; endorsementNumber?: string; batch: number }[]
+  instalments: string[]
+}
+
+/** The saved files of a record, to write the email later */
+export interface SignedScanSaved {
+  target: SignedScanTarget
+  result: SignedScanResult
+  instalments: string[]
 }
 
 export interface SignedScanResult {
@@ -59,7 +91,11 @@ export interface SignedScanResult {
     tcPages: number
     typeId: string
     endorsementNumber?: string
+    /** Filed by an earlier scan: not attached to a new email unless ticked */
+    earlier?: boolean
   }[]
+  /** The policy record could not be completed (the files are saved) */
+  fillError?: string
   /** The scan could not be deleted (the files are saved) */
   scanDeleteError?: string
 }
@@ -76,6 +112,10 @@ export interface SignedScanTarget {
   /** false = the folder is created when saving */
   folderExists: boolean
   folderError?: string
+  /** No policy folder yet: the vessel's folder, found from its documents */
+  suggestedFolder?: string | null
+  currency: string
+  fields: SignedScanField[]
   /** none = no T&C for this cover; html = written in the app (cannot be added to a scan) */
   tc: 'none' | 'docx' | 'html'
 }
@@ -211,4 +251,53 @@ export function tcTypeTitle(typeCode: string, typeName?: string | null): string 
     C: 'Cargo'
   }
   return map[typeCode] || typeName || 'Insurance'
+}
+
+/**
+ * The period and premium fields of a policy type. A type with two premiums (Hull: H&M and IV) has
+ * none: the scan's single total belongs to neither.
+ */
+export function signedScanFields(
+  characteristics: { id: string; name: string; fieldType: string }[],
+  values: {
+    characteristicId: string
+    valueDate?: string | null
+    valueAmount?: number | string | null
+  }[]
+): SignedScanField[] {
+  const out: SignedScanField[] = []
+  const add = (key: SignedScanField['key'], type: string, re: RegExp): void => {
+    const c = characteristics.filter((x) => x.fieldType === type && re.test(x.name))
+    if (c.length !== 1) return
+    const v = values.find((x) => x.characteristicId === c[0].id)
+    out.push({
+      key,
+      characteristicId: c[0].id,
+      name: c[0].name,
+      current:
+        type === 'date'
+          ? v?.valueDate
+            ? String(v.valueDate).slice(0, 10)
+            : null
+          : v?.valueAmount == null || v.valueAmount === ''
+            ? null
+            : Number(v.valueAmount)
+    })
+  }
+  add('inception', 'date', /inception|start/i)
+  add('end', 'date', /\b(?:end|expiry|expiration)\b/i)
+  add('premium', 'amount', /premium/i)
+  return out
+}
+
+export function parseSignedScanInfo(raw: string | null | undefined): SignedScanInfo {
+  try {
+    const p = JSON.parse(raw || '{}') as Partial<SignedScanInfo>
+    return {
+      files: Array.isArray(p.files) ? p.files.filter((f) => f && typeof f.name === 'string') : [],
+      instalments: Array.isArray(p.instalments) ? p.instalments.map(String) : []
+    }
+  } catch {
+    return { files: [], instalments: [] }
+  }
 }

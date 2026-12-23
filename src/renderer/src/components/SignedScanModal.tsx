@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Check,
+  ChevronLeft,
+  ChevronRight,
   FileCheck,
   FolderOpen,
-  GripVertical,
   Loader2,
   Mail,
   RefreshCw,
   ScanLine,
   Scissors,
-  Undo2,
-  ZoomIn
+  TriangleAlert,
+  Undo2
 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -24,22 +24,31 @@ import {
 } from '../../../shared/signedScan'
 import type {
   ScanFile,
+  SignedScanField,
+  SignedScanFill,
   SignedScanResult,
   SignedScanSettings,
-  SignedScanTarget,
-  SignedScanType
+  SignedScanTarget
 } from '../../../shared/signedScan'
+import {
+  groupScanPages,
+  otherPolicyNumbers,
+  readScanValues,
+  typeForKind
+} from '../../../shared/scanReading'
+import type { ScanPageReading } from '../../../shared/scanReading'
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import SignedScanEmail from './SignedScanEmail'
-import { EmptyState, Modal } from './ui'
-import { formatDateTime } from '../utils/dateUtils'
+import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
+import { formatDate, formatDateTime } from '../utils/dateUtils'
+import { readScan } from '../utils/scanReader'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-// A policy's signed documents come back as one scan. The pages are split into documents, each is
-// dragged onto its type (or picked in its list) and one button names and files them all.
+// A policy's signed documents come back as one scan. The app reads the pages, splits them into
+// documents and names each; the user checks the list, corrects it if needed, and saves.
 
 /** Type of a part whose pages are not kept (a blank back page) */
 const LEFT_OUT = '_left_out'
@@ -193,15 +202,67 @@ function ScanPicker({
   )
 }
 
+/** The enlarged page, with the arrows (buttons or keys) for the next ones */
+function PageViewer({
+  doc,
+  page,
+  onPage,
+  onClose
+}: {
+  doc: PDFDocumentProxy
+  page: number
+  onPage: (page: number) => void
+  onClose: () => void
+}): React.JSX.Element {
+  const last = doc.numPages - 1
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'ArrowLeft' && page > 0) onPage(page - 1)
+      if (e.key === 'ArrowRight' && page < last) onPage(page + 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [page, last, onPage])
+  return (
+    <Modal
+      title={`Page ${page + 1} of ${last + 1}`}
+      onClose={onClose}
+      width={860}
+      footer={
+        <>
+          <button className="btn-secondary" disabled={page === 0} onClick={() => onPage(page - 1)}>
+            <ChevronLeft size={16} /> Previous
+          </button>
+          <button
+            className="btn-secondary"
+            disabled={page === last}
+            onClick={() => onPage(page + 1)}
+          >
+            Next <ChevronRight size={16} />
+          </button>
+        </>
+      }
+    >
+      <PdfPage key={page} doc={doc} page={page} width={800} />
+    </Modal>
+  )
+}
+
+const fieldText = (v: string | number): string =>
+  typeof v === 'number' ? v.toLocaleString('en-US') : formatDate(v)
+
 export default function SignedScanModal({
   vesselPolicyId,
-  onClose
+  onClose,
+  onSaved
 }: {
   /** The vessel's policy record (a policy made outside the app) */
   vesselPolicyId: string
   onClose: () => void
+  /** Files were saved: the record has its folder and perhaps new values */
+  onSaved?: () => void
 }): React.JSX.Element {
-  const { showError, showSuccess, showToast } = useToast()
+  const { showError, showToast } = useToast()
   const [target, setTarget] = useState<SignedScanTarget | null>(null)
   const [settings, setSettings] = useState<SignedScanSettings | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -219,8 +280,17 @@ export default function SignedScanModal({
   const [cuts, setCuts] = useState<number[]>([])
   /** Part details by its first page */
   const [info, setInfo] = useState<Record<number, PartInfo>>({})
-  const [dragged, setDragged] = useState<number | null>(null)
-  const [over, setOver] = useState<string | null>(null)
+  /** Parts whose pages are shown to be cut or joined, by first page */
+  const [openParts, setOpenParts] = useState<number[]>([])
+  const [readings, setReadings] = useState<ScanPageReading[] | null>(null)
+  /** Pages read so far; null = not reading */
+  const [reading, setReading] = useState<number | null>(null)
+  const [readFailed, setReadFailed] = useState(false)
+  /** The user started by hand before the reading ended: the app's split waits for a click */
+  const touched = useRef(false)
+  const [offerSplit, setOfferSplit] = useState(false)
+  /** Values read from the scan for the record's empty fields, as the user left them */
+  const [fill, setFill] = useState<Partial<Record<SignedScanField['key'], string | number>>>({})
   const [zoomed, setZoomed] = useState<number | null>(null)
   const [result, setResult] = useState<SignedScanResult | null>(null)
   const [emailing, setEmailing] = useState(false)
@@ -240,6 +310,12 @@ export default function SignedScanModal({
         setDoc(pdf)
         setCuts([])
         setInfo({})
+        setOpenParts([])
+        setReadings(null)
+        setReadFailed(false)
+        setOfferSplit(false)
+        setFill({})
+        touched.current = false
       } catch (e) {
         showError(
           /password|invalid pdf/i.test(errText(e, ''))
@@ -324,8 +400,12 @@ export default function SignedScanModal({
   }
 
   const choosePolicyFolder = async (): Promise<void> => {
-    const dir = await window.api.dialogOpenFolder(chosenFolder || target?.folder || undefined)
-    if (!dir || typeof dir !== 'string') return
+    const dir = await window.api.dialogOpenFolder(
+      chosenFolder || target?.folder || target?.suggestedFolder || undefined
+    )
+    if (dir && typeof dir === 'string') await setPolicyFolder(dir)
+  }
+  const setPolicyFolder = async (dir: string): Promise<void> => {
     try {
       const t = ok(await window.api.scanTarget(vesselPolicyId, dir))
       if (t.folderError) {
@@ -354,11 +434,71 @@ export default function SignedScanModal({
   }, [cuts, info, total, types])
   type Part = (typeof parts)[number]
 
-  const setPart = (start: number, patch: Partial<PartInfo>): void =>
+  /** The documents the app found on the pages */
+  const applyReadings = useCallback(
+    (pages: ScanPageReading[]): void => {
+      const groups = groupScanPages(pages)
+      const next: Record<number, PartInfo> = {}
+      for (const g of groups) {
+        const type = g.kind === 'blank' ? null : typeForKind(types, g.kind)
+        next[g.start] = {
+          typeId: g.kind === 'blank' ? LEFT_OUT : type?.id || '',
+          number: g.endorsementNumber,
+          subject: g.subject
+        }
+      }
+      setInfo(next)
+      setCuts(groups.map((g) => g.start).filter((s) => s > 0))
+      setOpenParts(groups.filter((g) => !next[g.start].typeId).map((g) => g.start))
+      setOfferSplit(false)
+    },
+    [types]
+  )
+
+  const policyNumber = target?.policyNumber || ''
+  const applyRef = useRef(applyReadings)
+  useEffect(() => {
+    applyRef.current = applyReadings
+  }, [applyReadings])
+  useEffect(() => {
+    if (!doc || !policyNumber) return
+    let live = true
+    void (async () => {
+      setReading(0)
+      const r = await readScan(doc, policyNumber, () => live, setReading).catch(() => null)
+      if (!live) return
+      setReading(null)
+      if (!r || r.failed === r.pages.length) {
+        setReadFailed(true)
+        return
+      }
+      setReadings(r.pages)
+      const v = readScanValues(r.pages)
+      setFill({
+        ...(v.inception ? { inception: v.inception } : {}),
+        ...(v.end ? { end: v.end } : {}),
+        ...(v.premium ? { premium: v.premium } : {})
+      })
+      if (touched.current) setOfferSplit(true)
+      else applyRef.current(r.pages)
+    })()
+    return () => {
+      live = false
+    }
+  }, [doc, policyNumber])
+  const scanValues = useMemo(() => (readings ? readScanValues(readings) : null), [readings])
+
+  const setPart = (start: number, patch: Partial<PartInfo>): void => {
+    touched.current = true
     setInfo((m) => ({ ...m, [start]: { ...(m[start] || NEW_PART), ...patch } }))
-  const cutBefore = (page: number): void =>
+  }
+  const cutBefore = (page: number): void => {
+    touched.current = true
     setCuts((c) => [...new Set([...c, page])].sort((a, b) => a - b))
+    setOpenParts((o) => [...new Set([...o, page])])
+  }
   const joinWithPrevious = (start: number): void => {
+    touched.current = true
     setCuts((c) => c.filter((x) => x !== start))
     setInfo((m) => {
       const next = { ...m }
@@ -375,12 +515,10 @@ export default function SignedScanModal({
         })
       : ''
 
-  const kept = parts.filter((p) => p.type)
-  const leftOut = parts.filter((p) => p.typeId === LEFT_OUT)
   const pagesOf = (p: Part): number[] =>
     Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)
-  const rangesOf = (ps: Part[]): string =>
-    ps.map((p) => pageRange(p.start + 1, p.end + 1)).join(', ')
+  const kept = parts.filter((p) => p.type)
+  const leftOut = parts.filter((p) => p.typeId === LEFT_OUT)
   // Parts with the same file name are one document: a blank page scanned in its middle is cut out
   const byName = (ps: Part[]): Part[][] => {
     const m = new Map<string, Part[]>()
@@ -393,6 +531,36 @@ export default function SignedScanModal({
   const docs = byName(kept)
   const policyParts = kept.filter((p) => p.type?.kind === 'policy')
   const policyPart = policyParts[0]
+
+  // What the pages say against the policy record
+  const others = readings && target ? otherPolicyNumbers(readings, target.policyNumber) : []
+  const wrongScan =
+    others.length > 0 &&
+    !readings?.some((p) => p.policyNumber && !others.some((o) => o.number === p.policyNumber))
+  const numberWarning = !others.length
+    ? ''
+    : wrongScan
+      ? `This scan shows policy ${others.map((o) => o.number).join(', ')}, but the policy here is ${target?.policyNumber}. Check that it is the right scan, or correct the policy number.`
+      : `${others
+          .map((o) => `Page ${o.pages.join(', ')} shows ${o.number}`)
+          .join('; ')}, not ${target?.policyNumber}. Check it.`
+  // The scan's premium is in one currency; another one on the record is not filled
+  const fields = (target?.fields || []).filter(
+    (f) => f.key !== 'premium' || scanValues?.currency === target?.currency
+  )
+  const toFill = fields.filter((f) => f.current === null && scanValues?.[f.key])
+  const different = fields.filter(
+    (f) => f.current !== null && scanValues?.[f.key] && scanValues[f.key] !== f.current
+  )
+  /** "Page x of N" of the signed pages: N read on two of them (the stamp often covers one) */
+  const signedTotal = (() => {
+    const totals = policyParts
+      .flatMap(pagesOf)
+      .map((i) => readings?.[i]?.pageOf?.total)
+      .filter((t): t is number => !!t)
+    const t = totals.find((x) => totals.filter((y) => y === x).length > 1)
+    return t || null
+  })()
   const problem = !target
     ? ''
     : parts.some((p) => !p.typeId)
@@ -415,7 +583,7 @@ export default function SignedScanModal({
 
   const save = async (): Promise<void> => {
     if (!scan || !target || problem) return
-    const warnings: string[] = []
+    const warnings: string[] = numberWarning ? [numberWarning] : []
     if (policyPart && target.tc === 'none')
       warnings.push(
         `There is no T&C for ${target.typeName} in Policy Settings: the policy will be saved without it.`
@@ -450,11 +618,24 @@ export default function SignedScanModal({
             subject: d[0].subject
           })),
           leftOut: leftOut.flatMap(pagesOf),
-          chosenFolder
+          chosenFolder,
+          fill: toFill.flatMap((f): SignedScanFill[] => {
+            const v = fill[f.key]
+            if (!v) return []
+            return typeof v === 'number'
+              ? [{ characteristicId: f.characteristicId, valueAmount: v }]
+              : [{ characteristicId: f.characteristicId, valueDate: v }]
+          }),
+          instalments: scanValues?.instalments || []
         })
       )
       setResult(r)
-      showSuccess(`${plural(r.files.length, 'document')} saved in the policy folder`)
+      onSaved?.()
+      if (r.fillError)
+        showToast(
+          `The documents are saved, but the policy record was not completed: ${r.fillError}`,
+          'warning'
+        )
       if (r.scanDeleteError)
         showToast(
           `The documents are saved, but ${scan.name} could not be deleted from the scan folder: ${r.scanDeleteError}`,
@@ -472,7 +653,7 @@ export default function SignedScanModal({
     if (
       doc &&
       !result &&
-      (cuts.length > 0 || parts.some((p) => p.typeId)) &&
+      touched.current &&
       !(await confirmDialog('Close without saving? The scan stays in its folder.', {
         title: 'Signed scan',
         confirmLabel: 'Close',
@@ -483,43 +664,34 @@ export default function SignedScanModal({
     onClose()
   }
 
-  const dropProps = (typeId: string): React.HTMLAttributes<HTMLDivElement> => ({
-    onDragOver: (e) => {
-      if (dragged === null) return
-      e.preventDefault()
-      if (over !== typeId) setOver(typeId)
-    },
-    onDragLeave: (e) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null)
-    },
-    onDrop: (e) => {
-      if (dragged === null) return
-      e.preventDefault()
-      setPart(dragged, { typeId })
-      setDragged(null)
-      setOver(null)
-    }
-  })
-
-  const typeCard = (t: SignedScanType | null): React.JSX.Element => {
-    const id = t ? t.id : LEFT_OUT
-    const mine = parts.filter((p) => p.typeId === id)
+  /** The T&C behind the policy, and whether the signed pages already count them */
+  const tcNote = (): React.JSX.Element | null => {
+    if (!target) return null
+    const n = policyParts.flatMap(pagesOf).length
+    if (target.tc === 'none')
+      return (
+        <p className="scan-differs">
+          <TriangleAlert size={14} /> No T&amp;C will be added: {target.typeName} has none in Policy
+          Settings.
+        </p>
+      )
+    if (target.tc === 'html') return null
+    if (!tcPages) return <p className="scan-note">The T&amp;C is added. Counting its pages...</p>
+    const all = n + tcPages
+    if (signedTotal && signedTotal !== all)
+      return (
+        <p className="scan-differs">
+          <TriangleAlert size={14} /> The signed pages say &quot;of {signedTotal}&quot;, but the
+          policy with its T&amp;C has {all} pages.
+        </p>
+      )
     return (
-      <div key={id} className={`scan-type${over === id ? ' over' : ''}`} {...dropProps(id)}>
-        <div className="scan-type-name">
-          {mine.length > 0 && t && <Check size={14} color="var(--success)" />}
-          {t ? signedScanTypeLabel(t) : 'Leave out (blank page)'}
-        </div>
-        {(t ? byName(mine) : mine.length ? [mine] : []).map((d) => (
-          <div key={d[0].start} className="scan-type-file">
-            {t ? nameOf(d[0]) : ''}{' '}
-            <span className="muted">
-              ({rangesOf(d)}
-              {t && d.length > 1 ? ', joined into one file' : ''})
-            </span>
-          </div>
-        ))}
-      </div>
+      <p className="scan-note">
+        T&amp;C added: pages {n + 1} to {all}.
+        {signedTotal
+          ? ' The signed pages say the same.'
+          : ` The signed pages must say "of ${all}".`}
+      </p>
     )
   }
 
@@ -530,7 +702,9 @@ export default function SignedScanModal({
   else if (result)
     body = (
       <div>
-        <p style={{ marginTop: 0 }}>Saved in {result.folder}</p>
+        <p style={{ marginTop: 0 }}>
+          {plural(result.files.length, 'document')} saved in {result.folder}
+        </p>
         <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
           {result.files.map((f) => (
             <li key={f.path}>
@@ -544,47 +718,181 @@ export default function SignedScanModal({
         </ul>
       </div>
     )
+  else if (target && !target.folder)
+    // Asked once per vessel, before anything else; the scan is read meanwhile
+    body = (
+      <EmptyState
+        icon={<FolderOpen size={40} />}
+        title={`Where are the policies of ${target.vesselName} kept?`}
+        text={
+          target.folderError ||
+          'The app makes the year folder in it and puts the signed files there. It asks once per vessel.'
+        }
+        action={
+          <div className="scan-folder-ask">
+            {target.suggestedFolder && (
+              <button
+                className="btn-primary"
+                onClick={() => void setPolicyFolder(target.suggestedFolder as string)}
+              >
+                <FolderOpen size={16} /> Use {target.suggestedFolder}
+              </button>
+            )}
+            <button
+              className={target.suggestedFolder ? 'btn-secondary' : 'btn-primary'}
+              onClick={() => void choosePolicyFolder()}
+            >
+              <FolderOpen size={16} />{' '}
+              {target.suggestedFolder ? 'Choose another folder' : 'Choose folder'}
+            </button>
+          </div>
+        }
+      />
+    )
   else if (doc && target)
     body = (
-      <div className="scan-layout" aria-busy={!!busy}>
-        <div className="scan-pages">
-          <p className="field-hint" style={{ margin: '0 0 10px' }}>
-            Click the scissors where a new document starts, then drag each document onto its type.
+      <div aria-busy={!!busy}>
+        {numberWarning && (
+          <p className="scan-warning" role="alert">
+            <TriangleAlert size={16} /> {numberWarning}
           </p>
-          {parts.map((p, i) => {
-            const count = p.end - p.start + 1
-            return (
-              <section
-                key={p.start}
-                className={`scan-part${dragged === p.start ? ' dragging' : ''}`}
-              >
-                <div
-                  className="scan-drag"
-                  // eslint-disable-next-line no-restricted-syntax -- dragged onto a document type, not a reorderable list; the type list in the header is the keyboard way
-                  draggable={!busy}
-                  onDragStart={() => setDragged(p.start)}
-                  onDragEnd={() => {
-                    setDragged(null)
-                    setOver(null)
-                  }}
+        )}
+        {reading !== null && (
+          <div className="scan-reading" role="status">
+            <span>
+              <Loader2 size={14} className="spin" /> Reading the pages and naming the documents...{' '}
+              {reading} of {total}
+            </span>
+            <progress max={total} value={reading} />
+          </div>
+        )}
+        {readFailed && (
+          <p className="scan-warning" role="status">
+            <TriangleAlert size={16} /> The pages could not be read. Click the scissors where a new
+            document starts and choose the type of each.
+          </p>
+        )}
+        {offerSplit && readings && (
+          <p className="scan-note" role="status">
+            The pages are read. You started by hand, so nothing was changed.{' '}
+            <button className="btn-secondary btn-sm" onClick={() => applyReadings(readings)}>
+              Use the app&apos;s split
+            </button>
+          </p>
+        )}
+        {(toFill.length > 0 || different.length > 0) && (
+          <section className="scan-values">
+            {toFill.length > 0 && (
+              <>
+                <b>Read from the scan, added to the policy when you save</b>
+                <div className="scan-values-row">
+                  {toFill.map((f) => (
+                    <Field key={f.key} label={f.name}>
+                      {f.key === 'premium' ? (
+                        <MoneyInput
+                          aria-label={f.name}
+                          value={fill.premium as number | undefined}
+                          onChange={(v) => setFill((x) => ({ ...x, premium: v }))}
+                        />
+                      ) : (
+                        <DateInput
+                          aria-label={f.name}
+                          value={String(fill[f.key] || '')}
+                          onChange={(e) => {
+                            const v = e.target.value
+                            setFill((x) => ({ ...x, [f.key]: v }))
+                          }}
+                        />
+                      )}
+                    </Field>
+                  ))}
+                </div>
+              </>
+            )}
+            {different.map((f) => (
+              <p key={f.key} className="scan-differs">
+                <TriangleAlert size={14} /> {f.name}: the scan says{' '}
+                {fieldText(scanValues?.[f.key] as string | number)}, the policy record says{' '}
+                {fieldText(f.current as string | number)}. The record is not changed.
+              </p>
+            ))}
+          </section>
+        )}
+        {parts.map((p, i) => {
+          const count = p.end - p.start + 1
+          const open = openParts.includes(p.start)
+          const pagesText = pageRange(p.start + 1, p.end + 1)
+          return (
+            <section
+              key={p.start}
+              className={`scan-part${!p.typeId && reading === null ? ' unnamed' : ''}`}
+            >
+              <div className="scan-row">
+                <button
+                  className="scan-peek"
+                  onClick={() => setZoomed(p.start)}
+                  title="Click to see the whole page"
+                  aria-label={`See page ${p.start + 1}`}
                 >
-                  <header>
-                    <GripVertical size={16} aria-hidden="true" />
-                    <strong>Document {i + 1}</strong>
-                    <span className="muted">{pageRange(p.start + 1, p.end + 1)}</span>
-                    <select
-                      aria-label={`Type of document ${i + 1}`}
-                      value={p.typeId}
-                      onChange={(e) => setPart(p.start, { typeId: e.target.value })}
-                    >
-                      <option value="">Choose type...</option>
-                      {types.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {signedScanTypeLabel(t)}
-                        </option>
-                      ))}
-                      <option value={LEFT_OUT}>Leave out (blank page)</option>
-                    </select>
+                  <PdfPage doc={doc} page={p.start} width={560} />
+                </button>
+                <div className="scan-row-info">
+                  <select
+                    aria-label={`Type of document ${i + 1}`}
+                    value={p.typeId}
+                    onChange={(e) => setPart(p.start, { typeId: e.target.value })}
+                  >
+                    <option value="">Choose type...</option>
+                    {types.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {signedScanTypeLabel(t)}
+                      </option>
+                    ))}
+                    <option value={LEFT_OUT}>Leave out (blank page)</option>
+                  </select>
+                  {p.type?.kind === 'endorsement' && (
+                    <div className="scan-end">
+                      <input
+                        type="text"
+                        aria-label="Endorsement number"
+                        placeholder="No."
+                        value={p.number}
+                        onChange={(e) => setPart(p.start, { number: e.target.value })}
+                        style={{ width: 70 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label="Endorsement subject"
+                        placeholder="Subject, e.g. Change of flag"
+                        value={p.subject}
+                        onChange={(e) => setPart(p.start, { subject: e.target.value })}
+                        style={{ flex: 1 }}
+                      />
+                    </div>
+                  )}
+                  <div className="scan-row-name">
+                    {p.type && <span>{nameOf(p)}</span>}{' '}
+                    <span className="muted">
+                      {pagesText}
+                      {(docs.find((d) => d.includes(p))?.length || 0) > 1 &&
+                        ', joined into one file with the same name'}
+                    </span>
+                  </div>
+                  {p.type?.kind === 'policy' && p === policyPart && tcNote()}
+                  <div className="scan-row-actions">
+                    {count > 1 && (
+                      <button
+                        className="btn-ghost btn-sm"
+                        aria-expanded={open}
+                        onClick={() =>
+                          setOpenParts((o) =>
+                            o.includes(p.start) ? o.filter((x) => x !== p.start) : [...o, p.start]
+                          )
+                        }
+                      >
+                        <Scissors size={14} /> {open ? 'Hide pages' : 'Split'}
+                      </button>
+                    )}
                     {i > 0 && (
                       <button
                         className="btn-ghost btn-sm"
@@ -594,7 +902,14 @@ export default function SignedScanModal({
                         <Undo2 size={14} /> Join with above
                       </button>
                     )}
-                  </header>
+                  </div>
+                </div>
+              </div>
+              {open && count > 1 && (
+                <>
+                  <p className="field-hint" style={{ margin: '10px 0 8px' }}>
+                    Click the scissors where a new document starts.
+                  </p>
                   <div className="scan-thumbs">
                     {Array.from({ length: count }, (_, k) => p.start + k).map((page) => (
                       <div key={page} className="scan-thumb-wrap">
@@ -615,81 +930,31 @@ export default function SignedScanModal({
                           aria-label={`Enlarge page ${page + 1}`}
                         >
                           <PdfPage doc={doc} page={page} width={130} />
-                          <span>
-                            {page + 1} <ZoomIn size={11} />
-                          </span>
+                          <span>{page + 1}</span>
                         </button>
                       </div>
                     ))}
                   </div>
-                </div>
-                {p.type?.kind === 'endorsement' && (
-                  <div className="scan-end">
-                    <input
-                      type="text"
-                      aria-label="Endorsement number"
-                      placeholder="No."
-                      value={p.number}
-                      onChange={(e) => setPart(p.start, { number: e.target.value })}
-                      style={{ width: 70 }}
-                    />
-                    <input
-                      type="text"
-                      aria-label="Endorsement subject"
-                      placeholder="Subject, e.g. Change of flag"
-                      value={p.subject}
-                      onChange={(e) => setPart(p.start, { subject: e.target.value })}
-                      style={{ flex: 1 }}
-                    />
-                  </div>
-                )}
-              </section>
-            )
-          })}
-        </div>
-        <aside className="scan-types">
-          {types.map((t) => typeCard(t))}
-          {typeCard(null)}
-          {policyPart && target.tc === 'docx' && (
-            <p className="scan-note" role="status">
-              {(() => {
-                const n = policyParts.flatMap(pagesOf).length
-                return tcPages
-                  ? `Policy pages 1 to ${n}, T&C pages ${n + 1} to ${n + tcPages}. The signed pages must say "of ${n + tcPages}".`
-                  : `The T&C is added from page ${n + 1}. Counting its pages...`
-              })()}
-            </p>
-          )}
-          {policyPart && target.tc === 'none' && (
-            <p className="scan-note" role="status">
-              No T&amp;C will be added: {target.typeName} has no T&amp;C template. Upload its Word
-              file in Policy Settings, T&amp;C Templates.
-            </p>
-          )}
-          <div className="scan-folder">
-            <span className="field-label">Saved in</span>
-            <div style={{ fontSize: '0.8rem', wordBreak: 'break-all' }}>
-              {target.folder ? (
-                <>
-                  {target.folder}
-                  {!target.folderExists && <span className="muted"> (new folder)</span>}
                 </>
-              ) : (
-                <span className="field-error">
-                  {target.folderError || 'No policy folder for this vessel yet'}
-                </span>
               )}
-            </div>
-            <button
-              className="btn-secondary btn-sm"
-              onClick={() => void choosePolicyFolder()}
-              disabled={!!busy}
-              title="Choose the vessel's folder (the year folder is found or created in it) or a year folder"
-            >
-              <FolderOpen size={14} /> {target.folder ? 'Change' : 'Choose folder'}
-            </button>
-          </div>
-        </aside>
+            </section>
+          )
+        })}
+        <div className="scan-folder">
+          <span className="muted">Saved in</span>
+          <span style={{ flex: 1, wordBreak: 'break-all' }}>
+            {target.folder}
+            {!target.folderExists && <span className="muted"> (new folder)</span>}
+          </span>
+          <button
+            className="btn-ghost btn-sm"
+            onClick={() => void choosePolicyFolder()}
+            disabled={!!busy}
+            title="Choose the vessel's folder (the year folder is found or created in it) or a year folder"
+          >
+            <FolderOpen size={14} /> Change
+          </button>
+        </div>
       </div>
     )
   else if (busy && !files.length)
@@ -711,14 +976,14 @@ export default function SignedScanModal({
       />
     )
 
-  const splitting = !!doc && !result
+  const splitting = !!doc && !result && !!target?.folder
   return (
     <>
       <Modal
         title={title}
         icon={<ScanLine size={18} />}
         onClose={() => void close()}
-        width={splitting ? 'min(1240px, 95vw)' : 640}
+        width={splitting ? 'min(1100px, 95vw)' : 640}
         closeOnOverlay={false}
         footer={
           result ? (
@@ -744,7 +1009,7 @@ export default function SignedScanModal({
           ) : splitting ? (
             <>
               <span className="muted" style={{ flex: 1, fontSize: '0.82rem' }} role="status">
-                {busy || problem}
+                {busy || (reading !== null ? '' : problem)}
               </span>
               <button
                 className="btn-secondary"
@@ -759,7 +1024,7 @@ export default function SignedScanModal({
               </button>
               <button
                 className="btn-primary"
-                disabled={!!busy || !!problem}
+                disabled={!!busy || !!problem || reading !== null}
                 onClick={() => void save()}
               >
                 {busy ? <Loader2 size={16} className="spin" /> : <FileCheck size={16} />} Save all
@@ -776,13 +1041,12 @@ export default function SignedScanModal({
           target={target}
           settings={settings}
           result={result}
+          instalments={scanValues?.instalments}
           onClose={() => setEmailing(false)}
         />
       )}
       {zoomed !== null && doc && (
-        <Modal title={`Page ${zoomed + 1}`} onClose={() => setZoomed(null)} width={860}>
-          <PdfPage doc={doc} page={zoomed} width={800} />
-        </Modal>
+        <PageViewer doc={doc} page={zoomed} onPage={setZoomed} onClose={() => setZoomed(null)} />
       )}
     </>
   )

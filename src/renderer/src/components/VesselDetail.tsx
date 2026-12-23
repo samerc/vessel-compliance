@@ -30,6 +30,7 @@ import {
   Hash,
   FolderSearch,
   FolderOpen,
+  Mail,
   GitCommit,
   Edit3,
   Loader2,
@@ -37,7 +38,12 @@ import {
   History,
   ScanLine
 } from 'lucide-react'
-import { hasRealPolicyNumber } from '../../../shared/signedScan'
+import {
+  SIGNED_SCAN_SETTINGS_KEY,
+  hasRealPolicyNumber,
+  parseSignedScanSettings
+} from '../../../shared/signedScan'
+import type { SignedScanSaved, SignedScanSettings } from '../../../shared/signedScan'
 import { useTheme } from '../contexts/ThemeContext'
 import { OfacService } from '../services/OfacService'
 import { useToast } from '../contexts/ToastContext'
@@ -4430,6 +4436,7 @@ function formatCurrency(value?: number, currency?: string): string {
 /** One characteristic value in the policy add/edit form (shape depends on the field type) */
 // Loaded when opened: it brings the PDF reader
 const SignedScanModal = lazy(() => import('./SignedScanModal'))
+const SignedScanEmail = lazy(() => import('./SignedScanEmail'))
 
 type PolicyFormValue = string | number | boolean | null | undefined
 
@@ -4460,6 +4467,11 @@ function DynamicPoliciesView({
   const { hasPermission } = useAuth()
   /** Vessel policy whose signed scan is being filed */
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
+  const [mailScan, setMailScan] = useState<{
+    id: string
+    saved: SignedScanSaved
+    settings: SignedScanSettings
+  } | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null)
 
@@ -4623,6 +4635,28 @@ function DynamicPoliciesView({
   const openSignedScan = (id: string, number: string | undefined): void => {
     if (hasRealPolicyNumber(number)) setScanPolicyId(id)
     else showError('Enter the policy number first: the signed files are named by it')
+  }
+
+  const openSignedFiles = (id: string): void => {
+    void window.api
+      .scanOpenFolder(id)
+      .then(ok)
+      .catch((e) => showError((e instanceof Error && e.message) || 'Could not open the folder'))
+  }
+  const openSignedEmail = async (id: string): Promise<void> => {
+    try {
+      const [saved, raw] = await Promise.all([
+        window.api.scanSaved(id).then(ok),
+        window.api.getSetting(SIGNED_SCAN_SETTINGS_KEY)
+      ])
+      setMailScan({
+        id,
+        saved,
+        settings: parseSignedScanSettings(typeof raw === 'string' ? raw : null)
+      })
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'Could not read the signed files')
+    }
   }
 
   const handleSavePolicy = async (thenScan = false): Promise<void> => {
@@ -5139,6 +5173,26 @@ function DynamicPoliciesView({
                           <ScanLine size={14} /> Signed scan
                         </button>
                       )}
+                      {!linkedOf(p) && p.signedFolder && hasPermission('policies:manage') && (
+                        <>
+                          <button
+                            onClick={() => openSignedFiles(p.id)}
+                            className="btn-secondary"
+                            title="Open the folder of the signed files"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <FolderOpen size={14} /> Files
+                          </button>
+                          <button
+                            onClick={() => void openSignedEmail(p.id)}
+                            className="btn-secondary"
+                            title="Prepare the email with the signed files"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <Mail size={14} /> Email
+                          </button>
+                        </>
+                      )}
                       <button
                         onClick={() => openEditModal(p)}
                         className="btn-secondary"
@@ -5525,7 +5579,21 @@ function DynamicPoliciesView({
       )}
       {scanPolicyId && (
         <Suspense fallback={null}>
-          <SignedScanModal vesselPolicyId={scanPolicyId} onClose={() => setScanPolicyId(null)} />
+          <SignedScanModal
+            vesselPolicyId={scanPolicyId}
+            onClose={() => setScanPolicyId(null)}
+            onSaved={onReload}
+          />
+        </Suspense>
+      )}
+      {mailScan && (
+        <Suspense fallback={null}>
+          <SignedScanEmail
+            vesselPolicyId={mailScan.id}
+            {...mailScan.saved}
+            settings={mailScan.settings}
+            onClose={() => setMailScan(null)}
+          />
         </Suspense>
       )}
     </div>

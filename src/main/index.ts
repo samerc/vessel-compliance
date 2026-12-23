@@ -112,6 +112,8 @@ import { openOutlookMail } from './services/OutlookService'
 import {
   SIGNED_SCAN_SETTINGS_KEY,
   hasRealPolicyNumber,
+  parseSignedScanInfo,
+  signedScanFields,
   parseSignedScanSettings,
   signedScanFileName,
   tcTypeTitle,
@@ -119,8 +121,10 @@ import {
 } from '../shared/signedScan'
 import type {
   ScanFile,
+  SignedScanFill,
   SignedScanRequest,
   SignedScanResult,
+  SignedScanSaved,
   SignedScanTarget
 } from '../shared/signedScan'
 import {
@@ -4118,6 +4122,59 @@ app.whenReady().then(() => {
     })
   }
   app.on('before-quit', sicOcrStop)
+
+  // Pages of a signed scan: several at a time, in a process closed after an idle minute
+  let pageReader: Electron.UtilityProcess | null = null
+  let pageReaderIdle: NodeJS.Timeout | null = null
+  let pageReaderSeq = 0
+  const pageReaderPending = new Map<
+    number,
+    { resolve: (text: string) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+  >()
+  const pageReaderStop = (): void => {
+    if (pageReaderIdle) clearTimeout(pageReaderIdle)
+    pageReaderIdle = null
+    const child = pageReader
+    pageReader = null
+    for (const p of pageReaderPending.values()) {
+      clearTimeout(p.timer)
+      p.reject(new Error('The page reader stopped'))
+    }
+    pageReaderPending.clear()
+    try {
+      child?.kill()
+    } catch {
+      /* already gone */
+    }
+  }
+  const readScannedPage = (image: Uint8Array): Promise<string> => {
+    if (!pageReader) {
+      const child = forkWorker('pageReader.js', 'Scan page reader')
+      child.stderr?.on('data', (d: Buffer) => console.error('[page reader]', d.toString()))
+      child.on('message', (m: { id: number; text?: string; error?: string }) => {
+        const p = pageReaderPending.get(m?.id)
+        if (!p) return
+        pageReaderPending.delete(m.id)
+        clearTimeout(p.timer)
+        if (typeof m.text === 'string') p.resolve(m.text)
+        else p.reject(new Error(m.error || 'Could not read the page'))
+      })
+      child.on('exit', () => {
+        if (pageReader === child) pageReaderStop()
+      })
+      pageReader = child
+    }
+    if (pageReaderIdle) clearTimeout(pageReaderIdle)
+    pageReaderIdle = setTimeout(pageReaderStop, 60 * 1000)
+    pageReaderIdle.unref()
+    const id = ++pageReaderSeq
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(pageReaderStop, 55 * 1000)
+      pageReaderPending.set(id, { resolve, reject, timer })
+      pageReader!.postMessage({ id, image, langPath: sicOcrLangPath() })
+    })
+  }
+  app.on('before-quit', pageReaderStop)
   app.on('before-quit', stopSanctionsSearchProcess)
   safeHandle('word:importDefects', async (event, surveyId: string, filePath: string) => {
     requireSession(event)
@@ -9748,6 +9805,13 @@ app.whenReady().then(() => {
     const user = await requirePermission(event, 'policies:manage')
     return new Uint8Array(readFileSync(scanPath(await userScanFolder(user.id), scan)))
   })
+  // A page drawn by the scan window, read by the page reader (its own process, kept for a minute)
+  safeHandle('scan:readPage', async (event, image: Uint8Array) => {
+    await requirePermission(event, 'policies:manage')
+    if (!(image instanceof Uint8Array) || !image.length || image.length > 20 * 1024 * 1024)
+      throw new Error('Invalid page')
+    return readScannedPage(image)
+  })
   safeHandle(
     'scan:target',
     async (
@@ -9757,20 +9821,80 @@ app.whenReady().then(() => {
     ): Promise<SignedScanTarget> => {
       await requirePermission(event, 'policies:manage')
       const { record, place, placeError } = await signedScanTarget(vesselPolicyId, chosenFolder)
-      const tpl = await db.getDefaultTcTemplate(record.typeCode)
-      return {
-        vesselId: record.vesselId,
-        policyNumber: record.policyNumber,
-        vesselName: record.vesselName,
-        typeCode: record.typeCode,
-        typeName: record.typeName,
-        folder: place?.folder || null,
-        folderExists: !!place?.exists,
-        folderError: placeError,
-        tc: !tpl ? 'none' : tpl.hasFile ? 'docx' : 'html'
-      }
+      return signedScanTargetOf(vesselPolicyId, record, place, placeError)
     }
   )
+  const signedScanTargetOf = async (
+    vesselPolicyId: string,
+    record: NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>,
+    place: { folder: string; exists: boolean } | null,
+    placeError?: string
+  ): Promise<SignedScanTarget> => {
+    const [tpl, characteristics, values, docs] = await Promise.all([
+      db.getDefaultTcTemplate(record.typeCode),
+      db.getPolicyTypeCharacteristics(record.policyTypeId),
+      db.getVesselPolicyValues(vesselPolicyId),
+      place ? null : db.getVesselDocumentsFolder(record.vesselId)
+    ])
+    return {
+      currency: record.currency,
+      fields: signedScanFields(characteristics, values),
+      suggestedFolder: docs
+        ? vesselFolderFrom([docs.folder, ...docs.candidates], record.vesselName)
+        : null,
+      vesselId: record.vesselId,
+      policyNumber: record.policyNumber,
+      vesselName: record.vesselName,
+      typeCode: record.typeCode,
+      typeName: record.typeName,
+      folder: place?.folder || null,
+      folderExists: !!place?.exists,
+      folderError: placeError,
+      tc: !tpl ? 'none' : tpl.hasFile ? 'docx' : 'html'
+    }
+  }
+  // The vessel's own folder above its documents (...\\Vessel\\2026\\Documents)
+  const vesselFolderFrom = (dirs: (string | null)[], vesselName: string): string | null => {
+    const plain = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+    for (const d of dirs) {
+      if (!d) continue
+      for (let dir = normalize(resolveFilePath(d)); dirname(dir) !== dir; dir = dirname(dir))
+        if (plain(basename(dir)) === plain(vesselName)) {
+          if (existsSync(dir)) return dir
+          break
+        }
+    }
+    return null
+  }
+  // What was filed for a record, for its email
+  safeHandle('scan:saved', async (event, vesselPolicyId: string): Promise<SignedScanSaved> => {
+    await requirePermission(event, 'policies:manage')
+    const record = await db.getSignedScanRecord(String(vesselPolicyId))
+    if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
+    const folder = normalize(resolveFilePath(record.signedFolder))
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} was not found: it was moved, renamed or is offline`)
+    const info = parseSignedScanInfo(record.signedInfo)
+    const files = info.files.filter((f) => existsSync(join(folder, f.name)))
+    if (!files.length) throw new Error(`The signed files are no longer in ${folder}`)
+    const last = Math.max(...files.map((f) => f.batch))
+    return {
+      target: await signedScanTargetOf(vesselPolicyId, record, { folder, exists: true }),
+      instalments: info.instalments,
+      result: {
+        folder,
+        files: files.map((f) => ({
+          path: join(folder, f.name),
+          name: f.name,
+          pages: 0,
+          tcPages: 0,
+          typeId: f.typeId,
+          endorsementNumber: f.endorsementNumber,
+          earlier: f.batch !== last
+        }))
+      }
+    }
+  })
   safeHandle('scan:save', async (event, req: SignedScanRequest): Promise<SignedScanResult> => {
     const user = await requirePermission(event, 'policies:manage')
     const source = scanPath(await userScanFolder(user.id), req.scan)
@@ -9841,6 +9965,44 @@ app.whenReady().then(() => {
       canonicalizeFilePath(place.folder),
       canonicalizeFilePath(place.base)
     )
+    let fillError: string | undefined
+    try {
+      const names = paths.map((p) => basename(p))
+      const info = parseSignedScanInfo(record.signedInfo)
+      const batch = Date.now()
+      const dates = (req.instalments || []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d))
+      await db.setSignedScanInfo(req.vesselPolicyId, {
+        files: [
+          ...info.files.filter((f) => !names.includes(f.name)),
+          ...names.map((name, i) => ({
+            name,
+            typeId: req.parts[i].typeId,
+            endorsementNumber: req.parts[i].endorsementNumber,
+            batch
+          }))
+        ],
+        instalments: dates.length ? dates : info.instalments
+      })
+      // Only the period and premium of this policy type, and only where they are empty
+      const fields = signedScanFields(
+        await db.getPolicyTypeCharacteristics(record.policyTypeId),
+        []
+      )
+      const fill = (req.fill || []).flatMap((f): SignedScanFill[] => {
+        const field = fields.find((x) => x.characteristicId === f.characteristicId)
+        if (!field) return []
+        if (field.key === 'premium')
+          return Number(f.valueAmount) > 0
+            ? [{ characteristicId: f.characteristicId, valueAmount: Number(f.valueAmount) }]
+            : []
+        return /^\d{4}-\d\d-\d\d$/.test(f.valueDate || '')
+          ? [{ characteristicId: f.characteristicId, valueDate: f.valueDate }]
+          : []
+      })
+      if (fill.length) await db.fillVesselPolicyValues(req.vesselPolicyId, fill)
+    } catch (err) {
+      fillError = (err as Error).message
+    }
     db.logActivity({
       userId: user.id,
       username: user.username,
@@ -9876,6 +10038,7 @@ app.whenReady().then(() => {
         typeId: req.parts[i].typeId,
         endorsementNumber: req.parts[i].endorsementNumber
       })),
+      fillError,
       scanDeleteError
     }
   })

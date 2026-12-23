@@ -44,7 +44,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'Signed scan (vessel page, Policies tab, for policies made outside the app): retrieve the signed set from your scan folder, split it, drag each document onto its type, and save everything at once. The files are named and put in the PDF folder of the policy, and the T&C are added behind the policy with the page numbers continuing. Prepare email then opens the covering email in Outlook with the files attached: the survey warranties, instalment dates and missing documents are filled in the app, and you add the recipients and send it. Document types, file names and the email texts are set in Policy Settings, Signed Scans; your scan folder in My Profile.',
+        text: 'Signed scan (vessel page, Policies tab, for policies made outside the app): open the signed set from your scan folder and the app reads it, splits it into its documents and names them. You check the list and click Save all. It warns when the policy number on the pages is not the one of the record, and fills the empty dates and premium of the record. The files go in the PDF folder of the policy, and the T&C are added behind the policy with the page numbers continuing. Prepare email then opens the covering email in Outlook with the files attached: the survey warranties, instalment dates and missing documents are filled in the app, and you add the recipients and send it. The Files and Email buttons on the policy bring you back to them later. Document types, file names and the email texts are set in Policy Settings, Signed Scans; your scan folder in My Profile.',
         featureId: 'signed-scan'
       },
       {

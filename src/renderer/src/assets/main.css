@@ -1646,7 +1646,7 @@ tr.drag-row-drop-after > td {
   box-shadow: inset 0 -3px 0 var(--accent-primary);
 }
 
-/* Signed scan: pages split into documents (left), document types to drop them on (right) */
+/* Signed scan: one row per document, and the email that follows */
 .scan-mail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1699,19 +1699,6 @@ tr.drag-row-drop-after > td {
   max-height: 62vh;
   overflow: auto;
 }
-.scan-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 18px;
-  align-items: start;
-}
-.scan-types {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .scan-part {
   border: 1px solid var(--table-border);
   border-radius: 12px;
@@ -1719,22 +1706,104 @@ tr.drag-row-drop-after > td {
   margin-bottom: 12px;
   background: var(--bg-card);
 }
-.scan-part.dragging {
-  opacity: 0.5;
+.scan-part.unnamed {
+  border-color: var(--warning);
 }
-.scan-drag {
-  cursor: grab;
+/* A document: the top of its first page, readable, and its type and name */
+.scan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 560px) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
 }
-.scan-part header {
+.scan-peek {
+  height: 128px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: zoom-in;
+}
+/* Below the letterhead, where the title is */
+.scan-peek canvas {
+  margin-top: -100px;
+}
+/* A page the app did not recognise: more of it, from the top */
+.scan-part.unnamed .scan-peek {
+  height: 260px;
+}
+.scan-part.unnamed .scan-peek canvas {
+  margin-top: 0;
+}
+.scan-peek:hover {
+  border-color: var(--accent-primary);
+}
+.scan-row-info {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
+  flex-direction: column;
+  gap: 6px;
 }
-.scan-part header select {
-  margin-left: auto;
-  width: 200px;
+.scan-row-info .scan-end {
+  margin-top: 0;
+}
+.scan-row-name {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.scan-row-actions {
+  display: flex;
+  gap: 6px;
+}
+.scan-reading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+}
+.scan-reading progress {
+  width: 100%;
+  accent-color: var(--accent-primary);
+}
+.scan-warning,
+.scan-differs {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--warning);
+  font-size: 0.8rem;
+}
+.scan-warning {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  font-size: 0.88rem;
+}
+.scan-warning svg,
+.scan-differs svg {
+  flex: none;
+  margin-top: 2px;
+}
+.scan-values {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+}
+.scan-values-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 220px));
+  gap: 12px;
+}
+.scan-folder-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 .scan-end {
   display: flex;
@@ -1786,27 +1855,6 @@ tr.drag-row-drop-after > td {
   color: var(--accent-primary);
   background: var(--accent-tint);
 }
-.scan-type {
-  border: 1px dashed var(--input-border);
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-.scan-type.over {
-  border-color: var(--accent-primary);
-  background: var(--accent-tint-strong);
-}
-.scan-type-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-.scan-type-file {
-  margin-top: 4px;
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
 .scan-note {
   margin: 4px 0 0;
   font-size: 0.8rem;
@@ -1814,13 +1862,12 @@ tr.drag-row-drop-after > td {
 }
 .scan-folder {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 6px;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
 }
 @media (max-width: 900px) {
-  .scan-layout {
+  .scan-row {
     grid-template-columns: 1fr;
   }
 }

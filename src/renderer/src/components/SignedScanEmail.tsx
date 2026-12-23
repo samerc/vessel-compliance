@@ -64,12 +64,15 @@ export default function SignedScanEmail({
   target,
   settings,
   result,
+  instalments,
   onClose
 }: {
   vesselPolicyId: string
   target: SignedScanTarget
   settings: SignedScanSettings
   result: SignedScanResult
+  /** Due dates of the premium read from the scan */
+  instalments?: string[]
   onClose: () => void
 }): React.JSX.Element {
   const { showError, showSuccess } = useToast()
@@ -86,13 +89,13 @@ export default function SignedScanEmail({
       }
       return {
         ...file,
-        on: !isCreditAdvice(file),
+        on: !isCreditAdvice(file) && !f.earlier,
         line: mailFileLine(file, typeCode, typeName, policyNumber)
       }
     })
   )
   // An endorsement sent later goes out with the list only
-  const [withPolicy] = useState(() => files.some((f) => f.kind === 'policy'))
+  const [withPolicy] = useState(() => files.some((f) => f.on && f.kind === 'policy'))
   const [subject, setSubject] = useState(() =>
     signedMailSubject(settings.mail, { ...target, year: new Date().getFullYear() })
   )
@@ -100,8 +103,8 @@ export default function SignedScanEmail({
   const [warranty, setWarranty] = useState('')
   const [templates, setTemplates] = useState<SurveyWarrantyTemplate[]>([])
   const [premiumOn, setPremiumOn] = useState(withPolicy)
-  const [first, setFirst] = useState('')
-  const [dates, setDates] = useState<string[]>([])
+  const [first, setFirst] = useState(instalments?.[0] || '')
+  const [dates, setDates] = useState<string[]>(instalments || [])
   const [docsOn, setDocsOn] = useState(withPolicy && mailHasSurvey(typeCode))
   const [subjectivities, setSubjectivities] = useState<PISubjectivity[]>([])
   const [ticked, setTicked] = useState<string[]>([])
@@ -126,7 +129,7 @@ export default function SignedScanEmail({
         const inception = record?.values?.find(
           (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
         )?.valueDate
-        if (inception) setFirst(String(inception).slice(0, 10))
+        if (inception) setFirst((f) => f || String(inception).slice(0, 10))
         setTemplates(asArray<SurveyWarrantyTemplate>(tpls))
         // Survey warranties already entered for this policy on the vessel
         const own = asArray(warranties).filter(

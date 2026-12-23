@@ -246,3 +246,10 @@ export const mentionsExpiry = (text: string): boolean =>
 export function findScannedExpiry(text: string): FoundExpiry | null {
   return findExpiryDate(String(text || '').replace(/(?<!\d)\d{1,2}(?=\s+day\b)/gi, '?'))
 }
+
+/** Every readable date of a text, in order */
+export function findDates(text: string): { date: string; at: number; end: number }[] {
+  return [...text.matchAll(DATE)]
+    .map((m) => ({ date: readDate(m), at: m.index, end: m.index + m[0].length }))
+    .filter((d) => d.date)
+}

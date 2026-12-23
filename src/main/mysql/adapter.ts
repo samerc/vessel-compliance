@@ -240,6 +240,7 @@ import {
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
+import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
@@ -5923,6 +5924,15 @@ export class MySQLAdapter {
         if ((ssfCol as RowDataPacket[]).length === 0) {
           await this.pool.query(
             'ALTER TABLE vessel_dynamic_policies ADD COLUMN signed_folder VARCHAR(1024) NULL'
+          )
+        }
+        // The files a signed scan gave (JSON, SignedScanInfo): the email can be written later
+        const [ssiCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'signed_info'"
+        )) as QueryRows
+        if ((ssiCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE vessel_dynamic_policies ADD COLUMN signed_info MEDIUMTEXT NULL'
           )
         }
         const [usfCol] = (await this.pool.query(
@@ -17213,12 +17223,16 @@ export class MySQLAdapter {
     policyDocumentId: string | null
     signedFolder: string | null
     vesselFolder: string | null
+    policyTypeId: string
+    currency: string
+    signedInfo: string | null
   } | null> {
     if (!this.pool) throw new Error('DB not connected')
     const [rows] = (await this.pool.query(
       `SELECT v.id AS vesselId, v.name AS vesselName, vdp.policy_number AS policyNumber,
               pt.code AS typeCode, pt.name AS typeName, pd.id AS policyDocumentId,
-              vdp.signed_folder AS signedFolder, v.policy_folder AS vesselFolder
+              vdp.signed_folder AS signedFolder, v.policy_folder AS vesselFolder,
+              vdp.policy_type_id AS policyTypeId, vdp.currency, vdp.signed_info AS signedInfo
          FROM vessel_dynamic_policies vdp
          JOIN vessels v ON v.id = vdp.vessel_id
          JOIN policy_types pt ON pt.id = vdp.policy_type_id
@@ -17236,7 +17250,10 @@ export class MySQLAdapter {
       typeName: r.typeName || '',
       policyDocumentId: r.policyDocumentId || null,
       signedFolder: r.signedFolder || null,
-      vesselFolder: r.vesselFolder || null
+      vesselFolder: r.vesselFolder || null,
+      policyTypeId: r.policyTypeId,
+      currency: r.currency || 'USD',
+      signedInfo: r.signedInfo || null
     }
   }
 
@@ -17256,6 +17273,62 @@ export class MySQLAdapter {
       vesselFolder,
       vesselId
     ])
+  }
+
+  async setSignedScanInfo(vesselPolicyId: string, info: SignedScanInfo): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.pool.execute('UPDATE vessel_dynamic_policies SET signed_info = ? WHERE id = ?', [
+      JSON.stringify(info),
+      vesselPolicyId
+    ])
+  }
+
+  async getVesselPolicyValues(vesselPolicyId: string): Promise<
+    {
+      characteristicId: string
+      valueDate: string | null
+      valueAmount: string | null
+    }[]
+  > {
+    if (!this.pool) throw new Error('DB not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT characteristic_id AS characteristicId,
+              DATE_FORMAT(value_date, '%Y-%m-%d') AS valueDate, value_amount AS valueAmount
+         FROM vessel_policy_values WHERE policy_id = ?`,
+      [vesselPolicyId]
+    )
+    return rows as {
+      characteristicId: string
+      valueDate: string | null
+      valueAmount: string | null
+    }[]
+  }
+
+  /** Writes values only where the record has none; every other value stays as it is */
+  async fillVesselPolicyValues(vesselPolicyId: string, fill: SignedScanFill[]): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.inTransaction(async (conn) => {
+      for (const f of fill) {
+        const [rows] = (await conn.query(
+          `SELECT id, value_date, value_amount FROM vessel_policy_values
+            WHERE policy_id = ? AND characteristic_id = ? FOR UPDATE`,
+          [vesselPolicyId, f.characteristicId]
+        )) as [RowDataPacket[], unknown]
+        const col = f.valueDate ? 'value_date' : 'value_amount'
+        const value = f.valueDate || f.valueAmount || null
+        if (value === null || rows.some((r) => r[col] !== null)) continue
+        if (rows[0])
+          await conn.execute(`UPDATE vessel_policy_values SET ${col} = ? WHERE id = ?`, [
+            value,
+            rows[0].id
+          ])
+        else
+          await conn.execute(
+            `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${col}) VALUES (?, ?, ?, ?)`,
+            [uuidv4(), vesselPolicyId, f.characteristicId, value]
+          )
+      }
+    })
   }
 
   /** vesselId -> the folder chosen at its last conversion */
@@ -20282,7 +20355,7 @@ export class MySQLAdapter {
                     ce.name as customerName,
                     vdp.notes,
                     vdp.created_at as createdAt, vdp.updated_at as updatedAt,
-                    vdp.policy_document_id as policyDocumentId,
+                    vdp.policy_document_id as policyDocumentId, vdp.signed_folder as signedFolder,
                     pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
                     (pdoc.signed_at IS NOT NULL) as linkedPolicySigned,
                     vdp.expired_by_policy_document_id as renewedByPolicyId,
