@@ -2288,9 +2288,15 @@ app.whenReady().then(() => {
         db.getVesselDocuments(vesselId)
       ])
       const results: DocFilingResult[] = []
+      const olderFailed = new Map<string, string>()
       for (const item of Array.isArray(items) ? items : []) {
         let joined = ''
         try {
+          // The current file waits for its older ones: filed alone later, an older one would
+          // take its place
+          const older = olderFailed.get(item.documentTypeId)
+          if (older)
+            throw new Error(`Not filed because ${older} failed: try again, or Skip that one`)
           // Several files as one: the PDF is made in the vessel folder, the originals are not touched
           if (item.join && item.join.length > 1) {
             const bytes = await joinFiles(item.join.map((p) => resolveFilePath(p)))
@@ -2347,6 +2353,8 @@ app.whenReady().then(() => {
           results.push({ path: item.path, ok: true, ...linked })
         } catch (err) {
           if (joined) await fsUnlink(joined).catch(() => {})
+          if (item.earlier && !olderFailed.has(item.documentTypeId))
+            olderFailed.set(item.documentTypeId, basename(item.path))
           results.push({ path: item.path, ok: false, error: errorMessage(err) })
         }
       }

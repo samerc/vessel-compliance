@@ -20,12 +20,14 @@ export function latestFile(files: SameTypeFile[]): string | null {
 }
 
 /**
- * What to do with them unless the user says otherwise. Certificates (registry, class, SMC, DOC)
- * are an old and a new one: the latest is kept. Reports and the rest are parts of one document:
- * joined. Null = the user has to choose.
+ * What to do with them unless the user says otherwise. Reports are parts of one document: joined.
+ * Others with an expiry date each are an old and a new one: the latest is kept. Without any date
+ * they are joined too, except certificates. Null = the user has to choose.
  */
 export function suggestSameType(typeName: string, files: SameTypeFile[]): 'join' | 'keep' | null {
-  if (/certificate/i.test(typeName))
-    return !files.some((f) => f.reading) && latestFile(files) ? 'keep' : null
-  return files.every((f) => canJoin(f.path)) ? 'join' : null
+  const join = files.every((f) => canJoin(f.path)) ? 'join' : null
+  if (/report/i.test(typeName)) return join
+  if (files.some((f) => f.reading)) return null
+  if (latestFile(files)) return 'keep'
+  return /certificate/i.test(typeName) || files.some((f) => f.expiry) ? null : join
 }
