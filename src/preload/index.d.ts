@@ -2,8 +2,8 @@ import type { PremiumBreakdown } from '../shared/premium'
 import type {
   ScanFile,
   SignedScanRequest,
-  SignedScanResult,
   SignedScanSaved,
+  SignedScanSaveResult,
   SignedScanTarget
 } from '../shared/signedScan'
 import {
@@ -2624,12 +2624,17 @@ export interface Api {
   scanRead: (scan: ScanFile) => Promise<Uint8Array>
   /** Names, folder and T&C for a vessel's policy record */
   scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) => Promise<SignedScanTarget>
+  /** The same for a policy that saving the scan will add to the vessel */
+  scanNewTarget: (
+    policy: { vesselId: string; policyTypeId: string; policyNumber: string },
+    chosenFolder?: string | null
+  ) => Promise<SignedScanTarget>
   /** The printed text of a page (a PNG or JPEG picture) */
   scanReadPage: (image: Uint8Array) => Promise<string>
   /** The files saved for a record, for its email */
   scanSaved: (vesselPolicyId: string) => Promise<SignedScanSaved>
-  /** Splits, names, adds the T&C, files everything, then removes the scan */
-  scanSave: (req: SignedScanRequest) => Promise<SignedScanResult>
+  /** Splits, names, adds the T&C and the new policy records, files all, then removes the scan */
+  scanSave: (req: SignedScanRequest) => Promise<SignedScanSaveResult>
   /** Opens a new mail in Outlook with files of each policy's folder attached (never sends) */
   scanCreateEmail: (mail: {
     subject: string

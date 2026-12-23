@@ -40,20 +40,52 @@ export interface SignedScanPart {
   subject?: string
 }
 
+/** A scan with the documents of one policy of the vessel, or of several signed together */
 export interface SignedScanRequest {
-  vesselPolicyId: string
   scan: ScanFile
-  parts: SignedScanPart[]
+  policies: SignedScanPolicyRequest[]
   /** Pages the user chose to leave out: every page must be in a part or here */
   leftOut: number[]
   /** A folder chosen by the user instead of the suggested one */
   chosenFolder?: string | null
+}
+
+export interface SignedScanPolicyRequest {
+  /** The vessel's policy record; without one the record in `create` is added */
+  vesselPolicyId?: string
+  create?: SignedScanNewPolicy
+  parts: SignedScanPart[]
   /** Read from the scan and checked by the user: written where the policy record has no value */
   fill?: SignedScanFill[]
   /** The T&C to add, one of the target's; none given = the suggested one */
   tcId?: string
   /** Due dates of the premium read from the scan, for the email */
   instalments?: string[]
+}
+
+/** A policy record filled from the scan and checked by the user */
+export interface SignedScanNewPolicy {
+  vesselId: string
+  policyTypeId: string
+  policyNumber: string
+  conditionId?: string
+  status: 'active' | 'expired'
+  currency: string
+  customerEntityId?: string
+  customerType?: 'broker' | 'direct'
+  values: {
+    characteristicId: string
+    valueText?: string
+    valueAmount?: number
+    valueDate?: string
+    valueBoolean?: boolean
+  }[]
+}
+
+export interface SignedScanSaveResult {
+  policies: { vesselPolicyId: string; result: SignedScanResult }[]
+  /** The scan could not be deleted (the files are saved) */
+  scanDeleteError?: string
 }
 
 export interface SignedScanFill {
@@ -98,8 +130,6 @@ export interface SignedScanResult {
   }[]
   /** The policy record could not be completed (the files are saved) */
   fillError?: string
-  /** The scan could not be deleted (the files are saved) */
-  scanDeleteError?: string
 }
 
 /** Where the files of a vessel's policy record go, and its T&C */

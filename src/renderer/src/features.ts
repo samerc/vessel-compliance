@@ -161,7 +161,7 @@ export const FEATURES: Feature[] = [
     permission: 'policies:manage',
     target: { tab: 'vessels' },
     description:
-      'On a vessel, Policies tab: the app splits the signed scan of a policy made outside the app into its documents, names them, adds the T&C and saves them in the policy folder.',
+      'On a vessel, Policies tab, Add from scan: the app reads the signed scan of one or several policies made outside the app, fills the policy records, splits the scan into its documents, names them, adds the T&C and saves them in the policy folder.',
     keywords: 'scanner scan split pdf rename signed policy debit advice blue card endorsement terms'
   },
   {

@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import { otherPolicyNumbers, readScanPage } from '../../../shared/scanReading'
+import { hasPolicyValues, readScanPage } from '../../../shared/scanReading'
 import type { ScanPageReading } from '../../../shared/scanReading'
 
 // Reads the pages of an open scan: each is drawn here and its text read by the main process,
@@ -84,16 +84,16 @@ async function readPage(doc: PDFDocumentProxy, page: number): Promise<ScanPageRe
     const large = readScanPage(a, false, b)
     return large.kind === 'endorsement' ? large : { ...r, endorsementNumber: '' }
   }
-  // Its amounts and dates are used
-  if (r.kind === 'debit')
+  // Their amounts and dates are used
+  if (r.kind === 'debit' || (r.kind === 'policy' && hasPolicyValues(text)))
     return readScanPage(text, false, await textOf((await drawPage(doc, page, SECOND_WIDTH)).image))
   return r
 }
 
-/** Every page's reading; a page that failed counts as not recognised. Null = stopped */
+/** Every page's reading (`known` = the vessel's policy numbers); a page that failed counts as not recognised. Null = stopped */
 export async function readScan(
   doc: PDFDocumentProxy,
-  recordNumber: string,
+  known: string[],
   isAlive: () => boolean,
   onProgress: (done: number) => void
 ): Promise<{ pages: ScanPageReading[]; failed: number } | null> {
@@ -115,10 +115,11 @@ export async function readScan(
       }
     })
   )
-  // A single page with another policy number: read again before saying so
-  for (const o of otherPolicyNumbers(pages, recordNumber)) {
-    const i = o.pages[0] - 1
-    if (o.pages.length > 1 || pages[i].texts.length > 1 || !isAlive()) continue
+  // A new policy number on a single page: read again before believing it
+  for (const [i, p] of pages.entries()) {
+    const n = p.policyNumber
+    if (!n || known.includes(n) || p.texts.length > 1 || !isAlive()) continue
+    if (pages.filter((x) => x.policyNumber === n).length > 1) continue
     try {
       pages[i] = readScanPage(
         pages[i].texts[0],

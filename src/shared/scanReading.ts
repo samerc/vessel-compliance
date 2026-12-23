@@ -119,16 +119,53 @@ export interface ScanGroup {
   subject: string
 }
 
+/** The same policy number but for one misread digit, or for one that is cut short */
+export function nearNumber(a: string, b: string): boolean {
+  if (a[0] !== b[0]) return false
+  if (a.length !== b.length) return a.startsWith(b) || b.startsWith(a) || nearLong(a, b)
+  return [...a].filter((c, i) => c !== b[i]).length <= 1
+}
+/** One digit typed twice or too many: C262012345 and C26212345 */
+function nearLong(a: string, b: string): boolean {
+  const [l, s] = a.length > b.length ? [a, b] : [b, a]
+  return l.length === s.length + 1 && [...l].some((_, i) => l.slice(0, i) + l.slice(i + 1) === s)
+}
+
+/** Another policy starts here: a different number that is not a misread of the one before */
+function otherPolicy(a: string | null, p: ScanPageReading): boolean {
+  if (!a || !p.policyNumber || a === p.policyNumber) return false
+  return !nearNumber(a, p.policyNumber) || p.pageOf?.n === 1
+}
+
+const signs = (p: ScanPageReading): boolean =>
+  p.texts.some((t) => /\bDrawn\s+up\s+in\s+Duplicate\b/i.test(t))
+
 /** The documents of a scan. A page without a title stays with the one before only as "Page 2 of 4" */
 export function groupScanPages(pages: ScanPageReading[]): ScanGroup[] {
   const groups: ScanGroup[] = []
-  const debits = pages.filter((p) => p.kind === 'debit').length
+  const debits = (own: ScanPageReading): number =>
+    pages.filter(
+      (p) =>
+        p.kind === 'debit' &&
+        (!p.policyNumber || !own.policyNumber || nearNumber(p.policyNumber, own.policyNumber))
+    ).length
+  /** Policy number of the document being followed */
+  let number: string | null = null
   pages.forEach((p, i) => {
     const last = groups[groups.length - 1]
     // An endorsement's debit advice next to the policy's would get the same file name
-    const kind = p.blank ? 'blank' : p.forEndorsement && debits > 1 ? null : p.kind
+    const kind = p.blank ? 'blank' : p.forEndorsement && debits(p) > 1 ? null : p.kind
     if (last && last.kind !== 'blank' && !kind && p.pageOf && p.pageOf.n > 1) return
-    if (last && last.kind === kind) {
+    // An endorsement's second page has no title: it ends with the signatures the first one lacks
+    if (
+      last?.kind === 'endorsement' &&
+      !kind &&
+      !p.policyNumber &&
+      signs(p) &&
+      !signs(pages[i - 1])
+    )
+      return
+    if (last && last.kind === kind && !otherPolicy(number, p)) {
       // Two advices or two blue cards in a row are copies: each on its own, to leave one out
       if (!kind || kind === 'policy' || kind === 'blank' || (p.pageOf?.n || 1) > 1) return
       if (last.endorsementNumber === p.endorsementNumber && (p.pageOf?.n || 1) > 1) return
@@ -139,6 +176,7 @@ export function groupScanPages(pages: ScanPageReading[]): ScanGroup[] {
       endorsementNumber: p.endorsementNumber,
       subject: p.subject
     })
+    number = p.policyNumber
   })
   return groups
 }
@@ -193,7 +231,7 @@ export function otherPolicyNumbers(
 }
 
 /** A value read the same way at least twice, when no other was; null otherwise */
-function agreed(values: (string | null)[]): string | null {
+export function agreed(values: (string | null)[]): string | null {
   const n = new Map<string, number>()
   for (const v of values) if (v) n.set(v, (n.get(v) || 0) + 1)
   const twice = [...n].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1])
@@ -267,4 +305,11 @@ export function readScanValues(pages: ScanPageReading[]): ScanValues {
     instalments: agreed(money.map(instalmentsOf))?.split('|') || [],
     increasedValue: money.some((t) => /\bincreased\s+value\b/i.test(t))
   }
+}
+
+/** A policy page with amounts a new record takes: read twice, like the debit advice */
+export function hasPolicyValues(text: string): boolean {
+  return /\b(?:INSURED\s+VALUE|AGREED\s+INSURED|SUM\s+INSURED|LIMIT\s+OF\s+LIABILITY|OUR\s+ORDER)\b|No\s+Claims?\s+Bonus/.test(
+    text
+  )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Mail } from 'lucide-react'
 import {
   buildSignedMailHtml,
@@ -125,6 +125,7 @@ export default function SignedScanEmail({
   settings,
   result,
   instalments,
+  together,
   onClose
 }: {
   vesselPolicyId: string
@@ -133,6 +134,8 @@ export default function SignedScanEmail({
   result: SignedScanResult
   /** Due dates of the premium read from the scan */
   instalments?: string[]
+  /** Other policy records of the same scan: ticked from the start */
+  together?: string[]
   onClose: () => void
 }): React.JSX.Element {
   const { showError, showSuccess } = useToast()
@@ -279,6 +282,20 @@ export default function SignedScanEmail({
       setAdding('')
     }
   }
+
+  // Policies signed together go out together
+  const joined = useRef(false)
+  useEffect(() => {
+    if (loading || joined.current) return
+    joined.current = true
+    void (async () => {
+      for (const id of together || []) {
+        const o = others.find((x) => x.id === id)
+        if (o) await togglePolicy(o, true)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the vessel's data is in
+  }, [loading])
 
   const offered = subjectivities.filter((s) =>
     policies.some((p) => inTypeScope(s.typeScope, p.target.typeCode))

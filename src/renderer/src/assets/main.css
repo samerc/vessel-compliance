@@ -1755,6 +1755,33 @@ tr.drag-row-drop-after > td {
   display: flex;
   gap: 6px;
 }
+/* A policy of the scan: its form and its documents */
+.scan-policy {
+  border: 1px solid var(--accent-primary);
+  border-radius: 14px;
+  padding: 14px 14px 4px;
+  margin-bottom: 16px;
+}
+.scan-policy-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 0.82rem;
+}
+.scan-policy-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.scan-policy-head button {
+  margin-left: auto;
+}
+.scan-policy-form {
+  margin-bottom: 14px;
+}
+.scan-from-last {
+  color: var(--warning);
+}
 .scan-reading {
   display: flex;
   flex-direction: column;

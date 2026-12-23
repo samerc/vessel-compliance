@@ -109,7 +109,8 @@ import {
   pdfPageCount,
   resolveSignedFolder,
   scanPath,
-  writeParts
+  writeParts,
+  type BuiltPart
 } from './services/SignedScanService'
 import { openOutlookMail } from './services/OutlookService'
 import {
@@ -126,11 +127,15 @@ import {
 import type {
   ScanFile,
   SignedScanFill,
+  SignedScanNewPolicy,
+  SignedScanPolicyRequest,
   SignedScanRequest,
-  SignedScanResult,
   SignedScanSaved,
+  SignedScanSaveResult,
+  SignedScanSettings,
   SignedScanTarget
 } from '../shared/signedScan'
+import { plainNumber } from '../shared/scanPolicies'
 import {
   findExpiryDate,
   findScannedExpiry,
@@ -9835,15 +9840,20 @@ app.whenReady().then(() => {
       throw new Error(`Your scan folder ${folder} was not found: it was moved or is offline`)
     return folder
   }
+  type ScanRecord = NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>
+  type ScanPlace = { folder: string; base: string; exists: boolean }
   const signedScanTarget = async (
-    vesselPolicyId: string,
+    of: string | { vesselId: string; policyTypeId: string; policyNumber: string },
     chosenFolder?: string | null
-  ): Promise<{
-    record: NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>
-    place: { folder: string; base: string; exists: boolean } | null
-    placeError?: string
-  }> => {
-    const record = await db.getSignedScanRecord(String(vesselPolicyId))
+  ): Promise<{ record: ScanRecord; place: ScanPlace | null; placeError?: string }> => {
+    const record =
+      typeof of === 'object'
+        ? await db.getSignedScanDraft(
+            String(of.vesselId),
+            String(of.policyTypeId),
+            String(of.policyNumber || '')
+          )
+        : await db.getSignedScanRecord(String(of))
     if (!record) throw new Error('The policy was not found on the vessel')
     if (record.policyDocumentId)
       throw new Error('This policy was created in the app: use Sign on its policy page')
@@ -9919,16 +9929,29 @@ app.whenReady().then(() => {
       return signedScanTargetOf(vesselPolicyId, record, place, placeError)
     }
   )
+  // The same for a policy record that saving the scan will add
+  safeHandle(
+    'scan:newTarget',
+    async (
+      event,
+      policy: { vesselId: string; policyTypeId: string; policyNumber: string },
+      chosenFolder?: string | null
+    ): Promise<SignedScanTarget> => {
+      await requirePermission(event, 'policies:manage')
+      const { record, place, placeError } = await signedScanTarget(policy, chosenFolder)
+      return signedScanTargetOf(null, record, place, placeError)
+    }
+  )
   const signedScanTargetOf = async (
-    vesselPolicyId: string,
-    record: NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>,
+    vesselPolicyId: string | null,
+    record: ScanRecord,
     place: { folder: string; exists: boolean } | null,
     placeError?: string
   ): Promise<SignedScanTarget> => {
     const [tcs, characteristics, values, docs] = await Promise.all([
       db.getTcTemplatesByType(record.typeCode),
       db.getPolicyTypeCharacteristics(record.policyTypeId),
-      db.getVesselPolicyValues(vesselPolicyId),
+      vesselPolicyId ? db.getVesselPolicyValues(vesselPolicyId) : [],
       place ? null : db.getVesselDocumentsFolder(record.vesselId)
     ])
     return {
@@ -9993,37 +10016,46 @@ app.whenReady().then(() => {
       }
     }
   })
-  safeHandle('scan:save', async (event, req: SignedScanRequest): Promise<SignedScanResult> => {
-    const user = await requirePermission(event, 'policies:manage')
-    const source = scanPath(await userScanFolder(user.id), req.scan)
+  /** One policy of a scan, checked against the settings and the vessel; nothing is written */
+  const prepareScanPolicy = async (
+    req: SignedScanPolicyRequest,
+    chosenFolder: string | null | undefined,
+    settings: SignedScanSettings
+  ): Promise<{
+    record: ScanRecord
+    place: ScanPlace
+    create: SignedScanNewPolicy | null
+    parts: Parameters<typeof buildParts>[1]
+  }> => {
+    const create = req.vesselPolicyId ? null : req.create || null
+    if (!req.vesselPolicyId && !create) throw new Error('No policy was given for the documents')
     const { record, place, placeError } = await signedScanTarget(
-      req.vesselPolicyId,
-      req.chosenFolder
+      create || (req.vesselPolicyId as string),
+      chosenFolder
     )
     if (!place) throw new Error(placeError || 'Choose the policy folder first')
-    const settings = parseSignedScanSettings(await db.getSetting(SIGNED_SCAN_SETTINGS_KEY))
+    const no = plainNumber(record.policyNumber)
+    if (create) {
+      const own = await db.getVesselDynamicPolicies(record.vesselId)
+      if (own.some((p) => plainNumber(p.policyNumber) === no))
+        throw new Error(
+          `${record.policyNumber} was added to the vessel meanwhile. Open the scan again.`
+        )
+    }
     const types = typesForCover(settings, record.typeCode)
     const typeOf = (id: string): (typeof types)[number] => {
       const t = types.find((x) => x.id === id)
       if (!t) throw new Error('A document type was changed in the settings. Open the scan again.')
       return t
     }
-    if (!Array.isArray(req.parts) || !req.parts.length) throw new Error('Nothing to save')
-    // Two policies in one scan would each get the T&C with its own page total
+    if (!Array.isArray(req.parts) || !req.parts.length)
+      throw new Error(`${record.policyNumber} has no documents`)
+    // Two policy documents under one number would each get the T&C with its own page total
     if (req.parts.filter((p) => typeOf(p.typeId).kind === 'policy').length > 1)
-      throw new Error('A scan can hold one policy only: check the document types')
-
-    const bytes = readFileSync(source)
-    const total = await pdfPageCount(bytes)
-    assertPagesCovered(
-      total,
-      req.parts.map((p) => p.pages),
-      req.leftOut || []
-    )
+      throw new Error(`${record.policyNumber} has two policy documents: check the document types`)
 
     // The T&C of this cover goes behind the policy, numbered after its pages
-    let tc: { docx: Buffer; pageCount: number; policyNumber: string; typeTitle: string } | null =
-      null
+    let tc: NonNullable<Parameters<typeof buildParts>[1][number]['tc']> | null = null
     if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy')) {
       const tcs = await db.getTcTemplatesByType(record.typeCode)
       const tpl = req.tcId
@@ -10045,9 +10077,11 @@ app.whenReady().then(() => {
         }
       }
     }
-    const built = await buildParts(
-      bytes,
-      req.parts.map((p) => {
+    return {
+      record,
+      place,
+      create,
+      parts: req.parts.map((p) => {
         const type = typeOf(p.typeId)
         if (type.kind === 'endorsement' && !(p.endorsementNumber?.trim() && p.subject?.trim()))
           throw new Error('Enter the number and the subject of the endorsement')
@@ -10057,65 +10091,172 @@ app.whenReady().then(() => {
           tc: type.kind === 'policy' ? tc : null
         }
       })
-    )
-
-    // Everything is ready: only now is something written
-    if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
-    const paths = await writeParts(place.folder, built)
-    await db.setSignedScanFolder(
-      req.vesselPolicyId,
-      record.vesselId,
-      canonicalizeFilePath(place.folder),
-      canonicalizeFilePath(place.base)
-    )
-    let fillError: string | undefined
-    try {
-      const names = paths.map((p) => basename(p))
-      const info = parseSignedScanInfo(record.signedInfo)
-      const batch = Date.now()
-      const dates = (req.instalments || []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d))
-      await db.setSignedScanInfo(req.vesselPolicyId, {
-        files: [
-          ...info.files.filter((f) => !names.includes(f.name)),
-          ...names.map((name, i) => ({
-            name,
-            typeId: req.parts[i].typeId,
-            endorsementNumber: req.parts[i].endorsementNumber,
-            batch
-          }))
-        ],
-        instalments: dates.length ? dates : info.instalments
-      })
-      // Only the period and premium of this policy type, and only where they are empty
-      const fields = signedScanFields(
-        await db.getPolicyTypeCharacteristics(record.policyTypeId),
-        []
-      )
-      const fill = (req.fill || []).flatMap((f): SignedScanFill[] => {
-        const field = fields.find((x) => x.characteristicId === f.characteristicId)
-        if (!field) return []
-        if (field.key === 'premium')
-          return Number(f.valueAmount) > 0
-            ? [{ characteristicId: f.characteristicId, valueAmount: Number(f.valueAmount) }]
-            : []
-        return /^\d{4}-\d\d-\d\d$/.test(f.valueDate || '')
-          ? [{ characteristicId: f.characteristicId, valueDate: f.valueDate }]
-          : []
-      })
-      if (fill.length) await db.fillVesselPolicyValues(req.vesselPolicyId, fill)
-    } catch (err) {
-      fillError = (err as Error).message
     }
-    db.logActivity({
-      userId: user.id,
-      username: user.username,
-      action: 'UPLOAD',
-      module: 'Policies',
-      entityType: 'policy',
-      entityId: req.vesselPolicyId,
-      entityName: record.policyNumber,
-      details: `Filed the signed scan of ${record.policyNumber} (${record.vesselName}): ${paths.map((p) => basename(p)).join('; ')}`
-    }).catch(() => {})
+  }
+  /** The new record's fields, only those of its policy type and with a usable value */
+  const scanRecordValues = async (
+    create: SignedScanNewPolicy
+  ): Promise<SignedScanNewPolicy['values']> => {
+    const fields = await db.getPolicyTypeCharacteristics(create.policyTypeId)
+    return (create.values || []).flatMap((v): SignedScanNewPolicy['values'] => {
+      const type = fields.find((f) => f.id === v.characteristicId)?.fieldType
+      const characteristicId = v.characteristicId
+      if (type === 'date')
+        return /^\d{4}-\d\d-\d\d$/.test(v.valueDate || '')
+          ? [{ characteristicId, valueDate: v.valueDate }]
+          : []
+      if (type === 'amount')
+        return Number.isFinite(v.valueAmount)
+          ? [{ characteristicId, valueAmount: Number(v.valueAmount) }]
+          : []
+      if (type === 'boolean')
+        return v.valueBoolean ? [{ characteristicId, valueBoolean: true }] : []
+      return type && v.valueText?.trim()
+        ? [{ characteristicId, valueText: v.valueText.trim() }]
+        : []
+    })
+  }
+  safeHandle('scan:save', async (event, req: SignedScanRequest): Promise<SignedScanSaveResult> => {
+    const user = await requirePermission(event, 'policies:manage')
+    const source = scanPath(await userScanFolder(user.id), req.scan)
+    if (!Array.isArray(req.policies) || !req.policies.length) throw new Error('Nothing to save')
+    const settings = parseSignedScanSettings(await db.getSetting(SIGNED_SCAN_SETTINGS_KEY))
+    const prepared: Awaited<ReturnType<typeof prepareScanPolicy>>[] = []
+    for (const p of req.policies)
+      prepared.push(await prepareScanPolicy(p, req.chosenFolder, settings))
+    if (new Set(prepared.map((p) => p.record.vesselId)).size > 1)
+      throw new Error('The policies of one scan must be of the same vessel')
+    if (new Set(prepared.map((p) => plainNumber(p.record.policyNumber))).size < prepared.length)
+      throw new Error('Two policies of the scan have the same number')
+
+    const bytes = readFileSync(source)
+    assertPagesCovered(
+      await pdfPageCount(bytes),
+      req.policies.flatMap((p) => p.parts.map((x) => x.pages)),
+      req.leftOut || []
+    )
+    const built: BuiltPart[][] = []
+    for (const p of prepared) built.push(await buildParts(bytes, p.parts))
+
+    // Everything is ready: only now is something written. A failure takes back all of it
+    const batch = Date.now()
+    const written: string[] = []
+    const added: string[] = []
+    const saved: { id: string; paths: string[] }[] = []
+    try {
+      for (const [i, p] of prepared.entries()) {
+        const { record, place, create } = p
+        if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
+        const paths = await writeParts(place.folder, built[i])
+        written.push(...paths)
+        let id = req.policies[i].vesselPolicyId || ''
+        if (create) {
+          id = await db.addVesselDynamicPolicy(
+            {
+              vesselId: record.vesselId,
+              policyTypeId: record.policyTypeId,
+              policyNumber: record.policyNumber,
+              conditionId: create.conditionId || undefined,
+              status: create.status === 'expired' ? 'expired' : 'active',
+              currency: String(create.currency || 'USD'),
+              brokerEntityId: create.customerEntityId || undefined,
+              customerEntityId: create.customerEntityId || undefined,
+              customerType: create.customerType || undefined
+            },
+            await scanRecordValues(create)
+          )
+          added.push(id)
+        }
+        await db.setSignedScanFolder(
+          id,
+          record.vesselId,
+          canonicalizeFilePath(place.folder),
+          canonicalizeFilePath(place.base)
+        )
+        saved.push({ id, paths })
+      }
+      for (const [i, { id, paths }] of saved.entries()) {
+        const names = paths.map((x) => basename(x))
+        const info = parseSignedScanInfo(prepared[i].record.signedInfo)
+        const dates = (req.policies[i].instalments || []).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d))
+        await db.setSignedScanInfo(id, {
+          files: [
+            ...info.files.filter((f) => !names.includes(f.name)),
+            ...names.map((name, k) => ({
+              name,
+              typeId: req.policies[i].parts[k].typeId,
+              endorsementNumber: req.policies[i].parts[k].endorsementNumber,
+              batch
+            }))
+          ],
+          instalments: dates.length ? dates : info.instalments
+        })
+      }
+    } catch (err) {
+      for (const f of written) {
+        try {
+          unlinkSync(f)
+        } catch {
+          /* left behind: the error below is what matters */
+        }
+      }
+      for (const id of added) await db.deleteVesselDynamicPolicy(id).catch(() => {})
+      throw err
+    }
+
+    const policies: SignedScanSaveResult['policies'] = []
+    for (const [i, { id, paths }] of saved.entries()) {
+      const { record, place, create } = prepared[i]
+      const { parts, fill: asked } = req.policies[i]
+      let fillError: string | undefined
+      if (!create)
+        try {
+          // Only the period and premium of this policy type, and only where they are empty
+          const fields = signedScanFields(
+            await db.getPolicyTypeCharacteristics(record.policyTypeId),
+            []
+          )
+          const fill = (asked || []).flatMap((f): SignedScanFill[] => {
+            const field = fields.find((x) => x.characteristicId === f.characteristicId)
+            if (!field) return []
+            if (field.key === 'premium')
+              return Number(f.valueAmount) > 0
+                ? [{ characteristicId: f.characteristicId, valueAmount: Number(f.valueAmount) }]
+                : []
+            return /^\d{4}-\d\d-\d\d$/.test(f.valueDate || '')
+              ? [{ characteristicId: f.characteristicId, valueDate: f.valueDate }]
+              : []
+          })
+          if (fill.length) await db.fillVesselPolicyValues(id, fill)
+        } catch (err) {
+          fillError = (err as Error).message
+        }
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: create ? 'CREATE' : 'UPLOAD',
+        module: 'Policies',
+        entityType: 'policy',
+        entityId: id,
+        entityName: record.policyNumber,
+        details: `${create ? 'Added' : 'Filed the signed scan of'} ${record.policyNumber} (${record.vesselName})${create ? ' from its signed scan' : ''}: ${paths.map((p) => basename(p)).join('; ')}`
+      }).catch(() => {})
+      policies.push({
+        vesselPolicyId: id,
+        result: {
+          folder: place.folder,
+          files: paths.map((path, k) => ({
+            path,
+            name: basename(path),
+            pages: built[i][k].pages,
+            tcPages: built[i][k].tcPages,
+            typeId: parts[k].typeId,
+            endorsementNumber: parts[k].endorsementNumber
+          })),
+          fillError
+        }
+      })
+    }
 
     // The files are saved and read back: the scan goes to the Recycle Bin (a network folder has
     // none: deleted)
@@ -10131,19 +10272,7 @@ app.whenReady().then(() => {
         scanDeleteError = (err as Error).message
       }
     }
-    return {
-      folder: place.folder,
-      files: paths.map((path, i) => ({
-        path,
-        name: basename(path),
-        pages: built[i].pages,
-        tcPages: built[i].tcPages,
-        typeId: req.parts[i].typeId,
-        endorsementNumber: req.parts[i].endorsementNumber
-      })),
-      fillError,
-      scanDeleteError
-    }
+    return { policies, scanDeleteError }
   })
   // Opens the email in Outlook with files of the policy's folder attached; the user sends it
   safeHandle(

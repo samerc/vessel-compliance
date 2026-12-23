@@ -7,8 +7,10 @@ import {
   Loader2,
   Mail,
   RefreshCw,
+  Plus,
   ScanLine,
   Scissors,
+  Trash2,
   TriangleAlert,
   Undo2
 } from 'lucide-react'
@@ -17,6 +19,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
   SIGNED_SCAN_SETTINGS_KEY,
+  hasRealPolicyNumber,
   parseSignedScanSettings,
   signedScanFileName,
   signedScanTypeLabel,
@@ -26,29 +29,44 @@ import type {
   ScanFile,
   SignedScanField,
   SignedScanFill,
+  SignedScanPolicyRequest,
   SignedScanResult,
   SignedScanSettings,
   SignedScanTarget
 } from '../../../shared/signedScan'
 import {
   groupScanPages,
+  nearNumber,
   otherPolicyNumbers,
   readScanValues,
   typeForKind
 } from '../../../shared/scanReading'
 import type { ScanPageReading } from '../../../shared/scanReading'
+import { coverOf, otherVessel, plainNumber, policiesOfScan } from '../../../shared/scanPolicies'
+import type {
+  Entity,
+  PolicyType,
+  PolicyTypeCharacteristic,
+  PolicyTypeCondition,
+  VesselDynamicPolicy
+} from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
+import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
 import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
+import { formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
+import type { PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
 import { readScan } from '../utils/scanReader'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 // A policy's signed documents come back as one scan. The app reads the pages, splits them into
 // documents and names each; the user checks the list, corrects it if needed, and saves.
+// One scan can hold several policies of the vessel. A policy the vessel has no record of yet is
+// added when saving, its form filled from the pages.
 
 /** Type of a part whose pages are not kept (a blank back page) */
 const LEFT_OUT = '_left_out'
@@ -60,11 +78,13 @@ const pageRange = (from: number, to: number): string =>
   from === to ? `page ${from}` : `pages ${from} to ${to}`
 
 interface PartInfo {
+  /** Key of its policy (Slot) */
+  slot: string
   typeId: string
   number: string
   subject: string
 }
-const NEW_PART: PartInfo = { typeId: '', number: '', subject: '' }
+const NEW_PART: PartInfo = { slot: '', typeId: '', number: '', subject: '' }
 
 /** One page drawn on a canvas; `width` in CSS pixels */
 function PdfPage({
@@ -248,26 +268,65 @@ function PageViewer({
   )
 }
 
+/** A policy of the scan */
+interface Slot {
+  key: string
+  number: string
+  /** Of a policy that is new to the vessel */
+  typeId: string
+  /** The number was read once only */
+  unsure: boolean
+  /** The record the window was opened for */
+  recordId?: string
+  tcId?: string
+}
+const FIRST = 'first'
+const NO_EDITS: PolicyEdits = { values: {} }
+type FillValues = Partial<Record<SignedScanField['key'], string | number | null>>
+
+export interface ScanVessel {
+  id: string
+  name: string
+  imo: string | null
+}
+
 const fieldText = (v: string | number): string =>
   typeof v === 'number' ? v.toLocaleString('en-US') : formatDate(v)
 
 export default function SignedScanModal({
+  vessel,
   vesselPolicyId,
+  records: currentRecords,
+  policyTypes,
+  characteristics,
+  conditions,
+  entities,
+  onCreateCustomer,
   onClose,
   onSaved
 }: {
-  /** The vessel's policy record (a policy made outside the app) */
-  vesselPolicyId: string
+  vessel: ScanVessel
+  /** The vessel's policy record the scan is for; without one the policies come from the scan */
+  vesselPolicyId?: string
+  /** The vessel's policy records */
+  records: VesselDynamicPolicy[]
+  policyTypes: PolicyType[]
+  characteristics: PolicyTypeCharacteristic[]
+  conditions: PolicyTypeCondition[]
+  entities: Entity[]
+  onCreateCustomer: (name: string) => Promise<string | null>
   onClose: () => void
-  /** Files were saved: the record has its folder and perhaps new values */
+  /** Files were saved: the records have their folder and perhaps new values */
   onSaved?: () => void
 }): React.JSX.Element {
   const { showError, showToast } = useToast()
-  const [target, setTarget] = useState<SignedScanTarget | null>(null)
+  // As they were when the window opened: a save adds to them
+  const [records] = useState(currentRecords)
+  /** Where the vessel's policies are kept, known before the scan is read */
+  const [base, setBase] = useState<SignedScanTarget | null>(null)
   const [settings, setSettings] = useState<SignedScanSettings | null>(null)
   const [loadError, setLoadError] = useState('')
   const [chosenFolder, setChosenFolder] = useState<string | null>(null)
-  const [tcId, setTcId] = useState('')
   const [tcCounts, setTcCounts] = useState<Record<string, number>>({})
 
   const [scanFolder, setScanFolder] = useState<string | null>(null)
@@ -275,8 +334,19 @@ export default function SignedScanModal({
   const [listError, setListError] = useState('')
   const [busy, setBusy] = useState('Looking in your scan folder...')
 
+  const firstSlot = useCallback(
+    (): Slot => ({ key: FIRST, number: '', typeId: '', unsure: false, recordId: vesselPolicyId }),
+    [vesselPolicyId]
+  )
   const [scan, setScan] = useState<ScanFile | null>(null)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
+  const [slots, setSlots] = useState<Slot[]>(() => [firstSlot()])
+  const [targets, setTargets] = useState<
+    Record<string, { of: string; target?: SignedScanTarget; error?: string }>
+  >({})
+  const [edits, setEdits] = useState<Record<string, PolicyEdits>>({})
+  /** What the user changed in the values offered to an existing record, by policy */
+  const [fills, setFills] = useState<Record<string, FillValues>>({})
   /** First page (0-based) of every part but the first */
   const [cuts, setCuts] = useState<number[]>([])
   /** Part details by its first page */
@@ -289,11 +359,13 @@ export default function SignedScanModal({
   const [readFailed, setReadFailed] = useState(false)
   /** The user started by hand before the reading ended: the app's split waits for a click */
   const touched = useRef(false)
+  const nextKey = useRef(1)
   const [offerSplit, setOfferSplit] = useState(false)
-  /** Values read from the scan for the record's empty fields, as the user left them */
-  const [fill, setFill] = useState<Partial<Record<SignedScanField['key'], string | number>>>({})
   const [zoomed, setZoomed] = useState<number | null>(null)
-  const [result, setResult] = useState<SignedScanResult | null>(null)
+  const [saved, setSaved] = useState<
+    | { id: string; target: SignedScanTarget; result: SignedScanResult; instalments: string[] }[]
+    | null
+  >(null)
   const [emailing, setEmailing] = useState(false)
   const alive = useRef(true)
 
@@ -309,13 +381,15 @@ export default function SignedScanModal({
         }
         setScan(f)
         setDoc(pdf)
+        setSlots([firstSlot()])
+        setEdits({})
+        setFills({})
         setCuts([])
         setInfo({})
         setOpenParts([])
         setReadings(null)
         setReadFailed(false)
         setOfferSplit(false)
-        setFill({})
         touched.current = false
       } catch (e) {
         showError(
@@ -327,7 +401,7 @@ export default function SignedScanModal({
         setBusy('')
       }
     },
-    [showError]
+    [showError, firstSlot]
   )
 
   /** The scans waiting; a single one opens by itself */
@@ -353,16 +427,31 @@ export default function SignedScanModal({
     [openScan]
   )
 
+  const vesselId = vessel.id
+  const anyType = policyTypes[0]?.id || ''
+  const loadBase = useCallback(
+    async (dir?: string): Promise<SignedScanTarget> =>
+      ok(
+        vesselPolicyId
+          ? await window.api.scanTarget(vesselPolicyId, dir)
+          : // No policy yet: only the folder of the vessel is looked at
+            await window.api.scanNewTarget(
+              { vesselId, policyTypeId: anyType, policyNumber: 'NEW' },
+              dir
+            )
+      ),
+    [vesselPolicyId, vesselId, anyType]
+  )
   useEffect(() => {
     alive.current = true
     void (async () => {
       try {
         const [t, raw] = await Promise.all([
-          window.api.scanTarget(vesselPolicyId).then(ok),
+          loadBase(),
           window.api.getSetting(SIGNED_SCAN_SETTINGS_KEY)
         ])
         if (!alive.current) return
-        setTarget(t)
+        setBase(t)
         setSettings(parseSignedScanSettings(typeof raw === 'string' ? raw : null))
         await loadScans(true)
       } catch (e) {
@@ -372,7 +461,7 @@ export default function SignedScanModal({
     return () => {
       alive.current = false
     }
-  }, [vesselPolicyId, loadScans])
+  }, [loadBase, loadScans])
 
   useEffect(
     () => () => {
@@ -381,21 +470,119 @@ export default function SignedScanModal({
     [doc]
   )
 
-  // The T&C added behind the policy: the one for its number, or another the user picks
-  const tc = target?.tcs.find((t) => t.id === tcId) || target?.tcs[0] || null
-  const tcPages = tc ? tcCounts[tc.id] : undefined
-  const countId = tc?.kind === 'docx' ? tc.id : ''
-  const typeCode = target?.typeCode || ''
-  // Counted once per T&C file (a Word conversion the first time), then stored
+  const total = doc?.numPages || 0
+  const parts = useMemo(() => {
+    const starts = [0, ...cuts].filter((s) => s < total)
+    return starts.map((start, i) => {
+      const end = (starts[i + 1] ?? total) - 1
+      const d = info[start] || NEW_PART
+      const slot = slots.some((s) => s.key === d.slot) ? d.slot : slots[0].key
+      return { start, end, ...d, slot }
+    })
+  }, [cuts, info, total, slots])
+
+  // Each policy with its record on the vessel, or the form of the one to add
+  const policies = useMemo(
+    () =>
+      slots.map((slot) => {
+        const record = slot.recordId
+          ? undefined
+          : records.find((r) => plainNumber(r.policyNumber) === plainNumber(slot.number))
+        const recordId = slot.recordId || (plainNumber(slot.number) ? record?.id : undefined)
+        const own = parts.filter((p) => p.slot === slot.key)
+        const pageNumbers = own.flatMap((p) =>
+          Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)
+        )
+        const pages = readings
+          ? slots.length === 1
+            ? readings
+            : pageNumbers.map((i) => readings[i])
+          : []
+        return { slot, recordId, record, pageNumbers, pages }
+      }),
+    [slots, records, parts, readings]
+  )
+  const suggestions = useMemo(() => {
+    const out: Record<string, PolicySuggestions> = {}
+    for (const { slot, recordId, pages } of policies) {
+      const type = policyTypes.find((t) => t.id === slot.typeId)
+      if (type && !recordId)
+        out[slot.key] = suggestPolicy(pages, type, characteristics, records, entities)
+    }
+    return out
+  }, [policies, policyTypes, characteristics, records, entities])
+
+  // Folder, T&C and record values of each policy, asked again when its number or cover changes
+  const wanted = JSON.stringify(
+    policies.map(({ slot, recordId }) => [
+      slot.key,
+      recordId || '',
+      recordId || !slot.typeId || !hasRealPolicyNumber(slot.number)
+        ? ''
+        : `${slot.typeId}|${slot.number.trim()}`,
+      chosenFolder || ''
+    ])
+  )
   useEffect(() => {
-    if (!countId) return
-    void window.api
-      .tcPageCount(typeCode, undefined, countId)
-      .then((n) => {
-        if (alive.current && typeof n === 'number') setTcCounts((c) => ({ ...c, [countId]: n }))
+    let live = true
+    const timer = setTimeout(() => {
+      for (const [key, id, fresh, dir] of JSON.parse(wanted) as string[][]) {
+        const of = `${id}|${fresh}|${dir}`
+        if (!id && !fresh) continue
+        const [policyTypeId, policyNumber] = fresh.split('|')
+        void (
+          id
+            ? window.api.scanTarget(id, dir || null)
+            : window.api.scanNewTarget({ vesselId, policyTypeId, policyNumber }, dir || null)
+        )
+          .then(ok)
+          .then((target) => ({ of, target }))
+          .catch((e) => ({ of, error: errText(e, 'Could not load the policy') }))
+          .then((t) => {
+            if (live) setTargets((m) => ({ ...m, [key]: t }))
+          })
+      }
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [wanted, vesselId])
+  const ofNow = new Map(
+    (JSON.parse(wanted) as string[][]).map(([key, id, fresh, dir]) => [
+      key,
+      `${id}|${fresh}|${dir}`
+    ])
+  )
+  const targetOf = (key: string): SignedScanTarget | null => {
+    const t = targets[key]
+    return (t && t.of === ofNow.get(key) && t.target) || null
+  }
+
+  const tcOf = (slot: Slot): SignedScanTarget['tcs'][number] | null => {
+    const tcs = targetOf(slot.key)?.tcs || []
+    return tcs.find((t) => t.id === slot.tcId) || tcs[0] || null
+  }
+  // Counted once per T&C file (a Word conversion the first time), then stored
+  const toCount = [
+    ...new Set(
+      slots.flatMap((s) => {
+        const tc = tcOf(s)
+        return tc?.kind === 'docx' ? [`${tc.id}|${targetOf(s.key)?.typeCode}`] : []
       })
-      .catch(() => {})
-  }, [countId, typeCode])
+    )
+  ].join(',')
+  useEffect(() => {
+    for (const x of toCount.split(',').filter(Boolean)) {
+      const [id, code] = x.split('|')
+      void window.api
+        .tcPageCount(code, undefined, id)
+        .then((n) => {
+          if (alive.current && typeof n === 'number') setTcCounts((c) => ({ ...c, [id]: n }))
+        })
+        .catch(() => {})
+    }
+  }, [toCount])
 
   const chooseScanFolder = async (): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(scanFolder || undefined)
@@ -410,71 +597,117 @@ export default function SignedScanModal({
 
   const choosePolicyFolder = async (): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(
-      chosenFolder || target?.folder || target?.suggestedFolder || undefined
+      chosenFolder || base?.folder || base?.suggestedFolder || undefined
     )
     if (dir && typeof dir === 'string') await setPolicyFolder(dir)
   }
   const setPolicyFolder = async (dir: string): Promise<void> => {
     try {
-      const t = ok(await window.api.scanTarget(vesselPolicyId, dir))
+      const t = await loadBase(dir)
       if (t.folderError) {
         showError(t.folderError)
         return
       }
       setChosenFolder(dir)
-      setTarget(t)
+      setBase(t)
     } catch (e) {
       showError(errText(e, 'Could not use this folder'))
     }
   }
 
-  const types = useMemo(
-    () => (settings && target ? typesForCover(settings, target.typeCode) : []),
-    [settings, target]
+  const codeOf = useCallback(
+    (slot: Slot): string => {
+      if (slot.recordId) return base?.typeCode || ''
+      const no = plainNumber(slot.number)
+      const record = no ? records.find((r) => plainNumber(r.policyNumber) === no) : undefined
+      const typeId = record?.policyTypeId || slot.typeId
+      return policyTypes.find((t) => t.id === typeId)?.code || ''
+    },
+    [records, policyTypes, base]
   )
-  const total = doc?.numPages || 0
-  const parts = useMemo(() => {
-    const starts = [0, ...cuts].filter((s) => s < total)
-    return starts.map((start, i) => {
-      const end = (starts[i + 1] ?? total) - 1
-      const d = info[start] || NEW_PART
-      return { start, end, ...d, type: types.find((t) => t.id === d.typeId) || null }
-    })
-  }, [cuts, info, total, types])
-  type Part = (typeof parts)[number]
+  const typesOf = useCallback(
+    (slot: Slot | undefined) =>
+      settings && slot
+        ? // Without a cover yet every type is offered
+          codeOf(slot)
+          ? typesForCover(settings, codeOf(slot))
+          : settings.types
+        : [],
+    [settings, codeOf]
+  )
 
-  /** The documents the app found on the pages */
+  /** The policies and documents the app found on the pages */
   const applyReadings = useCallback(
     (pages: ScanPageReading[]): void => {
       const groups = groupScanPages(pages)
+      const known = [
+        vesselPolicyId ? base?.policyNumber : '',
+        ...records.map((r) => r.policyNumber)
+      ]
+      const found = policiesOfScan(
+        pages,
+        groups,
+        known.filter((n): n is string => hasRealPolicyNumber(n))
+      )
+      // The record the window was opened for is one of them, even under a mistyped number
+      const own = plainNumber(base?.policyNumber)
+      const main = vesselPolicyId
+        ? found.find((f) => f.number === own) ||
+          found.find((f) => nearNumber(f.number, own)) ||
+          found.find((f) => f.number[0] === own[0]) ||
+          found[0]
+        : undefined
+      const newSlots = found.map((f): Slot => {
+        if (f === main) return firstSlot()
+        const ownPages = groups.flatMap((g, i) =>
+          f.starts.includes(g.start)
+            ? pages.slice(g.start, groups[i + 1]?.start ?? pages.length)
+            : []
+        )
+        const code = coverOf(f.number, ownPages)
+        return {
+          key: `p${nextKey.current++}`,
+          number: f.number,
+          typeId: (code && policyTypes.find((t) => t.code === code)?.id) || '',
+          unsure: f.unsure
+        }
+      })
+      if (!newSlots.length) newSlots.push(firstSlot())
       const next: Record<number, PartInfo> = {}
+      let slot = newSlots[0]
       for (const g of groups) {
-        const type = g.kind === 'blank' ? null : typeForKind(types, g.kind)
+        const i = found.findIndex((f) => f.starts.includes(g.start))
+        if (i >= 0) slot = newSlots[i]
+        const type = g.kind === 'blank' ? null : typeForKind(typesOf(slot), g.kind)
         next[g.start] = {
+          slot: slot.key,
           typeId: g.kind === 'blank' ? LEFT_OUT : type?.id || '',
           number: g.endorsementNumber,
           subject: g.subject
         }
       }
+      setSlots(newSlots)
+      setEdits({})
+      setFills({})
       setInfo(next)
       setCuts(groups.map((g) => g.start).filter((s) => s > 0))
       setOpenParts(groups.filter((g) => !next[g.start].typeId).map((g) => g.start))
       setOfferSplit(false)
     },
-    [types]
+    [base, records, policyTypes, vesselPolicyId, firstSlot, typesOf]
   )
 
-  const policyNumber = target?.policyNumber || ''
   const applyRef = useRef(applyReadings)
   useEffect(() => {
     applyRef.current = applyReadings
   }, [applyReadings])
+  const knownNumbers = useMemo(() => records.map((r) => plainNumber(r.policyNumber)), [records])
   useEffect(() => {
-    if (!doc || !policyNumber) return
+    if (!doc) return
     let live = true
     void (async () => {
       setReading(0)
-      const r = await readScan(doc, policyNumber, () => live, setReading).catch(() => null)
+      const r = await readScan(doc, knownNumbers, () => live, setReading).catch(() => null)
       if (!live) return
       setReading(null)
       if (!r || r.failed === r.pages.length) {
@@ -482,28 +715,22 @@ export default function SignedScanModal({
         return
       }
       setReadings(r.pages)
-      const v = readScanValues(r.pages)
-      setFill({
-        ...(v.inception ? { inception: v.inception } : {}),
-        ...(v.end ? { end: v.end } : {}),
-        ...(v.premium ? { premium: v.premium } : {})
-      })
       if (touched.current) setOfferSplit(true)
       else applyRef.current(r.pages)
     })()
     return () => {
       live = false
     }
-  }, [doc, policyNumber])
-  const scanValues = useMemo(() => (readings ? readScanValues(readings) : null), [readings])
+  }, [doc, knownNumbers])
 
   const setPart = (start: number, patch: Partial<PartInfo>): void => {
     touched.current = true
     setInfo((m) => ({ ...m, [start]: { ...(m[start] || NEW_PART), ...patch } }))
   }
-  const cutBefore = (page: number): void => {
+  const cutBefore = (page: number, slot: string): void => {
     touched.current = true
     setCuts((c) => [...new Set([...c, page])].sort((a, b) => a - b))
+    setInfo((m) => ({ ...m, [page]: { ...NEW_PART, slot } }))
     setOpenParts((o) => [...new Set([...o, page])])
   }
   const joinWithPrevious = (start: number): void => {
@@ -515,99 +742,187 @@ export default function SignedScanModal({
       return next
     })
   }
+  const patchSlot = (key: string, patch: Partial<Slot>): void => {
+    touched.current = true
+    setSlots((l) => l.map((s) => (s.key === key ? { ...s, ...patch } : s)))
+  }
+  const addSlot = (): void => {
+    touched.current = true
+    setSlots((l) => [...l, { key: `p${nextKey.current++}`, number: '', typeId: '', unsure: false }])
+  }
+  const removeSlot = (key: string): void => {
+    touched.current = true
+    const to = slots.filter((s) => s.key !== key)[0].key
+    setInfo((m) =>
+      Object.fromEntries(
+        Object.entries(m).map(([k, v]) => [k, v.slot === key ? { ...v, slot: to } : v])
+      )
+    )
+    setSlots((l) => l.filter((s) => s.key !== key))
+  }
 
-  const nameOf = (p: Part): string =>
-    settings && target && p.type
-      ? signedScanFileName(
-          settings,
-          p.type,
-          { ...target, tc: tc ? 'docx' : 'none' },
-          {
-            endorsementNumber: p.number,
-            subject: p.subject
-          }
-        )
-      : ''
-
+  type Part = (typeof parts)[number]
   const pagesOf = (p: Part): number[] =>
     Array.from({ length: p.end - p.start + 1 }, (_, i) => p.start + i)
-  const kept = parts.filter((p) => p.type)
   const leftOut = parts.filter((p) => p.typeId === LEFT_OUT)
-  // Parts with the same file name are one document: a blank page scanned in its middle is cut out
-  const byName = (ps: Part[]): Part[][] => {
-    const m = new Map<string, Part[]>()
-    for (const p of ps) {
-      const k = nameOf(p).toLowerCase()
-      m.set(k, [...(m.get(k) || []), p])
-    }
-    return [...m.values()]
-  }
-  const docs = byName(kept)
-  const policyParts = kept.filter((p) => p.type?.kind === 'policy')
-  const policyPart = policyParts[0]
 
-  // What the pages say against the policy record
-  const others = readings && target ? otherPolicyNumbers(readings, target.policyNumber) : []
-  const wrongScan =
-    others.length > 0 &&
-    !readings?.some((p) => p.policyNumber && !others.some((o) => o.number === p.policyNumber))
-  const numberWarning = !others.length
-    ? ''
-    : wrongScan
-      ? `This scan shows policy ${others.map((o) => o.number).join(', ')}, but the policy here is ${target?.policyNumber}. Check that it is the right scan, or correct the policy number.`
-      : `${others
-          .map(
-            (o) =>
-              `${o.pages.length > 1 ? `Pages ${o.pages.join(', ')} show` : `Page ${o.pages[0]} shows`} ${o.number}`
+  /** Everything the window shows of one policy */
+  const views = policies.map(({ slot, recordId, record, pageNumbers, pages }) => {
+    const target = targetOf(slot.key)
+    const types = typesOf(slot)
+    const tc = tcOf(slot)
+    const own = parts
+      .filter((p) => p.slot === slot.key)
+      .map((p) => ({ ...p, type: types.find((t) => t.id === p.typeId) || null }))
+    type OwnPart = (typeof own)[number]
+    const nameOf = (p: OwnPart): string =>
+      settings && target && p.type
+        ? signedScanFileName(
+            settings,
+            p.type,
+            { ...target, tc: tc ? 'docx' : 'none' },
+            { endorsementNumber: p.number, subject: p.subject }
           )
-          .join('; ')}, not ${target?.policyNumber}. Check it.`
-  // The scan's premium is in one currency; another one on the record is not filled
-  const fields = (target?.fields || []).filter(
-    (f) =>
-      f.key !== 'premium' ||
-      (scanValues?.currency === target?.currency &&
-        !(target?.typeCode === 'H' && scanValues?.increasedValue))
-  )
-  const toFill = fields.filter((f) => f.current === null && scanValues?.[f.key])
-  const different = fields.filter(
-    (f) => f.current !== null && scanValues?.[f.key] && scanValues[f.key] !== f.current
-  )
-  /** "Page x of N" of the signed pages: N read on two of them (the stamp often covers one) */
-  const signedTotal = (() => {
+        : ''
+    const kept = own.filter((p) => p.type)
+    // Parts with the same file name are one document: a blank page scanned in its middle is cut out
+    const byName = new Map<string, OwnPart[]>()
+    for (const p of kept) {
+      const k = nameOf(p).toLowerCase() || p.typeId
+      byName.set(k, [...(byName.get(k) || []), p])
+    }
+    const docs = [...byName.values()]
+    const policyParts = kept.filter((p) => p.type?.kind === 'policy')
+    const values = readings ? readScanValues(pages) : null
+    const number = recordId
+      ? record?.policyNumber || target?.policyNumber || ''
+      : slot.number.trim()
+    const label = `${target?.typeName || policyTypes.find((t) => t.id === slot.typeId)?.name || 'New'} Policy ${number}`
+
+    // What the pages say against the policy's number
+    const others = readings && number ? otherPolicyNumbers(pages, number) : []
+    const pageNo = (n: number): number => (slots.length === 1 ? n : pageNumbers[n - 1] + 1)
+    const wrongScan =
+      !!slot.recordId &&
+      others.length > 0 &&
+      !pages.some((p) => p.policyNumber && !others.some((o) => o.number === p.policyNumber))
+    const numberWarning = !others.length
+      ? ''
+      : wrongScan
+        ? `This scan shows policy ${others.map((o) => o.number).join(', ')}, but the policy here is ${number}. Check that it is the right scan, or correct the policy number.`
+        : `${others
+            .map(
+              (o) =>
+                `${o.pages.length > 1 ? `Pages ${o.pages.map(pageNo).join(', ')} show` : `Page ${pageNo(o.pages[0])} shows`} ${o.number}`
+            )
+            .join('; ')}, not ${number}. Check it.`
+
+    // An existing record: its empty period and premium are filled. The scan's premium is in one
+    // currency; another one on the record is not filled
+    const fields = (recordId ? target?.fields || [] : []).filter(
+      (f) =>
+        f.key !== 'premium' ||
+        (values?.currency === target?.currency &&
+          !(target?.typeCode === 'H' && values?.increasedValue))
+    )
+    const toFill = fields.filter((f) => f.current === null && values?.[f.key])
+    const different = fields.filter(
+      (f) => f.current !== null && values?.[f.key] && values[f.key] !== f.current
+    )
+    const fillValue = (f: SignedScanField): string | number | null => {
+      const e = fills[slot.key]
+      return e && f.key in e ? (e[f.key] ?? null) : values?.[f.key] || null
+    }
+
+    /** "Page x of N" of the signed pages: N read on two of them (the stamp often covers one) */
     const totals = policyParts
       .flatMap(pagesOf)
       .map((i) => readings?.[i]?.pageOf?.total)
       .filter((t): t is number => !!t)
-    const t = totals.find((x) => totals.filter((y) => y === x).length > 1)
-    return t || null
-  })()
-  const problem = !target
-    ? ''
-    : parts.some((p) => !p.typeId)
-      ? `Choose the type of ${parts
+    const signedTotal = totals.find((x) => totals.filter((y) => y === x).length > 1) || null
+
+    const s = suggestions[slot.key]
+    const form = recordId
+      ? ''
+      : s
+        ? formProblem(s, edits[slot.key] || NO_EDITS, characteristics)
+        : ''
+    const of = slots.length > 1 ? `${number || 'New policy'}: ` : ''
+    const twin = slots.find(
+      (x) => x !== slot && !x.recordId && plainNumber(x.number) === plainNumber(number)
+    )
+    const problem = own.some((p) => !p.typeId)
+      ? `Choose the type of ${own
           .filter((p) => !p.typeId)
           .map((p) => pageRange(p.start + 1, p.end + 1))
           .join(', ')}.`
-      : kept.some((p) => p.type?.kind === 'endorsement' && !(p.number.trim() && p.subject.trim()))
-        ? 'Enter the number and the subject of the endorsement.'
-        : docs.filter((d) => d[0].type?.kind === 'policy').length > 1 ||
-            docs.some((d) => new Set(d.map((p) => p.typeId)).size > 1)
-          ? 'Two different document types give the same file or are both the policy: check the types.'
-          : kept.length === 0
-            ? 'Nothing to save: every page is left out.'
-            : policyPart && tc?.kind === 'html'
-              ? "This cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan."
-              : !target.folder
-                ? target.folderError || 'Choose the policy folder.'
-                : ''
+      : !recordId && !slot.typeId
+        ? `${of}choose the policy type.`
+        : !recordId && !hasRealPolicyNumber(slot.number)
+          ? `${of}enter the policy number.`
+          : twin && plainNumber(number)
+            ? `${number} is there twice: remove one of them.`
+            : form
+              ? `${of}${form}.`
+              : kept.some(
+                    (p) => p.type?.kind === 'endorsement' && !(p.number.trim() && p.subject.trim())
+                  )
+                ? `${of}enter the number and the subject of the endorsement.`
+                : docs.filter((d) => d[0].type?.kind === 'policy').length > 1 ||
+                    docs.some((d) => new Set(d.map((p) => p.typeId)).size > 1)
+                  ? `${of}two different document types give the same file or are both the policy: check the types.`
+                  : kept.length === 0
+                    ? slots.length > 1
+                      ? `${of}no document. Remove this policy.`
+                      : 'Nothing to save: every page is left out.'
+                    : targets[slot.key]?.of === ofNow.get(slot.key) && targets[slot.key]?.error
+                      ? `${of}${targets[slot.key].error}`
+                      : !target
+                        ? 'Loading the policy...'
+                        : policyParts[0] && tc?.kind === 'html'
+                          ? `${of}this cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan.`
+                          : !target.folder
+                            ? target.folderError || 'Choose the policy folder.'
+                            : ''
+    return {
+      slot,
+      recordId,
+      target,
+      types,
+      tc,
+      own,
+      docs,
+      nameOf,
+      policyParts,
+      values,
+      number,
+      label,
+      numberWarning,
+      toFill,
+      different,
+      fillValue,
+      signedTotal,
+      problem
+    }
+  })
+  type View = (typeof views)[number]
+  const problem = settings && doc ? views.find((v) => v.problem)?.problem || '' : ''
+  const strangerImo = useMemo(
+    () => (readings ? otherVessel(readings, vessel.imo) : null),
+    [readings, vessel.imo]
+  )
+  const vesselWarning = strangerImo
+    ? `The scan shows IMO ${strangerImo}, but ${vessel.name} is IMO ${vessel.imo}. Check that it is the right vessel.`
+    : ''
 
   const save = async (): Promise<void> => {
-    if (!scan || !target || problem) return
-    const warnings: string[] = numberWarning ? [numberWarning] : []
-    if (policyPart && !tc)
-      warnings.push(
-        `There is no T&C for ${target.typeName} in Policy Settings: the policy will be saved without it.`
-      )
+    if (!scan || problem) return
+    const warnings = [vesselWarning, ...views.map((v) => v.numberWarning)].filter(Boolean)
+    for (const v of views)
+      if (v.policyParts[0] && !v.tc)
+        warnings.push(
+          `There is no T&C for ${v.target?.typeName} in Policy Settings: the policy will be saved without it.`
+        )
     if (leftOut.length)
       warnings.push(
         `Left out: ${leftOut.map((p) => pageRange(p.start + 1, p.end + 1)).join(', ')}. The scan is removed after saving, so these pages are not kept.`
@@ -621,38 +936,63 @@ export default function SignedScanModal({
       }))
     )
       return
-    setBusy(policyPart && tc ? 'Adding the T&C and saving. This can take a minute...' : 'Saving...')
+    setBusy(
+      views.some((v) => v.policyParts[0] && v.tc)
+        ? 'Adding the T&C and saving. This can take a minute...'
+        : 'Saving...'
+    )
     try {
+      const now = new Date()
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
       const r = ok(
         await window.api.scanSave({
-          vesselPolicyId,
           scan,
-          parts: docs.map((d) => ({
-            typeId: d[0].typeId,
-            pages: d.flatMap(pagesOf),
-            endorsementNumber: d[0].number,
-            subject: d[0].subject
-          })),
-          leftOut: leftOut.flatMap(pagesOf),
           chosenFolder,
-          tcId: tc?.id,
-          fill: toFill.flatMap((f): SignedScanFill[] => {
-            const v = fill[f.key]
-            if (!v) return []
-            return typeof v === 'number'
-              ? [{ characteristicId: f.characteristicId, valueAmount: v }]
-              : [{ characteristicId: f.characteristicId, valueDate: v }]
-          }),
-          instalments: scanValues?.instalments || []
+          leftOut: leftOut.flatMap(pagesOf),
+          policies: views.map((v): SignedScanPolicyRequest => ({
+            vesselPolicyId: v.recordId,
+            create: v.recordId
+              ? undefined
+              : newPolicyOf(
+                  suggestions[v.slot.key],
+                  edits[v.slot.key] || NO_EDITS,
+                  { vesselId, policyTypeId: v.slot.typeId, policyNumber: v.number },
+                  characteristics,
+                  today
+                ),
+            parts: v.docs.map((d) => ({
+              typeId: d[0].typeId,
+              pages: d.flatMap(pagesOf),
+              endorsementNumber: d[0].number,
+              subject: d[0].subject
+            })),
+            tcId: v.tc?.id,
+            fill: v.toFill.flatMap((f): SignedScanFill[] => {
+              const x = v.fillValue(f)
+              if (!x) return []
+              return typeof x === 'number'
+                ? [{ characteristicId: f.characteristicId, valueAmount: x }]
+                : [{ characteristicId: f.characteristicId, valueDate: x }]
+            }),
+            instalments: v.values?.instalments || []
+          }))
         })
       )
-      setResult(r)
+      setSaved(
+        r.policies.map((p, i) => ({
+          id: p.vesselPolicyId,
+          target: views[i].target as SignedScanTarget,
+          result: p.result,
+          instalments: views[i].values?.instalments || []
+        }))
+      )
       onSaved?.()
-      if (r.fillError)
-        showToast(
-          `The documents are saved, but the policy record was not completed: ${r.fillError}`,
-          'warning'
-        )
+      for (const p of r.policies)
+        if (p.result.fillError)
+          showToast(
+            `The documents are saved, but the policy record was not completed: ${p.result.fillError}`,
+            'warning'
+          )
       if (r.scanDeleteError)
         showToast(
           `The documents are saved, but ${scan.name} could not be deleted from the scan folder: ${r.scanDeleteError}`,
@@ -669,7 +1009,7 @@ export default function SignedScanModal({
     if (busy.startsWith('Adding') || busy.startsWith('Saving')) return
     if (
       doc &&
-      !result &&
+      !saved &&
       touched.current &&
       !(await confirmDialog('Close without saving? The scan stays in its folder.', {
         title: 'Signed scan',
@@ -682,96 +1022,302 @@ export default function SignedScanModal({
   }
 
   /** The T&C behind the policy, and whether the signed pages already count them */
-  const tcNote = (): React.JSX.Element | null => {
-    if (!target) return null
-    const n = policyParts.flatMap(pagesOf).length
-    if (!tc)
+  const tcNote = (v: View): React.JSX.Element | null => {
+    if (!v.target) return null
+    const n = v.policyParts.flatMap(pagesOf).length
+    if (!v.tc)
       return (
         <p className="scan-differs">
-          <TriangleAlert size={14} /> No T&amp;C will be added: {target.typeName} has none in Policy
-          Settings.
+          <TriangleAlert size={14} /> No T&amp;C will be added: {v.target.typeName} has none in
+          Policy Settings.
         </p>
       )
-    if (tc.kind === 'html') return null
+    if (v.tc.kind === 'html') return null
+    const tcPages = tcCounts[v.tc.id]
     if (!tcPages) return <p className="scan-note">The T&amp;C is added. Counting its pages...</p>
     const all = n + tcPages
-    if (signedTotal && signedTotal !== all)
+    if (v.signedTotal && v.signedTotal !== all)
       return (
         <p className="scan-differs">
-          <TriangleAlert size={14} /> The signed pages say &quot;of {signedTotal}&quot;, but the
+          <TriangleAlert size={14} /> The signed pages say &quot;of {v.signedTotal}&quot;, but the
           policy with its T&amp;C has {all} pages.
         </p>
       )
     return (
       <p className="scan-note">
         T&amp;C added: pages {n + 1} to {all}.
-        {signedTotal
+        {v.signedTotal
           ? ' The signed pages say the same.'
           : ` The signed pages must say "of ${all}".`}
       </p>
     )
   }
 
-  const title = `Signed scan${target ? `: ${target.policyNumber} - ${target.vesselName}` : ''}`
+  /** Values for the empty fields of a record the vessel already has */
+  const recordValues = (v: View): React.JSX.Element | null =>
+    v.toFill.length > 0 || v.different.length > 0 ? (
+      <section className="scan-values">
+        {v.toFill.length > 0 && (
+          <>
+            <b>Read from the scan, added to the policy when you save</b>
+            <div className="scan-values-row">
+              {v.toFill.map((f) => {
+                const setFill = (x: string | number | null): void =>
+                  setFills((m) => ({ ...m, [v.slot.key]: { ...m[v.slot.key], [f.key]: x } }))
+                const x = v.fillValue(f)
+                return (
+                  <Field key={f.key} label={f.name}>
+                    {f.key === 'premium' ? (
+                      <MoneyInput
+                        aria-label={f.name}
+                        value={typeof x === 'number' ? x : undefined}
+                        onChange={(n) => setFill(n ?? null)}
+                      />
+                    ) : (
+                      <DateInput
+                        aria-label={f.name}
+                        value={String(x || '')}
+                        onChange={(e) => setFill(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                )
+              })}
+            </div>
+          </>
+        )}
+        {v.different.map((f) => (
+          <p key={f.key} className="scan-differs">
+            <TriangleAlert size={14} /> {f.name}: the scan says{' '}
+            {fieldText(v.values?.[f.key] as string | number)}, the policy record says{' '}
+            {fieldText(f.current as string | number)}. The record is not changed.
+          </p>
+        ))}
+      </section>
+    ) : null
+
+  const partView = (v: View, p: View['own'][number], pdf: PDFDocumentProxy): React.JSX.Element => {
+    const i = parts.findIndex((x) => x.start === p.start)
+    const count = p.end - p.start + 1
+    const open = openParts.includes(p.start)
+    const policyPart = v.policyParts[0]
+    return (
+      <section
+        key={p.start}
+        className={`scan-part${!p.typeId && reading === null ? ' unnamed' : ''}`}
+      >
+        <div className="scan-row">
+          <button
+            className="scan-peek"
+            onClick={() => setZoomed(p.start)}
+            title="Click to see the whole page"
+            aria-label={`See page ${p.start + 1}`}
+          >
+            <PdfPage doc={pdf} page={p.start} width={560} />
+          </button>
+          <div className="scan-row-info">
+            <select
+              aria-label={`Type of document ${i + 1}`}
+              value={p.typeId}
+              onChange={(e) => setPart(p.start, { typeId: e.target.value })}
+            >
+              <option value="">Choose type...</option>
+              {v.types.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {signedScanTypeLabel(t)}
+                </option>
+              ))}
+              <option value={LEFT_OUT}>Leave out (blank page, copy)</option>
+            </select>
+            {slots.length > 1 && (
+              <select
+                aria-label={`Policy of document ${i + 1}`}
+                value={p.slot}
+                onChange={(e) => setPart(p.start, { slot: e.target.value, typeId: '' })}
+              >
+                {views.map((x) => (
+                  <option key={x.slot.key} value={x.slot.key}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {p.type?.kind === 'endorsement' && (
+              <div className="scan-end">
+                <input
+                  type="text"
+                  aria-label="Endorsement number"
+                  placeholder="No."
+                  value={p.number}
+                  onChange={(e) => setPart(p.start, { number: e.target.value })}
+                  style={{ width: 70 }}
+                />
+                <input
+                  type="text"
+                  aria-label="Endorsement subject"
+                  placeholder="Subject, e.g. Change of flag"
+                  value={p.subject}
+                  onChange={(e) => setPart(p.start, { subject: e.target.value })}
+                  style={{ flex: 1 }}
+                />
+              </div>
+            )}
+            <div className="scan-row-name">
+              {p.type && <span>{v.nameOf(p)}</span>}{' '}
+              <span className="muted">
+                {pageRange(p.start + 1, p.end + 1)}
+                {(v.docs.find((d) => d.includes(p))?.length || 0) > 1 &&
+                  ', joined into one file with the same name'}
+              </span>
+            </div>
+            {p.type?.kind === 'document' && v.docs.some((d) => d.indexOf(p) > 0) && (
+              <p className="scan-note">
+                The same document as above. If it is a second copy, choose Leave out.
+              </p>
+            )}
+            {p.type?.kind === 'policy' && p === policyPart && tcNote(v)}
+            {p === policyPart && v.target && v.tc && v.target.tcs.length > 1 && (
+              <select
+                aria-label="T&C added behind the policy"
+                value={v.tc.id}
+                onChange={(e) => patchSlot(v.slot.key, { tcId: e.target.value })}
+              >
+                {v.target.tcs.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="scan-row-actions">
+              {count > 1 && (
+                <button
+                  className="btn-ghost btn-sm"
+                  aria-expanded={open}
+                  onClick={() =>
+                    setOpenParts((o) =>
+                      o.includes(p.start) ? o.filter((x) => x !== p.start) : [...o, p.start]
+                    )
+                  }
+                >
+                  <Scissors size={14} /> {open ? 'Hide pages' : 'Split'}
+                </button>
+              )}
+              {i > 0 && (
+                <button
+                  className="btn-ghost btn-sm"
+                  onClick={() => joinWithPrevious(p.start)}
+                  title="Put these pages back with the document above"
+                >
+                  <Undo2 size={14} /> Join with above
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+        {open && count > 1 && (
+          <>
+            <p className="field-hint" style={{ margin: '10px 0 8px' }}>
+              Click the scissors where a new document starts.
+            </p>
+            <div className="scan-thumbs">
+              {Array.from({ length: count }, (_, k) => p.start + k).map((page) => (
+                <div key={page} className="scan-thumb-wrap">
+                  {page > p.start && (
+                    <button
+                      className="scan-cut"
+                      onClick={() => cutBefore(page, p.slot)}
+                      title={`Start a new document at page ${page + 1}`}
+                      aria-label={`Start a new document at page ${page + 1}`}
+                    >
+                      <Scissors size={14} />
+                    </button>
+                  )}
+                  <button
+                    className="scan-thumb"
+                    onClick={() => setZoomed(page)}
+                    title="Click to enlarge"
+                    aria-label={`Enlarge page ${page + 1}`}
+                  >
+                    <PdfPage doc={pdf} page={page} width={130} />
+                    <span>{page + 1}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+    )
+  }
+
+  const title = `Signed scan: ${vesselPolicyId && base ? `${base.policyNumber} - ` : ''}${vessel.name}`
 
   let body: React.JSX.Element
   if (loadError) body = <p className="field-error">{loadError}</p>
-  else if (result)
+  else if (saved)
     body = (
       <div>
-        <p style={{ marginTop: 0 }}>
-          {plural(result.files.length, 'document')} saved in {result.folder}
-        </p>
-        <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
-          {result.files.map((f) => (
-            <li key={f.path}>
-              {f.name}{' '}
-              <span className="muted">
-                ({plural(f.pages + f.tcPages, 'page')}
-                {f.tcPages > 0 ? `, T&C from page ${f.pages + 1}` : ''})
-              </span>
-            </li>
-          ))}
-        </ul>
+        {saved.map(({ id, target, result }) => (
+          <div key={id} style={{ marginBottom: 14 }}>
+            <p style={{ margin: '0 0 4px' }}>
+              <b>
+                {target.typeName} Policy {target.policyNumber}
+              </b>
+              : {plural(result.files.length, 'document')} saved in {result.folder}
+            </p>
+            <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
+              {result.files.map((f) => (
+                <li key={f.path}>
+                  {f.name}{' '}
+                  <span className="muted">
+                    ({plural(f.pages + f.tcPages, 'page')}
+                    {f.tcPages > 0 ? `, T&C from page ${f.pages + 1}` : ''})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </div>
     )
-  else if (target && !target.folder)
+  else if (base && !base.folder)
     // Asked once per vessel, before anything else; the scan is read meanwhile
     body = (
       <EmptyState
         icon={<FolderOpen size={40} />}
-        title={`Where are the policies of ${target.vesselName} kept?`}
+        title={`Where are the policies of ${vessel.name} kept?`}
         text={
-          target.folderError ||
+          base.folderError ||
           'The app makes the year folder in it and puts the signed files there. It asks once per vessel.'
         }
         action={
           <div className="scan-folder-ask">
-            {target.suggestedFolder && (
+            {base.suggestedFolder && (
               <button
                 className="btn-primary"
-                onClick={() => void setPolicyFolder(target.suggestedFolder as string)}
+                onClick={() => void setPolicyFolder(base.suggestedFolder as string)}
               >
-                <FolderOpen size={16} /> Use {target.suggestedFolder}
+                <FolderOpen size={16} /> Use {base.suggestedFolder}
               </button>
             )}
             <button
-              className={target.suggestedFolder ? 'btn-secondary' : 'btn-primary'}
+              className={base.suggestedFolder ? 'btn-secondary' : 'btn-primary'}
               onClick={() => void choosePolicyFolder()}
             >
               <FolderOpen size={16} />{' '}
-              {target.suggestedFolder ? 'Choose another folder' : 'Choose folder'}
+              {base.suggestedFolder ? 'Choose another folder' : 'Choose folder'}
             </button>
           </div>
         }
       />
     )
-  else if (doc && target)
+  else if (doc && base)
     body = (
       <div aria-busy={!!busy}>
-        {numberWarning && (
+        {vesselWarning && (
           <p className="scan-warning" role="alert">
-            <TriangleAlert size={16} /> {numberWarning}
+            <TriangleAlert size={16} /> {vesselWarning}
           </p>
         )}
         {reading !== null && (
@@ -797,189 +1343,83 @@ export default function SignedScanModal({
             </button>
           </p>
         )}
-        {(toFill.length > 0 || different.length > 0) && (
-          <section className="scan-values">
-            {toFill.length > 0 && (
-              <>
-                <b>Read from the scan, added to the policy when you save</b>
-                <div className="scan-values-row">
-                  {toFill.map((f) => (
-                    <Field key={f.key} label={f.name}>
-                      {f.key === 'premium' ? (
-                        <MoneyInput
-                          aria-label={f.name}
-                          value={fill.premium as number | undefined}
-                          onChange={(v) => setFill((x) => ({ ...x, premium: v }))}
-                        />
-                      ) : (
-                        <DateInput
-                          aria-label={f.name}
-                          value={String(fill[f.key] || '')}
-                          onChange={(e) => {
-                            const v = e.target.value
-                            setFill((x) => ({ ...x, [f.key]: v }))
-                          }}
-                        />
-                      )}
-                    </Field>
-                  ))}
-                </div>
-              </>
-            )}
-            {different.map((f) => (
-              <p key={f.key} className="scan-differs">
-                <TriangleAlert size={14} /> {f.name}: the scan says{' '}
-                {fieldText(scanValues?.[f.key] as string | number)}, the policy record says{' '}
-                {fieldText(f.current as string | number)}. The record is not changed.
-              </p>
-            ))}
-          </section>
-        )}
-        {parts.map((p, i) => {
-          const count = p.end - p.start + 1
-          const open = openParts.includes(p.start)
-          const pagesText = pageRange(p.start + 1, p.end + 1)
-          return (
-            <section
-              key={p.start}
-              className={`scan-part${!p.typeId && reading === null ? ' unnamed' : ''}`}
-            >
-              <div className="scan-row">
-                <button
-                  className="scan-peek"
-                  onClick={() => setZoomed(p.start)}
-                  title="Click to see the whole page"
-                  aria-label={`See page ${p.start + 1}`}
-                >
-                  <PdfPage doc={doc} page={p.start} width={560} />
-                </button>
-                <div className="scan-row-info">
-                  <select
-                    aria-label={`Type of document ${i + 1}`}
-                    value={p.typeId}
-                    onChange={(e) => setPart(p.start, { typeId: e.target.value })}
-                  >
-                    <option value="">Choose type...</option>
-                    {types.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {signedScanTypeLabel(t)}
-                      </option>
-                    ))}
-                    <option value={LEFT_OUT}>Leave out (blank page, copy)</option>
-                  </select>
-                  {p.type?.kind === 'endorsement' && (
-                    <div className="scan-end">
-                      <input
-                        type="text"
-                        aria-label="Endorsement number"
-                        placeholder="No."
-                        value={p.number}
-                        onChange={(e) => setPart(p.start, { number: e.target.value })}
-                        style={{ width: 70 }}
-                      />
-                      <input
-                        type="text"
-                        aria-label="Endorsement subject"
-                        placeholder="Subject, e.g. Change of flag"
-                        value={p.subject}
-                        onChange={(e) => setPart(p.start, { subject: e.target.value })}
-                        style={{ flex: 1 }}
-                      />
-                    </div>
-                  )}
-                  <div className="scan-row-name">
-                    {p.type && <span>{nameOf(p)}</span>}{' '}
-                    <span className="muted">
-                      {pagesText}
-                      {(docs.find((d) => d.includes(p))?.length || 0) > 1 &&
-                        ', joined into one file with the same name'}
-                    </span>
-                  </div>
-                  {p.type?.kind === 'document' && docs.some((d) => d.indexOf(p) > 0) && (
-                    <p className="scan-note">
-                      The same document as above. If it is a second copy, choose Leave out.
-                    </p>
-                  )}
-                  {p.type?.kind === 'policy' && p === policyPart && tcNote()}
-                  {p === policyPart && target && tc && target.tcs.length > 1 && (
-                    <select
-                      aria-label="T&C added behind the policy"
-                      value={tc.id}
-                      onChange={(e) => setTcId(e.target.value)}
-                    >
-                      {target.tcs.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <div className="scan-row-actions">
-                    {count > 1 && (
-                      <button
-                        className="btn-ghost btn-sm"
-                        aria-expanded={open}
-                        onClick={() =>
-                          setOpenParts((o) =>
-                            o.includes(p.start) ? o.filter((x) => x !== p.start) : [...o, p.start]
-                          )
-                        }
-                      >
-                        <Scissors size={14} /> {open ? 'Hide pages' : 'Split'}
-                      </button>
-                    )}
-                    {i > 0 && (
-                      <button
-                        className="btn-ghost btn-sm"
-                        onClick={() => joinWithPrevious(p.start)}
-                        title="Put these pages back with the document above"
-                      >
-                        <Undo2 size={14} /> Join with above
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              {open && count > 1 && (
-                <>
-                  <p className="field-hint" style={{ margin: '10px 0 8px' }}>
-                    Click the scissors where a new document starts.
-                  </p>
-                  <div className="scan-thumbs">
-                    {Array.from({ length: count }, (_, k) => p.start + k).map((page) => (
-                      <div key={page} className="scan-thumb-wrap">
-                        {page > p.start && (
-                          <button
-                            className="scan-cut"
-                            onClick={() => cutBefore(page)}
-                            title={`Start a new document at page ${page + 1}`}
-                            aria-label={`Start a new document at page ${page + 1}`}
-                          >
-                            <Scissors size={14} />
-                          </button>
-                        )}
-                        <button
-                          className="scan-thumb"
-                          onClick={() => setZoomed(page)}
-                          title="Click to enlarge"
-                          aria-label={`Enlarge page ${page + 1}`}
-                        >
-                          <PdfPage doc={doc} page={page} width={130} />
-                          <span>{page + 1}</span>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </>
+        {views.map((v) => {
+          // One known policy: only its documents, as before
+          const plain = slots.length === 1 && !!v.slot.recordId
+          const content = (
+            <>
+              {v.numberWarning && (
+                <p className="scan-warning" role="alert">
+                  <TriangleAlert size={16} /> {v.numberWarning}
+                </p>
               )}
+              {v.recordId
+                ? recordValues(v)
+                : reading === null && (
+                    <ScanPolicyForm
+                      types={policyTypes}
+                      typeId={v.slot.typeId}
+                      number={v.slot.number}
+                      unsure={v.slot.unsure}
+                      onType={(typeId) => {
+                        patchSlot(v.slot.key, { typeId, tcId: undefined })
+                        setEdits((m) => ({ ...m, [v.slot.key]: NO_EDITS }))
+                      }}
+                      onNumber={(number) => patchSlot(v.slot.key, { number, unsure: false })}
+                      suggestions={suggestions[v.slot.key] || null}
+                      edits={edits[v.slot.key] || NO_EDITS}
+                      onEdit={(patch) => {
+                        touched.current = true
+                        setEdits((m) => ({
+                          ...m,
+                          [v.slot.key]: { ...(m[v.slot.key] || NO_EDITS), ...patch }
+                        }))
+                      }}
+                      characteristics={characteristics}
+                      conditions={conditions}
+                      entities={entities}
+                      onCreateCustomer={onCreateCustomer}
+                    />
+                  )}
+              {v.own.map((p) => partView(v, p, doc))}
+            </>
+          )
+          if (plain) return <div key={v.slot.key}>{content}</div>
+          return (
+            <section key={v.slot.key} className="scan-policy">
+              {reading === null && (
+                <div className="scan-policy-head">
+                  <h3>{v.label}</h3>
+                  <span className="muted">
+                    {v.recordId ? 'already on the vessel' : 'will be added to the vessel'}
+                  </span>
+                  {slots.length > 1 && !v.slot.recordId && (
+                    <button
+                      className="btn-ghost btn-sm"
+                      onClick={() => removeSlot(v.slot.key)}
+                      title="Not a policy of its own: its documents go to the first one"
+                    >
+                      <Trash2 size={14} /> Remove
+                    </button>
+                  )}
+                </div>
+              )}
+              {content}
             </section>
           )
         })}
+        {reading === null && (
+          <button className="btn-ghost btn-sm" onClick={addSlot} style={{ marginBottom: 12 }}>
+            <Plus size={14} /> The scan holds another policy
+          </button>
+        )}
         <div className="scan-folder">
           <span className="muted">Saved in</span>
           <span style={{ flex: 1, wordBreak: 'break-all' }}>
-            {target.folder}
-            {!target.folderExists && <span className="muted"> (new folder)</span>}
+            {[...new Set(views.map((v) => v.target?.folder || base.folder))].join(' and ')}
+            {!(views[0].target || base).folderExists && (
+              <span className="muted"> (new folder)</span>
+            )}
           </span>
           <button
             className="btn-ghost btn-sm"
@@ -1011,7 +1451,7 @@ export default function SignedScanModal({
       />
     )
 
-  const splitting = !!doc && !result && !!target?.folder
+  const splitting = !!doc && !saved && !!base?.folder
   return (
     <>
       <Modal
@@ -1021,13 +1461,13 @@ export default function SignedScanModal({
         width={splitting ? 'min(1100px, 95vw)' : 640}
         closeOnOverlay={false}
         footer={
-          result ? (
+          saved ? (
             <>
               <button
                 className="btn-secondary"
                 onClick={() =>
                   void window.api
-                    .scanOpenFolder(vesselPolicyId)
+                    .scanOpenFolder(saved[0].id)
                     .then(ok)
                     .catch((e) => showError(errText(e, 'Could not open the folder')))
                 }
@@ -1070,13 +1510,14 @@ export default function SignedScanModal({
       >
         {body}
       </Modal>
-      {emailing && result && target && settings && (
+      {emailing && saved && settings && (
         <SignedScanEmail
-          vesselPolicyId={vesselPolicyId}
-          target={target}
+          vesselPolicyId={saved[0].id}
+          target={saved[0].target}
           settings={settings}
-          result={result}
-          instalments={scanValues?.instalments}
+          result={saved[0].result}
+          instalments={saved[0].instalments}
+          together={saved.slice(1).map((p) => p.id)}
           onClose={() => setEmailing(false)}
         />
       )}

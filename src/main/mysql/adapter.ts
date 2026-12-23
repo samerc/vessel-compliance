@@ -17305,6 +17305,36 @@ export class MySQLAdapter {
     }
   }
 
+  /** The same for a policy record that is not added yet */
+  async getSignedScanDraft(
+    vesselId: string,
+    policyTypeId: string,
+    policyNumber: string
+  ): Promise<NonNullable<Awaited<ReturnType<MySQLAdapter['getSignedScanRecord']>>> | null> {
+    if (!this.pool) throw new Error('DB not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT v.id AS vesselId, v.name AS vesselName, v.policy_folder AS vesselFolder,
+              pt.code AS typeCode, pt.name AS typeName, pt.id AS policyTypeId
+         FROM vessels v JOIN policy_types pt ON pt.id = ? WHERE v.id = ?`,
+      [policyTypeId, vesselId]
+    )
+    const r = rows[0]
+    if (!r) return null
+    return {
+      vesselId: r.vesselId,
+      vesselName: r.vesselName || '',
+      policyNumber: policyNumber.trim(),
+      typeCode: r.typeCode || '',
+      typeName: r.typeName || '',
+      policyDocumentId: null,
+      signedFolder: null,
+      vesselFolder: r.vesselFolder || null,
+      policyTypeId: r.policyTypeId,
+      currency: 'USD',
+      signedInfo: null
+    }
+  }
+
   /** Remembers the record's folder, and the vessel's for its next policy */
   async setSignedScanFolder(
     vesselPolicyId: string,

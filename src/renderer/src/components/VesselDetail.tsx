@@ -3711,6 +3711,7 @@ export default function VesselDetail({
               <DynamicPoliciesView
                 vesselId={vessel.id}
                 vesselName={vessel.name}
+                imoNumber={vessel.imoNumber || null}
                 nameHistory={nameHistory}
                 dynamicPolicies={dynamicPolicies}
                 isLight={isLight}
@@ -4443,6 +4444,7 @@ type PolicyFormValue = string | number | boolean | null | undefined
 function DynamicPoliciesView({
   vesselId,
   vesselName,
+  imoNumber,
   nameHistory,
   dynamicPolicies,
   onReload,
@@ -4451,6 +4453,7 @@ function DynamicPoliciesView({
 }: {
   vesselId: string
   vesselName: string
+  imoNumber: string | null
   nameHistory: VesselNameHistory[]
   dynamicPolicies: VesselDynamicPolicy[]
   isLight: boolean
@@ -4465,7 +4468,7 @@ function DynamicPoliciesView({
   const [activeTypeTab, setActiveTypeTab] = useState<string>('current')
   const [collapsedPolicies, setCollapsedPolicies] = useState<Set<string>>(new Set())
   const { hasPermission } = useAuth()
-  /** Vessel policy whose signed scan is being filed */
+  /** Vessel policy whose signed scan is being filed; 'new' = the scan adds the policies */
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
   const [mailScan, setMailScan] = useState<{
     id: string
@@ -4491,24 +4494,22 @@ function DynamicPoliciesView({
 
   // A broker / customer not in the Directory yet: create it here (sanctions-checked, as the
   // Directory does) and pick it, without leaving the policy form
-  const createBroker = async (name: string): Promise<void> => {
+  const createBroker = async (name: string): Promise<string | null> => {
     setCreatingBroker(true)
     try {
       const scan = await OfacService.checkNewRecord(name)
       if (scan.warning) showError(scan.warning)
       const created = await window.api.addEntity({ name, type: 'company', ...scan.fields })
       setEntities((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-      setFormBrokerId(created.id)
-      if (!formCustomerType) setFormCustomerType('broker')
-      setBrokerSearch('')
-      setBrokerDropdownOpen(false)
       if (scan.result?.matchFound)
         showError(
           `${name} was added to the Directory, but the sanctions check found possible matches: review it in the Directory`
         )
       else showSuccess(`${name} added to the Directory`)
+      return created.id
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to create the broker')
+      return null
     } finally {
       setCreatingBroker(false)
     }
@@ -4909,6 +4910,17 @@ function DynamicPoliciesView({
         >
           <Plus size={16} /> Add Policy
         </button>
+        {hasPermission('policies:manage') && (
+          <button
+            onClick={() => setScanPolicyId('new')}
+            disabled={!policyTypes.length}
+            className="btn-secondary"
+            title="Open the signed scan of one or several policies: the app reads it, fills the policies and files the documents"
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
+          >
+            <ScanLine size={16} /> Add from scan
+          </button>
+        )}
       </div>
 
       {/* Type tabs: Current + per-type */}
@@ -5442,7 +5454,13 @@ function DynamicPoliciesView({
                         disabled={creatingBroker}
                         onClick={() => {
                           close()
-                          void createBroker(name)
+                          void createBroker(name).then((id) => {
+                            if (!id) return
+                            setFormBrokerId(id)
+                            if (!formCustomerType) setFormCustomerType('broker')
+                            setBrokerSearch('')
+                            setBrokerDropdownOpen(false)
+                          })
                         }}
                       >
                         <Plus size={13} /> Create “{name}” as a new{' '}
@@ -5580,7 +5598,15 @@ function DynamicPoliciesView({
       {scanPolicyId && (
         <Suspense fallback={null}>
           <SignedScanModal
-            vesselPolicyId={scanPolicyId}
+            key={scanPolicyId}
+            vessel={{ id: vesselId, name: vesselName, imo: imoNumber }}
+            vesselPolicyId={scanPolicyId === 'new' ? undefined : scanPolicyId}
+            records={dynamicPolicies}
+            policyTypes={policyTypes}
+            characteristics={characteristics}
+            conditions={conditions}
+            entities={entities}
+            onCreateCustomer={createBroker}
             onClose={() => setScanPolicyId(null)}
             onSaved={onReload}
           />
