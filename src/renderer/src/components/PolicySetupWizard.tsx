@@ -65,6 +65,7 @@ import { useUnsavedGuard } from '../utils/useUnsavedGuard'
 import { htmlToPlainText } from '../utils/htmlToDocx'
 import { ScreeningPanel } from './ScreeningPanel'
 import BlueCardPeriod from './BlueCardPeriod'
+import YearFolderChoice from './YearFolderChoice'
 import {
   buildScreeningReportPdf,
   screeningReportFileName
@@ -175,6 +176,8 @@ interface WizardData {
   surveyWarrantyEdits: Record<string, Record<string, string>>
   // Vessel folder per converter vessel id: the policy's exports go to a year folder inside it
   policyFolders: Record<string, string>
+  /** December, no folder for the start year yet: the year chosen, by folderKey */
+  policyFolderYears: Record<string, number>
 }
 
 /**
@@ -336,7 +339,8 @@ const INITIAL_DATA: WizardData = {
   selectedSubjectivityIds: [],
   subjectivityDays: 7,
   surveyWarrantyEdits: {},
-  policyFolders: {}
+  policyFolders: {},
+  policyFolderYears: {}
 }
 
 /** safeHandle returns `{ error: true, message }` instead of throwing; null when the call succeeded. */
@@ -1566,6 +1570,19 @@ export default function PolicySetupWizard({
     convertingRef.current = true
     setConverting(true)
     try {
+      // The year folder of each policy: its start year, or the one chosen for it in December
+      const folderYears: Record<string, number> = {}
+      for (const vid of data.selectedVesselIds) {
+        const base = data.policyFolders[vid]
+        const start = startYearOf(viewFor(vid).inceptionDate)
+        const chosen = data.policyFolderYears[folderKey(vid, base, start)]
+        const place = chosen ? null : await window.api.policyPreviewFolder(base, start)
+        if (place && !isIpcError(place) && place.askYears) {
+          showError(`Choose the year folder of ${vesselName(vid)}`)
+          return
+        }
+        folderYears[vid] = chosen || start
+      }
       const commPct =
         data.commissionEnabled && typeof data.commissionPercent === 'number'
           ? data.commissionPercent
@@ -1749,7 +1766,7 @@ export default function PolicySetupWizard({
         const base = data.policyFolders[p.vesselId]
         if (!base) continue
         try {
-          await window.api.policySetExportFolder(p.id, base)
+          await window.api.policySetExportFolder(p.id, base, folderYears[p.vesselId])
         } catch (err) {
           folderErrors.push((err instanceof Error && err.message) || base)
         }
@@ -2236,6 +2253,8 @@ export default function PolicySetupWizard({
                 qVessels={qVessels}
                 selectedVesselIds={data.selectedVesselIds}
                 folders={data.policyFolders}
+                chosenYears={data.policyFolderYears}
+                yearOf={(vid) => startYearOf(viewFor(vid).inceptionDate)}
                 inputStyle={inputStyle}
                 onUpdate={updateData}
               />
@@ -4399,31 +4418,46 @@ function StepSurveyWarranties({
   )
 }
 
+const startYearOf = (inceptionDate: string): number =>
+  Number(inceptionDate.slice(0, 4)) || new Date().getFullYear()
+// A new folder or start year asks again
+const folderKey = (vid: string, folder: string | undefined, year: number): string =>
+  `${vid}|${(folder || '').trim()}|${year}`
+
 function StepPolicyFolders({
   qVessels,
   selectedVesselIds,
   folders,
+  chosenYears,
+  yearOf,
   inputStyle,
   onUpdate
 }: {
   qVessels: QuotationVessel[]
   selectedVesselIds: string[]
   folders: Record<string, string>
+  chosenYears: Record<string, number>
+  /** The year a vessel's policy starts in */
+  yearOf: (vid: string) => number
   inputStyle: React.CSSProperties
   onUpdate: (partial: Partial<WizardData>) => void
 }): React.JSX.Element {
   // vessel id -> the year folder the exports will go to, or why the folder cannot be used
-  const [previews, setPreviews] = useState<Record<string, { folder?: string; error?: string }>>({})
-  const foldersKey = selectedVesselIds.map((vid) => `${vid}=${folders[vid] || ''}`).join('|')
+  type Preview = { folder?: string; error?: string; askYears?: number[] | null }
+  const [previews, setPreviews] = useState<Record<string, Preview>>({})
+  const keyOf = (vid: string): string => folderKey(vid, folders[vid], yearOf(vid))
+  const foldersKey = selectedVesselIds
+    .map((vid) => `${keyOf(vid)}=${chosenYears[keyOf(vid)] || ''}`)
+    .join('|')
   useEffect(() => {
     let cancelled = false
     const timer = setTimeout(async () => {
-      const next: Record<string, { folder?: string; error?: string }> = {}
+      const next: Record<string, Preview> = {}
       for (const vid of selectedVesselIds) {
         const base = (folders[vid] || '').trim()
         if (!base) continue
-        const res = await window.api.policyPreviewFolder(base)
-        next[vid] = isIpcError(res) ? { error: res.message } : { folder: res.folder }
+        const res = await window.api.policyPreviewFolder(base, yearOf(vid), chosenYears[keyOf(vid)])
+        next[vid] = isIpcError(res) ? { error: res.message } : res
       }
       if (!cancelled) setPreviews(next)
     }, 300)
@@ -4431,7 +4465,7 @@ function StepPolicyFolders({
       cancelled = true
       clearTimeout(timer)
     }
-    // foldersKey stands for the selected vessels and their folders
+    // foldersKey stands for the selected vessels, their folders and years
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foldersKey])
 
@@ -4445,13 +4479,14 @@ function StepPolicyFolders({
     const qv = qVessels.find((v) => (v.vesselId || v.id) === vid)
     return (qv?.name || qv?.vesselLabel || 'Vessel').toUpperCase()
   }
-  const year = new Date().getFullYear()
+  const year = yearOf(selectedVesselIds[0] || '')
   return (
     <div style={{ marginBottom: '20px' }}>
       <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem' }}>Policy folder</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
-        The vessel&apos;s folder. A {year} folder is made inside it (or {year}-2, {year}-3... when
-        it already holds a policy) and every export of this policy is saved there.
+        The vessel&apos;s folder. The folder of the year the policy starts in is made inside it (for
+        example {year}, or {year}-2 when {year} already holds a policy) and every export of this
+        policy is saved there.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {selectedVesselIds.map((vid) => {
@@ -4488,8 +4523,22 @@ function StepPolicyFolders({
                     color: preview.error ? 'var(--danger)' : 'var(--text-secondary)'
                   }}
                 >
-                  {preview.error || `Exports go to ${preview.folder}`}
+                  {preview.error ||
+                    (preview.askYears && !chosenYears[keyOf(vid)]
+                      ? 'Choose the year folder below.'
+                      : `Exports go to ${preview.folder}`)}
                 </div>
+              )}
+              {preview?.askYears && (
+                <YearFolderChoice
+                  name={`year-${vid}`}
+                  startYear={yearOf(vid)}
+                  years={preview.askYears}
+                  value={chosenYears[keyOf(vid)]}
+                  onChange={(y) =>
+                    onUpdate({ policyFolderYears: { ...chosenYears, [keyOf(vid)]: y } })
+                  }
+                />
               )}
             </div>
           )

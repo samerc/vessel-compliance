@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync } from 'fs'
 import { basename, dirname, join, normalize } from 'path'
+import type { DocFilingPlace } from '../shared/types'
 import { PDF_FOLDER } from './policyFolder'
 
 /**
@@ -33,7 +34,7 @@ const addDays = (iso: string, days: number): string => {
 export function documentYears(
   covers: Cover[],
   today: string
-): { year: number; renewal: { year: number; date: string } | null } {
+): { year: number; renewal: { year: number; date: string } | null; inForce: boolean } {
   const dated = covers.flatMap((c) =>
     c.end
       ? [
@@ -67,7 +68,7 @@ export function documentYears(
   ]
     .filter((r) => r.year > year)
     .sort((a, b) => a.date.localeCompare(b.date))
-  return { year, renewal: near[0] || null }
+  return { year, renewal: near[0] || null, inForce: inForce.length > 0 }
 }
 
 const clean = (dir: string): string => {
@@ -108,6 +109,29 @@ const hasYearFolders = (dir: string): boolean => {
   }
 }
 
+/** Does the vessel's folder have one for this year: 2026, 2026-2 or "2026 -2"? */
+export function hasYearFolder(vesselFolder: string, year: number): boolean {
+  try {
+    return readdirSync(vesselFolder, { withFileTypes: true }).some(
+      (e) => e.isDirectory() && Number(YEAR_RE.exec(e.name)?.[1]) === year
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * In December a year's first folder is not made without asking (user 2026-12-24): the years to
+ * choose from, null = no question (another month, the year has a folder, or the vessel's folder
+ * cannot be reached)
+ */
+export function yearsToAsk(vesselFolder: string, year: number, today: string): number[] | null {
+  if (today.slice(5, 7) !== '12') return null
+  if (!existsSync(vesselFolder) || hasYearFolder(vesselFolder, year)) return null
+  const now = yearOf(today)
+  return [...new Set([now, now + 1, year])].sort((a, b) => a - b)
+}
+
 /** The vessel's documents folder for a year; a folder without a year is the same every year */
 export function documentsFolderFor(
   kept: string,
@@ -139,6 +163,46 @@ export function pickedDocumentsFolder(
     }
   if (DOCUMENTS_RE.test(basename(dir))) return { folder: dir, followsYear: false }
   return { folder: inYear(dir, year, local), followsYear: true }
+}
+
+const dmy = (iso: string): string => iso.split('-').reverse().join('/')
+
+/** Where documents go today, and the question to ask first: a renewal is near, or it is December
+ *  and the year has no folder yet */
+export function documentsPlaceFor(
+  kept: string,
+  covers: Cover[],
+  today: string,
+  local: (p: string) => string = (p) => p
+): DocFilingPlace {
+  const { year, renewal, inForce } = documentYears(covers, today)
+  const at = (y: number): string => documentsFolderFor(kept, y, local)
+  const folder = at(year)
+  if (renewal && at(renewal.year) !== folder)
+    return {
+      folder,
+      choice: {
+        note: `The policy ${inForce ? 'renews' : 'starts'} on ${dmy(renewal.date)}.`,
+        options: [
+          { label: inForce ? 'The current policy' : String(year), folder },
+          { label: 'The new policy', folder: at(renewal.year) }
+        ]
+      }
+    }
+  const vesselFolder = vesselFolderOf(folder)
+  const years = vesselFolder ? yearsToAsk(local(vesselFolder), year, today) : null
+  if (!years) return { folder, choice: null }
+  // No policy yet and next year's folder is there already: that is the one
+  const next = yearOf(today) + 1
+  if (!inForce && hasYearFolder(local(vesselFolder), next))
+    return { folder: at(next), choice: null }
+  return {
+    folder,
+    choice: {
+      note: `There is no ${year} folder yet.`,
+      options: years.map((y) => ({ label: String(y), folder: at(y) }))
+    }
+  }
 }
 
 /** Makes a year's documents folder; what is above the year must be there (share offline, moved) */

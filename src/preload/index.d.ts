@@ -5,7 +5,8 @@ import type {
   SignedScanRequest,
   SignedScanSaved,
   SignedScanSaveResult,
-  SignedScanTarget
+  SignedScanTarget,
+  SignedScanWhen
 } from '../shared/signedScan'
 import {
   ConversionVesselOverrides,
@@ -2218,10 +2219,21 @@ export interface Api {
   policyCreateRevision: (policyId: string) => Promise<string>
   policyDelete: (id: string) => Promise<void>
   policyGetVesselFolders: (vesselIds: string[]) => Promise<Record<string, string>>
+  /** `year` = the policy's start year; askYears = December and that year has no folder yet: the
+   *  user's answer goes in `chosen` */
   policyPreviewFolder: (
-    base: string
-  ) => Promise<{ folder: string; exists: boolean } | { error: true; message: string }>
-  policySetExportFolder: (policyId: string, base: string) => Promise<{ folder: string }>
+    base: string,
+    year: number,
+    chosen?: number
+  ) => Promise<
+    | { folder: string; exists: boolean; askYears: number[] | null }
+    | { error: true; message: string }
+  >
+  policySetExportFolder: (
+    policyId: string,
+    base: string,
+    year: number
+  ) => Promise<{ folder: string }>
   policyWriteExportFile: (
     policyId: string,
     data: Uint8Array,
@@ -2653,11 +2665,16 @@ export interface Api {
   scanList: () => Promise<ScanFile[]>
   scanRead: (scan: ScanFile) => Promise<Uint8Array>
   /** Names, folder and T&C for a vessel's policy record */
-  scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) => Promise<SignedScanTarget>
+  scanTarget: (
+    vesselPolicyId: string,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<SignedScanTarget>
   /** The same for a policy that saving the scan will add to the vessel */
   scanNewTarget: (
     policy: { vesselId: string; policyTypeId: string; policyNumber: string },
-    chosenFolder?: string | null
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
   ) => Promise<SignedScanTarget>
   /** The printed text of a page (a PNG or JPEG picture) */
   scanReadPage: (image: Uint8Array) => Promise<string>

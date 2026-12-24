@@ -54,6 +54,7 @@ export interface SignedScanPolicyRequest {
   /** The vessel's policy record; without one the record in `create` is added */
   vesselPolicyId?: string
   create?: SignedScanNewPolicy
+  when?: SignedScanWhen
   parts: SignedScanPart[]
   /** Read from the scan and checked by the user: written where the policy record has no value */
   fill?: SignedScanFill[]
@@ -139,6 +140,14 @@ export interface SignedScanResult {
   fillError?: string
 }
 
+/** What decides the year folder of a policy's files */
+export interface SignedScanWhen {
+  /** Start date on the scan, for a record that has none (yyyy-mm-dd) */
+  start?: string | null
+  /** Start year -> the year folder the user chose for it */
+  years?: Record<number, number>
+}
+
 /** Where the files of a vessel's policy record go, and its T&C */
 export interface SignedScanTarget {
   vesselId: string
@@ -151,6 +160,10 @@ export interface SignedScanTarget {
   /** false = the folder is created when saving */
   folderExists: boolean
   folderError?: string
+  /** The year the policy starts in */
+  startYear: number
+  /** December and no folder for that year yet: the user chooses one of these */
+  askYears: number[] | null
   /** No policy folder yet: the vessel's folder, found from its documents */
   suggestedFolder?: string | null
   currency: string

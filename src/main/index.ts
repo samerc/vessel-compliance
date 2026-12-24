@@ -120,12 +120,13 @@ import type { ParsedDefect } from './workers/defectParser'
 import { findYearFolder, prepareYearFolder, writeIntoFolder } from './policyFolder'
 import {
   documentYears,
-  documentsFolderFor,
+  documentsPlaceFor,
   ensureDocumentsFolder,
   inDocumentsOfAnyYear,
   pickedDocumentsFolder,
   policyBaseFolder,
-  vesselFolderOf
+  vesselFolderOf,
+  yearsToAsk
 } from './documentsFolder'
 import {
   assertPagesCovered,
@@ -159,7 +160,8 @@ import type {
   SignedScanSaved,
   SignedScanSaveResult,
   SignedScanSettings,
-  SignedScanTarget
+  SignedScanTarget,
+  SignedScanWhen
 } from '../shared/signedScan'
 import { plainNumber } from '../shared/scanPolicies'
 import {
@@ -597,22 +599,16 @@ async function documentsPlace(
   kept: string | null,
   picked?: string
 ): Promise<DocFilingPlace> {
-  const { year, renewal } = documentYears(
-    vesselId ? await db.getActiveCovers(vesselId) : [],
-    localTodayISO()
-  )
+  const covers = vesselId ? await db.getActiveCovers(vesselId) : []
+  const today = localTodayISO()
   if (picked) {
-    const p = pickedDocumentsFolder(picked, year, resolveFilePath)
-    if (!p.followsYear) return { folder: p.folder, renewal: null }
+    const p = pickedDocumentsFolder(picked, documentYears(covers, today).year, resolveFilePath)
+    if (!p.followsYear) return { folder: p.folder, choice: null }
     kept = p.folder
   }
-  if (!kept) return { folder: null, renewal: null }
-  const folder = documentsFolderFor(kept, year, resolveFilePath)
-  const next = renewal && documentsFolderFor(kept, renewal.year, resolveFilePath)
-  return {
-    folder,
-    renewal: renewal && next && next !== folder ? { folder: next, date: renewal.date } : null
-  }
+  return kept
+    ? documentsPlaceFor(kept, covers, today, resolveFilePath)
+    : { folder: null, choice: null }
 }
 
 /** The vessel's own folder, picked for one kind of paper, is the other's too when it has none */
@@ -6878,24 +6874,37 @@ app.whenReady().then(() => {
     const err = await shell.openPath(folder)
     if (err) throw new Error(err)
   })
-  // The year folder the conversion would use (nothing is created): shown in the converter
-  safeHandle('policy:previewFolder', (event, base: string) => {
+  const folderYear = (year: unknown): number =>
+    Number.isInteger(year) && Number(year) >= 1950 && Number(year) <= 2100
+      ? Number(year)
+      : new Date().getFullYear()
+  // The year folder the conversion would use (nothing is created): shown in the converter.
+  // `year` = the policy's start year, `chosen` = the user's answer to askYears
+  safeHandle('policy:previewFolder', (event, base: string, year: number, chosen?: number) => {
     requireSession(event)
     if (typeof base !== 'string' || !base.trim()) throw new Error('Choose a folder')
-    return findYearFolder(policyBaseFolder(resolveFilePath(base)), new Date().getFullYear())
-  })
-  safeHandle('policy:setExportFolder', async (event, policyId: string, base: string) => {
-    await requirePermission(event, 'quotations:edit', 'policies:manage')
-    if (typeof base !== 'string' || !base.trim()) throw new Error('Choose a folder')
     const vesselFolder = policyBaseFolder(resolveFilePath(base))
-    const folder = prepareYearFolder(vesselFolder, new Date().getFullYear())
-    await db.setPolicyExportFolder(
-      policyId,
-      canonicalizeFilePath(folder),
-      canonicalizeFilePath(vesselFolder)
-    )
-    return { folder }
+    const start = folderYear(year)
+    return {
+      ...findYearFolder(vesselFolder, chosen ? folderYear(chosen) : start),
+      askYears: yearsToAsk(vesselFolder, start, localTodayISO())
+    }
   })
+  safeHandle(
+    'policy:setExportFolder',
+    async (event, policyId: string, base: string, year: number) => {
+      await requirePermission(event, 'quotations:edit', 'policies:manage')
+      if (typeof base !== 'string' || !base.trim()) throw new Error('Choose a folder')
+      const vesselFolder = policyBaseFolder(resolveFilePath(base))
+      const folder = prepareYearFolder(vesselFolder, folderYear(year))
+      await db.setPolicyExportFolder(
+        policyId,
+        canonicalizeFilePath(folder),
+        canonicalizeFilePath(vesselFolder)
+      )
+      return { folder }
+    }
+  )
   // Saves an export into the policy's folder without asking. saved: false = no folder (or it
   // cannot be reached): the renderer asks where to save instead
   safeHandle(
@@ -10240,10 +10249,18 @@ app.whenReady().then(() => {
   }
   type ScanRecord = NonNullable<Awaited<ReturnType<typeof db.getSignedScanRecord>>>
   type ScanPlace = { folder: string; base: string; exists: boolean }
+  type ScanPlaced = {
+    record: ScanRecord
+    place: ScanPlace | null
+    placeError?: string
+    startYear: number
+    askYears: number[] | null
+  }
   const signedScanTarget = async (
     of: string | { vesselId: string; policyTypeId: string; policyNumber: string },
-    chosenFolder?: string | null
-  ): Promise<{ record: ScanRecord; place: ScanPlace | null; placeError?: string }> => {
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ): Promise<ScanPlaced> => {
     const record =
       typeof of === 'object'
         ? await db.getSignedScanDraft(
@@ -10259,14 +10276,27 @@ app.whenReady().then(() => {
       throw new Error(
         'Enter the policy number on the vessel policy first: the files are named by it'
       )
-    const year = new Date().getFullYear()
+    // The year the policy starts in: its own date first, then the one on the scan
+    const recorded =
+      typeof of === 'string'
+        ? signedScanFields(
+            await db.getPolicyTypeCharacteristics(record.policyTypeId),
+            await db.getVesselPolicyValues(of)
+          ).find((f) => f.key === 'inception')?.current
+        : null
+    const startYear = folderYear(Number(String(recorded || when?.start || '').slice(0, 4)))
     const open = (stored: string): string => normalize(resolveFilePath(stored))
+    const placeIn = (dir: string): ScanPlaced => {
+      const place = resolveSignedFolder(
+        dir,
+        record.policyNumber,
+        folderYear(when?.years?.[startYear] || startYear)
+      )
+      const askYears = place.byYear ? yearsToAsk(place.base, startYear, localTodayISO()) : null
+      return { record, place, startYear, askYears }
+    }
     try {
-      if (chosenFolder)
-        return {
-          record,
-          place: resolveSignedFolder(open(chosenFolder), record.policyNumber, year)
-        }
+      if (chosenFolder) return placeIn(open(chosenFolder))
       // The folder this policy's files already went to (an endorsement comes months later)
       if (record.signedFolder && existsSync(open(record.signedFolder))) {
         const folder = open(record.signedFolder)
@@ -10278,21 +10308,21 @@ app.whenReady().then(() => {
               ? policyBaseFolder(open(record.vesselFolder))
               : dirname(folder),
             exists: true
-          }
+          },
+          startYear,
+          askYears: null
         }
       }
-      if (record.vesselFolder)
-        return {
-          record,
-          place: resolveSignedFolder(
-            policyBaseFolder(open(record.vesselFolder)),
-            record.policyNumber,
-            year
-          )
-        }
-      return { record, place: null }
+      if (record.vesselFolder) return placeIn(policyBaseFolder(open(record.vesselFolder)))
+      return { record, place: null, startYear, askYears: null }
     } catch (err) {
-      return { record, place: null, placeError: (err as Error).message }
+      return {
+        record,
+        place: null,
+        placeError: (err as Error).message,
+        startYear,
+        askYears: null
+      }
     }
   }
   safeHandle('scan:getFolder', async (event) => {
@@ -10326,11 +10356,14 @@ app.whenReady().then(() => {
     async (
       event,
       vesselPolicyId: string,
-      chosenFolder?: string | null
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
     ): Promise<SignedScanTarget> => {
       await requirePermission(event, 'policies:manage')
-      const { record, place, placeError } = await signedScanTarget(vesselPolicyId, chosenFolder)
-      return signedScanTargetOf(vesselPolicyId, record, place, placeError)
+      return signedScanTargetOf(
+        vesselPolicyId,
+        await signedScanTarget(vesselPolicyId, chosenFolder, when)
+      )
     }
   )
   // The same for a policy record that saving the scan will add
@@ -10339,18 +10372,16 @@ app.whenReady().then(() => {
     async (
       event,
       policy: { vesselId: string; policyTypeId: string; policyNumber: string },
-      chosenFolder?: string | null
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
     ): Promise<SignedScanTarget> => {
       await requirePermission(event, 'policies:manage')
-      const { record, place, placeError } = await signedScanTarget(policy, chosenFolder)
-      return signedScanTargetOf(null, record, place, placeError)
+      return signedScanTargetOf(null, await signedScanTarget(policy, chosenFolder, when))
     }
   )
   const signedScanTargetOf = async (
     vesselPolicyId: string | null,
-    record: ScanRecord,
-    place: { folder: string; exists: boolean } | null,
-    placeError?: string
+    { record, place, placeError, startYear, askYears }: ScanPlaced
   ): Promise<SignedScanTarget> => {
     const [tcs, characteristics, values, docs] = await Promise.all([
       db.getTcTemplatesByType(record.typeCode),
@@ -10372,6 +10403,8 @@ app.whenReady().then(() => {
       folder: place?.folder || null,
       folderExists: !!place?.exists,
       folderError: placeError,
+      startYear,
+      askYears,
       tcs: orderTcs(
         tcs.map((t) => ({ id: t.id, name: t.name, kind: t.kind })),
         record.policyNumber
@@ -10404,7 +10437,12 @@ app.whenReady().then(() => {
     if (!files.length) throw new Error(`The signed files are no longer in ${folder}`)
     const last = Math.max(...files.map((f) => f.batch))
     return {
-      target: await signedScanTargetOf(vesselPolicyId, record, { folder, exists: true }),
+      target: await signedScanTargetOf(vesselPolicyId, {
+        record,
+        place: { folder, base: dirname(folder), exists: true },
+        startYear: 0,
+        askYears: null
+      }),
       instalments: info.instalments,
       result: {
         folder,
@@ -10433,11 +10471,14 @@ app.whenReady().then(() => {
   }> => {
     const create = req.vesselPolicyId ? null : req.create || null
     if (!req.vesselPolicyId && !create) throw new Error('No policy was given for the documents')
-    const { record, place, placeError } = await signedScanTarget(
+    const { record, place, placeError, startYear, askYears } = await signedScanTarget(
       create || (req.vesselPolicyId as string),
-      chosenFolder
+      chosenFolder,
+      req.when
     )
     if (!place) throw new Error(placeError || 'Choose the policy folder first')
+    if (askYears && !req.when?.years?.[startYear])
+      throw new Error(`There is no ${startYear} folder yet: choose where to save`)
     const no = plainNumber(record.policyNumber)
     if (create) {
       const own = await db.getVesselDynamicPolicies(record.vesselId)

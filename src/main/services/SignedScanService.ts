@@ -52,14 +52,14 @@ export function holdsPolicyNumber(dir: string, number: string): boolean {
 /**
  * The folder of a policy made outside the app, from the vessel's folder (`base`): the one that
  * already holds a file of this policy number (its Word file), else the year folder a policy
- * created in the app would get. A year folder chosen by the user is kept. The files go to its
+ * created in the app would get (`byYear`). A year folder chosen by the user is kept. The files go to its
  * PDF folder, as the office does.
  */
 export function resolveSignedFolder(
   chosen: string,
   policyNumber: string,
   year: number
-): { folder: string; base: string; exists: boolean } {
+): { folder: string; base: string; exists: boolean; byYear?: boolean } {
   const dir = normalize(chosen).replace(/[\\/]+$/, '')
   const inPdf = (d: string, base: string): { folder: string; base: string; exists: boolean } => {
     const folder = join(d, PDF_FOLDER)
@@ -82,7 +82,7 @@ export function resolveSignedFolder(
     )
     if (own) return inPdf(own, dir)
   }
-  return inPdf(findYearFolder(dir, year).folder, dir)
+  return { ...inPdf(findYearFolder(dir, year).folder, dir), byYear: true }
 }
 
 export async function pdfPageCount(data: Buffer): Promise<number> {

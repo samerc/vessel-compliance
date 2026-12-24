@@ -1483,9 +1483,10 @@ const api: Api = {
   policyDelete: (id: string) => ipcRenderer.invoke('policy:delete', id),
   policyGetVesselFolders: (vesselIds: string[]) =>
     ipcRenderer.invoke('policy:getVesselFolders', vesselIds),
-  policyPreviewFolder: (base: string) => ipcRenderer.invoke('policy:previewFolder', base),
-  policySetExportFolder: (policyId: string, base: string) =>
-    ipcRenderer.invoke('policy:setExportFolder', policyId, base),
+  policyPreviewFolder: (base: string, year: number, chosen?: number) =>
+    ipcRenderer.invoke('policy:previewFolder', base, year, chosen),
+  policySetExportFolder: (policyId: string, base: string, year: number) =>
+    ipcRenderer.invoke('policy:setExportFolder', policyId, base, year),
   policyWriteExportFile: (policyId: string, data: Uint8Array, fileName: string) =>
     ipcRenderer.invoke('policy:writeExportFile', policyId, data, fileName),
   policyOpenFolder: (policyId: string) => ipcRenderer.invoke('policy:openFolder', policyId),
@@ -1710,10 +1711,10 @@ const api: Api = {
   scanSetFolder: (folder: string | null) => ipcRenderer.invoke('scan:setFolder', folder),
   scanList: () => ipcRenderer.invoke('scan:list'),
   scanRead: (scan) => ipcRenderer.invoke('scan:read', scan),
-  scanTarget: (vesselPolicyId: string, chosenFolder?: string | null) =>
-    ipcRenderer.invoke('scan:target', vesselPolicyId, chosenFolder),
-  scanNewTarget: (policy, chosenFolder?: string | null) =>
-    ipcRenderer.invoke('scan:newTarget', policy, chosenFolder),
+  scanTarget: (vesselPolicyId: string, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('scan:target', vesselPolicyId, chosenFolder, when),
+  scanNewTarget: (policy, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('scan:newTarget', policy, chosenFolder, when),
   scanReadPage: (image: Uint8Array) => ipcRenderer.invoke('scan:readPage', image),
   scanSaved: (vesselPolicyId: string) => ipcRenderer.invoke('scan:saved', vesselPolicyId),
   scanSave: (req) => ipcRenderer.invoke('scan:save', req),

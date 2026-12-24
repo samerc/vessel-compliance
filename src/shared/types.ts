@@ -3250,8 +3250,8 @@ export interface DocFilingCandidate {
 export interface DocFilingPlace {
   /** The documents folder of its active policy's year; null = none chosen yet */
   folder: string | null
-  /** A renewal is near and has another folder: the user says which one */
-  renewal: { folder: string; date: string } | null
+  /** The user says which one: a renewal is near, or in December the year has no folder yet */
+  choice: { note: string; options: { label: string; folder: string }[] } | null
 }
 
 /** What the filing window needs about a vessel */

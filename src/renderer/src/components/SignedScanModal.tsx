@@ -55,9 +55,10 @@ import { confirmDialog } from './DialogHost'
 import { PageViewer, PdfPage } from './PdfPages'
 import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
+import YearFolderChoice from './YearFolderChoice'
 import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
-import { formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
+import { formDate, formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
 import type { PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
 import { readScan } from '../utils/scanReader'
 
@@ -237,6 +238,8 @@ export default function SignedScanModal({
   const [settings, setSettings] = useState<SignedScanSettings | null>(null)
   const [loadError, setLoadError] = useState('')
   const [chosenFolder, setChosenFolder] = useState<string | null>(null)
+  /** Start year -> the year folder chosen for it (December, no folder for that year yet) */
+  const [folderYears, setFolderYears] = useState<Record<number, number>>({})
   const [tcCounts, setTcCounts] = useState<Record<string, number>>({})
 
   const [scanFolder, setScanFolder] = useState<string | null>(null)
@@ -422,28 +425,47 @@ export default function SignedScanModal({
     return out
   }, [policies, policyTypes, characteristics, records, entities])
 
-  // Folder, T&C and record values of each policy, asked again when its number or cover changes
+  /** The start date on the scan (corrected by the user): it decides the year folder */
+  const startOf = ({ slot, recordId, pages }: (typeof policies)[number]): string => {
+    const s = suggestions[slot.key]
+    if (!recordId)
+      return s ? formDate(s, edits[slot.key] || NO_EDITS, characteristics, 'inception').value : ''
+    const typed = fills[slot.key]
+    return String(
+      (typed && 'inception' in typed ? typed.inception : readScanValues(pages).inception) || ''
+    )
+  }
+  const chosenYears = JSON.stringify(folderYears)
+
+  // Folder, T&C and record values of each policy, asked again when its number, cover or start
+  // date changes
   const wanted = JSON.stringify(
-    policies.map(({ slot, recordId }) => [
-      slot.key,
-      recordId || '',
-      recordId || !slot.typeId || !hasRealPolicyNumber(slot.number)
-        ? ''
-        : `${slot.typeId}|${slot.number.trim()}`,
-      chosenFolder || ''
-    ])
+    policies.map((p) => {
+      const { slot, recordId } = p
+      return [
+        slot.key,
+        recordId || '',
+        recordId || !slot.typeId || !hasRealPolicyNumber(slot.number)
+          ? ''
+          : `${slot.typeId}|${slot.number.trim()}`,
+        chosenFolder || '',
+        startOf(p),
+        chosenYears
+      ]
+    })
   )
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      for (const [key, id, fresh, dir] of JSON.parse(wanted) as string[][]) {
-        const of = `${id}|${fresh}|${dir}`
+      for (const [key, id, fresh, dir, start, years] of JSON.parse(wanted) as string[][]) {
+        const of = [id, fresh, dir, start, years].join('|')
+        const when = { start, years: JSON.parse(years) }
         if (!id && !fresh) continue
         const [policyTypeId, policyNumber] = fresh.split('|')
         void (
           id
-            ? window.api.scanTarget(id, dir || null)
-            : window.api.scanNewTarget({ vesselId, policyTypeId, policyNumber }, dir || null)
+            ? window.api.scanTarget(id, dir || null, when)
+            : window.api.scanNewTarget({ vesselId, policyTypeId, policyNumber }, dir || null, when)
         )
           .then(ok)
           .then((target) => ({ of, target }))
@@ -459,10 +481,7 @@ export default function SignedScanModal({
     }
   }, [wanted, vesselId])
   const ofNow = new Map(
-    (JSON.parse(wanted) as string[][]).map(([key, id, fresh, dir]) => [
-      key,
-      `${id}|${fresh}|${dir}`
-    ])
+    (JSON.parse(wanted) as string[][]).map(([key, ...of]) => [key, of.join('|')])
   )
   const targetOf = (key: string): SignedScanTarget | null => {
     const t = targets[key]
@@ -519,6 +538,7 @@ export default function SignedScanModal({
         return
       }
       setChosenFolder(dir)
+      setFolderYears({})
       setBase(t)
     } catch (e) {
       showError(errText(e, 'Could not use this folder'))
@@ -677,7 +697,8 @@ export default function SignedScanModal({
   const leftOut = parts.filter((p) => p.typeId === LEFT_OUT)
 
   /** Everything the window shows of one policy */
-  const views = policies.map(({ slot, recordId, record, pageNumbers, pages }) => {
+  const views = policies.map((policy) => {
+    const { slot, recordId, record, pageNumbers, pages } = policy
     const target = targetOf(slot.key)
     const types = typesOf(slot)
     const tc = tcOf(slot)
@@ -823,10 +844,13 @@ export default function SignedScanModal({
                           ? `${of}this cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan.`
                           : !target.folder
                             ? target.folderError || 'Choose the policy folder.'
-                            : ''
+                            : target.askYears && !folderYears[target.startYear]
+                              ? 'Choose the year folder.'
+                              : ''
     return {
       slot,
       recordId,
+      start: startOf(policy),
       target,
       types,
       tc,
@@ -898,6 +922,7 @@ export default function SignedScanModal({
                   characteristics,
                   today
                 ),
+            when: { start: v.start, years: folderYears },
             parts: v.docs.map((d) => ({
               typeId: d[0].typeId,
               pages: d.flatMap(pagesOf),
@@ -1366,7 +1391,15 @@ export default function SignedScanModal({
         <div className="scan-folder">
           <span className="muted">Saved in</span>
           <span style={{ flex: 1, wordBreak: 'break-all' }}>
-            {[...new Set(views.map((v) => v.target?.folder || base.folder))].join(' and ')}
+            {[
+              ...new Set(
+                views.map((v) =>
+                  v.target?.askYears && !folderYears[v.target.startYear]
+                    ? 'the year folder you choose'
+                    : v.target?.folder || base.folder
+                )
+              )
+            ].join(' and ')}
             {!(views[0].target || base).folderExists && (
               <span className="muted"> (new folder)</span>
             )}
@@ -1380,6 +1413,20 @@ export default function SignedScanModal({
             <FolderOpen size={14} /> Change
           </button>
         </div>
+        {[...new Map(views.map((v) => [v.target?.startYear, v.target?.askYears]))].map(
+          ([start, years]) =>
+            start &&
+            years && (
+              <YearFolderChoice
+                key={start}
+                name={`scan-year-${start}`}
+                startYear={start}
+                years={years}
+                value={folderYears[start]}
+                onChange={(y) => setFolderYears((m) => ({ ...m, [start]: y }))}
+              />
+            )
+        )}
       </div>
     )
   else if (busy && !files.length)
