@@ -44,7 +44,7 @@ Rules that must stay true:
 3. Copy that file to the laptop as `db/api-db-config.json` (git-ignored) and delete it on the server.
 4. `npm run api:build`
 5. `npm run api -- new-token "C:\Users\Samer\Documents\coding\PST Reader\data\vessel_api.json"`
-6. `npm run api` (leave it running while sending)
+6. Nothing to leave running (user, 2026-12-24): the PST Reader session starts `node out-api/server.cjs` itself when it sends and closes it after (`api_running()` in its instructions file). By hand: `npm run api`
 
 `npm run api -- revoke` stops the token; `new-token` replaces it. Only its SHA-256 is kept
 (`db/api-server.json`, git-ignored). Removing the database user revokes everything.
