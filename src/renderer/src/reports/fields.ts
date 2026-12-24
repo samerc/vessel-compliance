@@ -736,17 +736,21 @@ function uniqueDetails<T extends { name: string }>(list: T[]): T[] {
 export function doubledPolicies(
   data: ReportData,
   scope: string
-): { vessel: string; cover: string }[] {
+): { vessel: string; cover: string; ids: string[] }[] {
   const names = new Map(data.vessels.map((v) => [v.id, v.name]))
-  const count = new Map<string, number>()
-  const out: { vessel: string; cover: string }[] = []
+  const ids = new Map<string, string[]>()
   for (const p of data.policies) {
     if (!policyInScope(p, scope, data.today)) continue
     const k = `${p.vesselId}:${p.code}`
-    count.set(k, (count.get(k) || 0) + 1)
-    if (count.get(k) === 2) out.push({ vessel: names.get(p.vesselId) || '', cover: p.cover })
+    const had = ids.get(k)
+    if (had) had.push(p.id)
+    else ids.set(k, [p.id])
   }
-  return out
+  const policies = new Map(data.policies.map((p) => [p.id, p]))
+  return [...ids.values()].flatMap((list) => {
+    const p = list.length > 1 && policies.get(list[0])
+    return p ? [{ vessel: names.get(p.vesselId) || '', cover: p.cover, ids: list }] : []
+  })
 }
 
 /** Policies counted whose broker or client is not recorded, or was deleted from the Directory */

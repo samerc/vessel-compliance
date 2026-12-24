@@ -74,9 +74,11 @@ export function addUp(items: Iterable<Item>): [string, number][] {
   return [...m].sort((a, b) => a[0].localeCompare(b[0]) * -1)
 }
 
-/** How many: records for names and policy numbers, different values for the others */
+/** How many: records for names, policy numbers and amounts, different values for the others */
 export function countOf(field: Field, items: Item[]): number {
-  return new Set(filled(items).map((i) => (field.records ? i.k : String(i.v)))).size
+  return new Set(
+    filled(items).map((i) => (field.records || field.type === 'money' ? i.k : String(i.v)))
+  ).size
 }
 
 /** The text of a cell; line = only that one of the linked records */

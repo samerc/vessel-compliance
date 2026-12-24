@@ -28525,9 +28525,10 @@ export class MySQLAdapter {
     return {
       can: { ...can, policies: policiesOk },
       today: String(todayRows[0]?.d || ''),
+      // Names are trimmed: a stray space makes two values of one in filters and in Excel
       vessels: vessels.map((v) => ({
         id: v.id,
-        name: v.name,
+        name: text(v.name) || '',
         imo: text(v.imo),
         callSign: text(v.callSign),
         registry: text(v.registry),
@@ -28545,10 +28546,10 @@ export class MySQLAdapter {
         added: v.added,
         policyExpiryDate: v.policyExpiryDate || undefined
       })),
-      fleets: fleets.map((f) => ({ id: f.id, name: f.name })),
+      fleets: fleets.map((f) => ({ id: f.id, name: text(f.name) || '' })),
       companies: companies.map((c) => ({
         id: c.id,
-        name: c.name,
+        name: text(c.name) || '',
         type: c.type,
         identifier: text(c.identifier),
         email: text(c.email),
@@ -28565,7 +28566,7 @@ export class MySQLAdapter {
             )
             .join(' / ')
         ),
-        ubos: (ubosOf.get(c.id) || []).map((u) => String(u.name))
+        ubos: (ubosOf.get(c.id) || []).map((u) => text(u.name) || '')
       })),
       vesselAssureds: vesselAssureds.map((a) => ({
         vesselId: a.vesselId,
@@ -28672,7 +28673,9 @@ export class MySQLAdapter {
                         FROM quotation_vessels qv
                         LEFT JOIN vessels v2 ON qv.vessel_id = v2.id
                         GROUP BY qv.quotation_id
-                    ) qvn ON q.id = qvn.quotation_id`,
+                    ) qvn ON q.id = qvn.quotation_id
+                    LEFT JOIN users u ON u.id = q.created_by
+                    WHERE q.deleted_at IS NULL`,
         columnMap: {
           referenceNumber: 'q.reference_number AS referenceNumber',
           typeName: 'qt.name AS typeName',
@@ -28682,7 +28685,7 @@ export class MySQLAdapter {
           premiumCurrency: 'q.premium_currency AS premiumCurrency',
           quotationDate: 'q.quotation_date AS quotationDate',
           createdAt: 'q.created_at AS createdAt',
-          createdBy: 'q.created_by AS createdBy'
+          createdBy: "COALESCE(NULLIF(u.full_name, ''), u.username, q.created_by) AS createdBy"
         },
         filterMap: {
           typeId: (params, val) => {
@@ -28777,15 +28780,16 @@ export class MySQLAdapter {
           requirement:
             "CASE WHEN dt.required = TRUE THEN 'Mandatory' ELSE 'Optional' END AS requirement",
           fileStatus:
-            "CASE WHEN vd.file_path IS NOT NULL THEN 'Linked' ELSE 'Missing' END AS fileStatus",
+            "CASE WHEN COALESCE(vd.file_path, '') <> '' THEN 'Linked' ELSE 'Missing' END AS fileStatus",
           receivedDate: 'vd.received_date AS receivedDate',
           expiryDate: 'vd.expiry_date AS expiryDate',
           daysUntilExpiry: 'DATEDIFF(vd.expiry_date, CURDATE()) AS daysUntilExpiry'
         },
         filterMap: {
           status: (_params, val) => {
-            if (val === 'linked') return 'vd.file_path IS NOT NULL'
-            if (val === 'missing') return 'vd.file_path IS NULL'
+            // A document whose file was taken off keeps an empty path
+            if (val === 'linked') return "COALESCE(vd.file_path, '') <> ''"
+            if (val === 'missing') return "COALESCE(vd.file_path, '') = ''"
             if (val === 'expired') return 'vd.expiry_date < CURDATE()'
             return ''
           },
@@ -28809,7 +28813,7 @@ export class MySQLAdapter {
         groupMap: {
           vesselName: 'v.name',
           docTypeName: 'dt.name',
-          fileStatus: "CASE WHEN vd.file_path IS NOT NULL THEN 'Linked' ELSE 'Missing' END"
+          fileStatus: "CASE WHEN COALESCE(vd.file_path, '') <> '' THEN 'Linked' ELSE 'Missing' END"
         }
       },
       surveys: {
@@ -28929,7 +28933,8 @@ export class MySQLAdapter {
       orderClause = `ORDER BY ${colExpr} ${dir}`
     }
 
-    const query = `SELECT ${selectCols} ${def.baseQuery} ${whereClause} ${orderClause} LIMIT 5000`
+    // Vessels x document types is already over 9,000 lines
+    const query = `SELECT ${selectCols} ${def.baseQuery} ${whereClause} ${orderClause} LIMIT 100000`
     const [rows] = await this.pool.query(query, params)
     return rows as Row<ReportResultRow>[]
   }

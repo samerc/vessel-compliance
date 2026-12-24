@@ -156,10 +156,19 @@ export default function ReportBuilder({
   )
   const def = subjects?.[spec.subject]
   const result = useMemo(() => (def && data ? run(def, spec, data.today) : null), [def, spec, data])
-  const doubled = useMemo(
-    () => (data?.can.policies && policyScope === 'force' ? doubledPolicies(data, policyScope) : []),
-    [data, policyScope]
-  )
+  // Only the ones this report adds up twice: another fleet's do not matter here
+  const doubled = useMemo(() => {
+    if (!def || !data?.can.policies || policyScope !== 'force') return []
+    const all = doubledPolicies(data, policyScope)
+    if (!all.length) return []
+    const counted = new Set<string>()
+    for (const g of run(def, { ...spec, totalsOnly: false }, data.today).groups)
+      for (const r of g.rows) {
+        counted.add(r.id)
+        for (const cell of r.cells) for (const i of cell) counted.add(i.k)
+      }
+    return all.filter((d) => d.ids.filter((id) => counted.has(id)).length > 1)
+  }, [data, def, policyScope, spec])
   // Their premium is in no company's figures: said on the screen, a total cannot show it
   const clientless = useMemo(
     () =>
@@ -516,7 +525,7 @@ export default function ReportBuilder({
                 </span>
               </div>
             </div>
-            {doubled.length > 0 && showsPolicies(def, spec) && (
+            {doubled.length > 0 && (
               <p
                 className="rb-note"
                 title={doubled.map((d) => `${d.vessel} (${d.cover})`).join(', ')}

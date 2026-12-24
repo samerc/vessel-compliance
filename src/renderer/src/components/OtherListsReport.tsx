@@ -26,6 +26,16 @@ import { isIpcError, type IpcErrorValue } from '../utils/ipc'
 import type { SavedReport, ReportConfig, ReportResultRow } from '../../../shared/types'
 import { formatDate } from '../utils/dateUtils'
 
+const FIGURES = new Set([
+  'premiumAmount',
+  'commissionPercent',
+  'exchangeRate',
+  'revisionNumber',
+  'defectCount',
+  'openDefects',
+  'daysUntilExpiry'
+])
+
 // ── Data Source Definitions ─────────────────────────────────────────────────
 
 interface ColumnDef {
@@ -65,7 +75,7 @@ const DATA_SOURCES: Record<string, DataSourceDef> = {
       { key: 'status', label: 'Status', defaultSelected: true },
       { key: 'vesselNames', label: 'Vessels', defaultSelected: true },
       { key: 'premiumAmount', label: 'Premium', defaultSelected: true },
-      { key: 'premiumCurrency', label: 'Currency' },
+      { key: 'premiumCurrency', label: 'Currency', defaultSelected: true },
       { key: 'quotationDate', label: 'Date', defaultSelected: true },
       { key: 'createdAt', label: 'Created', defaultSelected: true },
       { key: 'createdBy', label: 'Created By' }
@@ -80,15 +90,16 @@ const DATA_SOURCES: Record<string, DataSourceDef> = {
           { value: 'all', label: 'All' },
           { value: 'draft', label: 'Draft' },
           { value: 'approved', label: 'Approved' },
-          { value: 'sent', label: 'Sent' }
+          { value: 'exported', label: 'Exported' },
+          { value: 'converted', label: 'Converted' }
         ]
       },
       { key: 'dateFrom', label: 'Date From', type: 'date' },
       { key: 'dateTo', label: 'Date To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Name, email, identifier...' }
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Reference, vessel...' }
     ],
     groupBy: [
-      { key: 'type', label: 'Type' },
+      { key: 'typeName', label: 'Type' },
       { key: 'status', label: 'Status' }
     ],
     defaultSort: 'createdAt'
@@ -127,7 +138,7 @@ const DATA_SOURCES: Record<string, DataSourceDef> = {
       },
       { key: 'dateFrom', label: 'Inception From', type: 'date' },
       { key: 'dateTo', label: 'Inception To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Policy #, vessel, customer...' }
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Policy #, vessel...' }
     ],
     groupBy: [
       { key: 'typeName', label: 'Type' },
@@ -453,8 +464,9 @@ export default function OtherListsReport(): React.JSX.Element {
     }
     setLoading(true)
     try {
+      // Every column is read: grouping and the chart also use ones that are not shown
       const config: ReportConfig = {
-        columns: Array.from(selectedColumns),
+        columns: sourceDef.columns.map((c) => c.key),
         filters,
         groupBy,
         sortBy,
@@ -496,7 +508,9 @@ export default function OtherListsReport(): React.JSX.Element {
     if (!groupBy || !results.length) return []
     const groups: Record<string, ReportResultRow[]> = {}
     for (const row of results) {
-      const key = String(row[groupBy] ?? '(None)')
+      // Amounts of two currencies are never added up
+      const other = chartMetric !== 'count' && row.premiumCurrency && row.premiumCurrency !== 'USD'
+      const key = `${row[groupBy] ?? '(None)'}${other ? ` (${row.premiumCurrency})` : ''}`
       if (!groups[key]) groups[key] = []
       groups[key].push(row)
     }
@@ -632,6 +646,17 @@ export default function OtherListsReport(): React.JSX.Element {
       const headers = cols.map((c) => sourceDef.columns.find((d) => d.key === c)?.label || c)
       const data = sortedResults.map((row) => cols.map((c) => formatCellValue(row[c], c)))
       const ws = XLSX.utils.aoa_to_sheet([headers, ...data])
+      // Figures as real numbers, so Excel can add them up
+      cols.forEach((key, c) => {
+        if (!FIGURES.has(key)) return
+        sortedResults.forEach((row, r) => {
+          const raw = row[key]
+          if (raw === null || raw === undefined || raw === '' || !Number.isFinite(Number(raw)))
+            return
+          const z = key === 'premiumAmount' ? '#,##0.00' : 'General'
+          ws[XLSX.utils.encode_cell({ r: r + 1, c })] = { t: 'n', v: Number(raw), z }
+        })
+      })
 
       // Auto-width
       const colWidths = headers.map((h, i) => {
