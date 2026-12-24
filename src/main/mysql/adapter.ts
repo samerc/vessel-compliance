@@ -6567,6 +6567,20 @@ export class MySQLAdapter {
         await this.pool.query(
           'ALTER TABLE premium_text_templates ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE'
         )
+      // Survey evidence can be a video (once: an admin may take them off the list again)
+      if ((await this.getSetting('migration_video_file_types_v1')) !== '1') {
+        const types = await this.getFileTypeSettings()
+        const missing = ['.mp4', '.mov'].filter(
+          (e) => !types.allowedExtensions.includes(e) && !types.blockedExtensions.includes(e)
+        )
+        // An empty list allows every type
+        if (types.allowedExtensions.length > 0 && missing.length > 0)
+          await this.setFileTypeSettings({
+            ...types,
+            allowedExtensions: [...types.allowedExtensions, ...missing]
+          })
+        await this.setSetting('migration_video_file_types_v1', '1')
+      }
       if ((await this.getSetting('migration_premium_default_template_v1')) !== '1') {
         const stdTexts = await this.getPISectionTexts()
         const oldDefaults: Record<'ncb' | 'upcc', string | undefined> = {
@@ -10803,7 +10817,9 @@ export class MySQLAdapter {
         '.xls',
         '.xlsx',
         '.txt',
-        '.zip'
+        '.zip',
+        '.mp4',
+        '.mov'
       ],
       blockedExtensions: [
         '.exe',

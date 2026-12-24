@@ -53,7 +53,7 @@ Rules that must stay true:
 1. After deploying, run `create-db-user.ps1 -GrantsOnly` on the server (adds read access to
    `vessel_documents` and `defect_attachments`; the password and config file stay).
 2. `npm run api:build`, then `npm run api -- shared "<the shared folder as the laptop reaches it>"`.
-3. Add `.mp4` and `.mov` to the app's file types (Settings), or a video cannot be approved.
+3. Videos: the app adds `.mp4` and `.mov` to its file types (Settings) by itself, once, at the first start of build 104.
 
 ## Note for the PST Reader side
 
