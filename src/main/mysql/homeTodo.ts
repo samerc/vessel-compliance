@@ -1,6 +1,6 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 import type { HomeTodoItem } from '../../shared/types'
-import { ACCEPTED_VESSELS_JOIN, outcomeSql } from './quotationOutcome'
+import { ACCEPTED_VESSELS_JOIN, outcomeSql, sameVessel } from './quotationOutcome'
 
 // Home's to-do list, read from the records: a line leaves when its record changes. Only what is
 // near counts (the older backlog is a number with a link, not lines).
@@ -44,7 +44,16 @@ export async function renewalsTodo(pool: Pool, userId: string): Promise<HomeTodo
            JOIN quotation_vessels qv ON qv.quotation_id = q2.id AND qv.vessel_id = p.vessel_id
            JOIN policy_types qt ON qt.id = q2.quotation_type_id AND qt.code = pt.code
           WHERE q2.deleted_at IS NULL
-            AND (qv.renews_vdp_id = p.id OR q2.quotation_date >= e.value_date - INTERVAL 90 DAY)
+            AND (qv.renews_vdp_id = p.id
+                 OR (q2.quotation_date >= e.value_date - INTERVAL 90 DAY
+                     -- Not the quotation this policy came from (a short policy: it is as recent)
+                     AND q2.quotation_date > COALESCE(${dateOf('p', isStart)}, '1000-01-01')
+                     AND NOT EXISTS (
+                       SELECT 1 FROM quotations own
+                        WHERE own.revision_group_id = q2.revision_group_id
+                          AND own.id IN (p.accepted_quotation_id,
+                                         (SELECT od.quotation_id FROM policy_documents od
+                                           WHERE od.id = p.policy_document_id)))))
           ORDER BY qv.renews_vdp_id = p.id DESC, q2.quotation_date DESC, q2.created_at DESC
           LIMIT 1)
        ${ACCEPTED_VESSELS_JOIN}
@@ -102,13 +111,22 @@ export async function renewalsTodo(pool: Pool, userId: string): Promise<HomeTodo
 }
 
 /**
- * Quotations that went out 7 to 60 days ago without an answer. One whose vessel has a policy of
- * the cover starting around its date was answered before the app kept the link: left out.
+ * Quotations that went out 7 to 60 days ago without an answer. One whose vessels
+ * all have a policy of the cover starting around its date was answered before the app kept the
+ * link: left out.
  */
 export async function quotationsTodo(pool: Pool, userId: string): Promise<HomeTodoItem[]> {
   const vessels = '(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)'
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT q.id, q.reference_number AS reference, q.revision_group_id AS grp,
+    `WITH recent AS (
+       SELECT v.id, v.name, v.imo_number, pt.code, s.value_date AS start
+         FROM vessel_policy_values s
+         JOIN policy_type_characteristics sc ON sc.id = s.characteristic_id AND ${isStart('sc')}
+         JOIN vessel_dynamic_policies p ON p.id = s.policy_id
+         JOIN policy_types pt ON pt.id = p.policy_type_id
+         JOIN vessels v ON v.id = p.vessel_id
+        WHERE s.value_date >= CURDATE() - INTERVAL 75 DAY)
+     SELECT q.id, q.reference_number AS reference, q.revision_group_id AS grp,
             ${ymd('q.quotation_date')} AS date, q.created_by AS createdBy, qt.name AS type,
             ${vessels} AS vessels,
             (SELECT COALESCE(v1.name, qv1.name) FROM quotation_vessels qv1
@@ -123,18 +141,14 @@ export async function quotationsTodo(pool: Pool, userId: string): Promise<HomeTo
         AND NOT EXISTS (SELECT 1 FROM quotations z
                          WHERE z.revision_group_id = q.revision_group_id AND z.deleted_at IS NULL
                            AND z.revision_number > q.revision_number)
-        AND NOT EXISTS (
+        -- One of its vessels is still without a policy
+        AND (${vessels} = 0 OR EXISTS (
           SELECT 1 FROM quotation_vessels qv
-            JOIN vessels v ON v.id = qv.vessel_id
-                 OR (qv.vessel_id IS NULL AND TRIM(COALESCE(qv.imo_number, '')) <> ''
-                     AND TRIM(qv.imo_number) = TRIM(v.imo_number))
-                 OR (qv.vessel_id IS NULL AND TRIM(COALESCE(qv.name, '')) <> ''
-                     AND UPPER(TRIM(qv.name)) = UPPER(TRIM(v.name)))
-            JOIN vessel_dynamic_policies p ON p.vessel_id = v.id
-            JOIN policy_types pt ON pt.id = p.policy_type_id AND pt.code = qt.code
-           WHERE qv.quotation_id = q.id
-             AND ${dateOf('p', isStart)} BETWEEN q.quotation_date - INTERVAL 15 DAY
-                                             AND q.quotation_date + INTERVAL 90 DAY)
+           WHERE qv.quotation_id = q.id AND NOT EXISTS (
+             SELECT 1 FROM recent v
+              WHERE v.code = qt.code AND ${sameVessel('qv', 'v')}
+                AND v.start BETWEEN q.quotation_date - INTERVAL 15 DAY
+                                AND q.quotation_date + INTERVAL 90 DAY)))
       ORDER BY q.quotation_date DESC`
   )
   return rows.map((r) => ({

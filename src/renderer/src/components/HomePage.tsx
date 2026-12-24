@@ -17,7 +17,7 @@ import { SegmentedControl } from './ui'
 
 // Home: one list of what there is to do, read from the records
 
-type VesselSection = 'documents' | 'policies' | 'surveys'
+type VesselSection = 'documents' | 'policies' | 'surveys' | 'quotations'
 
 interface Props {
   onNavigate: (target: NavTarget) => void
@@ -300,9 +300,10 @@ export default function HomePage({
   const waiting = show === 'mine' ? mine : groups.waiting
 
   const open = (item: HomeTodoItem): void => {
-    const quotation = item.quotations?.[0]
-    if (quotation) onOpenQuotation(quotation.id)
-    else if (item.vesselId) onOpenVessel(item.vesselId, KIND[item.kind].section)
+    const list = item.quotations || []
+    if (list.length === 1) onOpenQuotation(list[0].id)
+    else if (item.vesselId)
+      onOpenVessel(item.vesselId, list.length ? 'quotations' : KIND[item.kind].section)
   }
   const group = { today, onOpen: open }
   const lose = canLose

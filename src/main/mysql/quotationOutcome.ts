@@ -28,6 +28,16 @@ export const outcomeSql = (vessels: string): string => `CASE
     WHEN q.status IN ('approved', 'exported', 'sent') THEN 'waiting'
     ELSE NULL END`
 
+/** A quotation's vessel is this vessel: linked, or typed with its IMO, or its name when one of
+ *  the two has no IMO */
+export const sameVessel = (qv: string, v: string): string => `(${qv}.vessel_id = ${v}.id
+    OR (${qv}.vessel_id IS NULL AND (
+         (TRIM(COALESCE(${qv}.imo_number, '')) <> ''
+           AND TRIM(${qv}.imo_number) = TRIM(COALESCE(${v}.imo_number, '')))
+         OR ((TRIM(COALESCE(${qv}.imo_number, '')) = '' OR TRIM(COALESCE(${v}.imo_number, '')) = '')
+             AND TRIM(COALESCE(${qv}.name, '')) <> ''
+             AND UPPER(TRIM(${qv}.name)) = UPPER(TRIM(${v}.name))))))`
+
 /** A policy starts around its quotation's date: a little before it, up to three months after */
 const DAYS_BEFORE = 15
 const DAYS_AFTER = 90
@@ -75,15 +85,7 @@ export async function quotationCandidates(pool: Pool, of: PolicyOf): Promise<Quo
         AND EXISTS (
           SELECT 1 FROM quotation_vessels qv
            WHERE qv.quotation_id = q.id
-             AND (qv.vessel_id = v.id
-                  -- A vessel typed on the quotation: its IMO, or its name when one has no IMO
-                  OR (qv.vessel_id IS NULL AND (
-                       (TRIM(COALESCE(qv.imo_number, '')) <> ''
-                         AND TRIM(qv.imo_number) = TRIM(COALESCE(v.imo_number, '')))
-                       OR ((TRIM(COALESCE(qv.imo_number, '')) = ''
-                             OR TRIM(COALESCE(v.imo_number, '')) = '')
-                           AND TRIM(COALESCE(qv.name, '')) <> ''
-                           AND UPPER(TRIM(qv.name)) = UPPER(TRIM(v.name)))))))
+             AND ${sameVessel('qv', 'v')})
         -- Not one this vessel already has a policy of
         AND (q.id = ? OR NOT EXISTS (
           SELECT 1 FROM vessel_dynamic_policies ap JOIN quotations aq ON aq.id = ap.accepted_quotation_id

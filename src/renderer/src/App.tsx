@@ -106,7 +106,7 @@ function App(): React.JSX.Element {
   const { isLight, setThemeTo, accent, setAccent } = useTheme()
   const [navigateToVesselId, setNavigateToVesselId] = useState<string | null>(null)
   const [navigateToVesselSection, setNavigateToVesselSection] = useState<
-    'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | undefined
+    'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | 'quotations' | undefined
   >(undefined)
   const [navigateBackTab, setNavigateBackTab] = useState<AppTab | undefined>(undefined)
   // A survey to open on the vessel's Surveys tab (from the survey list)

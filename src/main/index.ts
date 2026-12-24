@@ -7632,7 +7632,12 @@ app.whenReady().then(() => {
     const pool = db.pool!
     const add = (items: HomeTodoItem[]): void => void out.items.push(...items)
     await Promise.all([
-      part('renewals', 'policies:view', async () => add(await renewalsTodo(pool, user.id))),
+      part('renewals', 'policies:view', async () => {
+        const renewals = await renewalsTodo(pool, user.id)
+        // Without the right to see quotations the line opens the vessel
+        const quotations = await requirePermission(event, 'quotations:view').catch(() => null)
+        add(quotations ? renewals : renewals.map((r) => ({ ...r, quotations: undefined })))
+      }),
       part('quotations', 'quotations:view', async () => {
         add(await quotationsTodo(pool, user.id))
         out.drafts = await draftCounts(pool, user.id)
