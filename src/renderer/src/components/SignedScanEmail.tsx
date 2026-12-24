@@ -196,10 +196,14 @@ export default function SignedScanEmail({
           )
         )
         setTemplates(asArray<SurveyWarrantyTemplate>(tpls))
-        // Survey warranties already entered for this policy on the vessel
+        // Survey warranties already entered for this policy on the vessel. Most records have only a
+        // short title ("New Condition Survey"): that is not the warranty and stays out
         const entered = asArray(warranties)
           .filter((w) => w.policyId && w.status === 'pending')
-          .map((w) => ({ policyId: String(w.policyId), text: w.description }))
+          .flatMap((w) => {
+            const text = [w.description, w.notes].find((x) => /\bwarranted\b/i.test(x || ''))
+            return text ? [{ policyId: String(w.policyId), text }] : []
+          })
         setPending(entered)
         const own = entered.filter((w) => w.policyId === vesselPolicyId)
         if (own.length) setWarranty(own.map((w) => w.text).join('\n'))
@@ -208,11 +212,17 @@ export default function SignedScanEmail({
         const missing = await findMissingDocTypes(
           [vesselId],
           async () => asArray(await window.api.getVesselAssureds(vesselId)).map((a) => a.entityId),
-          asArray<DocumentType>(dts)
+          asArray<DocumentType>(dts),
+          { notRequiredToo: true }
         )
         if (!alive) return
         setTicked(
-          list.filter((s) => (s.docTypeIds || []).some((d) => missing.has(d))).map((s) => s.id)
+          list
+            .filter(
+              (s) =>
+                !s.manualOnly && (!s.docTypeIds?.length || s.docTypeIds.some((d) => missing.has(d)))
+            )
+            .map((s) => s.id)
         )
       } catch (e) {
         if (alive)
@@ -557,7 +567,7 @@ export default function SignedScanEmail({
             <p className="muted" style={{ margin: '0 0 8px', fontSize: '0.8rem' }}>
               {loading
                 ? 'Checking what the vessel is missing...'
-                : 'From the subjectivities. The ones the vessel or its assureds are missing are ticked.'}
+                : 'From the subjectivities. Those with no document linked in the app are ticked.'}
             </p>
             <CheckList
               options={offered}

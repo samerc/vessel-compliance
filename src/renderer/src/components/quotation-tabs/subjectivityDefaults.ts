@@ -76,15 +76,25 @@ export async function loadSubjectivities(
   }
 }
 
+/** The assureds' documents a master subjectivity can be linked to in Quotation Settings */
+const SETTINGS_ENTITY_LINKS: [string, RegExp][] = [
+  ['entity:coi', /incorporation/i],
+  ['entity:aoa', /articles/i],
+  ['entity:kyc', /\bkyc\b/i],
+  ['entity:passport', /passport/i]
+]
+
 /**
  * Document types the vessels and the assured entities miss: required ones with no file, and annual
  * ones that run out within 60 days. An entity's are returned as "entity:<id>", the way a
- * subjectivity links to them.
+ * subjectivity links to them. `notRequiredToo` = every document with no file, required or not
+ * (dry-dock report, applications), and the assureds' ones also under the names below.
  */
 export async function findMissingDocTypes(
   vesselIds: string[],
   getEntityIds: () => Promise<(string | null | undefined)[]>,
-  dts: DocumentType[]
+  dts: DocumentType[],
+  { notRequiredToo = false } = {}
 ): Promise<Set<string>> {
   const missing = new Set<string>()
   for (const vesselId of vesselIds) {
@@ -92,9 +102,8 @@ export async function findMissingDocTypes(
     const vesselDocMap = new Map(
       vesselDocs.map((d: VesselDocumentRow) => [d.documentTypeId || d.document_type_id, d])
     )
-    // Required doc types only
     for (const dt of dts) {
-      if (!dt.required) continue
+      if (!dt.required && !notRequiredToo) continue
       const doc = vesselDocMap.get(dt.id)
       if (!doc || !doc.filePath) {
         missing.add(dt.id)
@@ -123,12 +132,14 @@ export async function findMissingDocTypes(
     const edTypesRaw = await masterData('getEntityDocumentTypes')
     const edDocsRaw = await window.api.getEntityDocuments()
     const activeEdTypes = (Array.isArray(edTypesRaw) ? edTypesRaw : []).filter(
-      (t) => t.isActive && t.isRequired
+      (t) => t.isActive && (t.isRequired || notRequiredToo)
     )
     const allEdDocs = Array.isArray(edDocsRaw) ? edDocsRaw : []
-    for (const entityId of entityIds) {
-      const entity = entityId ? allEntities.find((e) => e.id === entityId) : null
-      if (!entity) continue
+    const entities = entityIds.flatMap((id) => allEntities.find((e) => id && e.id === id) || [])
+    // No assured recorded: none of their documents is in the app
+    if (notRequiredToo && !entities.length)
+      for (const edt of activeEdTypes) missing.add(`entity:${edt.id}`)
+    for (const entity of entities) {
       for (const edt of activeEdTypes.filter(
         (t) => t.entityScope === 'both' || t.entityScope === entity.type
       )) {
@@ -140,6 +151,10 @@ export async function findMissingDocTypes(
           missing.add(`entity:${edt.id}`)
       }
     }
+    if (notRequiredToo)
+      for (const [link, name] of SETTINGS_ENTITY_LINKS)
+        if (activeEdTypes.some((t) => name.test(t.name) && missing.has(`entity:${t.id}`)))
+          missing.add(link)
   } catch {
     /* ignore entity doc check errors */
   }
