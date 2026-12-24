@@ -2610,6 +2610,34 @@ export type VesselBusinessMap = Record<
   }
 >
 
+/** One line of Home's to-do list */
+export interface HomeTodoItem {
+  key: string
+  kind: 'renewal' | 'quotation' | 'policy' | 'document' | 'survey'
+  title: string
+  note?: string
+  vesselId?: string
+  vesselName: string
+  /** yyyy-mm-dd: when it is due, or when the quotation was made (`sent`) */
+  date: string
+  sent?: boolean
+  /** The next step is not ours: the client has the quotation */
+  waiting?: boolean
+  /** The user's own quotation */
+  mine?: boolean
+  quotations?: { id: string; reference: string; group: string }[]
+}
+
+export interface HomeTodo {
+  items: HomeTodoItem[]
+  /** Vessels whose policy started in the last 30 days: their documents are asked for */
+  started: { vesselId: string; start: string }[]
+  drafts: { all: number; mine: number } | null
+  lateWarranties: number | null
+  /** Parts that could not be read */
+  failed: string[]
+}
+
 export interface PolicyRenewalRow {
   id: string
   vesselId: string

@@ -65,7 +65,9 @@ import type {
   DocFilingResult,
   DocFilingPlace,
   DocFilingVesselInfo,
-  SettingsItemKind
+  SettingsItemKind,
+  HomeTodo,
+  HomeTodoItem
 } from '../shared/types'
 import type { ReportSpec } from '../shared/reportData'
 import { join, dirname, resolve, normalize, extname, basename, sep } from 'path'
@@ -110,6 +112,15 @@ import {
   setAcceptedQuotation,
   setQuotationLost
 } from './mysql/quotationOutcome'
+import {
+  draftCounts,
+  lateWarranties,
+  quotationsTodo,
+  renewalsTodo,
+  startedVessels,
+  surveysTodo,
+  unsignedTodo
+} from './mysql/homeTodo'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -7591,6 +7602,52 @@ app.whenReady().then(() => {
       return db.setQuotationSentDate(policyId, date)
     }
   )
+  // Home's to-do list: each part needs its own permission, and one that fails is only named
+  safeHandle('home:todo', async (event): Promise<HomeTodo> => {
+    const user = requireSession(event)
+    const out: HomeTodo = {
+      items: [],
+      started: [],
+      drafts: null,
+      lateWarranties: null,
+      failed: []
+    }
+    const part = async (
+      name: string,
+      permission: string,
+      run: () => Promise<void>
+    ): Promise<void> => {
+      try {
+        await requirePermission(event, permission)
+      } catch {
+        return
+      }
+      try {
+        await run()
+      } catch (err) {
+        console.error(`Home to-do (${name}):`, err)
+        out.failed.push(name)
+      }
+    }
+    const pool = db.pool!
+    const add = (items: HomeTodoItem[]): void => void out.items.push(...items)
+    await Promise.all([
+      part('renewals', 'policies:view', async () => add(await renewalsTodo(pool, user.id))),
+      part('quotations', 'quotations:view', async () => {
+        add(await quotationsTodo(pool, user.id))
+        out.drafts = await draftCounts(pool, user.id)
+      }),
+      part('signed policies', 'policies:manage', async () => add(await unsignedTodo(pool))),
+      part('surveys', 'surveys:view', async () => {
+        add(await surveysTodo(pool))
+        out.lateWarranties = await lateWarranties(pool)
+      }),
+      part('documents', 'compliance:view', async () => {
+        out.started = await startedVessels(pool)
+      })
+    ])
+    return out
+  })
   safeHandle('renewals:getPipeline', (event, dateFrom: string, dateTo: string) => {
     requireSession(event)
     return db.getRenewalPipeline(dateFrom, dateTo)

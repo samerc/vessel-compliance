@@ -165,6 +165,7 @@ import {
   OpenDefectRow,
   SurveyHistoryRow,
   EndorsementDueRow,
+  HomeTodo,
   PolicyListRow,
   VesselPolicyListRow,
   PolicyExpiryRow,
@@ -1428,6 +1429,7 @@ export interface Api {
   getVesselCustomers: () => Promise<VesselCustomerMap>
   getPolicyRenewalsByMonth: (year: number, month: number) => Promise<PolicyRenewalRow[]>
   setQuotationSentDate: (policyId: string, date: string | null) => Promise<void>
+  getHomeTodo: () => Promise<HomeTodo>
   getRenewalPipeline: (dateFrom: string, dateTo: string) => Promise<PolicyRenewalRow[]>
 
   // Renewal Status Types

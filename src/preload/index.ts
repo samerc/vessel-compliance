@@ -1025,6 +1025,7 @@ const api: Api = {
     ipcRenderer.invoke('policies:getRenewalsByMonth', year, month),
   setQuotationSentDate: (policyId: string, date: string | null) =>
     ipcRenderer.invoke('policies:setQuotationSentDate', policyId, date),
+  getHomeTodo: () => ipcRenderer.invoke('home:todo'),
   getRenewalPipeline: (dateFrom: string, dateTo: string) =>
     ipcRenderer.invoke('renewals:getPipeline', dateFrom, dateTo),
 

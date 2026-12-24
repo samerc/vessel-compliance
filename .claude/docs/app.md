@@ -34,14 +34,17 @@ User groups and granular permissions:
 - **Two themes**: `light` and `dark`. Frost (`premium`) and Aurora (`aurora`) were retired in the redesign: still accepted as stored values, they render as dark and light (the user menu offers only Light / Dark)
 - **`isLight` check**: `theme === 'light' || theme === 'aurora'` — used across all 48+ components for conditional styling
 
-### Home (redesign 2026-10)
+### Home (to-do list, 2026-12-24)
 
-The first page (tab id still `dashboard`, menu label "Home"; `src/renderer/src/components/HomePage.tsx`). It replaced the customizable widget Dashboard (removed 2026-10-16 with its `dashboard:*` IPC; the `users.dashboard_onboarded` column is left unused):
+The first page (tab id still `dashboard`, menu label "Home"; `components/HomePage.tsx`): one list of what there is to do, read from the records (`home:todo` -> `src/main/mysql/homeTodo.ts`). Nothing is ticked off: a line leaves when its record changes. Each part needs its own permission; a part that fails is named and the rest shown.
 
-- Greeting + date and "needs your attention" cards: Renewals in 30 days (`getRenewalPipeline`), Draft quotations, Expired documents (active vessels, filed documents, annual documents follow the vessel's policy end date), Sanctions to review (names, each once), and Claude requests to approve (`api:review`, only while some wait, `apiRequests:waiting`). Each card shows only with its permission and opens its page
-- My quotations (`createdBy` = user, not converted, accepted or lost), Renewals this month (`getPolicyRenewalsByMonth`)
-- Alerts: up to 3 expired documents, 2 policies ending within 14 days, 2 overdue defects, filled to 6; each opens the vessel on the matching tab ("Back to Home")
-- Recent: shares `openRecentItem` (App.tsx) with the sidebar Recent list
+- **Groups**: Late (renewals first, newest first), This week, Next weeks, Waiting for an answer (Mine / Everyone; Mine when the user has any). Six lines each, then "Show all"
+- **Renewals**: active policies ending from 30 days ago to 30 days ahead with no later policy of the cover on the vessel, not "Policy sent"; one line per vessel, end date and state (no quotation yet / in draft / sent, the latter by the quotation's outcome or the renewal status). A lost renewal quotation takes the line away. Policies ended early (expired / inactive) are not listed. Sent and more than a week to go = under Waiting. The vessel's missing / expired documents are on the same line
+- **Quotations**: sent 7 to 60 days ago, latest revision, no answer (quotations.md "Quotation Outcome"); one whose vessel has a policy of the cover starting around its date is left out (answered before the app kept the link), nothing is written. "Mark as lost" on the line
+- **Signed policies**: records added since 2026-12-23 (`SIGNED_SINCE`) without signed files (app policies: not signed), from the start date on, due after a week
+- **Documents**: vessels whose policy started in the last 30 days, due a week after the start (`vesselDocIssues`, the Compliance Center's rule)
+- **Surveys**: warranties (pending, by days; a later reminder date is respected), open defects and endorsements due in the last or next 14 days
+- **Numbers on top** (links): renewals in 30 days, draft quotations, expired documents, survey warranties past their date, sanctions, Claude requests. The older backlog is only counted here
 
 ### Global Search / Command Palette
 

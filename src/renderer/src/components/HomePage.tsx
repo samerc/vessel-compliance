@@ -1,784 +1,423 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ThumbsDown } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import type { NavTarget } from '../features'
-import { TypeChip } from './ui'
-import { effectiveDocExpiry, isDocExpired } from '../utils/docStatus'
 import type {
-  ComplianceCheckResult,
   DocumentType,
-  OpenDefectRow,
-  PolicyRenewalRow,
-  Quotation,
-  QuotationOutcome,
-  RecentItem,
+  HomeTodo,
+  HomeTodoItem,
   Vessel,
   VesselDocument
 } from '../../../shared/types'
+import { asArray, ok } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
+import { vesselDocIssues, type VesselDocIssues } from '../utils/vesselDocCompliance'
+import { LostQuotationModal } from './QuotationOutcome'
+import { SegmentedControl } from './ui'
 
-// Home: what needs the user today
+// Home: one list of what there is to do, read from the records
 
-type QuotationRow = Quotation & {
-  vesselCount?: number
-  outcome?: QuotationOutcome | null
-}
 type VesselSection = 'documents' | 'policies' | 'surveys'
 
 interface Props {
   onNavigate: (target: NavTarget) => void
   onOpenVessel: (vesselId: string, section: VesselSection) => void
   onOpenQuotation: (quotationId: string) => void
-  onOpenRecent: (item: RecentItem) => void
-}
-
-interface ExpiredDoc {
-  vesselId: string
-  vesselName: string
-  docName: string
-  expiryDate: string
-}
-
-interface Alert {
-  key: string
-  tone: 'danger' | 'warning'
-  title: string
-  detail: string
-  date: string
-  open: () => void
 }
 
 const DAY = 86400000
+/** Lines of a group shown before "Show all" */
+const SHOWN = 6
+/** The office asks for the documents within a week of the policy's start */
+const DOCUMENT_DAYS = 7
 
-function isoDate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const KIND: Record<HomeTodoItem['kind'], { label: string; section: VesselSection }> = {
+  renewal: { label: 'Renewal', section: 'policies' },
+  quotation: { label: 'Quotation', section: 'policies' },
+  policy: { label: 'Policy', section: 'policies' },
+  document: { label: 'Documents', section: 'documents' },
+  survey: { label: 'Survey', section: 'surveys' }
 }
 
-function shortDate(s: string): string {
-  const d = new Date(s)
-  if (isNaN(d.getTime())) return s
-  return formatDate(d)
+/** yyyy-mm-dd, local */
+const toISODate = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const dayOf = (s: string): Date => {
+  const [y, m, d] = s.slice(0, 10).split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+const addDays = (s: string, n: number): string => {
+  const d = dayOf(s)
+  d.setDate(d.getDate() + n)
+  return toISODate(d)
 }
 
-function greeting(): string {
+const greeting = (): string => {
   const h = new Date().getHours()
-  if (h < 12) return 'Good morning'
-  if (h < 18) return 'Good afternoon'
-  return 'Good evening'
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
 
-const tint = (color: string, pct = 14): string =>
-  `color-mix(in srgb, ${color} ${pct}%, transparent)`
-
-function Pill({ label, color }: { label: string; color: string }): React.JSX.Element {
-  return (
-    <span
-      style={{
-        fontSize: '0.75rem',
-        fontWeight: 600,
-        padding: '3px 9px',
-        borderRadius: '999px',
-        background: tint(color, 16),
-        color: `color-mix(in srgb, ${color} 58%, var(--text-primary))`,
-        whiteSpace: 'nowrap'
-      }}
-    >
-      {label}
-    </span>
-  )
+/** "3 documents missing, 1 expired" */
+const documentsText = (i: VesselDocIssues | undefined): string => {
+  if (!i) return ''
+  const text = [
+    i.missing.length ? `${i.missing.length} missing` : '',
+    i.expired.length ? `${i.expired.length} expired` : ''
+  ].filter(Boolean)
+  return text.length ? `Documents: ${text.join(', ')}` : ''
 }
 
-const QUOTATION_STATUS: Record<string, { label: string; color: string }> = {
-  draft: { label: 'Draft', color: '#5F6F82' },
-  sent: { label: 'Sent', color: '#2E5C99' },
-  approved: { label: 'Approved', color: 'var(--success)' },
-  exported: { label: 'Exported', color: '#1D7A70' },
-  rejected: { label: 'Rejected', color: 'var(--danger)' },
-  converted: { label: 'Converted', color: '#6B5BA8' }
+function whenText(item: HomeTodoItem, today: Date): string {
+  const days = Math.round((dayOf(item.date).getTime() - today.getTime()) / DAY)
+  if (item.sent) return `${-days} days ago`
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  if (days < 0) return `${-days} day${days === -1 ? '' : 's'} late`
+  return `In ${days} days`
 }
 
-const RECENT_TYPE_LABEL: Record<string, string> = {
-  vessel: 'Vessel',
-  entity: 'Entity',
-  quotation: 'Quotation',
-  policy: 'Policy'
-}
-
-const cardStyle: React.CSSProperties = {
-  background: 'var(--bg-card)',
-  border: '1px solid var(--glass-border-color)',
-  borderRadius: 'var(--radius-card)',
-  overflow: 'hidden'
-}
-
-const rowStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '12px',
-  width: '100%',
-  padding: '11px 16px',
-  border: 'none',
-  borderTop: '1px solid var(--glass-border-color)',
-  background: 'transparent',
-  color: 'var(--text-primary)',
-  font: 'inherit',
-  fontSize: '0.88rem',
-  textAlign: 'left',
-  cursor: 'pointer'
-}
-
-function Section({
+function TodoGroup({
   title,
+  items,
+  today,
+  tone,
   action,
-  children
+  empty,
+  onOpen,
+  onLost
 }: {
   title: string
-  action?: { label: string; onClick: () => void }
-  children: React.ReactNode
-}): React.JSX.Element {
+  items: HomeTodoItem[]
+  today: Date
+  tone?: string
+  action?: React.ReactNode
+  empty?: string
+  onOpen: (item: HomeTodoItem) => void
+  onLost?: (item: HomeTodoItem) => void
+}): React.JSX.Element | null {
+  const [all, setAll] = useState(false)
+  if (!items.length && !empty) return null
   return (
-    <section style={cardStyle}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '14px 16px'
-        }}
-      >
-        <h2 style={{ margin: 0, fontSize: '1rem', fontWeight: 600 }}>{title}</h2>
-        {action && (
-          <button className="btn-link" onClick={action.onClick} style={linkStyle}>
-            {action.label}
-          </button>
-        )}
+    <section className="home-card" aria-label={title}>
+      <div className="home-card-head">
+        <h2 style={tone ? { color: tone } : undefined}>
+          {title} <span className="muted">{items.length}</span>
+        </h2>
+        {action}
       </div>
-      {children}
+      {!items.length && <div className="home-empty">{empty}</div>}
+      {(all ? items : items.slice(0, SHOWN)).map((item) => (
+        <div key={item.key} className="home-row home-todo">
+          <button className="home-todo-open" onClick={() => onOpen(item)}>
+            <span className="home-todo-when">
+              <span style={tone && !item.sent ? { color: tone } : undefined}>
+                {whenText(item, today)}
+              </span>
+              <span className="muted">{formatDate(item.date)}</span>
+            </span>
+            <span className="home-todo-what">
+              <span>
+                <b>{item.vesselName || item.quotations?.[0]?.reference}</b> {item.title}
+              </span>
+              {(item.note || item.quotations) && (
+                <span className="muted">
+                  {item.note || item.quotations?.map((q) => q.reference).join(', ')}
+                </span>
+              )}
+            </span>
+          </button>
+          {onLost && item.quotations?.length === 1 && (item.sent || item.waiting) && (
+            <button
+              className="btn-ghost btn-icon"
+              title="Mark as lost"
+              aria-label={`Mark ${item.quotations[0].reference} as lost`}
+              onClick={() => onLost(item)}
+            >
+              <ThumbsDown size={15} />
+            </button>
+          )}
+          <span className="home-todo-kind muted">{KIND[item.kind].label}</span>
+        </div>
+      ))}
+      {items.length > SHOWN && (
+        <button className="btn-link home-more" onClick={() => setAll(!all)}>
+          {all ? 'Show less' : `Show all ${items.length}`}
+        </button>
+      )}
     </section>
   )
 }
 
-const linkStyle: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  padding: 0,
-  color: 'var(--accent-primary)',
-  font: 'inherit',
-  fontSize: '0.82rem',
-  fontWeight: 500,
-  cursor: 'pointer'
-}
-
-function EmptyRow({ text }: { text: string }): React.JSX.Element {
-  return (
-    <div
-      style={{
-        padding: '14px 16px',
-        borderTop: '1px solid var(--glass-border-color)',
-        color: 'var(--text-secondary)',
-        fontSize: '0.85rem'
-      }}
-    >
-      {text}
-    </div>
-  )
-}
-
-function AttentionCard({
-  title,
-  count,
-  badge,
-  link,
-  onClick,
-  loading
-}: {
-  title: string
-  count: number
-  badge?: { label: string; color: string }
-  link: string
-  onClick: () => void
-  loading: boolean
-}): React.JSX.Element {
-  return (
-    <button
-      onClick={onClick}
-      className="home-attention"
-      style={{
-        ...cardStyle,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        padding: '18px',
-        textAlign: 'left',
-        font: 'inherit',
-        color: 'var(--text-primary)',
-        cursor: 'pointer'
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: '8px',
-          width: '100%'
-        }}
-      >
-        <span style={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-          {title}
-        </span>
-        {badge && !loading && <Pill label={badge.label} color={badge.color} />}
-      </div>
-      <div style={{ fontSize: '2rem', fontWeight: 600, lineHeight: 1.1 }}>
-        {loading ? '–' : count}
-      </div>
-      <div style={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--accent-primary)' }}>
-        {link}
-      </div>
-    </button>
-  )
+interface Counts {
+  renewals: number | null
+  expired: number | null
+  sanctions: number | null
+  api: number | null
 }
 
 export default function HomePage({
   onNavigate,
   onOpenVessel,
-  onOpenQuotation,
-  onOpenRecent
+  onOpenQuotation
 }: Props): React.JSX.Element {
   const { user, hasPermission } = useAuth()
   const canRenewals = hasPermission('policies:view')
-  const canQuotations = hasPermission('quotations:view')
   const canCompliance = hasPermission('compliance:view')
-  const canSurveys = hasPermission('surveys:view')
   const canReviewApi = hasPermission('api:review')
+  const canLose = hasPermission('quotations:edit')
 
-  const [loading, setLoading] = useState(true)
-  const [pipeline, setPipeline] = useState<PolicyRenewalRow[]>([])
-  const [monthRenewals, setMonthRenewals] = useState<PolicyRenewalRow[]>([])
-  const [quotations, setQuotations] = useState<QuotationRow[]>([])
-  const [expiredDocs, setExpiredDocs] = useState<ExpiredDoc[]>([])
-  const [pendingSanctions, setPendingSanctions] = useState<ComplianceCheckResult[]>([])
-  const [openDefects, setOpenDefects] = useState<OpenDefectRow[]>([])
-  const [apiWaiting, setApiWaiting] = useState(0)
-  const [recent, setRecent] = useState<RecentItem[]>([])
+  const [todo, setTodo] = useState<HomeTodo | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [issues, setIssues] = useState<Map<string, VesselDocIssues>>(new Map())
+  const [names, setNames] = useState<Map<string, string>>(new Map())
+  const [counts, setCounts] = useState<Counts>({
+    renewals: null,
+    expired: null,
+    sanctions: null,
+    api: null
+  })
+  const [scope, setScope] = useState<'mine' | 'all' | null>(null)
+  const [lost, setLost] = useState<{ id: string; reference: string } | null>(null)
+
+  const today = useMemo(() => new Date(new Date().setHours(0, 0, 0, 0)), [])
+
+  const loadTodo = useCallback(async (): Promise<void> => {
+    try {
+      setTodo(ok(await window.api.getHomeTodo()))
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    }
+  }, [])
 
   useEffect(() => {
-    let cancelled = false
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    const in30 = new Date(today.getTime() + 30 * DAY)
-    const arr = <T,>(d: unknown): T[] => (Array.isArray(d) ? (d as T[]) : [])
-
-    const loads: Promise<unknown>[] = [
-      window.api.recentItemsGet().then((d) => !cancelled && setRecent(arr<RecentItem>(d)))
-    ]
-    if (canRenewals) {
-      loads.push(
-        window.api
-          .getRenewalPipeline(isoDate(today), isoDate(in30))
-          .then((d) => !cancelled && setPipeline(arr<PolicyRenewalRow>(d))),
-        window.api
-          .getPolicyRenewalsByMonth(today.getFullYear(), today.getMonth() + 1)
-          .then((d) => !cancelled && setMonthRenewals(arr<PolicyRenewalRow>(d)))
-      )
+    let alive = true
+    const count = (key: keyof Counts, load: Promise<number>): void => {
+      // One that fails is left out
+      load.then((n) => alive && setCounts((c) => ({ ...c, [key]: n }))).catch(() => undefined)
     }
-    if (canQuotations) {
-      loads.push(
-        window.api.getQuotations().then((d) => !cancelled && setQuotations(arr<QuotationRow>(d)))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads the page
+    void loadTodo()
+    if (canRenewals)
+      count(
+        'renewals',
+        window.api
+          .getRenewalPipeline(toISODate(today), addDays(toISODate(today), 30))
+          .then((r) => ok(r).length)
       )
-    }
     if (canCompliance) {
-      loads.push(
-        window.api
-          .complianceGetPendingResults()
-          .then((d) => !cancelled && setPendingSanctions(arr<ComplianceCheckResult>(d))),
+      count(
+        'sanctions',
+        window.api.complianceGetPendingResults().then((r) => ok(r).length)
+      )
+      count(
+        'expired',
         Promise.all([
           window.api.getVessels(),
           window.api.getVesselDocuments(),
           window.api.getDocumentTypes(),
           window.api.getVesselPolicyExpiries()
-        ]).then(([v, d, t, pe]) => {
-          if (cancelled) return
-          const policyExpiries = pe && typeof pe === 'object' && !('error' in pe) ? pe : {}
-          setExpiredDocs(
-            findExpiredDocs(
-              arr<Vessel>(v),
-              arr<VesselDocument>(d),
-              arr<DocumentType>(t),
-              policyExpiries,
-              today
-            )
+        ]).then(([v, d, t, expiries]) => {
+          const active = asArray<Vessel>(v).filter((x) => x.isActive)
+          const found = vesselDocIssues(
+            active,
+            asArray<VesselDocument>(d).map((x) => ({ ...x, hasFile: !!x.filePath })),
+            asArray<DocumentType>(t),
+            ok(expiries)
           )
+          if (alive) {
+            setIssues(found)
+            setNames(new Map(active.map((x) => [x.id, x.name])))
+          }
+          return [...found.values()].reduce((n, i) => n + i.expired.length, 0)
         })
       )
     }
-    if (canSurveys) {
-      loads.push(
-        window.api
-          .getOpenDefectsByVessel()
-          .then((d) => !cancelled && setOpenDefects(arr<OpenDefectRow>(d)))
+    if (canReviewApi)
+      count(
+        'api',
+        window.api.getApiRequestsWaiting().then((n) => Number(ok(n)))
       )
-    }
-    if (canReviewApi) {
-      loads.push(
-        window.api
-          .getApiRequestsWaiting()
-          .then((n) => !cancelled && setApiWaiting(typeof n === 'number' ? n : 0))
-      )
-    }
-    // One failing source leaves its card empty; the rest still show
-    void Promise.allSettled(loads).then(() => !cancelled && setLoading(false))
     return () => {
-      cancelled = true
+      alive = false
     }
-  }, [canRenewals, canQuotations, canCompliance, canSurveys, canReviewApi])
+  }, [canRenewals, canCompliance, canReviewApi, today, loadTodo])
 
-  const today = useMemo(() => {
-    const d = new Date()
-    d.setHours(0, 0, 0, 0)
-    return d
-  }, [])
-
-  const draftQuotations = useMemo(
-    () => quotations.filter((q) => q.status === 'draft' && q.outcome !== 'lost'),
-    [quotations]
-  )
-  const myQuotations = useMemo(
-    () =>
-      quotations
-        .filter(
-          (q) =>
-            q.createdBy === user?.id &&
-            q.outcome !== 'lost' &&
-            (q.status === 'draft' || q.outcome !== 'accepted')
-        )
-        .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
-        .slice(0, 5),
-    [quotations, user?.id]
-  )
-  const expiredVesselCount = useMemo(
-    () => new Set(expiredDocs.map((d) => d.vesselId)).size,
-    [expiredDocs]
-  )
-  const noStatusRenewals = pipeline.filter((r) => !r.renewalStatusId).length
-
-  const monthRows = useMemo(() => {
-    // Still to come first, then the ones already past this month
-    const upcoming = monthRenewals.filter((r) => new Date(r.endDate) >= today)
-    const past = monthRenewals.filter((r) => new Date(r.endDate) < today)
-    return [...upcoming, ...past].slice(0, 6)
-  }, [monthRenewals, today])
-
-  const alerts = useMemo((): Alert[] => {
-    const docs: Alert[] = []
-    const policies: Alert[] = []
-    const defects: Alert[] = []
-    for (const d of [...expiredDocs].sort((a, b) => b.expiryDate.localeCompare(a.expiryDate))) {
-      docs.push({
-        key: `doc-${d.vesselId}-${d.docName}`,
-        tone: 'danger',
-        title: `${d.docName} expired`,
-        detail: d.vesselName,
-        date: d.expiryDate,
-        open: () => onOpenVessel(d.vesselId, 'documents')
-      })
-    }
-    const in14 = new Date(today.getTime() + 14 * DAY)
-    for (const r of pipeline) {
-      const end = new Date(r.endDate)
-      if (end > in14) continue
-      const days = Math.round((end.getTime() - today.getTime()) / DAY)
-      policies.push({
-        key: `pol-${r.id}`,
-        tone: 'warning',
-        title: `${r.policyTypeName} policy ends ${days <= 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}`,
-        detail: r.vesselName,
-        date: r.endDate,
-        open: () => onOpenVessel(r.vesselId, 'policies')
-      })
-    }
-    for (const d of openDefects) {
-      if (!d.dueDate || new Date(d.dueDate) >= today) continue
-      defects.push({
-        key: `def-${d.defectId}`,
-        tone: 'warning',
-        title: 'Survey defect overdue',
-        detail: d.defectNumber ? `${d.vesselName}, item ${d.defectNumber}` : d.vesselName,
-        date: d.dueDate,
-        open: () => onOpenVessel(d.vesselId, 'surveys')
-      })
-    }
-    defects.sort((a, b) => b.date.localeCompare(a.date))
-    // A few of each kind so expired documents do not hide the rest, then fill up to 6
-    const picked = [...docs.slice(0, 3), ...policies.slice(0, 2), ...defects.slice(0, 2)]
-    const rest = [...docs.slice(3), ...policies.slice(2), ...defects.slice(2)]
-    return [...picked, ...rest].slice(0, 6)
-  }, [expiredDocs, pipeline, openDefects, today, onOpenVessel])
-
-  const cards = [
-    canRenewals && {
-      key: 'renewals',
-      title: 'Renewals in 30 days',
-      count: pipeline.length,
-      badge:
-        noStatusRenewals > 0
-          ? { label: `${noStatusRenewals} without status`, color: 'var(--warning)' }
-          : undefined,
-      link: 'Open Renewals',
-      onClick: () => onNavigate({ tab: 'renewals' })
-    },
-    canQuotations && {
-      key: 'quotations',
-      title: 'Draft quotations',
-      count: draftQuotations.length,
-      badge: (() => {
-        const mine = draftQuotations.filter((q) => q.createdBy === user?.id).length
-        return mine > 0 ? { label: `${mine} yours`, color: '#2E5C99' } : undefined
-      })(),
-      link: 'Open Quotations',
-      onClick: () => onNavigate({ tab: 'quotations' })
-    },
-    canCompliance && {
-      key: 'docs',
-      title: 'Expired documents',
-      count: expiredDocs.length,
-      badge:
-        expiredVesselCount > 0
-          ? {
-              label: `${expiredVesselCount} vessel${expiredVesselCount === 1 ? '' : 's'}`,
-              color: 'var(--danger)'
-            }
-          : undefined,
-      link: 'Open Compliance Center',
-      onClick: () => onNavigate({ tab: 'compliance', sub: 'documents' })
-    },
-    canCompliance && {
-      key: 'sanctions',
-      title: 'Sanctions to review',
-      count: pendingSanctions.length,
-      badge:
-        pendingSanctions.length > 0
-          ? { label: 'Possible matches', color: 'var(--warning)' }
-          : { label: 'All clear', color: 'var(--success)' },
-      link: 'Review matches',
-      onClick: () => onNavigate({ tab: 'compliance', sub: 'sanctions' })
-    },
-    // Only when something waits: it is not part of the daily work
-    canReviewApi &&
-      apiWaiting > 0 && {
-        key: 'api',
-        title: 'Claude requests to approve',
-        count: apiWaiting,
-        badge: { label: 'Waiting for you', color: 'var(--warning)' },
-        link: 'Review requests',
-        onClick: () => onNavigate({ tab: 'admin', sub: 'apiRequests' })
+  const groups = useMemo(() => {
+    const items = (todo?.items || []).map((i) => {
+      if (i.kind !== 'renewal') return i
+      const quotation = [i.note, i.quotations?.map((q) => q.reference).join(', ')]
+      const documents = documentsText(issues.get(i.vesselId || ''))
+      return {
+        ...i,
+        note: [quotation.filter(Boolean).join(' '), documents].filter(Boolean).join('. ')
       }
-  ].filter(Boolean) as {
-    key: string
-    title: string
-    count: number
-    badge?: { label: string; color: string }
-    link: string
-    onClick: () => void
-  }[]
+    })
+    // A vessel being renewed has its documents on that line
+    const renewing = new Set(items.filter((i) => i.kind === 'renewal').map((i) => i.vesselId))
+    for (const s of todo?.started || []) {
+      const own = issues.get(s.vesselId)
+      if (!own || renewing.has(s.vesselId) || !(own.missing.length + own.expired.length)) continue
+      const list = [...own.missing, ...own.expired.map((n) => `${n} (expired)`)]
+      items.push({
+        key: `documents:${s.vesselId}`,
+        kind: 'document',
+        title: `${list.length} document${list.length === 1 ? '' : 's'} to get`,
+        note: `${list.slice(0, 3).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`,
+        vesselId: s.vesselId,
+        vesselName: names.get(s.vesselId) || '',
+        date: addDays(s.start, DOCUMENT_DAYS)
+      })
+    }
+    const t = toISODate(today)
+    const week = addDays(t, 7)
+    // On a renewal line already: not asked twice
+    const onRenewal = new Set(
+      items.filter((i) => i.kind === 'renewal').flatMap((i) => i.quotations?.map((q) => q.group))
+    )
+    const waits = (i: HomeTodoItem): boolean => !!i.sent || (!!i.waiting && i.date > week)
+    const due = items.filter((i) => !waits(i))
+    const soonest = (a: HomeTodoItem, b: HomeTodoItem): number => a.date.localeCompare(b.date)
+    return {
+      // Renewals first, and the newest first: what just became late can still be saved
+      late: due
+        .filter((i) => i.date < t)
+        .sort(
+          (a, b) => Number(b.kind === 'renewal') - Number(a.kind === 'renewal') || soonest(b, a)
+        ),
+      week: due.filter((i) => i.date >= t && i.date <= week).sort(soonest),
+      later: due.filter((i) => i.date > week).sort(soonest),
+      waiting: items
+        .filter(waits)
+        .filter((i) => !i.sent || !i.quotations?.some((q) => onRenewal.has(q.group)))
+        // Renewals by their end date, then the quotations longest without an answer
+        .sort((a, b) => Number(!!a.sent) - Number(!!b.sent) || soonest(a, b))
+    }
+  }, [todo, issues, names, today])
 
-  const needCount = cards.filter((c) => c.count > 0).length
+  const mine = groups.waiting.filter((i) => i.mine)
+  const show = scope || (mine.length ? 'mine' : 'all')
+  const waiting = show === 'mine' ? mine : groups.waiting
+
+  const open = (item: HomeTodoItem): void => {
+    const quotation = item.quotations?.[0]
+    if (quotation) onOpenQuotation(quotation.id)
+    else if (item.vesselId) onOpenVessel(item.vesselId, KIND[item.kind].section)
+  }
+  const group = { today, onOpen: open }
+  const lose = canLose
+    ? (item: HomeTodoItem): void => setLost(item.quotations?.[0] || null)
+    : undefined
+
+  const links = [
+    {
+      label: 'Renewals in 30 days',
+      n: counts.renewals,
+      target: { tab: 'renewals' }
+    },
+    {
+      label: 'Draft quotations',
+      n: todo?.drafts?.all ?? null,
+      extra: todo?.drafts?.mine ? `${todo.drafts.mine} yours` : '',
+      target: { tab: 'quotations' }
+    },
+    {
+      label: 'Expired documents',
+      n: counts.expired,
+      target: { tab: 'compliance', sub: 'documents' }
+    },
+    {
+      label: 'Survey warranties past their date',
+      n: todo?.lateWarranties ?? null,
+      target: { tab: 'surveys', sub: 'due' }
+    },
+    {
+      label: 'Sanctions to review',
+      n: counts.sanctions,
+      target: { tab: 'compliance', sub: 'sanctions' }
+    },
+    {
+      label: 'Claude requests to approve',
+      n: counts.api,
+      target: { tab: 'admin', sub: 'apiRequests' }
+    }
+  ].filter((l) => l.n) as { label: string; n: number; extra?: string; target: NavTarget }[]
+
+  const nothing =
+    !!todo && !groups.late.length && !groups.week.length && !groups.later.length && !waiting.length
   const firstName = (user?.fullName || user?.username || '').trim().split(/\s+/)[0]
 
   return (
-    <div className="page" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'flex-end',
-          justifyContent: 'space-between',
-          gap: '12px'
-        }}
-      >
-        <div>
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            {new Date().toLocaleDateString('en-GB', { weekday: 'long' })} {formatDate(new Date())}
-          </div>
-          <h1 style={{ margin: '4px 0 0', fontSize: '1.65rem', fontWeight: 600 }}>
-            {greeting()}
-            {firstName ? `, ${firstName}` : ''}
-          </h1>
+    <div className="page home">
+      <div>
+        <div className="muted" style={{ fontSize: '0.82rem' }}>
+          {new Date().toLocaleDateString('en-GB', { weekday: 'long' })} {formatDate(new Date())}
         </div>
-        {!loading && cards.length > 0 && (
-          <span style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            {needCount === 0
-              ? 'Nothing needs you right now'
-              : `${needCount} thing${needCount === 1 ? '' : 's'} need${needCount === 1 ? 's' : ''} your attention`}
-          </span>
-        )}
+        <h1>
+          {greeting()}
+          {firstName ? `, ${firstName}` : ''}
+        </h1>
       </div>
 
-      {cards.length > 0 && (
-        <section
-          aria-label="Needs your attention"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '16px'
-          }}
-        >
-          {cards.map((c) => (
-            <AttentionCard {...c} key={c.key} loading={loading} />
+      {links.length > 0 && (
+        <nav className="home-counts" aria-label="Everything waiting">
+          {links.map((l) => (
+            <button key={l.label} className="home-count" onClick={() => onNavigate(l.target)}>
+              <b>{l.n}</b> {l.label}
+              {l.extra && <span className="muted"> ({l.extra})</span>}
+            </button>
           ))}
-        </section>
+        </nav>
       )}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'flex-start' }}>
-        <div
-          style={{
-            flex: '2 1 520px',
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '24px'
+      {(failed || !!todo?.failed.length) && (
+        <p className="home-failed" role="alert">
+          {failed
+            ? 'The list could not be loaded.'
+            : `Could not be read: ${todo?.failed.join(', ')}. The rest is shown.`}{' '}
+          <button className="btn-link" onClick={() => void loadTodo()}>
+            Try again
+          </button>
+        </p>
+      )}
+      {!todo && !failed && <div className="home-card home-empty">Loading...</div>}
+      {nothing && !todo.failed.length && !groups.waiting.length && (
+        <div className="home-card home-empty">Nothing needs you right now.</div>
+      )}
+
+      <TodoGroup {...group} title="Late" items={groups.late} tone="var(--danger)" onLost={lose} />
+      <TodoGroup {...group} title="This week" items={groups.week} onLost={lose} />
+      <TodoGroup {...group} title="Next weeks" items={groups.later} />
+      {groups.waiting.length > 0 && (
+        <TodoGroup
+          {...group}
+          title="Waiting for an answer"
+          items={waiting}
+          empty="None of yours."
+          onLost={lose}
+          action={
+            <SegmentedControl
+              value={show}
+              onChange={setScope}
+              items={[
+                { key: 'mine', label: 'Mine' },
+                { key: 'all', label: 'Everyone' }
+              ]}
+            />
+          }
+        />
+      )}
+
+      {lost && (
+        <LostQuotationModal
+          quotation={{ ...lost, lost: false, notes: null }}
+          onClose={() => setLost(null)}
+          onSaved={() => {
+            setLost(null)
+            void loadTodo()
           }}
-        >
-          {canQuotations && (
-            <Section
-              title="My quotations"
-              action={{ label: 'See all', onClick: () => onNavigate({ tab: 'quotations' }) }}
-            >
-              {myQuotations.length === 0 ? (
-                <EmptyRow text={loading ? 'Loading…' : 'No open quotations of yours.'} />
-              ) : (
-                myQuotations.map((q) => {
-                  const st = q.workflowStepName
-                    ? { label: q.workflowStepName, color: q.workflowStepColor || '#5F6F82' }
-                    : (QUOTATION_STATUS[q.status] ?? { label: q.status, color: '#5F6F82' })
-                  return (
-                    <button
-                      key={q.id}
-                      className="home-row"
-                      style={rowStyle}
-                      onClick={() => onOpenQuotation(q.id)}
-                    >
-                      <span
-                        className="mono"
-                        style={{ width: '160px', flexShrink: 0, color: 'var(--text-secondary)' }}
-                      >
-                        {q.referenceNumber}
-                      </span>
-                      <span
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          fontWeight: 500,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {q.vesselName || q.title || '-'}
-                        {(q.vesselCount ?? 0) > 1 && (
-                          <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>
-                            {' '}
-                            +{(q.vesselCount ?? 0) - 1}
-                          </span>
-                        )}
-                      </span>
-                      <TypeChip code={q.quotationTypeCode} name={q.quotationTypeName} />
-                      <span style={{ width: '150px', textAlign: 'right', flexShrink: 0 }}>
-                        <Pill label={st.label} color={st.color} />
-                      </span>
-                    </button>
-                  )
-                })
-              )}
-            </Section>
-          )}
-
-          {canRenewals && (
-            <Section
-              title="Renewals this month"
-              action={{ label: 'Open Renewals', onClick: () => onNavigate({ tab: 'renewals' }) }}
-            >
-              {monthRows.length === 0 ? (
-                <EmptyRow text={loading ? 'Loading…' : 'No renewals this month.'} />
-              ) : (
-                monthRows.map((r) => {
-                  const past = new Date(r.endDate) < today
-                  return (
-                    <button
-                      key={r.id}
-                      className="home-row"
-                      style={rowStyle}
-                      onClick={() => onOpenVessel(r.vesselId, 'policies')}
-                    >
-                      <span
-                        style={{
-                          width: '64px',
-                          flexShrink: 0,
-                          fontSize: '0.82rem',
-                          color: past ? 'var(--danger)' : 'var(--text-secondary)'
-                        }}
-                      >
-                        {shortDate(r.endDate)}
-                      </span>
-                      <span
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          fontWeight: 500,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {r.vesselName}
-                      </span>
-                      <TypeChip name={r.policyTypeName} />
-                      <span style={{ width: '150px', textAlign: 'right', flexShrink: 0 }}>
-                        {r.renewalStatusName ? (
-                          <Pill
-                            label={r.renewalStatusName}
-                            color={r.renewalStatusColor || '#5F6F82'}
-                          />
-                        ) : (
-                          <Pill label="No status" color="#5F6F82" />
-                        )}
-                      </span>
-                    </button>
-                  )
-                })
-              )}
-            </Section>
-          )}
-        </div>
-
-        <div
-          style={{
-            flex: '1 1 300px',
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '24px'
-          }}
-        >
-          {(canCompliance || canRenewals || canSurveys) && (
-            <Section title="Alerts">
-              {alerts.length === 0 ? (
-                <EmptyRow text={loading ? 'Loading…' : 'No alerts.'} />
-              ) : (
-                alerts.map((a) => (
-                  <button
-                    key={a.key}
-                    className="home-row"
-                    style={{ ...rowStyle, alignItems: 'flex-start' }}
-                    onClick={a.open}
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{
-                        width: '8px',
-                        height: '8px',
-                        borderRadius: '4px',
-                        marginTop: '7px',
-                        flex: 'none',
-                        background: a.tone === 'danger' ? 'var(--danger)' : 'var(--warning)'
-                      }}
-                    />
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'block', fontWeight: 500 }}>{a.title}</span>
-                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                        {a.detail}
-                      </span>
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '0.78rem',
-                        color: 'var(--text-secondary)',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {shortDate(a.date)}
-                    </span>
-                  </button>
-                ))
-              )}
-            </Section>
-          )}
-
-          <Section title="Recent">
-            {recent.length === 0 ? (
-              <EmptyRow text={loading ? 'Loading…' : 'Nothing opened yet.'} />
-            ) : (
-              recent.slice(0, 5).map((item) => (
-                <button
-                  key={item.id}
-                  className="home-row"
-                  style={rowStyle}
-                  onClick={() => onOpenRecent(item)}
-                >
-                  <span
-                    style={{
-                      width: '72px',
-                      flexShrink: 0,
-                      fontSize: '0.78rem',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {RECENT_TYPE_LABEL[item.itemType] ?? item.itemType}
-                  </span>
-                  <span
-                    className={
-                      item.itemType === 'quotation' || item.itemType === 'policy'
-                        ? 'mono'
-                        : undefined
-                    }
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      fontWeight: 500,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
-                    }}
-                  >
-                    {item.itemLabel}
-                  </span>
-                </button>
-              ))
-            )}
-          </Section>
-        </div>
-      </div>
+        />
+      )}
     </div>
   )
-}
-
-// Same expiry rule as the Dashboard: active vessels, a filed document, annual documents
-// follow the P&I policy end date
-function findExpiredDocs(
-  vessels: Vessel[],
-  docs: VesselDocument[],
-  docTypes: DocumentType[],
-  policyExpiries: Record<string, string>,
-  today: Date
-): ExpiredDoc[] {
-  const active = vessels.filter((v) => v.isActive)
-  const ids = new Set(active.map((v) => v.id))
-  const docMap = new Map<string, VesselDocument>()
-  for (const d of docs) if (ids.has(d.vesselId)) docMap.set(`${d.vesselId}:${d.documentTypeId}`, d)
-  const out: ExpiredDoc[] = []
-  for (const v of active) {
-    for (const t of docTypes) {
-      const doc = docMap.get(`${v.id}:${t.id}`)
-      if (!doc?.filePath) continue
-      // Same rule as the vessel page and the Compliance Center (utils/docStatus)
-      const expiry = effectiveDocExpiry(
-        t.annualRenewal,
-        doc.expiryDate,
-        policyExpiries[v.id] || v.policyExpiryDate
-      )
-      if (expiry && isDocExpired(expiry, today)) {
-        out.push({ vesselId: v.id, vesselName: v.name, docName: t.name, expiryDate: expiry })
-      }
-    }
-  }
-  return out
 }

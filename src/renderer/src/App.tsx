@@ -1654,7 +1654,6 @@ function App(): React.JSX.Element {
                   setInitialQuotationId(qId)
                   setActiveTab('quotations')
                 }}
-                onOpenRecent={openRecentItem}
               />
             )}
             {activeTab === 'vessels' && (

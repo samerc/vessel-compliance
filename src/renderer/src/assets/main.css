@@ -108,12 +108,125 @@ kbd,
 .home-row:hover {
   background: var(--row-hover);
 }
-.home-attention {
-  transition: var(--transition);
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
-.home-attention:hover {
-  border-color: var(--accent-border) !important;
-  box-shadow: var(--shadow-lg);
+.home h1 {
+  margin: 4px 0 0;
+  font-size: 1.65rem;
+  font-weight: 600;
+}
+.home-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.home-count {
+  padding: 7px 13px;
+  border: 1px solid var(--glass-border-color);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+.home-count:hover {
+  border-color: var(--accent-border);
+}
+.home-card {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border-color);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.home-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 16px;
+}
+.home-card-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.home-card-head h2 .muted {
+  font-weight: 400;
+}
+.home-empty {
+  padding: 14px 16px;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+.home-failed {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.88rem;
+}
+.home-todo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 16px;
+  border-top: 1px solid var(--glass-border-color);
+}
+.home-todo-open {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  padding: 10px 0 10px 16px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+.home-todo-when,
+.home-todo-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.home-todo-when {
+  flex: 0 0 96px;
+}
+.home-todo-what {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-todo-open .muted {
+  font-size: 0.8rem;
+}
+.home-todo-kind {
+  flex: 0 0 74px;
+  font-size: 0.8rem;
+  text-align: right;
+}
+.home .btn-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.home .home-more {
+  width: 100%;
+  padding: 11px 16px;
+  border-top: 1px solid var(--glass-border-color);
+  text-align: left;
 }
 
 /* Cards: solid surface, hairline border, soft shadow */
