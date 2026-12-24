@@ -1,0 +1,1616 @@
+import { useState, useEffect, useMemo } from 'react'
+import {
+  Play,
+  Save,
+  FileSpreadsheet,
+  FileText,
+  Trash2,
+  Share2,
+  ChevronDown,
+  ChevronRight,
+  ChevronLeft,
+  ChevronsLeft,
+  ChevronsRight,
+  Layers,
+  ArrowUpDown,
+  Filter,
+  Columns3,
+  Database,
+  FolderOpen
+} from 'lucide-react'
+import { Modal, Field, Badge, EmptyState, SegmentedControl, DateInput } from './ui'
+import { useTheme } from '../contexts/ThemeContext'
+import { useToast } from '../contexts/ToastContext'
+import { getReportSettings } from '../services/ReportSettingsService'
+import { isIpcError, type IpcErrorValue } from '../utils/ipc'
+import type { SavedReport, ReportConfig, ReportResultRow } from '../../../shared/types'
+import { formatDate } from '../utils/dateUtils'
+
+// ── Data Source Definitions ─────────────────────────────────────────────────
+
+interface ColumnDef {
+  key: string
+  label: string
+  defaultSelected?: boolean
+}
+
+interface FilterDef {
+  key: string
+  label: string
+  type: 'select' | 'text' | 'date' | 'number'
+  options?: { value: string; label: string }[]
+  loadOptions?: () => Promise<{ value: string; label: string }[]>
+  placeholder?: string
+}
+
+interface GroupByDef {
+  key: string
+  label: string
+}
+
+interface DataSourceDef {
+  label: string
+  columns: ColumnDef[]
+  filters: FilterDef[]
+  groupBy: GroupByDef[]
+  defaultSort?: string
+}
+
+const DATA_SOURCES: Record<string, DataSourceDef> = {
+  quotations: {
+    label: 'Quotations',
+    columns: [
+      { key: 'referenceNumber', label: 'Reference', defaultSelected: true },
+      { key: 'typeName', label: 'Type', defaultSelected: true },
+      { key: 'status', label: 'Status', defaultSelected: true },
+      { key: 'vesselNames', label: 'Vessels', defaultSelected: true },
+      { key: 'premiumAmount', label: 'Premium', defaultSelected: true },
+      { key: 'premiumCurrency', label: 'Currency' },
+      { key: 'quotationDate', label: 'Date', defaultSelected: true },
+      { key: 'createdAt', label: 'Created', defaultSelected: true },
+      { key: 'createdBy', label: 'Created By' }
+    ],
+    filters: [
+      { key: 'typeId', label: 'Type', type: 'select', loadOptions: loadQuotationTypeOptions },
+      {
+        key: 'status',
+        label: 'Status',
+        type: 'select',
+        options: [
+          { value: 'all', label: 'All' },
+          { value: 'draft', label: 'Draft' },
+          { value: 'approved', label: 'Approved' },
+          { value: 'sent', label: 'Sent' }
+        ]
+      },
+      { key: 'dateFrom', label: 'Date From', type: 'date' },
+      { key: 'dateTo', label: 'Date To', type: 'date' },
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Name, email, identifier...' }
+    ],
+    groupBy: [
+      { key: 'type', label: 'Type' },
+      { key: 'status', label: 'Status' }
+    ],
+    defaultSort: 'createdAt'
+  },
+  policyDocuments: {
+    label: 'Policy Documents',
+    columns: [
+      { key: 'policyNumber', label: 'Policy Number', defaultSelected: true },
+      { key: 'typeName', label: 'Type', defaultSelected: true },
+      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
+      { key: 'customerName', label: 'Customer', defaultSelected: true },
+      { key: 'inceptionDate', label: 'Inception Date', defaultSelected: true },
+      { key: 'expiryDate', label: 'Expiry Date', defaultSelected: true },
+      { key: 'premiumAmount', label: 'Premium' },
+      { key: 'commissionPercent', label: 'Commission %' },
+      { key: 'bankName', label: 'Bank' },
+      { key: 'status', label: 'Status', defaultSelected: true },
+      { key: 'revisionNumber', label: 'Revision' },
+      { key: 'exchangeRate', label: 'Exchange Rate' },
+      { key: 'createdAt', label: 'Created' },
+      { key: 'exportedAt', label: 'Exported At' },
+      { key: 'daysUntilExpiry', label: 'Days Until Expiry' }
+    ],
+    filters: [
+      { key: 'typeCode', label: 'Type', type: 'select', loadOptions: loadQuotationTypeOptions },
+      {
+        key: 'status',
+        label: 'Status',
+        type: 'select',
+        options: [
+          { value: 'all', label: 'All' },
+          { value: 'active', label: 'Active' },
+          { value: 'superseded', label: 'Superseded' },
+          { value: 'cancelled', label: 'Cancelled' }
+        ]
+      },
+      { key: 'dateFrom', label: 'Inception From', type: 'date' },
+      { key: 'dateTo', label: 'Inception To', type: 'date' },
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Policy #, vessel, customer...' }
+    ],
+    groupBy: [
+      { key: 'typeName', label: 'Type' },
+      { key: 'customerName', label: 'Customer' },
+      { key: 'status', label: 'Status' },
+      { key: 'bankName', label: 'Bank' }
+    ],
+    defaultSort: 'createdAt'
+  },
+  documents: {
+    label: 'Documents',
+    columns: [
+      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
+      { key: 'docTypeName', label: 'Document Type', defaultSelected: true },
+      { key: 'requirement', label: 'Requirement', defaultSelected: true },
+      { key: 'fileStatus', label: 'File Status', defaultSelected: true },
+      { key: 'receivedDate', label: 'Received Date' },
+      { key: 'expiryDate', label: 'Expiry Date' },
+      { key: 'daysUntilExpiry', label: 'Days Until Expiry' }
+    ],
+    filters: [
+      {
+        key: 'status',
+        label: 'File Status',
+        type: 'select',
+        options: [
+          { value: 'all', label: 'All' },
+          { value: 'linked', label: 'Linked' },
+          { value: 'missing', label: 'Missing' },
+          { value: 'expired', label: 'Expired' }
+        ]
+      },
+      {
+        key: 'vesselActive',
+        label: 'Vessel Status',
+        type: 'select',
+        options: [
+          { value: 'all', label: 'All' },
+          { value: 'active', label: 'Active Vessels' },
+          { value: 'inactive', label: 'Inactive Vessels' }
+        ]
+      },
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, document type...' }
+    ],
+    groupBy: [
+      { key: 'vesselName', label: 'Vessel' },
+      { key: 'docTypeName', label: 'Document Type' },
+      { key: 'fileStatus', label: 'File Status' }
+    ],
+    defaultSort: 'vesselName'
+  },
+  surveys: {
+    label: 'Surveys',
+    columns: [
+      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
+      { key: 'surveyorName', label: 'Surveyor', defaultSelected: true },
+      { key: 'surveyType', label: 'Survey Type', defaultSelected: true },
+      { key: 'surveyDate', label: 'Survey Date', defaultSelected: true },
+      { key: 'location', label: 'Location', defaultSelected: true },
+      { key: 'defectCount', label: 'Defects' },
+      { key: 'openDefects', label: 'Open Defects' },
+      { key: 'status', label: 'Status', defaultSelected: true }
+    ],
+    filters: [
+      { key: 'dateFrom', label: 'Date From', type: 'date' },
+      { key: 'dateTo', label: 'Date To', type: 'date' },
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, surveyor, location...' }
+    ],
+    groupBy: [
+      { key: 'vesselName', label: 'Vessel' },
+      { key: 'surveyorName', label: 'Surveyor' },
+      { key: 'surveyType', label: 'Survey Type' },
+      { key: 'status', label: 'Status' }
+    ],
+    defaultSort: 'surveyDate'
+  },
+  warranties: {
+    label: 'Warranties',
+    columns: [
+      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
+      { key: 'description', label: 'Description', defaultSelected: true },
+      { key: 'deadlineType', label: 'Deadline Type', defaultSelected: true },
+      { key: 'inceptionDate', label: 'Inception Date', defaultSelected: true },
+      { key: 'status', label: 'Status', defaultSelected: true },
+      { key: 'policyTypeName', label: 'Policy Type' },
+      { key: 'createdAt', label: 'Created' }
+    ],
+    filters: [
+      {
+        key: 'status',
+        label: 'Status',
+        type: 'select',
+        options: [
+          { value: 'all', label: 'All' },
+          { value: 'pending', label: 'Pending' },
+          { value: 'survey_done', label: 'Survey Carried Out' },
+          { value: 'completed', label: 'Completed' },
+          { value: 'waived', label: 'Waived' }
+        ]
+      },
+      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, description...' }
+    ],
+    groupBy: [
+      { key: 'vesselName', label: 'Vessel' },
+      { key: 'status', label: 'Status' },
+      { key: 'policyTypeName', label: 'Policy Type' }
+    ],
+    defaultSort: 'createdAt'
+  }
+}
+
+// ── Dynamic Filter Option Loaders ─────────────────────────────────────────
+
+async function loadQuotationTypeOptions(): Promise<{ value: string; label: string }[]> {
+  const types = await window.api.getQuotationTypes()
+  return [{ value: 'all', label: 'All' }, ...types.map((t) => ({ value: t.id, label: t.name }))]
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+const DATE_FIELDS = new Set([
+  'createdAt',
+  'quotationDate',
+  'endDate',
+  'inceptionDate',
+  'expiryDate',
+  'receivedDate',
+  'exportedAt',
+  'surveyDate',
+  'deadlineDate'
+])
+
+const NUMBER_FIELDS = new Set([
+  'premiumAmount',
+  'grossTonnage',
+  'premium',
+  'exchangeRate',
+  'defectCount',
+  'openDefects',
+  'revisionNumber'
+])
+
+function formatCellValue(value: ReportResultRow[string] | undefined, colKey: string): string {
+  if (value === null || value === undefined) return ''
+  if (colKey === 'isActive') return value ? 'Active' : 'Inactive'
+  if (DATE_FIELDS.has(colKey) || /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(String(value))) {
+    const d = new Date(value)
+    if (!isNaN(d.getTime())) {
+      const day = String(d.getDate()).padStart(2, '0')
+      const month = String(d.getMonth() + 1).padStart(2, '0')
+      const year = d.getFullYear()
+      return `${day}/${month}/${year}`
+    }
+  }
+  if (colKey === 'commissionPercent') {
+    const n = Number(value)
+    if (!isNaN(n)) return n.toFixed(2) + '%'
+  }
+  if (NUMBER_FIELDS.has(colKey)) {
+    const n = Number(value)
+    if (!isNaN(n)) return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  }
+  return String(value)
+}
+
+// Chart metric definitions per data source
+const CHART_METRICS: Record<string, { value: string; label: string; field?: string }[]> = {
+  vessels: [{ value: 'count', label: 'Count' }],
+  policies: [
+    { value: 'count', label: 'Count' },
+    { value: 'sumPremium', label: 'Sum of Premium', field: 'premium' },
+    { value: 'avgPremium', label: 'Avg Premium', field: 'premium' }
+  ],
+  entities: [{ value: 'count', label: 'Count' }],
+  renewals: [{ value: 'count', label: 'Count' }],
+  quotations: [
+    { value: 'count', label: 'Count' },
+    { value: 'sumPremium', label: 'Sum of Premium', field: 'premiumAmount' },
+    { value: 'avgPremium', label: 'Avg Premium', field: 'premiumAmount' }
+  ],
+  policyDocuments: [
+    { value: 'count', label: 'Count' },
+    { value: 'sumPremium', label: 'Sum of Premium', field: 'premiumAmount' },
+    { value: 'avgPremium', label: 'Avg Premium', field: 'premiumAmount' }
+  ],
+  documents: [{ value: 'count', label: 'Count' }],
+  surveys: [
+    { value: 'count', label: 'Count' },
+    { value: 'sumDefects', label: 'Total Defects', field: 'defectCount' }
+  ],
+  warranties: [{ value: 'count', label: 'Count' }]
+}
+
+// ── Component ─────────────────────────────────────────────────────────────
+
+/** Lists the Report Builder does not have yet: quotations, policy documents, surveys... */
+export default function OtherListsReport(): React.JSX.Element {
+  const { showError, showSuccess } = useToast()
+
+  // State
+  const [dataSource, setDataSource] = useState<string>('quotations')
+  const [selectedColumns, setSelectedColumns] = useState<Set<string>>(new Set())
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [groupBy, setGroupBy] = useState<string | null>(null)
+  const [sortBy, setSortBy] = useState<string | null>(null)
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
+  const [results, setResults] = useState<ReportResultRow[]>([])
+  const [loading, setLoading] = useState(false)
+  const [hasRun, setHasRun] = useState(false)
+  const [currentPage, setCurrentPage] = useState(1)
+  const ROWS_PER_PAGE = 50
+
+  // Saved reports
+  const [savedReports, setSavedReports] = useState<SavedReport[]>([])
+  const [savedDropdownOpen, setSavedDropdownOpen] = useState(false)
+  const [saveModalOpen, setSaveModalOpen] = useState(false)
+  const [saveName, setSaveName] = useState('')
+  const [saveDescription, setSaveDescription] = useState('')
+  const [saveShared, setSaveShared] = useState(false)
+  const [editingReportId, setEditingReportId] = useState<string | null>(null)
+
+  // Dynamic filter options
+  const [dynamicOptions, setDynamicOptions] = useState<
+    Record<string, { value: string; label: string }[]>
+  >({})
+
+  // Chart view
+  const [viewMode, setViewMode] = useState<'table' | 'chart'>('table')
+  const [chartMetric, setChartMetric] = useState<
+    'count' | 'sumPremium' | 'avgPremium' | 'sumDefects'
+  >('count')
+
+  // Collapsible sections
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set())
+
+  const sourceDef = DATA_SOURCES[dataSource]
+
+  // Initialize columns when data source changes (adjusted during render, React docs pattern)
+  const [prevDataSource, setPrevDataSource] = useState<string | null>(null)
+  if (prevDataSource !== dataSource) {
+    setPrevDataSource(dataSource)
+    const def = DATA_SOURCES[dataSource]
+    if (def) {
+      const defaults = new Set(def.columns.filter((c) => c.defaultSelected).map((c) => c.key))
+      setSelectedColumns(defaults)
+      setFilters({})
+      setGroupBy(null)
+      setSortBy(def.defaultSort || null)
+      setSortDir('asc')
+      setResults([])
+      setHasRun(false)
+      setDynamicOptions({})
+    }
+  }
+
+  // Load dynamic filter options
+  useEffect(() => {
+    const def = DATA_SOURCES[dataSource]
+    if (!def) return
+    def.filters.forEach(async (f) => {
+      if (f.loadOptions) {
+        try {
+          const opts = await f.loadOptions()
+          setDynamicOptions((prev) => ({ ...prev, [f.key]: opts }))
+        } catch {
+          // silently ignore
+        }
+      }
+    })
+  }, [dataSource])
+
+  // Load saved reports
+  const [savedReloadKey, setSavedReloadKey] = useState(0)
+  useEffect(() => {
+    const loadSavedReports = async (): Promise<void> => {
+      try {
+        const reports = await window.api.reportBuilderGetSaved()
+        if (Array.isArray(reports))
+          setSavedReports(reports.filter((r) => DATA_SOURCES[r.dataSource]))
+      } catch {
+        // silently ignore
+      }
+    }
+    loadSavedReports()
+  }, [savedReloadKey])
+  const loadSavedReports = (): void => setSavedReloadKey((k) => k + 1)
+
+  const toggleSection = (section: string): void => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev)
+      if (next.has(section)) next.delete(section)
+      else next.add(section)
+      return next
+    })
+  }
+
+  const toggleColumn = (key: string): void => {
+    setSelectedColumns((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const selectAllColumns = (): void => {
+    setSelectedColumns(new Set(sourceDef.columns.map((c) => c.key)))
+  }
+
+  const deselectAllColumns = (): void => {
+    setSelectedColumns(new Set())
+  }
+
+  const updateFilter = (key: string, value: string): void => {
+    setFilters((prev) => ({ ...prev, [key]: value }))
+  }
+
+  // Run report
+  const runReport = async (): Promise<void> => {
+    if (selectedColumns.size === 0) {
+      showError('Please select at least one column')
+      return
+    }
+    setLoading(true)
+    try {
+      const config: ReportConfig = {
+        columns: Array.from(selectedColumns),
+        filters,
+        groupBy,
+        sortBy,
+        sortDir
+      }
+      // safeHandle may resolve with an error value instead of rows
+      const data = (await window.api.reportBuilderRun(dataSource, config)) as
+        ReportResultRow[] | IpcErrorValue
+      if (Array.isArray(data)) {
+        setResults(data)
+      } else if (isIpcError(data)) {
+        showError(data.message || 'Failed to run report')
+        setResults([])
+      } else {
+        setResults([])
+      }
+      setHasRun(true)
+    } catch (err) {
+      showError((err instanceof Error ? err.message : '') || 'Failed to run report')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Grouped results
+  const groupedResults = useMemo(() => {
+    if (!groupBy || !results.length) return null
+    const groups: Record<string, ReportResultRow[]> = {}
+    for (const row of results) {
+      const key = row[groupBy] ?? '(None)'
+      if (!groups[key]) groups[key] = []
+      groups[key].push(row)
+    }
+    return groups
+  }, [results, groupBy])
+
+  // Chart data
+  const chartData = useMemo(() => {
+    if (!groupBy || !results.length) return []
+    const groups: Record<string, ReportResultRow[]> = {}
+    for (const row of results) {
+      const key = String(row[groupBy] ?? '(None)')
+      if (!groups[key]) groups[key] = []
+      groups[key].push(row)
+    }
+
+    const metricDef = (CHART_METRICS[dataSource] || []).find((m) => m.value === chartMetric)
+    const field = metricDef?.field
+
+    const items = Object.entries(groups).map(([label, rows]) => {
+      let value = rows.length
+      if (chartMetric === 'sumPremium' || chartMetric === 'sumDefects') {
+        value = rows.reduce((sum, r) => sum + (Number(r[field!]) || 0), 0)
+      } else if (chartMetric === 'avgPremium') {
+        const total = rows.reduce((sum, r) => sum + (Number(r[field!]) || 0), 0)
+        value = rows.length > 0 ? total / rows.length : 0
+      }
+      return { label, value }
+    })
+
+    items.sort((a, b) => b.value - a.value)
+    const maxVal = Math.max(...items.map((i) => i.value), 1)
+    return items.map((i) => ({ ...i, percent: (i.value / maxVal) * 100 }))
+  }, [results, groupBy, chartMetric, dataSource])
+
+  // Pagination
+  const totalPages = Math.max(1, Math.ceil(results.length / ROWS_PER_PAGE))
+  // Click a result column to sort the run's rows (no new query)
+  const [viewSort, setViewSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null)
+  const sortedResults = useMemo(() => {
+    if (!viewSort) return results
+    const { key, dir } = viewSort
+    return [...results].sort((a, b) => {
+      const x = a[key]
+      const y = b[key]
+      if (x == null && y == null) return 0
+      if (x == null) return 1
+      if (y == null) return -1
+      const nx = Number(x)
+      const ny = Number(y)
+      const c =
+        !isNaN(nx) && !isNaN(ny) && String(x).trim() !== '' && String(y).trim() !== ''
+          ? nx - ny
+          : String(x).localeCompare(String(y), undefined, { numeric: true })
+      return dir === 'asc' ? c : -c
+    })
+  }, [results, viewSort])
+  const paginatedResults = useMemo(() => {
+    const start = (currentPage - 1) * ROWS_PER_PAGE
+    return sortedResults.slice(start, start + ROWS_PER_PAGE)
+  }, [sortedResults, currentPage, ROWS_PER_PAGE])
+  const onSortColumn = (key: string): void =>
+    setViewSort((s) =>
+      s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }
+    )
+
+  // Reset page when results change (adjusted during render, React docs pattern)
+  const [prevResults, setPrevResults] = useState(results)
+  if (prevResults !== results) {
+    setPrevResults(results)
+    setCurrentPage(1)
+  }
+
+  // Save report
+  const handleSave = async (): Promise<void> => {
+    if (!saveName.trim()) {
+      showError('Please enter a report name')
+      return
+    }
+    try {
+      const config: ReportConfig = {
+        columns: Array.from(selectedColumns),
+        filters,
+        groupBy,
+        sortBy,
+        sortDir
+      }
+      await window.api.reportBuilderSave({
+        id: editingReportId || undefined,
+        name: saveName.trim(),
+        description: saveDescription.trim() || null,
+        dataSource,
+        config,
+        isShared: saveShared
+      })
+      showSuccess(editingReportId ? 'Report updated' : 'Report saved')
+      setSaveModalOpen(false)
+      setSaveName('')
+      setSaveDescription('')
+      setSaveShared(false)
+      setEditingReportId(null)
+      loadSavedReports()
+    } catch (err) {
+      showError((err instanceof Error ? err.message : '') || 'Failed to save report')
+    }
+  }
+
+  // Load saved report
+  const loadReport = (report: SavedReport): void => {
+    const config = report.config as ReportConfig
+    setDataSource(report.dataSource)
+    // Need to defer setting columns/filters so the data source change effect runs first
+    setTimeout(() => {
+      if (config.columns) setSelectedColumns(new Set(config.columns))
+      if (config.filters) setFilters(config.filters)
+      setGroupBy(config.groupBy || null)
+      setSortBy(config.sortBy || null)
+      setSortDir(config.sortDir || 'asc')
+      setEditingReportId(report.id)
+      setSaveName(report.name)
+      setSaveDescription(report.description || '')
+      setSaveShared(report.isShared)
+    }, 50)
+    setSavedDropdownOpen(false)
+  }
+
+  // Delete saved report
+  const deleteReport = async (id: string): Promise<void> => {
+    try {
+      await window.api.reportBuilderDelete(id)
+      showSuccess('Report deleted')
+      loadSavedReports()
+      if (editingReportId === id) setEditingReportId(null)
+    } catch (err) {
+      showError((err instanceof Error ? err.message : '') || 'Failed to delete report')
+    }
+  }
+
+  // Export Excel
+  const exportExcel = async (): Promise<void> => {
+    if (!results.length) return
+    try {
+      const XLSX = await import('xlsx-js-style')
+      const cols = Array.from(selectedColumns)
+      const headers = cols.map((c) => sourceDef.columns.find((d) => d.key === c)?.label || c)
+      const data = sortedResults.map((row) => cols.map((c) => formatCellValue(row[c], c)))
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...data])
+
+      // Auto-width
+      const colWidths = headers.map((h, i) => {
+        let max = h.length
+        for (const row of data) {
+          if (row[i] && row[i].length > max) max = row[i].length
+        }
+        return { wch: Math.min(max + 2, 50) }
+      })
+      ws['!cols'] = colWidths
+
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, sourceDef.label)
+      XLSX.writeFile(wb, `${sourceDef.label}_Report_${new Date().toISOString().split('T')[0]}.xlsx`)
+      showSuccess('Excel exported')
+    } catch (err) {
+      showError((err instanceof Error ? err.message : '') || 'Failed to export Excel')
+    }
+  }
+
+  // Export PDF
+  const exportPdf = async (): Promise<void> => {
+    if (!results.length) return
+    try {
+      const { default: jsPDF } = await import('jspdf')
+      const { default: autoTable } = await import('jspdf-autotable')
+      const settings = await getReportSettings()
+
+      const doc = new jsPDF({ orientation: 'landscape' })
+      const cols = Array.from(selectedColumns)
+      const headers = cols.map((c) => sourceDef.columns.find((d) => d.key === c)?.label || c)
+      const body = sortedResults.map((row) => cols.map((c) => formatCellValue(row[c], c)))
+
+      // Header
+      const primary = settings.primaryColor || [28, 52, 95]
+      doc.setFillColor(primary[0], primary[1], primary[2])
+      doc.rect(0, 0, doc.internal.pageSize.getWidth(), 18, 'F')
+      doc.setTextColor(255, 255, 255)
+      doc.setFontSize(14)
+      doc.setFont('helvetica', 'bold')
+      doc.text(settings.companyName || 'Report', 14, 12)
+      doc.setFontSize(10)
+      doc.setFont('helvetica', 'normal')
+      doc.text(`${sourceDef.label} Report`, doc.internal.pageSize.getWidth() - 14, 12, {
+        align: 'right'
+      })
+
+      // Date + row count
+      doc.setTextColor(100, 100, 100)
+      doc.setFontSize(8)
+      doc.text(`Generated: ${formatDate(new Date())} | Rows: ${results.length}`, 14, 24)
+
+      autoTable(doc, {
+        head: [headers],
+        body,
+        startY: 28,
+        styles: { fontSize: 7, cellPadding: 2 },
+        headStyles: {
+          fillColor: primary,
+          textColor: [255, 255, 255],
+          fontStyle: 'bold'
+        },
+        alternateRowStyles: { fillColor: [245, 247, 250] },
+        margin: { left: 14, right: 14 }
+      })
+
+      // Footer
+      const pageCount = doc.getNumberOfPages()
+      for (let i = 1; i <= pageCount; i++) {
+        doc.setPage(i)
+        const pageH = doc.internal.pageSize.getHeight()
+        const pageW = doc.internal.pageSize.getWidth()
+        doc.setFontSize(7)
+        doc.setTextColor(150, 150, 150)
+        doc.text(settings.footerText || '', 14, pageH - 8)
+        doc.text(`Page ${i} of ${pageCount}`, pageW - 14, pageH - 8, { align: 'right' })
+      }
+
+      doc.save(`${sourceDef.label}_Report_${new Date().toISOString().split('T')[0]}.pdf`)
+      showSuccess('PDF exported')
+    } catch (err) {
+      showError((err instanceof Error ? err.message : '') || 'Failed to export PDF')
+    }
+  }
+
+  // ── Styles ──────────────────────────────────────────────────────────────
+
+  const cardStyle: React.CSSProperties = {
+    background: 'var(--bg-card)',
+    border: 'var(--glass-border)',
+    borderRadius: '12px',
+    padding: '16px',
+    marginBottom: '12px'
+  }
+
+  const sectionHeaderStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    cursor: 'pointer',
+    fontSize: '0.8rem',
+    fontWeight: '600',
+    color: 'var(--text-primary)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.05em',
+    marginBottom: '8px',
+    userSelect: 'none'
+  }
+
+  const checkboxLabelStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontSize: '0.82rem',
+    color: 'var(--text-primary)',
+    cursor: 'pointer',
+    padding: '3px 0'
+  }
+
+  const selectStyle: React.CSSProperties = { width: '100%' }
+
+  // ── Render ──────────────────────────────────────────────────────────────
+
+  return (
+    <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {/* Header Bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          marginBottom: '12px',
+          flexWrap: 'wrap',
+          gap: '12px'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
+          {/* Saved Reports Dropdown */}
+          <button
+            className="btn-secondary"
+            onClick={() => setSavedDropdownOpen(!savedDropdownOpen)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '0.82rem',
+              padding: '8px 14px'
+            }}
+          >
+            <FolderOpen size={14} />
+            Saved Reports
+            <ChevronDown size={14} />
+          </button>
+          {savedDropdownOpen && (
+            <>
+              <div
+                style={{ position: 'fixed', inset: 0, zIndex: 99 }}
+                onClick={() => setSavedDropdownOpen(false)}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  right: 0,
+                  marginTop: '4px',
+                  minWidth: '280px',
+                  maxHeight: '300px',
+                  overflowY: 'auto',
+                  background: 'var(--bg-primary)',
+                  border: 'var(--glass-border)',
+                  borderRadius: '10px',
+                  boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
+                  zIndex: 100,
+                  padding: '4px'
+                }}
+              >
+                {savedReports.length === 0 && (
+                  <div
+                    style={{
+                      padding: '16px',
+                      textAlign: 'center',
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.82rem'
+                    }}
+                  >
+                    No saved reports yet
+                  </div>
+                )}
+                {savedReports.map((r) => (
+                  <div
+                    key={r.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      transition: 'background 0.15s'
+                    }}
+                    onMouseEnter={(e) =>
+                      (e.currentTarget.style.background = 'var(--bg-card-hover)')
+                    }
+                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }} onClick={() => loadReport(r)}>
+                      <div
+                        style={{
+                          fontSize: '0.85rem',
+                          fontWeight: '600',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {r.name}
+                        {r.isShared && (
+                          <Share2 size={11} style={{ marginLeft: '6px', opacity: 0.5 }} />
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                        {DATA_SOURCES[r.dataSource]?.label || r.dataSource}
+                        {r.description ? ` — ${r.description}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        deleteReport(r.id)
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: 'var(--danger)',
+                        cursor: 'pointer',
+                        padding: '4px',
+                        borderRadius: '4px',
+                        display: 'flex'
+                      }}
+                      title="Delete report"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          <button
+            className="btn-secondary"
+            onClick={() => {
+              setEditingReportId(null)
+              setSaveName('')
+              setSaveDescription('')
+              setSaveShared(false)
+              setSaveModalOpen(true)
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '0.82rem',
+              padding: '8px 14px'
+            }}
+          >
+            <Save size={14} />
+            Save Report
+          </button>
+        </div>
+      </div>
+
+      {/* Main Layout */}
+      <div style={{ display: 'flex', gap: '16px', flex: 1, minHeight: 0 }}>
+        {/* Config Panel */}
+        <div
+          style={{
+            width: '280px',
+            flexShrink: 0,
+            overflowY: 'auto',
+            maxHeight: 'calc(100vh - 220px)',
+            paddingRight: '4px'
+          }}
+        >
+          {/* Run Button */}
+          <button
+            className="btn-primary"
+            onClick={runReport}
+            disabled={loading || selectedColumns.size === 0}
+            style={{
+              position: 'sticky',
+              top: 0,
+              zIndex: 2,
+              marginBottom: '12px',
+              width: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              padding: '10px',
+              fontSize: '0.9rem',
+              opacity: loading || selectedColumns.size === 0 ? 0.6 : 1
+            }}
+          >
+            <Play size={16} />
+            {loading ? 'Running...' : 'Run Report'}
+          </button>
+          {/* Data Source */}
+          <div style={cardStyle}>
+            <div style={{ ...sectionHeaderStyle, marginBottom: '10px' }}>
+              <Database size={14} style={{ color: 'var(--accent-primary)' }} />
+              Data Source
+            </div>
+            <select
+              value={dataSource}
+              onChange={(e) => setDataSource(e.target.value)}
+              style={selectStyle}
+            >
+              {Object.entries(DATA_SOURCES).map(([key, def]) => (
+                <option key={key} value={key}>
+                  {def.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Columns */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle} onClick={() => toggleSection('columns')}>
+              {collapsedSections.has('columns') ? (
+                <ChevronRight size={14} />
+              ) : (
+                <ChevronDown size={14} />
+              )}
+              <Columns3 size={14} style={{ color: 'var(--accent-primary)' }} />
+              Columns
+              <Badge tone="accent" style={{ marginLeft: 'auto' }}>
+                {selectedColumns.size}/{sourceDef.columns.length}
+              </Badge>
+            </div>
+            {!collapsedSections.has('columns') && (
+              <>
+                <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+                  <button
+                    onClick={selectAllColumns}
+                    style={{
+                      fontSize: '0.7rem',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--input-border)',
+                      background: 'transparent',
+                      color: 'var(--accent-primary)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    All
+                  </button>
+                  <button
+                    onClick={deselectAllColumns}
+                    style={{
+                      fontSize: '0.7rem',
+                      padding: '2px 8px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--input-border)',
+                      background: 'transparent',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    None
+                  </button>
+                </div>
+                {sourceDef.columns.map((col) => (
+                  <label key={col.key} style={checkboxLabelStyle}>
+                    <input
+                      type="checkbox"
+                      checked={selectedColumns.has(col.key)}
+                      onChange={() => toggleColumn(col.key)}
+                      style={{ accentColor: 'var(--accent-primary)' }}
+                    />
+                    {col.label}
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+
+          {/* Filters */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle} onClick={() => toggleSection('filters')}>
+              {collapsedSections.has('filters') ? (
+                <ChevronRight size={14} />
+              ) : (
+                <ChevronDown size={14} />
+              )}
+              <Filter size={14} style={{ color: 'var(--accent-primary)' }} />
+              Filters
+            </div>
+            {!collapsedSections.has('filters') && (
+              <div className="form-grid">
+                {sourceDef.filters.map((f) => (
+                  <Field key={f.key} label={f.label}>
+                    {f.type === 'select' && (
+                      <select
+                        value={filters[f.key] || 'all'}
+                        onChange={(e) => updateFilter(f.key, e.target.value)}
+                      >
+                        {(f.options || dynamicOptions[f.key] || []).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {f.type === 'text' && (
+                      <input
+                        type="text"
+                        value={filters[f.key] || ''}
+                        onChange={(e) => updateFilter(f.key, e.target.value)}
+                        placeholder={f.placeholder || 'Search...'}
+                      />
+                    )}
+                    {f.type === 'date' && (
+                      <DateInput
+                        value={filters[f.key] || ''}
+                        onChange={(e) => updateFilter(f.key, e.target.value)}
+                      />
+                    )}
+                    {f.type === 'number' && (
+                      <input
+                        type="number"
+                        min={0}
+                        value={filters[f.key] || ''}
+                        onChange={(e) => updateFilter(f.key, e.target.value)}
+                        placeholder={f.placeholder}
+                      />
+                    )}
+                  </Field>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Group By */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle} onClick={() => toggleSection('grouping')}>
+              {collapsedSections.has('grouping') ? (
+                <ChevronRight size={14} />
+              ) : (
+                <ChevronDown size={14} />
+              )}
+              <Layers size={14} style={{ color: 'var(--accent-primary)' }} />
+              Group By
+            </div>
+            {!collapsedSections.has('grouping') && (
+              <select
+                value={groupBy || ''}
+                onChange={(e) => setGroupBy(e.target.value || null)}
+                style={selectStyle}
+              >
+                <option value="">No grouping</option>
+                {sourceDef.groupBy.map((g) => (
+                  <option key={g.key} value={g.key}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Sort */}
+          <div style={cardStyle}>
+            <div style={sectionHeaderStyle} onClick={() => toggleSection('sort')}>
+              {collapsedSections.has('sort') ? (
+                <ChevronRight size={14} />
+              ) : (
+                <ChevronDown size={14} />
+              )}
+              <ArrowUpDown size={14} style={{ color: 'var(--accent-primary)' }} />
+              Sort
+            </div>
+            {!collapsedSections.has('sort') && (
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <select
+                  value={sortBy || ''}
+                  onChange={(e) => setSortBy(e.target.value || null)}
+                  style={{ ...selectStyle, flex: 1 }}
+                >
+                  <option value="">Default</option>
+                  {sourceDef.columns
+                    .filter((c) => selectedColumns.has(c.key))
+                    .map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.label}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  className="btn-secondary"
+                  onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                  style={{ padding: '6px 10px', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
+                >
+                  {sortDir === 'asc' ? 'A-Z' : 'Z-A'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Results Panel */}
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            background: 'var(--bg-card)',
+            border: 'var(--glass-border)',
+            borderRadius: '12px',
+            overflow: 'hidden'
+          }}
+        >
+          {/* Results Header */}
+          <div
+            style={{
+              padding: '12px 16px',
+              borderBottom: '1px solid var(--table-border)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span style={{ fontSize: '0.85rem', fontWeight: '600' }}>Results</span>
+              {hasRun && (
+                <Badge tone="accent">
+                  {results.length > ROWS_PER_PAGE && !groupBy
+                    ? `Showing ${(currentPage - 1) * ROWS_PER_PAGE + 1}-${Math.min(currentPage * ROWS_PER_PAGE, results.length)} of ${results.length} rows`
+                    : `${results.length} rows`}
+                </Badge>
+              )}
+              {groupBy && hasRun && (
+                <Badge tone="violet">
+                  Grouped by: {sourceDef.groupBy.find((g) => g.key === groupBy)?.label || groupBy}
+                </Badge>
+              )}
+            </div>
+            {hasRun && results.length > 0 && (
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                {/* View mode toggle */}
+                <SegmentedControl
+                  items={[
+                    { key: 'table', label: 'Table' },
+                    { key: 'chart', label: 'Chart' }
+                  ]}
+                  value={viewMode}
+                  onChange={setViewMode}
+                />
+
+                {/* Chart metric selector */}
+                {viewMode === 'chart' && groupBy && (
+                  <select
+                    value={chartMetric}
+                    onChange={(e) => setChartMetric(e.target.value as typeof chartMetric)}
+                    style={{ padding: '6px 8px', fontSize: '0.8rem' }}
+                  >
+                    {(CHART_METRICS[dataSource] || [{ value: 'count', label: 'Count' }]).map(
+                      (m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      )
+                    )}
+                  </select>
+                )}
+
+                <button
+                  className="btn-secondary"
+                  onClick={exportExcel}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    fontSize: '0.78rem',
+                    padding: '6px 12px'
+                  }}
+                >
+                  <FileSpreadsheet size={13} />
+                  Excel
+                </button>
+                <button
+                  className="btn-secondary"
+                  onClick={exportPdf}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    fontSize: '0.78rem',
+                    padding: '6px 12px'
+                  }}
+                >
+                  <FileText size={13} />
+                  PDF
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Table Container */}
+          <div style={{ flex: 1, overflowY: 'auto', overflowX: 'auto' }}>
+            {!hasRun && (
+              <EmptyState
+                icon={<Database size={48} />}
+                title="No report generated yet"
+                text="Configure your data source, columns, and filters, then click Run Report"
+              />
+            )}
+
+            {hasRun && results.length === 0 && (
+              <EmptyState
+                icon={<Filter size={48} />}
+                title="No results found"
+                text="Try adjusting your filters or selecting different columns"
+              />
+            )}
+
+            {/* Chart View */}
+            {hasRun && results.length > 0 && viewMode === 'chart' && groupBy && (
+              <div style={{ padding: '20px 24px' }}>
+                <h4
+                  style={{
+                    fontSize: '0.85rem',
+                    fontWeight: '600',
+                    marginBottom: '16px',
+                    color: 'var(--text-primary)'
+                  }}
+                >
+                  {sourceDef.groupBy.find((g) => g.key === groupBy)?.label || groupBy} -{' '}
+                  {(CHART_METRICS[dataSource] || []).find((m) => m.value === chartMetric)?.label ||
+                    'Count'}
+                </h4>
+                {chartData.map((item) => (
+                  <div
+                    key={item.label}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      marginBottom: '8px'
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '200px',
+                        fontSize: '0.85rem',
+                        textAlign: 'right',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        color: 'var(--text-primary)',
+                        flexShrink: 0
+                      }}
+                      title={item.label}
+                    >
+                      {item.label}
+                    </span>
+                    <div
+                      style={{
+                        flex: 1,
+                        height: '24px',
+                        background: 'var(--table-border)',
+                        borderRadius: '4px',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${item.percent}%`,
+                          height: '100%',
+                          background: 'var(--accent-primary)',
+                          borderRadius: '4px',
+                          transition: 'width 0.3s ease'
+                        }}
+                      />
+                    </div>
+                    <span
+                      style={{
+                        width: '80px',
+                        fontSize: '0.85rem',
+                        fontWeight: 600,
+                        color: 'var(--text-primary)',
+                        flexShrink: 0
+                      }}
+                    >
+                      {chartMetric === 'count'
+                        ? item.value
+                        : item.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                ))}
+                {chartData.length === 0 && (
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+                    No data to chart. Select a Group By field to see chart data.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {hasRun && results.length > 0 && viewMode === 'chart' && !groupBy && (
+              <EmptyState
+                icon={<Layers size={48} />}
+                title="No grouping selected"
+                text="Select a Group By field in the sidebar to generate a chart"
+              />
+            )}
+
+            {/* Table View */}
+            {hasRun && results.length > 0 && viewMode === 'table' && !groupedResults && (
+              <>
+                <ResultsTable
+                  columns={sourceDef.columns.filter((c) => selectedColumns.has(c.key))}
+                  rows={paginatedResults}
+                  sort={viewSort}
+                  onSort={onSortColumn}
+                />
+                {totalPages > 1 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 16px',
+                      borderTop: '1px solid var(--table-border)',
+                      fontSize: '0.8rem',
+                      color: 'var(--text-secondary)',
+                      flexShrink: 0
+                    }}
+                  >
+                    <span>
+                      Showing {(currentPage - 1) * ROWS_PER_PAGE + 1}-
+                      {Math.min(currentPage * ROWS_PER_PAGE, results.length)} of {results.length}{' '}
+                      results
+                    </span>
+                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                      <button
+                        onClick={() => setCurrentPage(1)}
+                        disabled={currentPage === 1}
+                        className="btn-secondary"
+                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
+                      >
+                        <ChevronsLeft size={14} />
+                      </button>
+                      <button
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        disabled={currentPage === 1}
+                        className="btn-secondary"
+                        style={{ padding: '5px' }}
+                      >
+                        <ChevronLeft size={14} />
+                      </button>
+                      <span
+                        style={{ padding: '0 8px', fontWeight: 600, color: 'var(--text-primary)' }}
+                      >
+                        {currentPage} / {totalPages}
+                      </span>
+                      <button
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        disabled={currentPage >= totalPages}
+                        className="btn-secondary"
+                        style={{ padding: '5px' }}
+                      >
+                        <ChevronRight size={14} />
+                      </button>
+                      <button
+                        onClick={() => setCurrentPage(totalPages)}
+                        disabled={currentPage >= totalPages}
+                        className="btn-secondary"
+                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
+                      >
+                        <ChevronsRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {hasRun && results.length > 0 && viewMode === 'table' && groupedResults && (
+              <div>
+                {Object.entries(groupedResults).map(([group, rows]) => (
+                  <div key={group}>
+                    <div
+                      style={{
+                        padding: '8px 16px',
+                        background: 'var(--table-header-bg)',
+                        borderBottom: '1px solid var(--table-border)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px'
+                      }}
+                    >
+                      <span style={{ fontWeight: '600', fontSize: '0.85rem' }}>{group}</span>
+                      <Badge tone="accent">{rows.length}</Badge>
+                    </div>
+                    <ResultsTable
+                      columns={sourceDef.columns.filter((c) => selectedColumns.has(c.key))}
+                      rows={rows}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Save Modal */}
+      {saveModalOpen && (
+        <Modal
+          title={editingReportId ? 'Update Report' : 'Save Report'}
+          icon={<Save size={18} />}
+          onClose={() => setSaveModalOpen(false)}
+          width={400}
+          closeOnOverlay={false}
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setSaveModalOpen(false)}>
+                Cancel
+              </button>
+              <button className="btn-primary" onClick={handleSave}>
+                <Save size={14} />
+                {editingReportId ? 'Update' : 'Save'}
+              </button>
+            </>
+          }
+        >
+          <div className="form-grid">
+            <Field label="Report name" required span="all">
+              <input
+                type="text"
+                value={saveName}
+                onChange={(e) => setSaveName(e.target.value)}
+                placeholder="e.g. Active Vessels by Fleet"
+                autoFocus
+              />
+            </Field>
+            <Field label="Description" span="all">
+              <input
+                type="text"
+                value={saveDescription}
+                onChange={(e) => setSaveDescription(e.target.value)}
+                placeholder="Optional description"
+              />
+            </Field>
+            <label style={{ ...checkboxLabelStyle, gridColumn: '1 / -1' }}>
+              <input
+                type="checkbox"
+                checked={saveShared}
+                onChange={(e) => setSaveShared(e.target.checked)}
+                style={{ accentColor: 'var(--accent-primary)' }}
+              />
+              <Share2 size={14} />
+              Share with all users
+            </label>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+// ── Results Table Sub-Component ──────────────────────────────────────────
+
+function statusTone(val: unknown): 'success' | 'warning' | 'danger' | 'accent' {
+  if (val === 'active' || val === 'Closed' || val === 'completed') return 'success'
+  if (val === 'draft' || val === 'pending' || val === 'Open') return 'warning'
+  if (val === 'inactive' || val === 'cancelled' || val === 'superseded') return 'danger'
+  return 'accent'
+}
+
+function ResultsTable({
+  columns,
+  rows,
+  sort,
+  onSort
+}: {
+  columns: ColumnDef[]
+  rows: ReportResultRow[]
+  sort?: { key: string; dir: 'asc' | 'desc' } | null
+  onSort?: (key: string) => void
+}): React.JSX.Element {
+  const { theme } = useTheme()
+  const isLight = theme === 'light' || theme === 'aurora'
+  return (
+    <table className="data-table">
+      <thead>
+        <tr>
+          {columns.map((col) => (
+            <th
+              key={col.key}
+              onClick={onSort ? () => onSort(col.key) : undefined}
+              style={onSort ? { cursor: 'pointer', whiteSpace: 'nowrap' } : undefined}
+              aria-sort={
+                sort?.key === col.key
+                  ? sort.dir === 'asc'
+                    ? 'ascending'
+                    : 'descending'
+                  : undefined
+              }
+            >
+              {col.label}
+              {sort?.key === col.key && (sort.dir === 'asc' ? ' ▲' : ' ▼')}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            {columns.map((col) => {
+              const val = row[col.key]
+              // daysUntilExpiry color coding
+              if (col.key === 'daysUntilExpiry' && val !== null && val !== undefined) {
+                const n = Number(val)
+                return (
+                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
+                    {n < 0 ? (
+                      <Badge tone="danger">{Math.abs(n)}d overdue</Badge>
+                    ) : n < 30 ? (
+                      <Badge tone="warning">{n}d</Badge>
+                    ) : n < 60 ? (
+                      <Badge color={isLight ? '#92700c' : '#ffcc00'}>{n}d</Badge>
+                    ) : (
+                      <Badge tone="success">{n}d</Badge>
+                    )}
+                  </td>
+                )
+              }
+              // fileStatus badge
+              if (col.key === 'fileStatus') {
+                return (
+                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
+                    <Badge tone={val === 'Linked' ? 'success' : 'danger'}>{val || ''}</Badge>
+                  </td>
+                )
+              }
+              // requirement badge
+              if (col.key === 'requirement') {
+                return (
+                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
+                    <Badge tone={val === 'Mandatory' ? 'warning' : 'accent'}>{val || ''}</Badge>
+                  </td>
+                )
+              }
+              return (
+                <td
+                  key={col.key}
+                  style={{
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: '250px'
+                  }}
+                >
+                  {col.key === 'isActive' ? (
+                    <Badge tone={val ? 'success' : 'danger'}>{val ? 'Active' : 'Inactive'}</Badge>
+                  ) : col.key === 'status' ? (
+                    <Badge tone={statusTone(val)}>{val || ''}</Badge>
+                  ) : (
+                    formatCellValue(val, col.key)
+                  )}
+                </td>
+              )
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}

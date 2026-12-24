@@ -1,1866 +1,1028 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Play,
-  Save,
-  FileSpreadsheet,
-  FileText,
-  Trash2,
-  Share2,
   ChevronDown,
   ChevronRight,
-  ChevronLeft,
-  ChevronsLeft,
-  ChevronsRight,
-  Layers,
-  ArrowUpDown,
-  Filter,
-  Columns3,
-  Database,
-  FolderOpen
+  FileSpreadsheet,
+  FileText,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  X
 } from 'lucide-react'
-import { Modal, Field, Badge, EmptyState, SegmentedControl, DateInput } from './ui'
-import { useTheme } from '../contexts/ThemeContext'
+import {
+  Combobox,
+  DateInput,
+  DragHandle,
+  EmptyState,
+  Field as FormField,
+  Modal,
+  MultiSelect,
+  SegmentedControl,
+  Spinner,
+  TableWrap,
+  moveInArray,
+  useDragSort
+} from './ui'
+import { confirmDialog } from './DialogHost'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import { getReportSettings } from '../services/ReportSettingsService'
-import { isIpcError, type IpcErrorValue } from '../utils/ipc'
-import type { SavedReport, ReportConfig, ReportResultRow } from '../../../shared/types'
-import { formatDate } from '../utils/dateUtils'
+import { asArray, ok } from '../utils/ipc'
+import { SaveCancelledError } from '../utils/saveFile'
+import type {
+  FilterOp,
+  ReportColumn,
+  ReportData,
+  ReportFilter,
+  ReportSpec,
+  ReportSubject
+} from '../../../shared/reportData'
+import type { SavedReport } from '../../../shared/types'
+import { buildSubjects, doubledPolicies, type Field, type SubjectDef } from '../reports/fields'
+import {
+  canGroup,
+  cellText,
+  filterText,
+  isReady,
+  linesOf,
+  opLabel,
+  opsOf,
+  run,
+  scopeText,
+  totalText,
+  valuesOf,
+  type Total
+} from '../reports/engine'
+import { PRESETS, SUBJECT_LABEL, openSaved, startReport } from '../reports/presets'
+import { exportExcel, exportPdf, type ReportPrint } from '../reports/export'
 
-// ── Data Source Definitions ─────────────────────────────────────────────────
+const SUBJECTS: ReportSubject[] = ['vessels', 'companies', 'fleets', 'policies']
+const PAGE = 100
 
-interface ColumnDef {
+interface OpenReport {
+  /** 'p:brokers' = ready-made, 's:<id>' = saved, '' = new */
   key: string
-  label: string
-  defaultSelected?: boolean
+  title: string
 }
 
-interface FilterDef {
-  key: string
-  label: string
-  type: 'select' | 'text' | 'date' | 'number'
-  options?: { value: string; label: string }[]
-  loadOptions?: () => Promise<{ value: string; label: string }[]>
-  placeholder?: string
-}
+/** The report being built survives leaving the page, until the app is closed */
+let draft: { spec: ReportSpec; open: OpenReport } | null = null
 
-interface GroupByDef {
-  key: string
-  label: string
-}
-
-interface DataSourceDef {
-  label: string
-  columns: ColumnDef[]
-  filters: FilterDef[]
-  groupBy: GroupByDef[]
-  defaultSort?: string
-}
-
-const DATA_SOURCES: Record<string, DataSourceDef> = {
-  vessels: {
-    label: 'Vessels',
-    columns: [
-      { key: 'name', label: 'Vessel Name', defaultSelected: true },
-      { key: 'imoNumber', label: 'IMO Number', defaultSelected: true },
-      { key: 'vesselType', label: 'Vessel Type', defaultSelected: true },
-      { key: 'flagState', label: 'Flag State', defaultSelected: true },
-      { key: 'builtYear', label: 'Built Year' },
-      { key: 'rebuiltYear', label: 'Rebuilt Year' },
-      { key: 'grossTonnage', label: 'Gross Tonnage' },
-      { key: 'classification', label: 'Classification' },
-      { key: 'customer', label: 'Customer', defaultSelected: true },
-      { key: 'fleet', label: 'Fleet', defaultSelected: true },
-      { key: 'isActive', label: 'Status', defaultSelected: true },
-      { key: 'callSign', label: 'Call Sign' },
-      { key: 'customerType', label: 'Customer Type' },
-      { key: 'createdAt', label: 'Created Date' }
-    ],
-    filters: [
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active' },
-          { value: 'inactive', label: 'Inactive' }
-        ]
-      },
-      { key: 'fleetId', label: 'Fleet', type: 'select', loadOptions: loadFleetOptions },
-      {
-        key: 'flagStateId',
-        label: 'Flag State',
-        type: 'select',
-        loadOptions: loadFlagStateOptions
-      },
-      {
-        key: 'classificationId',
-        label: 'Classification',
-        type: 'select',
-        loadOptions: loadClassificationOptions
-      },
-      {
-        key: 'vesselType',
-        label: 'Vessel Type',
-        type: 'select',
-        loadOptions: loadVesselTypeOptions
-      },
-      {
-        key: 'policyTypeId',
-        label: 'Active Policy',
-        type: 'select',
-        loadOptions: loadPolicyTypeOptions
-      },
-      { key: 'customerId', label: 'Customer', type: 'select', loadOptions: loadEntityOptions },
-      {
-        key: 'customerType',
-        label: 'Customer Type',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'broker', label: 'Broker' },
-          { value: 'direct', label: 'Direct' }
-        ]
-      },
-      { key: 'builtFrom', label: 'Built From', type: 'number', placeholder: 'Year' },
-      { key: 'builtTo', label: 'Built To', type: 'number', placeholder: 'Year' },
-      { key: 'gtFrom', label: 'GT From', type: 'number' },
-      { key: 'gtTo', label: 'GT To', type: 'number' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel name, IMO...' }
-    ],
-    groupBy: [
-      { key: 'customer', label: 'Customer' },
-      { key: 'fleet', label: 'Fleet' },
-      { key: 'vesselType', label: 'Vessel Type' },
-      { key: 'flagState', label: 'Flag State' },
-      { key: 'classification', label: 'Classification' }
-    ],
-    defaultSort: 'name'
-  },
-  policies: {
-    label: 'Policies',
-    columns: [
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'imoNumber', label: 'IMO Number', defaultSelected: true },
-      { key: 'flagState', label: 'Flag State' },
-      { key: 'policyType', label: 'Policy Type', defaultSelected: true },
-      { key: 'policyNumber', label: 'Policy Number', defaultSelected: true },
-      { key: 'status', label: 'Status', defaultSelected: true },
-      { key: 'currency', label: 'Currency' },
-      { key: 'customerName', label: 'Customer', defaultSelected: true },
-      { key: 'fleetName', label: 'Fleet' },
-      { key: 'brokerName', label: 'Broker' },
-      { key: 'inceptionDate', label: 'Inception Date' },
-      { key: 'expiryDate', label: 'Expiry Date' },
-      { key: 'premium', label: 'Premium', defaultSelected: true },
-      { key: 'createdAt', label: 'Created Date' }
-    ],
-    filters: [
-      {
-        key: 'flagStateId',
-        label: 'Flag State',
-        type: 'select',
-        loadOptions: loadFlagStateOptions
-      },
-      {
-        key: 'policyTypeId',
-        label: 'Policy Type',
-        type: 'select',
-        loadOptions: loadPolicyTypeOptions
-      },
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active' },
-          { value: 'expired', label: 'Expired' },
-          { value: 'cancelled', label: 'Cancelled' },
-          { value: 'inactive', label: 'Inactive' }
-        ]
-      },
-      {
-        key: 'vesselActive',
-        label: 'Vessel Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active Vessels' },
-          { value: 'inactive', label: 'Inactive Vessels' }
-        ]
-      },
-      { key: 'dateFrom', label: 'Inception From', type: 'date' },
-      { key: 'dateTo', label: 'Expiry To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, policy #, customer...' }
-    ],
-    groupBy: [
-      { key: 'flagState', label: 'Flag State' },
-      { key: 'policyType', label: 'Policy Type' },
-      { key: 'customer', label: 'Customer' },
-      { key: 'fleet', label: 'Fleet' },
-      { key: 'status', label: 'Status' }
-    ],
-    defaultSort: 'vesselName'
-  },
-  entities: {
-    label: 'Entities',
-    columns: [
-      { key: 'name', label: 'Name', defaultSelected: true },
-      { key: 'type', label: 'Type', defaultSelected: true },
-      { key: 'email', label: 'Email', defaultSelected: true },
-      { key: 'phone', label: 'Phone', defaultSelected: true },
-      { key: 'identifier', label: 'Identifier' },
-      { key: 'vesselCount', label: 'Vessels', defaultSelected: true },
-      { key: 'createdAt', label: 'Created Date' }
-    ],
-    filters: [
-      {
-        key: 'type',
-        label: 'Type',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'company', label: 'Company' },
-          { value: 'person', label: 'Person' }
-        ]
-      },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Name, email, identifier...' }
-    ],
-    groupBy: [{ key: 'type', label: 'Type' }],
-    defaultSort: 'name'
-  },
-  renewals: {
-    label: 'Renewals',
-    columns: [
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'imoNumber', label: 'IMO Number', defaultSelected: true },
-      { key: 'flagState', label: 'Flag State' },
-      { key: 'policyType', label: 'Policy Type', defaultSelected: true },
-      { key: 'policyNumber', label: 'Policy Number', defaultSelected: true },
-      { key: 'endDate', label: 'End Date', defaultSelected: true },
-      { key: 'customerName', label: 'Customer', defaultSelected: true },
-      { key: 'fleetName', label: 'Fleet' },
-      { key: 'renewalStatus', label: 'Renewal Status', defaultSelected: true },
-      { key: 'daysUntilExpiry', label: 'Days Until Expiry', defaultSelected: true }
-    ],
-    filters: [
-      {
-        key: 'flagStateId',
-        label: 'Flag State',
-        type: 'select',
-        loadOptions: loadFlagStateOptions
-      },
-      {
-        key: 'policyTypeId',
-        label: 'Policy Type',
-        type: 'select',
-        loadOptions: loadPolicyTypeOptions
-      },
-      {
-        key: 'status',
-        label: 'Policy Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active' },
-          { value: 'inactive', label: 'Inactive' }
-        ]
-      },
-      { key: 'dateFrom', label: 'End Date From', type: 'date' },
-      { key: 'dateTo', label: 'End Date To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, policy #, customer...' }
-    ],
-    groupBy: [
-      { key: 'flagState', label: 'Flag State' },
-      { key: 'policyType', label: 'Policy Type' },
-      { key: 'customer', label: 'Customer' },
-      { key: 'fleet', label: 'Fleet' },
-      { key: 'renewalStatus', label: 'Renewal Status' }
-    ],
-    defaultSort: 'endDate'
-  },
-  quotations: {
-    label: 'Quotations',
-    columns: [
-      { key: 'referenceNumber', label: 'Reference', defaultSelected: true },
-      { key: 'typeName', label: 'Type', defaultSelected: true },
-      { key: 'status', label: 'Status', defaultSelected: true },
-      { key: 'vesselNames', label: 'Vessels', defaultSelected: true },
-      { key: 'premiumAmount', label: 'Premium', defaultSelected: true },
-      { key: 'premiumCurrency', label: 'Currency' },
-      { key: 'quotationDate', label: 'Date', defaultSelected: true },
-      { key: 'createdAt', label: 'Created', defaultSelected: true },
-      { key: 'createdBy', label: 'Created By' }
-    ],
-    filters: [
-      { key: 'typeId', label: 'Type', type: 'select', loadOptions: loadQuotationTypeOptions },
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'draft', label: 'Draft' },
-          { value: 'approved', label: 'Approved' },
-          { value: 'sent', label: 'Sent' }
-        ]
-      },
-      { key: 'dateFrom', label: 'Date From', type: 'date' },
-      { key: 'dateTo', label: 'Date To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Name, email, identifier...' }
-    ],
-    groupBy: [
-      { key: 'type', label: 'Type' },
-      { key: 'status', label: 'Status' }
-    ],
-    defaultSort: 'createdAt'
-  },
-  policyDocuments: {
-    label: 'Policy Documents',
-    columns: [
-      { key: 'policyNumber', label: 'Policy Number', defaultSelected: true },
-      { key: 'typeName', label: 'Type', defaultSelected: true },
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'customerName', label: 'Customer', defaultSelected: true },
-      { key: 'inceptionDate', label: 'Inception Date', defaultSelected: true },
-      { key: 'expiryDate', label: 'Expiry Date', defaultSelected: true },
-      { key: 'premiumAmount', label: 'Premium' },
-      { key: 'commissionPercent', label: 'Commission %' },
-      { key: 'bankName', label: 'Bank' },
-      { key: 'status', label: 'Status', defaultSelected: true },
-      { key: 'revisionNumber', label: 'Revision' },
-      { key: 'exchangeRate', label: 'Exchange Rate' },
-      { key: 'createdAt', label: 'Created' },
-      { key: 'exportedAt', label: 'Exported At' },
-      { key: 'daysUntilExpiry', label: 'Days Until Expiry' }
-    ],
-    filters: [
-      { key: 'typeCode', label: 'Type', type: 'select', loadOptions: loadQuotationTypeOptions },
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active' },
-          { value: 'superseded', label: 'Superseded' },
-          { value: 'cancelled', label: 'Cancelled' }
-        ]
-      },
-      { key: 'dateFrom', label: 'Inception From', type: 'date' },
-      { key: 'dateTo', label: 'Inception To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Policy #, vessel, customer...' }
-    ],
-    groupBy: [
-      { key: 'typeName', label: 'Type' },
-      { key: 'customerName', label: 'Customer' },
-      { key: 'status', label: 'Status' },
-      { key: 'bankName', label: 'Bank' }
-    ],
-    defaultSort: 'createdAt'
-  },
-  documents: {
-    label: 'Documents',
-    columns: [
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'docTypeName', label: 'Document Type', defaultSelected: true },
-      { key: 'requirement', label: 'Requirement', defaultSelected: true },
-      { key: 'fileStatus', label: 'File Status', defaultSelected: true },
-      { key: 'receivedDate', label: 'Received Date' },
-      { key: 'expiryDate', label: 'Expiry Date' },
-      { key: 'daysUntilExpiry', label: 'Days Until Expiry' }
-    ],
-    filters: [
-      {
-        key: 'status',
-        label: 'File Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'linked', label: 'Linked' },
-          { value: 'missing', label: 'Missing' },
-          { value: 'expired', label: 'Expired' }
-        ]
-      },
-      {
-        key: 'vesselActive',
-        label: 'Vessel Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'active', label: 'Active Vessels' },
-          { value: 'inactive', label: 'Inactive Vessels' }
-        ]
-      },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, document type...' }
-    ],
-    groupBy: [
-      { key: 'vesselName', label: 'Vessel' },
-      { key: 'docTypeName', label: 'Document Type' },
-      { key: 'fileStatus', label: 'File Status' }
-    ],
-    defaultSort: 'vesselName'
-  },
-  surveys: {
-    label: 'Surveys',
-    columns: [
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'surveyorName', label: 'Surveyor', defaultSelected: true },
-      { key: 'surveyType', label: 'Survey Type', defaultSelected: true },
-      { key: 'surveyDate', label: 'Survey Date', defaultSelected: true },
-      { key: 'location', label: 'Location', defaultSelected: true },
-      { key: 'defectCount', label: 'Defects' },
-      { key: 'openDefects', label: 'Open Defects' },
-      { key: 'status', label: 'Status', defaultSelected: true }
-    ],
-    filters: [
-      { key: 'dateFrom', label: 'Date From', type: 'date' },
-      { key: 'dateTo', label: 'Date To', type: 'date' },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, surveyor, location...' }
-    ],
-    groupBy: [
-      { key: 'vesselName', label: 'Vessel' },
-      { key: 'surveyorName', label: 'Surveyor' },
-      { key: 'surveyType', label: 'Survey Type' },
-      { key: 'status', label: 'Status' }
-    ],
-    defaultSort: 'surveyDate'
-  },
-  warranties: {
-    label: 'Warranties',
-    columns: [
-      { key: 'vesselName', label: 'Vessel', defaultSelected: true },
-      { key: 'description', label: 'Description', defaultSelected: true },
-      { key: 'deadlineType', label: 'Deadline Type', defaultSelected: true },
-      { key: 'inceptionDate', label: 'Inception Date', defaultSelected: true },
-      { key: 'status', label: 'Status', defaultSelected: true },
-      { key: 'policyTypeName', label: 'Policy Type' },
-      { key: 'createdAt', label: 'Created' }
-    ],
-    filters: [
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        options: [
-          { value: 'all', label: 'All' },
-          { value: 'pending', label: 'Pending' },
-          { value: 'survey_done', label: 'Survey Carried Out' },
-          { value: 'completed', label: 'Completed' },
-          { value: 'waived', label: 'Waived' }
-        ]
-      },
-      { key: 'search', label: 'Search', type: 'text', placeholder: 'Vessel, description...' }
-    ],
-    groupBy: [
-      { key: 'vesselName', label: 'Vessel' },
-      { key: 'status', label: 'Status' },
-      { key: 'policyTypeName', label: 'Policy Type' }
-    ],
-    defaultSort: 'createdAt'
-  }
-}
-
-// ── Dynamic Filter Option Loaders ─────────────────────────────────────────
-
-async function loadFleetOptions(): Promise<{ value: string; label: string }[]> {
-  const fleets = await window.api.getFleets()
-  return [{ value: 'all', label: 'All' }, ...fleets.map((f) => ({ value: f.id, label: f.name }))]
-}
-
-async function loadFlagStateOptions(): Promise<{ value: string; label: string }[]> {
-  const flags = await window.api.getFlagStates()
-  return [{ value: 'all', label: 'All' }, ...flags.map((f) => ({ value: f.id, label: f.name }))]
-}
-
-async function loadClassificationOptions(): Promise<{ value: string; label: string }[]> {
-  const societies = await window.api.getClassificationSocieties()
-  return [{ value: 'all', label: 'All' }, ...societies.map((c) => ({ value: c.id, label: c.name }))]
-}
-
-async function loadEntityOptions(): Promise<{ value: string; label: string }[]> {
-  const entities = await window.api.getEntities()
-  return [{ value: 'all', label: 'All' }, ...entities.map((e) => ({ value: e.id, label: e.name }))]
-}
-
-async function loadVesselTypeOptions(): Promise<{ value: string; label: string }[]> {
-  const types = await window.api.getVesselTypes()
-  return [{ value: 'all', label: 'All' }, ...types.map((t) => ({ value: t.id, label: t.name }))]
-}
-
-async function loadPolicyTypeOptions(): Promise<{ value: string; label: string }[]> {
-  const types = await window.api.getPolicyTypes()
-  return [{ value: 'all', label: 'All' }, ...types.map((t) => ({ value: t.id, label: t.name }))]
-}
-
-async function loadQuotationTypeOptions(): Promise<{ value: string; label: string }[]> {
-  const types = await window.api.getQuotationTypes()
-  return [{ value: 'all', label: 'All' }, ...types.map((t) => ({ value: t.id, label: t.name }))]
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────
-
-const DATE_FIELDS = new Set([
-  'createdAt',
-  'quotationDate',
-  'endDate',
-  'inceptionDate',
-  'expiryDate',
-  'receivedDate',
-  'exportedAt',
-  'surveyDate',
-  'deadlineDate'
-])
-
-const NUMBER_FIELDS = new Set([
-  'premiumAmount',
-  'grossTonnage',
-  'premium',
-  'exchangeRate',
-  'defectCount',
-  'openDefects',
-  'revisionNumber'
-])
-
-function formatCellValue(value: ReportResultRow[string] | undefined, colKey: string): string {
-  if (value === null || value === undefined) return ''
-  if (colKey === 'isActive') return value ? 'Active' : 'Inactive'
-  if (DATE_FIELDS.has(colKey) || /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(String(value))) {
-    const d = new Date(value)
-    if (!isNaN(d.getTime())) {
-      const day = String(d.getDate()).padStart(2, '0')
-      const month = String(d.getMonth() + 1).padStart(2, '0')
-      const year = d.getFullYear()
-      return `${day}/${month}/${year}`
-    }
-  }
-  if (colKey === 'commissionPercent') {
-    const n = Number(value)
-    if (!isNaN(n)) return n.toFixed(2) + '%'
-  }
-  if (NUMBER_FIELDS.has(colKey)) {
-    const n = Number(value)
-    if (!isNaN(n)) return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
-  }
-  return String(value)
-}
-
-// Chart metric definitions per data source
-const CHART_METRICS: Record<string, { value: string; label: string; field?: string }[]> = {
-  vessels: [{ value: 'count', label: 'Count' }],
-  policies: [
-    { value: 'count', label: 'Count' },
-    { value: 'sumPremium', label: 'Sum of Premium', field: 'premium' },
-    { value: 'avgPremium', label: 'Avg Premium', field: 'premium' }
-  ],
-  entities: [{ value: 'count', label: 'Count' }],
-  renewals: [{ value: 'count', label: 'Count' }],
-  quotations: [
-    { value: 'count', label: 'Count' },
-    { value: 'sumPremium', label: 'Sum of Premium', field: 'premiumAmount' },
-    { value: 'avgPremium', label: 'Avg Premium', field: 'premiumAmount' }
-  ],
-  policyDocuments: [
-    { value: 'count', label: 'Count' },
-    { value: 'sumPremium', label: 'Sum of Premium', field: 'premiumAmount' },
-    { value: 'avgPremium', label: 'Avg Premium', field: 'premiumAmount' }
-  ],
-  documents: [{ value: 'count', label: 'Count' }],
-  surveys: [
-    { value: 'count', label: 'Count' },
-    { value: 'sumDefects', label: 'Total Defects', field: 'defectCount' }
-  ],
-  warranties: [{ value: 'count', label: 'Count' }]
-}
-
-// ── Component ─────────────────────────────────────────────────────────────
-
-export default function ReportBuilder(): React.JSX.Element {
+export default function ReportBuilder({
+  preset,
+  onOtherLists
+}: {
+  /** A ready-made report asked for from outside; nonce makes the same one open again */
+  preset?: { id: string; nonce: number }
+  onOtherLists: () => void
+}): React.JSX.Element {
+  const { user, hasPermission } = useAuth()
   const { showError, showSuccess } = useToast()
 
-  // State
-  const [dataSource, setDataSource] = useState<string>('vessels')
-  const [selectedColumns, setSelectedColumns] = useState<Set<string>>(new Set())
-  const [filters, setFilters] = useState<Record<string, string>>({})
-  const [groupBy, setGroupBy] = useState<string | null>(null)
-  const [sortBy, setSortBy] = useState<string | null>(null)
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
-  const [results, setResults] = useState<ReportResultRow[]>([])
-  const [loading, setLoading] = useState(false)
-  const [hasRun, setHasRun] = useState(false)
-  const [currentPage, setCurrentPage] = useState(1)
-  const ROWS_PER_PAGE = 50
+  const [data, setData] = useState<ReportData | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [reload, setReload] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [saved, setSaved] = useState<SavedReport[]>([])
+  const [savedReload, setSavedReload] = useState(0)
 
-  // Saved reports
-  const [savedReports, setSavedReports] = useState<SavedReport[]>([])
-  const [savedDropdownOpen, setSavedDropdownOpen] = useState(false)
-  const [saveModalOpen, setSaveModalOpen] = useState(false)
-  const [saveName, setSaveName] = useState('')
-  const [saveDescription, setSaveDescription] = useState('')
-  const [saveShared, setSaveShared] = useState(false)
-  const [editingReportId, setEditingReportId] = useState<string | null>(null)
+  const [spec, setSpecState] = useState<ReportSpec>(() => draft?.spec ?? startReport('vessels'))
+  const [open, setOpenState] = useState<OpenReport>(() => draft?.open ?? { key: '', title: '' })
+  const [limit, setLimit] = useState(PAGE)
+  const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
-  // Dynamic filter options
-  const [dynamicOptions, setDynamicOptions] = useState<
-    Record<string, { value: string; label: string }[]>
-  >({})
-
-  // Chart view
-  const [viewMode, setViewMode] = useState<'table' | 'chart'>('table')
-  const [chartMetric, setChartMetric] = useState<
-    'count' | 'sumPremium' | 'avgPremium' | 'sumDefects'
-  >('count')
-
-  // Collapsible sections
-  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set())
-
-  const sourceDef = DATA_SOURCES[dataSource]
-
-  // Initialize columns when data source changes (adjusted during render, React docs pattern)
-  const [prevDataSource, setPrevDataSource] = useState<string | null>(null)
-  if (prevDataSource !== dataSource) {
-    setPrevDataSource(dataSource)
-    const def = DATA_SOURCES[dataSource]
-    if (def) {
-      const defaults = new Set(def.columns.filter((c) => c.defaultSelected).map((c) => c.key))
-      setSelectedColumns(defaults)
-      setFilters({})
-      setGroupBy(null)
-      setSortBy(def.defaultSort || null)
-      setSortDir('asc')
-      setResults([])
-      setHasRun(false)
-      setDynamicOptions({})
-    }
-  }
-
-  // Load dynamic filter options
   useEffect(() => {
-    const def = DATA_SOURCES[dataSource]
-    if (!def) return
-    def.filters.forEach(async (f) => {
-      if (f.loadOptions) {
-        try {
-          const opts = await f.loadOptions()
-          setDynamicOptions((prev) => ({ ...prev, [f.key]: opts }))
-        } catch {
-          // silently ignore
-        }
-      }
-    })
-  }, [dataSource])
+    draft = { spec, open }
+  }, [spec, open])
 
-  // Load saved reports
-  const [savedReloadKey, setSavedReloadKey] = useState(0)
+  const change = (part: Partial<ReportSpec>): void => setSpecState((s) => ({ ...s, ...part }))
+  const show = useCallback((next: ReportSpec, as: OpenReport, message = ''): void => {
+    setSpecState(next)
+    setOpenState(as)
+    setNote(message)
+    setLimit(PAGE)
+  }, [])
+
+  // A ready-made report asked for from outside (adjusted during render, React docs pattern)
+  const [seen, setSeen] = useState(0)
+  if (preset && preset.nonce !== seen) {
+    setSeen(preset.nonce)
+    const p = PRESETS.find((x) => x.id === preset.id)
+    if (p) show(p.make(), { key: `p:${p.id}`, title: p.label })
+  }
+
   useEffect(() => {
-    const loadSavedReports = async (): Promise<void> => {
-      try {
-        const reports = await window.api.reportBuilderGetSaved()
-        if (Array.isArray(reports)) setSavedReports(reports)
-      } catch {
-        // silently ignore
-      }
+    let alive = true
+    window.api
+      .reportBuilderData()
+      .then((d) => {
+        if (!alive) return
+        setData(ok(d) as ReportData)
+        setLoadError('')
+      })
+      .catch((e: unknown) => {
+        if (alive)
+          setLoadError((e instanceof Error && e.message) || 'The records could not be read')
+      })
+      .finally(() => alive && setLoading(false))
+    return () => {
+      alive = false
     }
-    loadSavedReports()
-  }, [savedReloadKey])
-  const loadSavedReports = (): void => setSavedReloadKey((k) => k + 1)
+  }, [reload])
 
-  const toggleSection = (section: string): void => {
-    setCollapsedSections((prev) => {
-      const next = new Set(prev)
-      if (next.has(section)) next.delete(section)
-      else next.add(section)
-      return next
-    })
-  }
+  useEffect(() => {
+    let alive = true
+    window.api
+      .reportBuilderGetSaved()
+      .then((r) => alive && setSaved(asArray<SavedReport>(r)))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [savedReload])
 
-  const toggleColumn = (key: string): void => {
-    setSelectedColumns((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
+  const { policies: policyScope, vessels: vesselScope } = spec
+  const subjects = useMemo(
+    () => (data ? buildSubjects(data, { policies: policyScope, vessels: vesselScope }) : null),
+    [data, policyScope, vesselScope]
+  )
+  const def = subjects?.[spec.subject]
+  const result = useMemo(() => (def && data ? run(def, spec, data.today) : null), [def, spec, data])
+  const doubled = useMemo(
+    () => (data?.can.policies && policyScope === 'force' ? doubledPolicies(data, policyScope) : []),
+    [data, policyScope]
+  )
+  const years = useMemo(
+    () =>
+      [...new Set((data?.policies || []).map((p) => p.start?.slice(0, 4)).filter(Boolean))].sort(
+        (a, b) => b!.localeCompare(a!)
+      ) as string[],
+    [data]
+  )
 
-  const selectAllColumns = (): void => {
-    setSelectedColumns(new Set(sourceDef.columns.map((c) => c.key)))
-  }
+  const openable = useMemo(() => saved.filter((r) => openSaved(r)), [saved])
+  const savedOpen = open.key.startsWith('s:')
+    ? saved.find((r) => r.id === open.key.slice(2))
+    : undefined
+  const mayChange =
+    !!savedOpen && (savedOpen.createdBy === user?.id || hasPermission('admin:settings'))
 
-  const deselectAllColumns = (): void => {
-    setSelectedColumns(new Set())
-  }
-
-  const updateFilter = (key: string, value: string): void => {
-    setFilters((prev) => ({ ...prev, [key]: value }))
-  }
-
-  // Run report
-  const runReport = async (): Promise<void> => {
-    if (selectedColumns.size === 0) {
-      showError('Please select at least one column')
+  const pick = (key: string): void => {
+    if (key.startsWith('p:')) {
+      const p = PRESETS.find((x) => x.id === key.slice(2))
+      if (p) show(p.make(), { key, title: p.label })
       return
     }
-    setLoading(true)
+    const r = saved.find((x) => x.id === key.slice(2))
+    const o = r && openSaved(r)
+    if (r && o)
+      show(
+        o.spec,
+        { key, title: r.name },
+        o.lost
+          ? 'This report was made with the older builder: please choose its filters again.'
+          : ''
+      )
+  }
+
+  const removeSaved = async (): Promise<void> => {
+    if (!savedOpen || !(await confirmDialog(`Delete the saved report "${savedOpen.name}"?`))) return
     try {
-      const config: ReportConfig = {
-        columns: Array.from(selectedColumns),
-        filters,
-        groupBy,
-        sortBy,
-        sortDir
-      }
-      // safeHandle may resolve with an error value instead of rows
-      const data = (await window.api.reportBuilderRun(dataSource, config)) as
-        ReportResultRow[] | IpcErrorValue
-      if (Array.isArray(data)) {
-        setResults(data)
-      } else if (isIpcError(data)) {
-        showError(data.message || 'Failed to run report')
-        setResults([])
-      } else {
-        setResults([])
-      }
-      setHasRun(true)
-    } catch (err) {
-      showError((err instanceof Error ? err.message : '') || 'Failed to run report')
-    } finally {
-      setLoading(false)
+      await window.api.reportBuilderDelete(savedOpen.id)
+      showSuccess('Report deleted')
+      setOpenState({ key: '', title: '' })
+      setSavedReload((n) => n + 1)
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The report could not be deleted')
     }
   }
 
-  // Grouped results
-  const groupedResults = useMemo(() => {
-    if (!groupBy || !results.length) return null
-    const groups: Record<string, ReportResultRow[]> = {}
-    for (const row of results) {
-      const key = row[groupBy] ?? '(None)'
-      if (!groups[key]) groups[key] = []
-      groups[key].push(row)
+  const missing = def
+    ? [...spec.columns.map((c) => c.f), ...spec.filters.map((q) => q.f)].filter(
+        (f) => !def.fields.has(f)
+      ).length
+    : 0
+
+  const print = async (to: (p: ReportPrint) => Promise<string>): Promise<void> => {
+    if (!result || !def || !data) return
+    const usesPolicies = spec.subject === 'policies' || data.can.policies
+    const about = [
+      ...spec.filters.flatMap((q) => {
+        const f = def.fields.get(q.f)
+        return f && isReady(f, q) ? [filterText(f, q)] : []
+      }),
+      ...(spec.picks?.length ? [`${result.count} chosen`] : []),
+      ...(usesPolicies && showsPolicies(def, spec) ? [`Counting ${scopeText(spec.policies)}`] : [])
+    ]
+    setExporting(true)
+    try {
+      await to({
+        title: open.title || `List of ${SUBJECT_LABEL[spec.subject].toLowerCase()}`,
+        about: about.length ? [about.join('; ')] : [],
+        result
+      })
+      showSuccess('Report saved')
+    } catch (e) {
+      if (!(e instanceof SaveCancelledError))
+        showError((e instanceof Error && e.message) || 'The report could not be saved')
+    } finally {
+      setExporting(false)
     }
-    return groups
-  }, [results, groupBy])
+  }
 
-  // Chart data
-  const chartData = useMemo(() => {
-    if (!groupBy || !results.length) return []
-    const groups: Record<string, ReportResultRow[]> = {}
-    for (const row of results) {
-      const key = String(row[groupBy] ?? '(None)')
-      if (!groups[key]) groups[key] = []
-      groups[key].push(row)
-    }
-
-    const metricDef = (CHART_METRICS[dataSource] || []).find((m) => m.value === chartMetric)
-    const field = metricDef?.field
-
-    const items = Object.entries(groups).map(([label, rows]) => {
-      let value = rows.length
-      if (chartMetric === 'sumPremium' || chartMetric === 'sumDefects') {
-        value = rows.reduce((sum, r) => sum + (Number(r[field!]) || 0), 0)
-      } else if (chartMetric === 'avgPremium') {
-        const total = rows.reduce((sum, r) => sum + (Number(r[field!]) || 0), 0)
-        value = rows.length > 0 ? total / rows.length : 0
-      }
-      return { label, value }
-    })
-
-    items.sort((a, b) => b.value - a.value)
-    const maxVal = Math.max(...items.map((i) => i.value), 1)
-    return items.map((i) => ({ ...i, percent: (i.value / maxVal) * 100 }))
-  }, [results, groupBy, chartMetric, dataSource])
-
-  // Pagination
-  const totalPages = Math.max(1, Math.ceil(results.length / ROWS_PER_PAGE))
-  // Click a result column to sort the run's rows (no new query)
-  const [viewSort, setViewSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null)
-  const sortedResults = useMemo(() => {
-    if (!viewSort) return results
-    const { key, dir } = viewSort
-    return [...results].sort((a, b) => {
-      const x = a[key]
-      const y = b[key]
-      if (x == null && y == null) return 0
-      if (x == null) return 1
-      if (y == null) return -1
-      const nx = Number(x)
-      const ny = Number(y)
-      const c =
-        !isNaN(nx) && !isNaN(ny) && String(x).trim() !== '' && String(y).trim() !== ''
-          ? nx - ny
-          : String(x).localeCompare(String(y), undefined, { numeric: true })
-      return dir === 'asc' ? c : -c
-    })
-  }, [results, viewSort])
-  const paginatedResults = useMemo(() => {
-    const start = (currentPage - 1) * ROWS_PER_PAGE
-    return sortedResults.slice(start, start + ROWS_PER_PAGE)
-  }, [sortedResults, currentPage, ROWS_PER_PAGE])
-  const onSortColumn = (key: string): void =>
-    setViewSort((s) =>
-      s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }
+  if (!data || !subjects)
+    return loadError ? (
+      <EmptyState
+        title="The records could not be read"
+        text={loadError}
+        action={
+          <button className="btn-secondary" onClick={() => setReload((n) => n + 1)}>
+            Try again
+          </button>
+        }
+      />
+    ) : (
+      <Spinner label="Reading the records..." />
     )
 
-  // Reset page when results change (adjusted during render, React docs pattern)
-  const [prevResults, setPrevResults] = useState(results)
-  if (prevResults !== results) {
-    setPrevResults(results)
-    setCurrentPage(1)
-  }
-
-  // Save report
-  const handleSave = async (): Promise<void> => {
-    if (!saveName.trim()) {
-      showError('Please enter a report name')
-      return
-    }
-    try {
-      const config: ReportConfig = {
-        columns: Array.from(selectedColumns),
-        filters,
-        groupBy,
-        sortBy,
-        sortDir
-      }
-      await window.api.reportBuilderSave({
-        id: editingReportId || undefined,
-        name: saveName.trim(),
-        description: saveDescription.trim() || null,
-        dataSource,
-        config,
-        isShared: saveShared
-      })
-      showSuccess(editingReportId ? 'Report updated' : 'Report saved')
-      setSaveModalOpen(false)
-      setSaveName('')
-      setSaveDescription('')
-      setSaveShared(false)
-      setEditingReportId(null)
-      loadSavedReports()
-    } catch (err) {
-      showError((err instanceof Error ? err.message : '') || 'Failed to save report')
-    }
-  }
-
-  // Load saved report
-  const loadReport = (report: SavedReport): void => {
-    setDataSource(report.dataSource)
-    // Need to defer setting columns/filters so the data source change effect runs first
-    setTimeout(() => {
-      if (report.config.columns) setSelectedColumns(new Set(report.config.columns))
-      if (report.config.filters) setFilters(report.config.filters)
-      setGroupBy(report.config.groupBy || null)
-      setSortBy(report.config.sortBy || null)
-      setSortDir(report.config.sortDir || 'asc')
-      setEditingReportId(report.id)
-      setSaveName(report.name)
-      setSaveDescription(report.description || '')
-      setSaveShared(report.isShared)
-    }, 50)
-    setSavedDropdownOpen(false)
-  }
-
-  // Delete saved report
-  const deleteReport = async (id: string): Promise<void> => {
-    try {
-      await window.api.reportBuilderDelete(id)
-      showSuccess('Report deleted')
-      loadSavedReports()
-      if (editingReportId === id) setEditingReportId(null)
-    } catch (err) {
-      showError((err instanceof Error ? err.message : '') || 'Failed to delete report')
-    }
-  }
-
-  // Export Excel
-  const exportExcel = async (): Promise<void> => {
-    if (!results.length) return
-    try {
-      const XLSX = await import('xlsx-js-style')
-      const cols = Array.from(selectedColumns)
-      const headers = cols.map((c) => sourceDef.columns.find((d) => d.key === c)?.label || c)
-      const data = sortedResults.map((row) => cols.map((c) => formatCellValue(row[c], c)))
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...data])
-
-      // Auto-width
-      const colWidths = headers.map((h, i) => {
-        let max = h.length
-        for (const row of data) {
-          if (row[i] && row[i].length > max) max = row[i].length
-        }
-        return { wch: Math.min(max + 2, 50) }
-      })
-      ws['!cols'] = colWidths
-
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, sourceDef.label)
-      XLSX.writeFile(wb, `${sourceDef.label}_Report_${new Date().toISOString().split('T')[0]}.xlsx`)
-      showSuccess('Excel exported')
-    } catch (err) {
-      showError((err instanceof Error ? err.message : '') || 'Failed to export Excel')
-    }
-  }
-
-  // Export PDF
-  const exportPdf = async (): Promise<void> => {
-    if (!results.length) return
-    try {
-      const { default: jsPDF } = await import('jspdf')
-      const { default: autoTable } = await import('jspdf-autotable')
-      const settings = await getReportSettings()
-
-      const doc = new jsPDF({ orientation: 'landscape' })
-      const cols = Array.from(selectedColumns)
-      const headers = cols.map((c) => sourceDef.columns.find((d) => d.key === c)?.label || c)
-      const body = sortedResults.map((row) => cols.map((c) => formatCellValue(row[c], c)))
-
-      // Header
-      const primary = settings.primaryColor || [28, 52, 95]
-      doc.setFillColor(primary[0], primary[1], primary[2])
-      doc.rect(0, 0, doc.internal.pageSize.getWidth(), 18, 'F')
-      doc.setTextColor(255, 255, 255)
-      doc.setFontSize(14)
-      doc.setFont('helvetica', 'bold')
-      doc.text(settings.companyName || 'Report', 14, 12)
-      doc.setFontSize(10)
-      doc.setFont('helvetica', 'normal')
-      doc.text(`${sourceDef.label} Report`, doc.internal.pageSize.getWidth() - 14, 12, {
-        align: 'right'
-      })
-
-      // Date + row count
-      doc.setTextColor(100, 100, 100)
-      doc.setFontSize(8)
-      doc.text(`Generated: ${formatDate(new Date())} | Rows: ${results.length}`, 14, 24)
-
-      autoTable(doc, {
-        head: [headers],
-        body,
-        startY: 28,
-        styles: { fontSize: 7, cellPadding: 2 },
-        headStyles: {
-          fillColor: primary,
-          textColor: [255, 255, 255],
-          fontStyle: 'bold'
-        },
-        alternateRowStyles: { fillColor: [245, 247, 250] },
-        margin: { left: 14, right: 14 }
-      })
-
-      // Footer
-      const pageCount = doc.getNumberOfPages()
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i)
-        const pageH = doc.internal.pageSize.getHeight()
-        const pageW = doc.internal.pageSize.getWidth()
-        doc.setFontSize(7)
-        doc.setTextColor(150, 150, 150)
-        doc.text(settings.footerText || '', 14, pageH - 8)
-        doc.text(`Page ${i} of ${pageCount}`, pageW - 14, pageH - 8, { align: 'right' })
-      }
-
-      doc.save(`${sourceDef.label}_Report_${new Date().toISOString().split('T')[0]}.pdf`)
-      showSuccess('PDF exported')
-    } catch (err) {
-      showError((err instanceof Error ? err.message : '') || 'Failed to export PDF')
-    }
-  }
-
-  // ── Styles ──────────────────────────────────────────────────────────────
-
-  const cardStyle: React.CSSProperties = {
-    background: 'var(--bg-card)',
-    border: 'var(--glass-border)',
-    borderRadius: '12px',
-    padding: '16px',
-    marginBottom: '12px'
-  }
-
-  const sectionHeaderStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    cursor: 'pointer',
-    fontSize: '0.8rem',
-    fontWeight: '600',
-    color: 'var(--text-primary)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    marginBottom: '8px',
-    userSelect: 'none'
-  }
-
-  const checkboxLabelStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    fontSize: '0.82rem',
-    color: 'var(--text-primary)',
-    cursor: 'pointer',
-    padding: '3px 0'
-  }
-
-  const selectStyle: React.CSSProperties = { width: '100%' }
-
-  // ── Render ──────────────────────────────────────────────────────────────
+  const subjectTabs = SUBJECTS.filter((s) => subjects[s]).map((s) => ({
+    key: s,
+    label: SUBJECT_LABEL[s]
+  }))
+  const nothing = !result?.columns.length
+  const mayExport = hasPermission('reports:export')
 
   return (
-    <div className="fade-in" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Header Bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          marginBottom: '12px',
-          flexWrap: 'wrap',
-          gap: '12px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
-          {/* Saved Reports Dropdown */}
-          <button
-            className="btn-secondary"
-            onClick={() => setSavedDropdownOpen(!savedDropdownOpen)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '0.82rem',
-              padding: '8px 14px'
-            }}
-          >
-            <FolderOpen size={14} />
-            Saved Reports
-            <ChevronDown size={14} />
-          </button>
-          {savedDropdownOpen && (
-            <>
-              <div
-                style={{ position: 'fixed', inset: 0, zIndex: 99 }}
-                onClick={() => setSavedDropdownOpen(false)}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '100%',
-                  right: 0,
-                  marginTop: '4px',
-                  minWidth: '280px',
-                  maxHeight: '300px',
-                  overflowY: 'auto',
-                  background: 'var(--bg-primary)',
-                  border: 'var(--glass-border)',
-                  borderRadius: '10px',
-                  boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
-                  zIndex: 100,
-                  padding: '4px'
-                }}
-              >
-                {savedReports.length === 0 && (
-                  <div
-                    style={{
-                      padding: '16px',
-                      textAlign: 'center',
-                      color: 'var(--text-secondary)',
-                      fontSize: '0.82rem'
-                    }}
-                  >
-                    No saved reports yet
-                  </div>
-                )}
-                {savedReports.map((r) => (
-                  <div
-                    key={r.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      transition: 'background 0.15s'
-                    }}
-                    onMouseEnter={(e) =>
-                      (e.currentTarget.style.background = 'var(--bg-card-hover)')
-                    }
-                    onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                  >
-                    <div style={{ flex: 1, minWidth: 0 }} onClick={() => loadReport(r)}>
-                      <div
-                        style={{
-                          fontSize: '0.85rem',
-                          fontWeight: '600',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                      >
-                        {r.name}
-                        {r.isShared && (
-                          <Share2 size={11} style={{ marginLeft: '6px', opacity: 0.5 }} />
-                        )}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                        {DATA_SOURCES[r.dataSource]?.label || r.dataSource}
-                        {r.description ? ` — ${r.description}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        deleteReport(r.id)
-                      }}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--danger)',
-                        cursor: 'pointer',
-                        padding: '4px',
-                        borderRadius: '4px',
-                        display: 'flex'
-                      }}
-                      title="Delete report"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          <button
-            className="btn-secondary"
-            onClick={() => {
-              setEditingReportId(null)
-              setSaveName('')
-              setSaveDescription('')
-              setSaveShared(false)
-              setSaveModalOpen(true)
-            }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '0.82rem',
-              padding: '8px 14px'
-            }}
-          >
-            <Save size={14} />
-            Save Report
-          </button>
-        </div>
-      </div>
-
-      {/* Main Layout */}
-      <div style={{ display: 'flex', gap: '16px', flex: 1, minHeight: 0 }}>
-        {/* Config Panel */}
-        <div
-          style={{
-            width: '280px',
-            flexShrink: 0,
-            overflowY: 'auto',
-            maxHeight: 'calc(100vh - 220px)',
-            paddingRight: '4px'
-          }}
+    <div className="rb">
+      <div className="rb-top">
+        <select
+          value={open.key}
+          onChange={(e) => pick(e.target.value)}
+          aria-label="Open a report"
+          className="rb-open"
         >
-          {/* Run Button */}
-          <button
-            className="btn-primary"
-            onClick={runReport}
-            disabled={loading || selectedColumns.size === 0}
-            style={{
-              position: 'sticky',
-              top: 0,
-              zIndex: 2,
-              marginBottom: '12px',
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              padding: '10px',
-              fontSize: '0.9rem',
-              opacity: loading || selectedColumns.size === 0 ? 0.6 : 1
-            }}
-          >
-            <Play size={16} />
-            {loading ? 'Running...' : 'Run Report'}
-          </button>
-          {/* Data Source */}
-          <div style={cardStyle}>
-            <div style={{ ...sectionHeaderStyle, marginBottom: '10px' }}>
-              <Database size={14} style={{ color: 'var(--accent-primary)' }} />
-              Data Source
-            </div>
-            <select
-              value={dataSource}
-              onChange={(e) => setDataSource(e.target.value)}
-              style={selectStyle}
-            >
-              {Object.entries(DATA_SOURCES).map(([key, def]) => (
-                <option key={key} value={key}>
-                  {def.label}
+          <option value="" disabled>
+            Open a report...
+          </option>
+          {openable.length > 0 && (
+            <optgroup label="Saved">
+              {openable.map((r) => (
+                <option key={r.id} value={`s:${r.id}`}>
+                  {r.name}
+                  {r.createdBy !== user?.id ? ' (shared)' : ''}
                 </option>
               ))}
-            </select>
-          </div>
-
-          {/* Columns */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle} onClick={() => toggleSection('columns')}>
-              {collapsedSections.has('columns') ? (
-                <ChevronRight size={14} />
-              ) : (
-                <ChevronDown size={14} />
-              )}
-              <Columns3 size={14} style={{ color: 'var(--accent-primary)' }} />
-              Columns
-              <Badge tone="accent" style={{ marginLeft: 'auto' }}>
-                {selectedColumns.size}/{sourceDef.columns.length}
-              </Badge>
-            </div>
-            {!collapsedSections.has('columns') && (
-              <>
-                <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
-                  <button
-                    onClick={selectAllColumns}
-                    style={{
-                      fontSize: '0.7rem',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--input-border)',
-                      background: 'transparent',
-                      color: 'var(--accent-primary)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    All
-                  </button>
-                  <button
-                    onClick={deselectAllColumns}
-                    style={{
-                      fontSize: '0.7rem',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--input-border)',
-                      background: 'transparent',
-                      color: 'var(--text-secondary)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    None
-                  </button>
-                </div>
-                {sourceDef.columns.map((col) => (
-                  <label key={col.key} style={checkboxLabelStyle}>
-                    <input
-                      type="checkbox"
-                      checked={selectedColumns.has(col.key)}
-                      onChange={() => toggleColumn(col.key)}
-                      style={{ accentColor: 'var(--accent-primary)' }}
-                    />
-                    {col.label}
-                  </label>
-                ))}
-              </>
-            )}
-          </div>
-
-          {/* Filters */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle} onClick={() => toggleSection('filters')}>
-              {collapsedSections.has('filters') ? (
-                <ChevronRight size={14} />
-              ) : (
-                <ChevronDown size={14} />
-              )}
-              <Filter size={14} style={{ color: 'var(--accent-primary)' }} />
-              Filters
-            </div>
-            {!collapsedSections.has('filters') && (
-              <div className="form-grid">
-                {sourceDef.filters.map((f) => (
-                  <Field key={f.key} label={f.label}>
-                    {f.type === 'select' && (
-                      <select
-                        value={filters[f.key] || 'all'}
-                        onChange={(e) => updateFilter(f.key, e.target.value)}
-                      >
-                        {(f.options || dynamicOptions[f.key] || []).map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    {f.type === 'text' && (
-                      <input
-                        type="text"
-                        value={filters[f.key] || ''}
-                        onChange={(e) => updateFilter(f.key, e.target.value)}
-                        placeholder={f.placeholder || 'Search...'}
-                      />
-                    )}
-                    {f.type === 'date' && (
-                      <DateInput
-                        value={filters[f.key] || ''}
-                        onChange={(e) => updateFilter(f.key, e.target.value)}
-                      />
-                    )}
-                    {f.type === 'number' && (
-                      <input
-                        type="number"
-                        min={0}
-                        value={filters[f.key] || ''}
-                        onChange={(e) => updateFilter(f.key, e.target.value)}
-                        placeholder={f.placeholder}
-                      />
-                    )}
-                  </Field>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Group By */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle} onClick={() => toggleSection('grouping')}>
-              {collapsedSections.has('grouping') ? (
-                <ChevronRight size={14} />
-              ) : (
-                <ChevronDown size={14} />
-              )}
-              <Layers size={14} style={{ color: 'var(--accent-primary)' }} />
-              Group By
-            </div>
-            {!collapsedSections.has('grouping') && (
-              <select
-                value={groupBy || ''}
-                onChange={(e) => setGroupBy(e.target.value || null)}
-                style={selectStyle}
-              >
-                <option value="">No grouping</option>
-                {sourceDef.groupBy.map((g) => (
-                  <option key={g.key} value={g.key}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
-          {/* Sort */}
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle} onClick={() => toggleSection('sort')}>
-              {collapsedSections.has('sort') ? (
-                <ChevronRight size={14} />
-              ) : (
-                <ChevronDown size={14} />
-              )}
-              <ArrowUpDown size={14} style={{ color: 'var(--accent-primary)' }} />
-              Sort
-            </div>
-            {!collapsedSections.has('sort') && (
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <select
-                  value={sortBy || ''}
-                  onChange={(e) => setSortBy(e.target.value || null)}
-                  style={{ ...selectStyle, flex: 1 }}
-                >
-                  <option value="">Default</option>
-                  {sourceDef.columns
-                    .filter((c) => selectedColumns.has(c.key))
-                    .map((c) => (
-                      <option key={c.key} value={c.key}>
-                        {c.label}
-                      </option>
-                    ))}
-                </select>
-                <button
-                  className="btn-secondary"
-                  onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                  style={{ padding: '6px 10px', fontSize: '0.75rem', whiteSpace: 'nowrap' }}
-                >
-                  {sortDir === 'asc' ? 'A-Z' : 'Z-A'}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Results Panel */}
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            background: 'var(--bg-card)',
-            border: 'var(--glass-border)',
-            borderRadius: '12px',
-            overflow: 'hidden'
-          }}
-        >
-          {/* Results Header */}
-          <div
-            style={{
-              padding: '12px 16px',
-              borderBottom: '1px solid var(--table-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '8px'
-            }}
+            </optgroup>
+          )}
+          <optgroup label="Ready-made">
+            {PRESETS.map((p) => (
+              <option key={p.id} value={`p:${p.id}`}>
+                {p.label}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+        {mayChange && (
+          <button
+            className="btn-ghost btn-icon"
+            onClick={() => void removeSaved()}
+            title="Delete this saved report"
+            aria-label="Delete this saved report"
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '0.85rem', fontWeight: '600' }}>Results</span>
-              {hasRun && (
-                <Badge tone="accent">
-                  {results.length > ROWS_PER_PAGE && !groupBy
-                    ? `Showing ${(currentPage - 1) * ROWS_PER_PAGE + 1}-${Math.min(currentPage * ROWS_PER_PAGE, results.length)} of ${results.length} rows`
-                    : `${results.length} rows`}
-                </Badge>
-              )}
-              {groupBy && hasRun && (
-                <Badge tone="violet">
-                  Grouped by: {sourceDef.groupBy.find((g) => g.key === groupBy)?.label || groupBy}
-                </Badge>
-              )}
-            </div>
-            {hasRun && results.length > 0 && (
-              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                {/* View mode toggle */}
-                <SegmentedControl
-                  items={[
-                    { key: 'table', label: 'Table' },
-                    { key: 'chart', label: 'Chart' }
-                  ]}
-                  value={viewMode}
-                  onChange={setViewMode}
-                />
-
-                {/* Chart metric selector */}
-                {viewMode === 'chart' && groupBy && (
-                  <select
-                    value={chartMetric}
-                    onChange={(e) => setChartMetric(e.target.value as typeof chartMetric)}
-                    style={{ padding: '6px 8px', fontSize: '0.8rem' }}
-                  >
-                    {(CHART_METRICS[dataSource] || [{ value: 'count', label: 'Count' }]).map(
-                      (m) => (
-                        <option key={m.value} value={m.value}>
-                          {m.label}
-                        </option>
-                      )
-                    )}
-                  </select>
-                )}
-
-                <button
-                  className="btn-secondary"
-                  onClick={exportExcel}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    fontSize: '0.78rem',
-                    padding: '6px 12px'
-                  }}
-                >
-                  <FileSpreadsheet size={13} />
-                  Excel
-                </button>
-                <button
-                  className="btn-secondary"
-                  onClick={exportPdf}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '5px',
-                    fontSize: '0.78rem',
-                    padding: '6px 12px'
-                  }}
-                >
-                  <FileText size={13} />
-                  PDF
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Table Container */}
-          <div style={{ flex: 1, overflowY: 'auto', overflowX: 'auto' }}>
-            {!hasRun && (
-              <EmptyState
-                icon={<Database size={48} />}
-                title="No report generated yet"
-                text="Configure your data source, columns, and filters, then click Run Report"
-              />
-            )}
-
-            {hasRun && results.length === 0 && (
-              <EmptyState
-                icon={<Filter size={48} />}
-                title="No results found"
-                text="Try adjusting your filters or selecting different columns"
-              />
-            )}
-
-            {/* Chart View */}
-            {hasRun && results.length > 0 && viewMode === 'chart' && groupBy && (
-              <div style={{ padding: '20px 24px' }}>
-                <h4
-                  style={{
-                    fontSize: '0.85rem',
-                    fontWeight: '600',
-                    marginBottom: '16px',
-                    color: 'var(--text-primary)'
-                  }}
-                >
-                  {sourceDef.groupBy.find((g) => g.key === groupBy)?.label || groupBy} -{' '}
-                  {(CHART_METRICS[dataSource] || []).find((m) => m.value === chartMetric)?.label ||
-                    'Count'}
-                </h4>
-                {chartData.map((item) => (
-                  <div
-                    key={item.label}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '12px',
-                      marginBottom: '8px'
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: '200px',
-                        fontSize: '0.85rem',
-                        textAlign: 'right',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        color: 'var(--text-primary)',
-                        flexShrink: 0
-                      }}
-                      title={item.label}
-                    >
-                      {item.label}
-                    </span>
-                    <div
-                      style={{
-                        flex: 1,
-                        height: '24px',
-                        background: 'var(--table-border)',
-                        borderRadius: '4px',
-                        overflow: 'hidden'
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${item.percent}%`,
-                          height: '100%',
-                          background: 'var(--accent-primary)',
-                          borderRadius: '4px',
-                          transition: 'width 0.3s ease'
-                        }}
-                      />
-                    </div>
-                    <span
-                      style={{
-                        width: '80px',
-                        fontSize: '0.85rem',
-                        fontWeight: 600,
-                        color: 'var(--text-primary)',
-                        flexShrink: 0
-                      }}
-                    >
-                      {chartMetric === 'count'
-                        ? item.value
-                        : item.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                    </span>
-                  </div>
-                ))}
-                {chartData.length === 0 && (
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                    No data to chart. Select a Group By field to see chart data.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {hasRun && results.length > 0 && viewMode === 'chart' && !groupBy && (
-              <EmptyState
-                icon={<Layers size={48} />}
-                title="No grouping selected"
-                text="Select a Group By field in the sidebar to generate a chart"
-              />
-            )}
-
-            {/* Table View */}
-            {hasRun && results.length > 0 && viewMode === 'table' && !groupedResults && (
-              <>
-                <ResultsTable
-                  columns={sourceDef.columns.filter((c) => selectedColumns.has(c.key))}
-                  rows={paginatedResults}
-                  sort={viewSort}
-                  onSort={onSortColumn}
-                />
-                {totalPages > 1 && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 16px',
-                      borderTop: '1px solid var(--table-border)',
-                      fontSize: '0.8rem',
-                      color: 'var(--text-secondary)',
-                      flexShrink: 0
-                    }}
-                  >
-                    <span>
-                      Showing {(currentPage - 1) * ROWS_PER_PAGE + 1}-
-                      {Math.min(currentPage * ROWS_PER_PAGE, results.length)} of {results.length}{' '}
-                      results
-                    </span>
-                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                      <button
-                        onClick={() => setCurrentPage(1)}
-                        disabled={currentPage === 1}
-                        className="btn-secondary"
-                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
-                      >
-                        <ChevronsLeft size={14} />
-                      </button>
-                      <button
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
-                        className="btn-secondary"
-                        style={{ padding: '5px' }}
-                      >
-                        <ChevronLeft size={14} />
-                      </button>
-                      <span
-                        style={{ padding: '0 8px', fontWeight: 600, color: 'var(--text-primary)' }}
-                      >
-                        {currentPage} / {totalPages}
-                      </span>
-                      <button
-                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                        disabled={currentPage >= totalPages}
-                        className="btn-secondary"
-                        style={{ padding: '5px' }}
-                      >
-                        <ChevronRight size={14} />
-                      </button>
-                      <button
-                        onClick={() => setCurrentPage(totalPages)}
-                        disabled={currentPage >= totalPages}
-                        className="btn-secondary"
-                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
-                      >
-                        <ChevronsRight size={14} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            {hasRun && results.length > 0 && viewMode === 'table' && groupedResults && (
-              <div>
-                {Object.entries(groupedResults).map(([group, rows]) => (
-                  <div key={group}>
-                    <div
-                      style={{
-                        padding: '8px 16px',
-                        background: 'var(--table-header-bg)',
-                        borderBottom: '1px solid var(--table-border)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px'
-                      }}
-                    >
-                      <span style={{ fontWeight: '600', fontSize: '0.85rem' }}>{group}</span>
-                      <Badge tone="accent">{rows.length}</Badge>
-                    </div>
-                    <ResultsTable
-                      columns={sourceDef.columns.filter((c) => selectedColumns.has(c.key))}
-                      rows={rows}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+            <Trash2 size={15} />
+          </button>
+        )}
+        <button
+          className="btn-ghost btn-icon"
+          onClick={() => {
+            setLoading(true)
+            setReload((n) => n + 1)
+          }}
+          disabled={loading}
+          title="Read the records again"
+          aria-label="Read the records again"
+        >
+          <RefreshCw size={15} />
+        </button>
+        <div className="rb-actions">
+          <button className="btn-secondary" onClick={() => setSaving(true)} disabled={nothing}>
+            <Save size={15} /> Save
+          </button>
+          {mayExport && (
+            <>
+              <button
+                className="btn-secondary"
+                onClick={() => void print(exportExcel)}
+                disabled={nothing || exporting}
+              >
+                <FileSpreadsheet size={15} /> Excel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => void print(exportPdf)}
+                disabled={nothing || exporting}
+              >
+                <FileText size={15} /> PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Save Modal */}
-      {saveModalOpen && (
-        <Modal
-          title={editingReportId ? 'Update Report' : 'Save Report'}
-          icon={<Save size={18} />}
-          onClose={() => setSaveModalOpen(false)}
-          width={400}
-          closeOnOverlay={false}
-          footer={
-            <>
-              <button className="btn-secondary" onClick={() => setSaveModalOpen(false)}>
-                Cancel
-              </button>
-              <button className="btn-primary" onClick={handleSave}>
-                <Save size={14} />
-                {editingReportId ? 'Update' : 'Save'}
-              </button>
-            </>
-          }
-        >
-          <div className="form-grid">
-            <Field label="Report name" required span="all">
-              <input
-                type="text"
-                value={saveName}
-                onChange={(e) => setSaveName(e.target.value)}
-                placeholder="e.g. Active Vessels by Fleet"
-                autoFocus
+      <div className="rb-subject">
+        <span className="rb-label">A list of</span>
+        <SegmentedControl
+          items={subjectTabs}
+          value={spec.subject}
+          onChange={(s) => show(startReport(s), { key: '', title: '' })}
+        />
+        <button type="button" className="btn-ghost btn-sm" onClick={onOtherLists}>
+          Quotations, surveys, documents...
+        </button>
+      </div>
+
+      {note && <p className="rb-note">{note}</p>}
+      {missing > 0 && (
+        <p className="rb-note">
+          {missing === 1 ? 'One part' : `${missing} parts`} of this report cannot be shown: you may
+          not have access to it, or it no longer exists.
+        </p>
+      )}
+
+      {!def || !result ? (
+        <EmptyState
+          title="You do not have access to this list"
+          text="Choose another one above, or ask an administrator."
+        />
+      ) : (
+        <div className="rb-body">
+          <FieldPanel
+            key={spec.subject}
+            def={def}
+            columns={spec.columns}
+            onToggle={(id) =>
+              setSpecState((s) => ({
+                ...s,
+                columns: s.columns.some((c) => c.f === id)
+                  ? s.columns.filter((c) => c.f !== id)
+                  : [...s.columns, { f: id }]
+              }))
+            }
+          />
+          <div className="rb-main">
+            <div className="rb-setup">
+              <ColumnRow
+                def={def}
+                columns={spec.columns}
+                onChange={(columns) => change({ columns })}
               />
-            </Field>
-            <Field label="Description" span="all">
-              <input
-                type="text"
-                value={saveDescription}
-                onChange={(e) => setSaveDescription(e.target.value)}
-                placeholder="Optional description"
+              <div className="rb-row">
+                <span className="rb-label">Which ones</span>
+                <MultiSelect
+                  options={
+                    spec.picks?.length
+                      ? [
+                          ...def.rows,
+                          ...def.allRows.filter(
+                            (r) => spec.picks?.includes(r.id) && !def.rows.includes(r)
+                          )
+                        ]
+                      : def.rows
+                  }
+                  getKey={(r) => r.id}
+                  getLabel={def.name}
+                  getDetail={def.detail}
+                  selected={spec.picks || []}
+                  onChange={(picks) => change({ picks })}
+                  placeholder={`All ${SUBJECT_LABEL[spec.subject].toLowerCase()}`}
+                  summary={(t) => `${t.length} chosen`}
+                  aria-label={`Choose ${SUBJECT_LABEL[spec.subject].toLowerCase()}`}
+                  allNone
+                  listMinWidth={320}
+                  style={{ width: 170 }}
+                />
+                {spec.subject !== 'policies' && (
+                  <select
+                    value={spec.vessels}
+                    onChange={(e) => change({ vessels: e.target.value as 'active' | 'all' })}
+                    aria-label="Which vessels count"
+                  >
+                    <option value="active">Active vessels</option>
+                    <option value="all">All vessels</option>
+                  </select>
+                )}
+                {data.can.policies && (
+                  <select
+                    value={spec.policies}
+                    onChange={(e) => change({ policies: e.target.value })}
+                    aria-label="Which policies count"
+                    title="Which policies are listed and added up"
+                  >
+                    <option value="force">Policies in force today</option>
+                    <option value="active">Policies marked active</option>
+                    {years.map((y) => (
+                      <option key={y} value={`y:${y}`}>
+                        Policies started in {y}
+                      </option>
+                    ))}
+                    <option value="all">Every policy</option>
+                  </select>
+                )}
+                {spec.filters.map((q, i) => {
+                  const f = def.fields.get(q.f)
+                  return (
+                    f && (
+                      <FilterChip
+                        key={`${i}-${q.f}`}
+                        def={def}
+                        field={f}
+                        filter={q}
+                        onChange={(next) =>
+                          change({ filters: spec.filters.map((x, n) => (n === i ? next : x)) })
+                        }
+                        onRemove={() => change({ filters: spec.filters.filter((_, n) => n !== i) })}
+                      />
+                    )
+                  )
+                })}
+                <Combobox<Field>
+                  options={[...def.fields.values()]}
+                  getKey={(f) => f.id}
+                  getLabel={(f) => f.label}
+                  getDetail={(f) => f.group}
+                  maxResults={200}
+                  clearOnSelect
+                  onSelect={(f) =>
+                    change({ filters: [...spec.filters, { f: f.id, op: opsOf(f)[0] }] })
+                  }
+                  placeholder="+ Add a filter"
+                  aria-label="Add a filter"
+                  listMinWidth={340}
+                  style={{ width: 150 }}
+                />
+              </div>
+              <div className="rb-row">
+                <span className="rb-label">Group by</span>
+                <select
+                  value={spec.group || ''}
+                  onChange={(e) => change({ group: e.target.value || null })}
+                  aria-label="Group by"
+                >
+                  <option value="">No groups</option>
+                  {groupsOf(def, canGroup).map(([g, fields]) => (
+                    <optgroup key={g} label={g}>
+                      {fields
+                        .filter((f) => f.id !== def.nameField)
+                        .map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                            {f.type === 'date' ? ' (by month)' : ''}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+                {spec.group && (
+                  <label className="rb-check">
+                    <input
+                      type="checkbox"
+                      checked={!!spec.totalsOnly}
+                      onChange={(e) => change({ totalsOnly: e.target.checked })}
+                    />
+                    Only the totals
+                  </label>
+                )}
+                <span className="rb-hint">
+                  {result.totalLabel === 'Total'
+                    ? `${result.count} groups`
+                    : result.counted(result.count)}
+                  . Click a column title to sort.
+                </span>
+              </div>
+            </div>
+            {doubled.length > 0 && showsPolicies(def, spec) && (
+              <p
+                className="rb-note"
+                title={doubled.map((d) => `${d.vessel} (${d.cover})`).join(', ')}
+              >
+                {doubled.length === 1 ? 'One vessel has' : `${doubled.length} vessels have`} two
+                policies of the same cover in force today, both are counted:{' '}
+                {doubled
+                  .slice(0, 5)
+                  .map((d) => `${d.vessel} (${d.cover})`)
+                  .join(', ')}
+                {doubled.length > 5 ? '...' : ''}
+              </p>
+            )}
+            {nothing ? (
+              <EmptyState title="No columns yet" text="Click the fields you want on the left." />
+            ) : (
+              <ResultTable
+                result={result}
+                spec={spec}
+                limit={limit}
+                onMore={() => setLimit((n) => n + 5 * PAGE)}
+                onSort={(f) =>
+                  change({
+                    sort: { f, dir: spec.sort?.f === f ? ((-spec.sort.dir || 1) as 1 | -1) : 1 }
+                  })
+                }
               />
-            </Field>
-            <label style={{ ...checkboxLabelStyle, gridColumn: '1 / -1' }}>
-              <input
-                type="checkbox"
-                checked={saveShared}
-                onChange={(e) => setSaveShared(e.target.checked)}
-                style={{ accentColor: 'var(--accent-primary)' }}
-              />
-              <Share2 size={14} />
-              Share with all users
-            </label>
+            )}
           </div>
-        </Modal>
+        </div>
+      )}
+
+      {saving && (
+        <SaveReport
+          spec={spec}
+          current={mayChange ? savedOpen : undefined}
+          suggested={open.title}
+          onClose={() => setSaving(false)}
+          onSaved={(id, name) => {
+            setSaving(false)
+            setNote('')
+            setOpenState({ key: `s:${id}`, title: name })
+            setSavedReload((n) => n + 1)
+          }}
+        />
       )}
     </div>
   )
 }
 
-// ── Results Table Sub-Component ──────────────────────────────────────────
-
-function statusTone(val: unknown): 'success' | 'warning' | 'danger' | 'accent' {
-  if (val === 'active' || val === 'Closed' || val === 'completed') return 'success'
-  if (val === 'draft' || val === 'pending' || val === 'Open') return 'warning'
-  if (val === 'inactive' || val === 'cancelled' || val === 'superseded') return 'danger'
-  return 'accent'
+/** Does the report show, filter on or list anything that depends on which policies count? */
+function showsPolicies(def: SubjectDef, spec: ReportSpec): boolean {
+  if (def.subject === 'policies') return true
+  const ids = [...spec.columns.map((c) => c.f), ...spec.filters.map((q) => q.f), spec.group || '']
+  return ids.some((id) => {
+    const link = def.fields.get(id)?.link || ''
+    return /^(p-|c-)/.test(id) || /policies$/.test(link) || (id.startsWith('b-') && !!link)
+      ? true
+      : def.fields.get(id)?.sum === true && def.fields.get(id)?.type === 'money'
+  })
 }
 
-function ResultsTable({
+function groupsOf(def: SubjectDef, keep: (f: Field) => boolean): [string, Field[]][] {
+  const m = new Map<string, Field[]>()
+  for (const f of def.fields.values()) if (keep(f)) m.set(f.group, [...(m.get(f.group) || []), f])
+  return [...m]
+}
+
+// ── Fields to add ──
+
+function FieldPanel({
+  def,
   columns,
-  rows,
-  sort,
+  onToggle
+}: {
+  def: SubjectDef
+  columns: ReportColumn[]
+  onToggle: (id: string) => void
+}): React.JSX.Element {
+  const [find, setFind] = useState('')
+  const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const groups = groupsOf(def, (f) => {
+    const hay = `${f.label} ${f.group}`.toLowerCase()
+    return words.every((w) => hay.includes(w))
+  })
+  const [opened, setOpened] = useState<Set<string>>(
+    () => new Set([groups[0]?.[0], ...columns.map((c) => def.fields.get(c.f)?.group || '')])
+  )
+  const on = new Set(columns.map((c) => c.f))
+  return (
+    <aside className="rb-fields">
+      <h3>Add columns</h3>
+      <input
+        type="text"
+        value={find}
+        onChange={(e) => setFind(e.target.value)}
+        placeholder="Search fields"
+        aria-label="Search fields"
+      />
+      <div className="rb-field-list">
+        {groups.length === 0 && <p className="rb-hint">No field with that name.</p>}
+        {groups.map(([group, fields]) => {
+          const isOpen = words.length > 0 || opened.has(group)
+          const used = fields.filter((f) => on.has(f.id)).length
+          return (
+            <div key={group}>
+              <button
+                type="button"
+                className="rb-group"
+                aria-expanded={isOpen}
+                onClick={() =>
+                  setOpened((o) => {
+                    const n = new Set(o)
+                    if (!n.delete(group)) n.add(group)
+                    return n
+                  })
+                }
+              >
+                {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>{group}</span>
+                {used > 0 && <span className="multi-select-count">{used}</span>}
+              </button>
+              {isOpen &&
+                fields.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`rb-field${on.has(f.id) ? ' on' : ''}`}
+                    aria-pressed={on.has(f.id)}
+                    onClick={() => onToggle(f.id)}
+                  >
+                    <span>{f.label}</span>
+                    {on.has(f.id) ? <X size={13} /> : <Plus size={13} />}
+                  </button>
+                ))}
+            </div>
+          )
+        })}
+      </div>
+    </aside>
+  )
+}
+
+// ── Columns: order, name, how lists are shown ──
+
+function ColumnRow({
+  def,
+  columns,
+  onChange
+}: {
+  def: SubjectDef
+  columns: ReportColumn[]
+  onChange: (c: ReportColumn[]) => void
+}): React.JSX.Element {
+  const [renaming, setRenaming] = useState<number | null>(null)
+  const sort = useDragSort(
+    columns.length,
+    (from, to) => {
+      setRenaming(null)
+      onChange(moveInArray(columns, from, to))
+    },
+    { horizontal: true }
+  )
+  const set = (i: number, part: Partial<ReportColumn>): void =>
+    onChange(columns.map((c, n) => (n === i ? { ...c, ...part } : c)))
+  return (
+    <div className="rb-row">
+      <span className="rb-label">Columns</span>
+      {columns.length === 0 && <span className="rb-hint">None yet</span>}
+      {columns.map((c, i) => {
+        const f = def.fields.get(c.f)
+        if (!f) return null
+        const label = c.label || f.label
+        const row = sort.rowProps(i)
+        return (
+          <span key={c.f} {...row} className={`rb-chip ${row.className}`}>
+            <DragHandle {...sort.handleProps(i, `Move ${label}`)} />
+            {renaming === i ? (
+              <input
+                autoFocus
+                defaultValue={label}
+                aria-label={`New name for ${f.label}`}
+                maxLength={60}
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                  if (e.key === 'Escape') setRenaming(null)
+                }}
+                onBlur={(e) => {
+                  const t = e.target.value.trim()
+                  set(i, { label: t && t !== f.label ? t : undefined })
+                  setRenaming(null)
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="rb-name"
+                title={`${f.group}. Click to rename`}
+                onClick={() => setRenaming(i)}
+              >
+                {label}
+              </button>
+            )}
+            {f.link && !f.sum && (
+              <select
+                value={c.mode || 'list'}
+                onChange={(e) => set(i, { mode: e.target.value as ReportColumn['mode'] })}
+                aria-label={`How to show ${label}`}
+              >
+                <option value="list">in one cell</option>
+                <option value="lines">one line each</option>
+                <option value="count">how many</option>
+              </select>
+            )}
+            <button
+              type="button"
+              className="rb-x"
+              aria-label={`Remove ${label}`}
+              onClick={() => onChange(columns.filter((_, n) => n !== i))}
+            >
+              <X size={13} />
+            </button>
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── One filter ──
+
+function FilterChip({
+  def,
+  field,
+  filter,
+  onChange,
+  onRemove
+}: {
+  def: SubjectDef
+  field: Field
+  filter: ReportFilter
+  onChange: (q: ReportFilter) => void
+  onRemove: () => void
+}): React.JSX.Element {
+  const { op } = filter
+  const isIn = op === 'in' || op === 'nin'
+  const values = useMemo(() => (isIn ? valuesOf(def, field) : []), [def, field, isIn])
+  // A chosen value nobody has any more stays visible, so it can be unticked
+  const options = [...new Set([...values, ...(isIn ? filter.vs || [] : [])])]
+  const date = field.type === 'date' && (op === 'gt' || op === 'lt' || op === 'between')
+  const box = (key: 'v' | 'v2', label: string): React.JSX.Element =>
+    date ? (
+      <DateInput
+        value={filter[key] || ''}
+        onChange={(e) => onChange({ ...filter, [key]: e.target.value })}
+        aria-label={`${field.label} ${label}`}
+      />
+    ) : (
+      <input
+        type="text"
+        value={filter[key] || ''}
+        onChange={(e) => onChange({ ...filter, [key]: e.target.value })}
+        aria-label={`${field.label} ${label}`}
+        className={op === 'has' || op === 'nhas' ? '' : 'rb-short'}
+      />
+    )
+  return (
+    <span className="rb-chip rb-filter">
+      <span className="rb-name" title={field.group}>
+        {field.label}
+      </span>
+      <select
+        value={op}
+        onChange={(e) => onChange({ f: filter.f, op: e.target.value as FilterOp })}
+        aria-label={`Condition for ${field.label}`}
+      >
+        {opsOf(field).map((o) => (
+          <option key={o} value={o}>
+            {opLabel(field, o)}
+          </option>
+        ))}
+      </select>
+      {isIn && (
+        <MultiSelect
+          options={options}
+          getKey={(v) => v}
+          getLabel={(v) => v}
+          selected={filter.vs || []}
+          onChange={(vs) => onChange({ ...filter, vs })}
+          placeholder="Choose..."
+          aria-label={`Values of ${field.label}`}
+          listMinWidth={260}
+          style={{ width: 170 }}
+        />
+      )}
+      {!isIn && op !== 'empty' && op !== 'filled' && box('v', op === 'between' ? 'from' : 'value')}
+      {op === 'between' && (
+        <>
+          <span className="rb-hint">and</span>
+          {box('v2', 'to')}
+        </>
+      )}
+      <button
+        type="button"
+        className="rb-x"
+        aria-label={`Remove the filter ${field.label}`}
+        onClick={onRemove}
+      >
+        <X size={13} />
+      </button>
+    </span>
+  )
+}
+
+// ── The list ──
+
+function ResultTable({
+  result,
+  spec,
+  limit,
+  onMore,
   onSort
 }: {
-  columns: ColumnDef[]
-  rows: ReportResultRow[]
-  sort?: { key: string; dir: 'asc' | 'desc' } | null
-  onSort?: (key: string) => void
+  result: ReturnType<typeof run>
+  spec: ReportSpec
+  limit: number
+  onMore: () => void
+  onSort: (field: string) => void
 }): React.JSX.Element {
-  const { theme } = useTheme()
-  const isLight = theme === 'light' || theme === 'aurora'
-  return (
-    <table className="data-table">
-      <thead>
-        <tr>
-          {columns.map((col) => (
-            <th
-              key={col.key}
-              onClick={onSort ? () => onSort(col.key) : undefined}
-              style={onSort ? { cursor: 'pointer', whiteSpace: 'nowrap' } : undefined}
-              aria-sort={
-                sort?.key === col.key
-                  ? sort.dir === 'asc'
-                    ? 'ascending'
-                    : 'descending'
-                  : undefined
-              }
-            >
-              {col.label}
-              {sort?.key === col.key && (sort.dir === 'asc' ? ' ▲' : ' ▼')}
-            </th>
-          ))}
+  const { columns, groups, grouped } = result
+  const cls = (i: number): string | undefined => (columns[i].figure ? 'num' : undefined)
+  const totalCells = (label: string, list: Total[]): React.JSX.Element[] =>
+    columns.map((c, i) => (
+      <td key={i} className={cls(i)}>
+        {i === 0 && <div>{label}</div>}
+        {totalText(c.field, list[i]).map((t) => (
+          <div key={t}>{t}</div>
+        ))}
+      </td>
+    ))
+  const lines = result.counted
+
+  const rows: React.JSX.Element[] = []
+  let shown = 0
+  groups.forEach((g, gi) => {
+    if (shown >= limit) return
+    if (grouped)
+      rows.push(
+        <tr key={`g${gi}`} className="rb-group-row">
+          <td colSpan={columns.length}>
+            {result.groupLabel}: {g.label}
+          </td>
         </tr>
-      </thead>
-      <tbody>
-        {rows.map((row, i) => (
-          <tr key={i}>
-            {columns.map((col) => {
-              const val = row[col.key]
-              // daysUntilExpiry color coding
-              if (col.key === 'daysUntilExpiry' && val !== null && val !== undefined) {
-                const n = Number(val)
-                return (
-                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
-                    {n < 0 ? (
-                      <Badge tone="danger">{Math.abs(n)}d overdue</Badge>
-                    ) : n < 30 ? (
-                      <Badge tone="warning">{n}d</Badge>
-                    ) : n < 60 ? (
-                      <Badge color={isLight ? '#92700c' : '#ffcc00'}>{n}d</Badge>
-                    ) : (
-                      <Badge tone="success">{n}d</Badge>
-                    )}
-                  </td>
-                )
-              }
-              // fileStatus badge
-              if (col.key === 'fileStatus') {
-                return (
-                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
-                    <Badge tone={val === 'Linked' ? 'success' : 'danger'}>{val || ''}</Badge>
-                  </td>
-                )
-              }
-              // requirement badge
-              if (col.key === 'requirement') {
-                return (
-                  <td key={col.key} style={{ whiteSpace: 'nowrap' }}>
-                    <Badge tone={val === 'Mandatory' ? 'warning' : 'accent'}>{val || ''}</Badge>
-                  </td>
-                )
-              }
+      )
+    for (const r of g.rows) {
+      if (shown >= limit) return
+      shown++
+      linesOf(columns, r).forEach((line, n, all) =>
+        rows.push(
+          <tr
+            key={`${gi}-${r.id}-${n}`}
+            className={`${n < all.length - 1 ? 'rb-open-line' : ''}${n ? ' rb-next-line' : ''}`}
+          >
+            {columns.map((c, i) => {
+              const at = line[i]
               return (
-                <td
-                  key={col.key}
-                  style={{
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    maxWidth: '250px'
-                  }}
-                >
-                  {col.key === 'isActive' ? (
-                    <Badge tone={val ? 'success' : 'danger'}>{val ? 'Active' : 'Inactive'}</Badge>
-                  ) : col.key === 'status' ? (
-                    <Badge tone={statusTone(val)}>{val || ''}</Badge>
-                  ) : (
-                    formatCellValue(val, col.key)
-                  )}
+                <td key={i} className={cls(i)}>
+                  {at ? cellText(c, r.cells[i], at.line) : ''}
                 </td>
               )
             })}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        )
+      )
+    }
+    if (grouped)
+      rows.push(
+        <tr key={`t${gi}`} className="rb-total-row">
+          {totalCells(lines(g.rows.length), g.totals)}
+        </tr>
+      )
+  })
+  const all = result.count
+
+  return (
+    <>
+      <TableWrap pinEnd={false} className="rb-table">
+        <table className="data-table">
+          <thead>
+            <tr>
+              {columns.map((c, i) => {
+                const by = spec.sort?.f === c.field.id ? spec.sort.dir : 0
+                return (
+                  <th
+                    key={c.field.id}
+                    className={cls(i)}
+                    aria-sort={by === 1 ? 'ascending' : by === -1 ? 'descending' : undefined}
+                  >
+                    <button type="button" onClick={() => onSort(c.field.id)}>
+                      {c.label}
+                      {by === 1 ? ' ↑' : by === -1 ? ' ↓' : ''}
+                    </button>
+                  </th>
+                )
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length ? (
+              rows
+            ) : (
+              <tr>
+                <td colSpan={columns.length} className="muted">
+                  Nothing matches the filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+          {result.count > 0 && (
+            <tfoot>
+              <tr>{totalCells(result.totalLabel, result.totals)}</tr>
+            </tfoot>
+          )}
+        </table>
+      </TableWrap>
+      {shown < all && (
+        <div className="rb-more">
+          Showing {shown} of {all}. The totals, Excel and PDF hold all of them.
+          <button type="button" className="btn-ghost btn-sm" onClick={onMore}>
+            Show more
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+// ── Save ──
+
+function SaveReport({
+  spec,
+  current,
+  suggested,
+  onClose,
+  onSaved
+}: {
+  spec: ReportSpec
+  /** The saved report that is open and may be written over */
+  current?: SavedReport
+  suggested: string
+  onClose: () => void
+  onSaved: (id: string, name: string) => void
+}): React.JSX.Element {
+  const { showError, showSuccess } = useToast()
+  const [name, setName] = useState(current?.name || suggested)
+  const [shared, setShared] = useState(current?.isShared || false)
+  const [busy, setBusy] = useState(false)
+  const save = async (id?: string): Promise<void> => {
+    setBusy(true)
+    try {
+      const res = ok(
+        await window.api.reportBuilderSave({
+          id,
+          name: name.trim(),
+          dataSource: spec.subject,
+          config: spec,
+          isShared: shared
+        })
+      )
+      showSuccess('Report saved')
+      onSaved(res.id, name.trim())
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The report could not be saved')
+      setBusy(false)
+    }
+  }
+  const ready = !!name.trim() && !busy
+  return (
+    <Modal
+      title="Save report"
+      icon={<Save size={18} />}
+      onClose={onClose}
+      closeOnOverlay={false}
+      width={440}
+      footer={
+        <>
+          <button className="btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          {current && (
+            <button className="btn-secondary" disabled={!ready} onClick={() => void save()}>
+              Save as new
+            </button>
+          )}
+          <button className="btn-primary" disabled={!ready} onClick={() => void save(current?.id)}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <FormField label="Name" required>
+        <input
+          type="text"
+          autoFocus
+          value={name}
+          maxLength={200}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && ready) void save(current?.id)
+          }}
+        />
+      </FormField>
+      <label className="rb-check" style={{ marginTop: 14 }}>
+        <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
+        Share with everyone who has access to Reports
+      </label>
+      <p className="rb-hint" style={{ marginTop: 10 }}>
+        The choices are saved, not the figures: it always opens with today&apos;s records.
+      </p>
+    </Modal>
   )
 }

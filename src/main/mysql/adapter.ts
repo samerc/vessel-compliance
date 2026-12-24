@@ -246,6 +246,7 @@ import {
   ConversionVesselOverrides,
   ApiRequestRow
 } from '../../shared/types'
+import type { ReportAccess, ReportData, ReportPolicy, ReportSpec } from '../../shared/reportData'
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
@@ -28243,7 +28244,7 @@ export class MySQLAdapter {
     name: string
     description?: string | null
     dataSource: string
-    config: ReportConfig
+    config: ReportConfig | ReportSpec
     createdBy?: string | null
     isShared?: boolean
   }): Promise<SavedReport> {
@@ -28278,11 +28279,21 @@ export class MySQLAdapter {
     data: {
       name?: string
       description?: string | null
-      config?: ReportConfig
+      dataSource?: string
+      config?: ReportConfig | ReportSpec
       isShared?: boolean
-    }
+    },
+    ownerId: string | null
   ): Promise<void> {
     if (!this.pool) return
+    // Someone else's shared report is saved as a copy, never written over (ownerId null = manager)
+    if (ownerId != null) {
+      const [own] = await this.pool.query<RowDataPacket[]>(
+        'SELECT 1 FROM saved_reports WHERE id = ? AND created_by = ?',
+        [id, ownerId]
+      )
+      if (!own.length) throw new Error('You can only change reports you created. Save it as new.')
+    }
     const sets: string[] = []
     const params: SqlValue[] = []
     if (data.name !== undefined) {
@@ -28292,6 +28303,10 @@ export class MySQLAdapter {
     if (data.description !== undefined) {
       sets.push('description = ?')
       params.push(data.description)
+    }
+    if (data.dataSource !== undefined) {
+      sets.push('data_source = ?')
+      params.push(data.dataSource)
     }
     if (data.config !== undefined) {
       sets.push('config = ?')
@@ -28319,20 +28334,284 @@ export class MySQLAdapter {
     }
   }
 
+  /**
+   * Everything the Report Builder works on, in one read. Parts the user may not see are left out
+   * here, not only hidden on screen.
+   */
+  async getReportData(can: ReportAccess): Promise<ReportData> {
+    if (!this.pool) throw new Error('DB not connected')
+    const pool = this.pool
+    const read = async (allowed: boolean, sql: string): Promise<RowDataPacket[]> =>
+      allowed ? (await pool.query<RowDataPacket[]>(sql))[0] : []
+    const num = (v: unknown): number | null => (v == null || v === '' ? null : Number(v))
+    const text = (v: unknown): string | null => String(v ?? '').trim() || null
+    const policiesOk = can.policies && can.vessels
+
+    const [
+      todayRows,
+      vessels,
+      classes,
+      fleets,
+      companies,
+      addresses,
+      ubos,
+      vesselAssureds,
+      policyAssureds,
+      policies,
+      values,
+      details,
+      roles,
+      documentTypes,
+      documents,
+      surveys,
+      policyExpiries
+    ] = await Promise.all([
+      read(true, "SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS d"),
+      read(
+        can.vessels,
+        `SELECT v.id, v.name, v.imo_number AS imo, v.call_sign AS callSign,
+                v.registry_number AS registry, v.fleet_id AS fleetId, fs.name AS flag,
+                COALESCE(vt.name, v.vessel_type) AS type, v.built_year AS built,
+                v.rebuilt_year AS rebuilt, v.gross_tonnage AS gt, v.is_active AS active,
+                v.classification_society AS ownClass, v.ofac_status AS sanctions,
+                DATE_FORMAT(v.created_at, '%Y-%m-%d') AS added,
+                v.policy_expiry_date AS policyExpiryDate
+           FROM vessels v
+           LEFT JOIN flag_states fs ON fs.id = v.flag_state_id
+           LEFT JOIN vessel_types vt ON vt.id = v.vessel_type_id
+          ORDER BY v.name`
+      ),
+      read(
+        can.vessels,
+        `SELECT DISTINCT v.id AS vesselId, cs.id, cs.name
+           FROM vessels v
+           LEFT JOIN vessel_classifications vc ON vc.vessel_id = v.id
+           JOIN classification_societies cs
+             ON cs.id = vc.classification_society_id OR cs.id = v.classification_society
+          ORDER BY cs.name`
+      ),
+      read(can.fleets, 'SELECT id, name FROM fleets ORDER BY name'),
+      read(
+        can.companies,
+        `SELECT id, name, type, identifier, email, phone, ofac_status AS sanctions,
+                DATE_FORMAT(created_at, '%Y-%m-%d') AS added
+           FROM entities ORDER BY name`
+      ),
+      read(
+        can.companies,
+        `SELECT entity_id AS companyId, address_line1 AS line1, address_line2 AS line2, city,
+                postal_code AS postalCode, country
+           FROM entity_addresses ORDER BY created_at, id`
+      ),
+      read(
+        can.companies,
+        `SELECT u.assured_entity_id AS companyId, e.name
+           FROM entity_ubos u JOIN entities e ON e.id = u.ubo_entity_id ORDER BY e.name`
+      ),
+      read(
+        can.companies && can.vessels,
+        'SELECT vessel_id AS vesselId, entity_id AS companyId, role FROM vessel_assureds ORDER BY created_at, id'
+      ),
+      read(
+        can.companies && policiesOk,
+        `SELECT policy_id AS policyId, entity_id AS companyId, role
+           FROM vessel_policy_assureds
+          WHERE entity_id IS NOT NULL AND (to_date IS NULL OR to_date >= CURDATE())
+          ORDER BY created_at, id`
+      ),
+      read(
+        policiesOk,
+        `SELECT d.id, d.vessel_id AS vesselId, pt.name AS cover, pt.code, d.policy_number AS number,
+                d.status, d.expired_by_policy_document_id IS NOT NULL AS replaced, d.currency,
+                d.customer_entity_id AS customerId, d.customer_type AS customerType,
+                d.annual_premium AS annualPremium, d.premium_before_discount AS beforeDiscount,
+                rst.name AS renewalStatus
+           FROM vessel_dynamic_policies d
+           LEFT JOIN policy_types pt ON pt.id = d.policy_type_id
+           LEFT JOIN renewal_status_types rst ON rst.id = d.renewal_status_id
+          ORDER BY pt.order_index, d.created_at`
+      ),
+      read(
+        policiesOk,
+        `SELECT v.policy_id AS policyId, c.name, c.field_type AS type, v.value_text AS text,
+                v.value_amount AS amount, v.value_date AS date, v.value_boolean AS bool
+           FROM vessel_policy_values v
+           JOIN policy_type_characteristics c ON c.id = v.characteristic_id
+          ORDER BY c.order_index`
+      ),
+      read(
+        policiesOk,
+        `SELECT pt.code, pt.name AS cover, c.name, c.field_type AS type
+           FROM policy_type_characteristics c JOIN policy_types pt ON pt.id = c.policy_type_id
+          ORDER BY pt.order_index, c.order_index`
+      ),
+      read(can.companies, 'SELECT name FROM assured_roles ORDER BY order_index, name'),
+      read(
+        can.documents && can.vessels,
+        'SELECT id, name, required, annual_renewal AS annualRenewal FROM document_types ORDER BY order_index'
+      ),
+      read(
+        can.documents && can.vessels,
+        `SELECT vessel_id AS vesselId, document_type_id AS documentTypeId,
+                COALESCE(file_path, '') <> '' AS hasFile, required,
+                DATE_FORMAT(expiry_date, '%Y-%m-%d') AS expiryDate,
+                DATE_FORMAT(received_date, '%Y-%m-%d') AS receivedDate
+           FROM vessel_documents`
+      ),
+      read(
+        can.surveys && can.vessels,
+        `SELECT cs.id, cs.vessel_id AS vesselId, DATE_FORMAT(cs.survey_date, '%Y-%m-%d') AS date,
+                cs.survey_type AS type, s.company_name AS surveyor,
+                (SELECT COUNT(*) FROM survey_defects sd
+                  WHERE sd.survey_id = cs.id AND sd.status = 'OPEN') AS open
+           FROM condition_surveys cs LEFT JOIN surveyors s ON s.id = cs.surveyor_id
+          ORDER BY cs.survey_date DESC`
+      ),
+      can.documents && can.vessels ? this.getVesselPolicyExpiries() : Promise.resolve({})
+    ])
+
+    const listBy = (rows: RowDataPacket[], key: string): Map<string, RowDataPacket[]> => {
+      const m = new Map<string, RowDataPacket[]>()
+      for (const r of rows) m.set(r[key], [...(m.get(r[key]) || []), r])
+      return m
+    }
+    const classesOf = listBy(classes, 'vesselId')
+    const addressesOf = listBy(addresses, 'companyId')
+    const ubosOf = listBy(ubos, 'companyId')
+    const valuesOf = listBy(values, 'policyId')
+    const isPremium = (name: unknown): boolean => /premium/i.test(String(name))
+    const codeOf = (r: RowDataPacket): string => String(r.code || r.cover || 'Other')
+
+    return {
+      can: { ...can, policies: policiesOk },
+      today: String(todayRows[0]?.d || ''),
+      vessels: vessels.map((v) => ({
+        id: v.id,
+        name: v.name,
+        imo: text(v.imo),
+        callSign: text(v.callSign),
+        registry: text(v.registry),
+        fleetId: can.fleets ? v.fleetId : null,
+        flag: text(v.flag),
+        type: text(v.type),
+        built: num(v.built) || null,
+        rebuilt: num(v.rebuilt) || null,
+        gt: num(v.gt) || null,
+        // Older vessels hold the class as typed text
+        classes:
+          classesOf.get(v.id)?.map((c) => String(c.name)) || (v.ownClass ? [v.ownClass] : []),
+        active: Boolean(v.active),
+        sanctions: text(v.sanctions),
+        added: v.added,
+        policyExpiryDate: v.policyExpiryDate || undefined
+      })),
+      fleets: fleets.map((f) => ({ id: f.id, name: f.name })),
+      companies: companies.map((c) => ({
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        identifier: text(c.identifier),
+        email: text(c.email),
+        phone: text(c.phone),
+        sanctions: text(c.sanctions),
+        added: c.added,
+        address: text(
+          (addressesOf.get(c.id) || [])
+            .map((a) =>
+              [a.line1, a.line2, a.city, a.postalCode, a.country]
+                .map(text)
+                .filter(Boolean)
+                .join(', ')
+            )
+            .join(' / ')
+        ),
+        ubos: (ubosOf.get(c.id) || []).map((u) => String(u.name))
+      })),
+      vesselAssureds: vesselAssureds.map((a) => ({
+        vesselId: a.vesselId,
+        companyId: a.companyId,
+        role: a.role
+      })),
+      policyAssureds: policyAssureds.map((a) => ({
+        policyId: a.policyId,
+        companyId: a.companyId,
+        role: a.role
+      })),
+      policies: policies.map((p) => {
+        const out: ReportPolicy = {
+          id: p.id,
+          vesselId: p.vesselId,
+          cover: String(p.cover || 'Other'),
+          code: codeOf(p),
+          number: text(p.number),
+          status: String(p.status || 'active'),
+          replaced: Boolean(p.replaced),
+          currency: String(p.currency || 'USD'),
+          customerId: can.companies ? p.customerId : null,
+          customerType: p.customerType,
+          start: null,
+          end: null,
+          premium: null,
+          annualPremium: num(p.annualPremium),
+          beforeDiscount: num(p.beforeDiscount),
+          renewalStatus: text(p.renewalStatus),
+          values: {}
+        }
+        for (const v of valuesOf.get(p.id) || []) {
+          if (v.type === 'date') {
+            const d = text(v.date)?.slice(0, 10) || null
+            if (/inception/i.test(v.name)) out.start = d
+            else if (/end/i.test(v.name)) out.end = d
+            else if (d) out.values[v.name] = d
+          } else if (v.type === 'amount' || v.type === 'number') {
+            const n = num(v.amount)
+            if (n === null || !Number.isFinite(n)) continue
+            out.values[v.name] = n
+            if (isPremium(v.name)) out.premium = (out.premium ?? 0) + n
+          } else {
+            const t = v.bool != null ? (v.bool ? 'Yes' : 'No') : text(v.text)
+            if (t) out.values[v.name] = t
+          }
+        }
+        return out
+      }),
+      details: details
+        .filter((d) => !(d.type === 'date' && /inception|end/i.test(d.name)))
+        .map((d) => ({
+          code: codeOf(d),
+          cover: String(d.cover),
+          name: String(d.name),
+          money: d.type === 'amount'
+        })),
+      roles: roles.map((r) => String(r.name)),
+      documentTypes: documentTypes.map((t) => ({
+        id: t.id,
+        name: t.name,
+        required: Boolean(t.required),
+        annualRenewal: Boolean(t.annualRenewal)
+      })),
+      documents: documents.map((d) => ({
+        vesselId: d.vesselId,
+        documentTypeId: d.documentTypeId,
+        hasFile: Boolean(d.hasFile),
+        required: Boolean(d.required),
+        expiryDate: d.expiryDate,
+        receivedDate: d.receivedDate
+      })),
+      policyExpiries,
+      surveys: surveys.map((x) => ({
+        id: x.id,
+        vesselId: x.vesselId,
+        date: x.date,
+        type: text(x.type),
+        surveyor: text(x.surveyor),
+        open: Number(x.open) || 0
+      }))
+    }
+  }
+
   async runReport(dataSource: string, config: ReportConfig): Promise<ReportResultRow[]> {
     if (!this.pool) return []
-
-    // Vessel classification can live in the legacy single column (v.classification_society)
-    // and/or the vessel_classifications junction (dual/multi-class). Resolve every linked
-    // society id to its name, dedup, and concat so both filter and display catch all classes.
-    const vesselClassExpr = `COALESCE((SELECT GROUP_CONCAT(DISTINCT cs2.name ORDER BY cs2.name SEPARATOR ', ') FROM classification_societies cs2 WHERE cs2.id = v.classification_society OR cs2.id IN (SELECT vc2.classification_society_id FROM vessel_classifications vc2 WHERE vc2.vessel_id = v.id)), v.classification_society)`
-    // The customer is kept on the policy: every customer (and its kind) with an active policy
-    const vesselCustomerExpr = `(SELECT GROUP_CONCAT(DISTINCT ce2.name ORDER BY ce2.name SEPARATOR ', ') FROM vessel_dynamic_policies vdp2 JOIN entities ce2 ON ce2.id = vdp2.customer_entity_id WHERE vdp2.vessel_id = v.id AND vdp2.status = 'active')`
-    const vesselCustomerTypeExpr = `(SELECT GROUP_CONCAT(DISTINCT vdp3.customer_type ORDER BY vdp3.customer_type SEPARATOR ', ') FROM vessel_dynamic_policies vdp3 WHERE vdp3.vessel_id = v.id AND vdp3.status = 'active' AND vdp3.customer_entity_id IS NOT NULL)`
-    const intOrNull = (val: string): number | null => {
-      const n = parseInt(val, 10)
-      return Number.isFinite(n) ? n : null
-    }
 
     // Define allowed columns per data source to prevent SQL injection
     const DATA_SOURCE_DEFS: Record<
@@ -28344,290 +28623,6 @@ export class MySQLAdapter {
         groupMap?: Record<string, string>
       }
     > = {
-      vessels: {
-        baseQuery: `FROM vessels v
-                    LEFT JOIN fleets f ON v.fleet_id = f.id
-                    LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
-                    LEFT JOIN vessel_types rvt ON v.vessel_type_id = rvt.id`,
-        columnMap: {
-          name: 'v.name AS name',
-          imoNumber: 'v.imo_number AS imoNumber',
-          vesselType: 'COALESCE(rvt.name, v.vessel_type) AS vesselType',
-          flagState: 'fs.name AS flagState',
-          builtYear: 'v.built_year AS builtYear',
-          rebuiltYear: 'v.rebuilt_year AS rebuiltYear',
-          grossTonnage: 'v.gross_tonnage AS grossTonnage',
-          classification: `${vesselClassExpr} AS classification`,
-          customer: `${vesselCustomerExpr} AS customer`,
-          fleet: 'f.name AS fleet',
-          isActive: 'v.is_active AS isActive',
-          createdAt: 'v.created_at AS createdAt',
-          callSign: 'v.call_sign AS callSign',
-          customerType: `${vesselCustomerTypeExpr} AS customerType`
-        },
-        filterMap: {
-          status: (params, val) => {
-            if (val === 'active') {
-              params.push(1)
-              return 'v.is_active = ?'
-            }
-            if (val === 'inactive') {
-              params.push(0)
-              return 'v.is_active = ?'
-            }
-            return ''
-          },
-          fleetId: (params, val) => {
-            params.push(val)
-            return 'v.fleet_id = ?'
-          },
-          flagStateId: (params, val) => {
-            params.push(val)
-            return 'v.flag_state_id = ?'
-          },
-          customerId: (params, val) => {
-            params.push(val)
-            return "EXISTS (SELECT 1 FROM vessel_dynamic_policies vdc WHERE vdc.vessel_id = v.id AND vdc.status = 'active' AND vdc.customer_entity_id = ?)"
-          },
-          customerType: (params, val) => {
-            if (val !== 'broker' && val !== 'direct') return ''
-            params.push(val)
-            return "EXISTS (SELECT 1 FROM vessel_dynamic_policies vdt WHERE vdt.vessel_id = v.id AND vdt.status = 'active' AND vdt.customer_entity_id IS NOT NULL AND vdt.customer_type = ?)"
-          },
-          vesselType: (params, val) => {
-            params.push(val)
-            return 'v.vessel_type_id = ?'
-          },
-          policyTypeId: (params, val) => {
-            params.push(val)
-            return "EXISTS (SELECT 1 FROM vessel_dynamic_policies vdy WHERE vdy.vessel_id = v.id AND vdy.status = 'active' AND vdy.policy_type_id = ?)"
-          },
-          builtFrom: (params, val) => {
-            const n = intOrNull(val)
-            if (n === null) return ''
-            params.push(n)
-            return 'v.built_year >= ?'
-          },
-          builtTo: (params, val) => {
-            const n = intOrNull(val)
-            if (n === null) return ''
-            params.push(n)
-            return 'v.built_year <= ?'
-          },
-          gtFrom: (params, val) => {
-            const n = intOrNull(val)
-            if (n === null) return ''
-            params.push(n)
-            return 'v.gross_tonnage >= ?'
-          },
-          gtTo: (params, val) => {
-            const n = intOrNull(val)
-            if (n === null) return ''
-            params.push(n)
-            return 'v.gross_tonnage <= ?'
-          },
-          classificationId: (params, val) => {
-            params.push(val, val)
-            return '(v.classification_society = ? OR v.id IN (SELECT vc.vessel_id FROM vessel_classifications vc WHERE vc.classification_society_id = ?))'
-          },
-          search: (params, val) => {
-            const s = `%${val}%`
-            params.push(s, s)
-            return '(v.name LIKE ? OR v.imo_number LIKE ?)'
-          }
-        },
-        groupMap: {
-          customer: vesselCustomerExpr,
-          fleet: 'f.name',
-          vesselType: 'COALESCE(rvt.name, v.vessel_type)',
-          flagState: 'fs.name',
-          classification: vesselClassExpr
-        }
-      },
-      policies: {
-        baseQuery: `FROM vessel_dynamic_policies vdp
-                    LEFT JOIN vessels v ON vdp.vessel_id = v.id
-                    LEFT JOIN policy_types pt ON vdp.policy_type_id = pt.id
-                    LEFT JOIN fleets f ON v.fleet_id = f.id
-                    LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
-                    LEFT JOIN entities cust ON vdp.customer_entity_id = cust.id
-                    LEFT JOIN entities broker ON vdp.broker_entity_id = broker.id
-                    LEFT JOIN vessel_policy_values vpv_inc ON (
-                        vpv_inc.policy_id = vdp.id
-                        AND vpv_inc.characteristic_id IN (
-                            SELECT ptc.id FROM policy_type_characteristics ptc
-                            WHERE ptc.name LIKE '%inception%' AND ptc.field_type = 'date'
-                        )
-                    )
-                    LEFT JOIN vessel_policy_values vpv_exp ON (
-                        vpv_exp.policy_id = vdp.id
-                        AND vpv_exp.characteristic_id IN (
-                            SELECT ptc.id FROM policy_type_characteristics ptc
-                            WHERE ptc.name LIKE '%end%' AND ptc.field_type = 'date'
-                        )
-                    )
-                    LEFT JOIN (
-                        SELECT vpv2.policy_id,
-                               SUM(CASE WHEN ptc2.name LIKE '%premium%' THEN COALESCE(vpv2.value_amount, CAST(vpv2.value_text AS DECIMAL(15,2))) ELSE 0 END) AS policyPremium
-                        FROM vessel_policy_values vpv2
-                        JOIN policy_type_characteristics ptc2 ON vpv2.characteristic_id = ptc2.id
-                        WHERE ptc2.field_type IN ('amount', 'number')
-                        GROUP BY vpv2.policy_id
-                    ) vprem ON vprem.policy_id = vdp.id`,
-        columnMap: {
-          vesselName: 'v.name AS vesselName',
-          flagState: 'fs.name AS flagState',
-          imoNumber: 'v.imo_number AS imoNumber',
-          policyType: 'pt.name AS policyType',
-          policyNumber: 'vdp.policy_number AS policyNumber',
-          status: 'vdp.status AS status',
-          currency: 'vdp.currency AS currency',
-          customerName: 'cust.name AS customerName',
-          fleetName: 'f.name AS fleetName',
-          brokerName: 'broker.name AS brokerName',
-          inceptionDate: 'vpv_inc.value_date AS inceptionDate',
-          expiryDate: 'vpv_exp.value_date AS expiryDate',
-          premium: 'vprem.policyPremium AS premium',
-          createdAt: 'vdp.created_at AS createdAt'
-        },
-        filterMap: {
-          flagStateId: (params, val) => {
-            params.push(val)
-            return 'v.flag_state_id = ?'
-          },
-          policyTypeId: (params, val) => {
-            params.push(val)
-            return 'vdp.policy_type_id = ?'
-          },
-          status: (params, val) => {
-            params.push(val)
-            return 'vdp.status = ?'
-          },
-          vesselActive: (params, val) => {
-            if (val === 'active') {
-              params.push(1)
-              return 'v.is_active = ?'
-            }
-            if (val === 'inactive') {
-              params.push(0)
-              return 'v.is_active = ?'
-            }
-            return ''
-          },
-          dateFrom: (params, val) => {
-            params.push(val)
-            return 'vpv_inc.value_date >= ?'
-          },
-          dateTo: (params, val) => {
-            params.push(val)
-            return 'vpv_exp.value_date <= ?'
-          },
-          search: (params, val) => {
-            const s = `%${val}%`
-            params.push(s, s, s)
-            return '(v.name LIKE ? OR vdp.policy_number LIKE ? OR pt.name LIKE ?)'
-          }
-        },
-        groupMap: {
-          flagState: 'fs.name',
-          policyType: 'pt.name',
-          customer: 'cust.name',
-          fleet: 'f.name',
-          status: 'vdp.status'
-        }
-      },
-      entities: {
-        baseQuery: `FROM entities e
-                    LEFT JOIN (
-                        SELECT entity_id, COUNT(*) AS vesselCount
-                        FROM vessel_assureds GROUP BY entity_id
-                    ) vc ON e.id = vc.entity_id`,
-        columnMap: {
-          name: 'e.name AS name',
-          type: 'e.type AS type',
-          email: 'e.email AS email',
-          phone: 'e.phone AS phone',
-          identifier: 'e.identifier AS identifier',
-          vesselCount: 'COALESCE(vc.vesselCount, 0) AS vesselCount',
-          createdAt: 'e.created_at AS createdAt'
-        },
-        filterMap: {
-          type: (params, val) => {
-            params.push(val)
-            return 'e.type = ?'
-          },
-          search: (params, val) => {
-            const s = `%${val}%`
-            params.push(s, s, s)
-            return '(e.name LIKE ? OR e.email LIKE ? OR e.identifier LIKE ?)'
-          }
-        },
-        groupMap: {
-          type: 'e.type'
-        }
-      },
-      renewals: {
-        baseQuery: `FROM vessel_dynamic_policies vdp
-                    LEFT JOIN vessels v ON vdp.vessel_id = v.id
-                    LEFT JOIN policy_types pt ON vdp.policy_type_id = pt.id
-                    LEFT JOIN fleets f ON v.fleet_id = f.id
-                    LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
-                    LEFT JOIN entities cust ON vdp.customer_entity_id = cust.id
-                    LEFT JOIN renewal_status_types rst ON vdp.renewal_status_id = rst.id
-                    LEFT JOIN vessel_policy_values vpv_end ON (
-                        vpv_end.policy_id = vdp.id
-                        AND vpv_end.characteristic_id IN (
-                            SELECT ptc.id FROM policy_type_characteristics ptc
-                            WHERE ptc.name LIKE '%end%' AND ptc.field_type = 'date'
-                        )
-                    )`,
-        columnMap: {
-          vesselName: 'v.name AS vesselName',
-          flagState: 'fs.name AS flagState',
-          imoNumber: 'v.imo_number AS imoNumber',
-          policyType: 'pt.name AS policyType',
-          policyNumber: 'vdp.policy_number AS policyNumber',
-          endDate: 'vpv_end.value_date AS endDate',
-          customerName: 'cust.name AS customerName',
-          fleetName: 'f.name AS fleetName',
-          renewalStatus: 'rst.name AS renewalStatus',
-          daysUntilExpiry: 'DATEDIFF(vpv_end.value_date, CURDATE()) AS daysUntilExpiry'
-        },
-        filterMap: {
-          flagStateId: (params, val) => {
-            params.push(val)
-            return 'v.flag_state_id = ?'
-          },
-          policyTypeId: (params, val) => {
-            params.push(val)
-            return 'vdp.policy_type_id = ?'
-          },
-          dateFrom: (params, val) => {
-            params.push(val)
-            return 'vpv_end.value_date >= ?'
-          },
-          dateTo: (params, val) => {
-            params.push(val)
-            return 'vpv_end.value_date <= ?'
-          },
-          status: (params, val) => {
-            params.push(val)
-            return 'vdp.status = ?'
-          },
-          search: (params, val) => {
-            const s = `%${val}%`
-            params.push(s, s)
-            return '(v.name LIKE ? OR vdp.policy_number LIKE ?)'
-          }
-        },
-        groupMap: {
-          flagState: 'fs.name',
-          policyType: 'pt.name',
-          customer: 'cust.name',
-          fleet: 'f.name',
-          renewalStatus: 'rst.name'
-        }
-      },
       quotations: {
         baseQuery: `FROM quotations q
                     LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
@@ -28871,14 +28866,6 @@ export class MySQLAdapter {
           if (cond) conditions.push(cond)
         }
       }
-    }
-
-    // Renewals: cancelled policies and inactive vessels are not due for renewal (as the
-    // Renewals page), unless the report filters on a status itself
-    if (dataSource === 'renewals') {
-      conditions.push('v.is_active = TRUE')
-      if (!config.filters?.status || config.filters.status === 'all')
-        conditions.push("COALESCE(vdp.status, '') <> 'cancelled'")
     }
 
     // If baseQuery already has its own WHERE, append with AND instead of a new WHERE. Only a

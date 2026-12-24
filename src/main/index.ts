@@ -64,6 +64,7 @@ import type {
   DocFilingVesselInfo,
   SettingsItemKind
 } from '../shared/types'
+import type { ReportSpec } from '../shared/reportData'
 import { join, dirname, resolve, normalize, extname, basename, sep } from 'path'
 import { cleanCompanyName, documentFileBase, renameToDocumentName } from './documentNaming'
 import {
@@ -9401,6 +9402,13 @@ app.whenReady().then(() => {
     return db.getSavedReports(user.id)
   })
 
+  /** May change or delete a saved report made by someone else */
+  const managesReports = async (event: Electron.IpcMainInvokeEvent): Promise<boolean> =>
+    requirePermission(event, 'admin:settings').then(
+      () => true,
+      () => false
+    )
+
   safeHandle(
     'reports:save',
     async (
@@ -9410,18 +9418,23 @@ app.whenReady().then(() => {
         name: string
         description?: string | null
         dataSource: string
-        config: ReportConfig
+        config: ReportConfig | ReportSpec
         isShared?: boolean
       }
     ) => {
-      const user = requireSession(event)
+      const user = await requirePermission(event, 'reports:view')
       if (data.id) {
-        await db.updateSavedReport(data.id, {
-          name: data.name,
-          description: data.description,
-          config: data.config,
-          isShared: data.isShared
-        })
+        await db.updateSavedReport(
+          data.id,
+          {
+            name: data.name,
+            description: data.description,
+            dataSource: data.dataSource,
+            config: data.config,
+            isShared: data.isShared
+          },
+          (await managesReports(event)) ? null : user.id
+        )
         return { id: data.id }
       } else {
         return db.addSavedReport({
@@ -9439,20 +9452,35 @@ app.whenReady().then(() => {
   safeHandle('reports:delete', async (event, id: string) => {
     const user = requireSession(event)
     // Only the report's creator (or an admin-settings holder) may delete a saved report
-    let isManager = user.role === 'admin'
-    if (!isManager) {
-      try {
-        await requirePermission(event, 'admin:settings')
-        isManager = true
-      } catch {
-        /* not a manager */
-      }
-    }
-    return db.deleteSavedReport(id, isManager ? null : user.id)
+    return db.deleteSavedReport(id, (await managesReports(event)) ? null : user.id)
+  })
+
+  // The records the Report Builder works on: only those the user may open elsewhere in the app
+  safeHandle('reports:data', async (event) => {
+    await requirePermission(event, 'reports:view')
+    const may = (key: string): Promise<boolean> =>
+      requirePermission(event, key).then(
+        () => true,
+        () => false
+      )
+    const [vessels, companies, policies, fleets, documents, surveys] = await Promise.all(
+      ['vessels', 'entities', 'policies', 'fleets', 'documents', 'surveys'].map((a) =>
+        may(`${a}:view`)
+      )
+    )
+    return db.getReportData({ vessels, companies, policies, fleets, documents, surveys })
   })
 
   safeHandle('reports:run', async (event, dataSource: string, config: ReportConfig) => {
-    requireSession(event)
+    await requirePermission(event, 'reports:view')
+    const needs: Record<string, string> = {
+      quotations: 'quotations:view',
+      policyDocuments: 'policies:view',
+      documents: 'documents:view',
+      surveys: 'surveys:view',
+      warranties: 'surveys:view'
+    }
+    if (needs[dataSource]) await requirePermission(event, needs[dataSource])
     return db.runReport(dataSource, config)
   })
 

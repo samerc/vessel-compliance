@@ -35,7 +35,11 @@ export interface DragHandleProps {
 export function useDragSort(
   count: number,
   onMove: (from: number, to: number) => void,
-  opts: { disabled?: boolean | ((index: number) => boolean) } = {}
+  opts: {
+    disabled?: boolean | ((index: number) => boolean)
+    /** Items side by side (chips): the drop line stands upright, Left / Right also move */
+    horizontal?: boolean
+  } = {}
 ): DragSort {
   const [armed, setArmed] = useState<number | null>(null)
   const [from, setFrom] = useState<number | null>(null)
@@ -76,6 +80,7 @@ export function useDragSort(
       onDragEnd: end,
       className: [
         'drag-row',
+        opts.horizontal ? 'drag-row-x' : '',
         from === i && over !== null ? 'drag-row-moving' : '',
         over === i && from !== null && from !== i
           ? from < i
@@ -97,9 +102,11 @@ export function useDragSort(
       },
       onKeyDown: (e) => {
         if (isDisabled(i)) return
-        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const back = e.key === 'ArrowUp' || (opts.horizontal && e.key === 'ArrowLeft')
+        const on = e.key === 'ArrowDown' || (opts.horizontal && e.key === 'ArrowRight')
+        if (back || on) {
           e.preventDefault()
-          move(i, i + (e.key === 'ArrowUp' ? -1 : 1))
+          move(i, i + (back ? -1 : 1))
         }
       }
     })

@@ -1879,6 +1879,12 @@ tr.drag-row-drop-before > td {
 tr.drag-row-drop-after > td {
   box-shadow: inset 0 -3px 0 var(--accent-primary);
 }
+.drag-row-x.drag-row-drop-before:not(tr) {
+  box-shadow: inset 3px 0 0 var(--accent-primary);
+}
+.drag-row-x.drag-row-drop-after:not(tr) {
+  box-shadow: inset -3px 0 0 var(--accent-primary);
+}
 
 /* Signed scan: one row per document, and the email that follows */
 .scan-mail {
@@ -2219,5 +2225,246 @@ fieldset {
 @media (max-width: 900px) {
   .scan-row {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Report builder: fields on the left, the report on the right */
+.rb-top,
+.rb-subject,
+.rb-actions,
+.rb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rb select,
+.rb-row input {
+  width: auto;
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 0.82rem;
+}
+.rb select.rb-open {
+  flex: 0 1 330px;
+  min-width: 0;
+}
+.rb-actions {
+  margin-left: auto;
+}
+.rb-subject {
+  margin: 14px 0;
+}
+.rb-label {
+  flex: 0 0 76px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.rb-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.rb-note {
+  margin: 0 0 12px;
+  font-size: 0.82rem;
+  color: var(--warning);
+}
+.rb-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+}
+.rb-check input {
+  width: auto;
+  min-height: 0;
+}
+.rb-body {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.rb-main {
+  min-width: 0;
+}
+.rb-fields {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100vh - 60px);
+  padding: 12px;
+  background: var(--bg-card);
+  border: var(--glass-border);
+  border-radius: 12px;
+}
+.rb-fields h3 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.rb-field-list {
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+.rb-group,
+.rb-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+}
+.rb-group {
+  padding-left: 2px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.rb-group > span:first-of-type,
+.rb-field > span {
+  flex: 1;
+}
+.rb-field {
+  padding-left: 21px;
+  font-weight: 400;
+}
+.rb-field svg {
+  flex-shrink: 0;
+  opacity: 0.55;
+}
+.rb-group:hover,
+.rb-field:hover {
+  background: var(--row-hover);
+}
+.rb-field.on {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+.rb-setup {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.rb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 6px;
+  border: 1px solid var(--glass-border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+}
+.rb-filter {
+  flex-wrap: wrap;
+  padding-left: 10px;
+  border-color: var(--accent-border);
+}
+.rb-name {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+button.rb-name:hover {
+  color: var(--accent-primary);
+}
+.rb .rb-chip select,
+.rb .rb-chip input {
+  min-height: 28px;
+  padding: 2px 6px;
+}
+.rb .rb-chip input.rb-short {
+  width: 90px;
+}
+.rb-x {
+  display: inline-flex;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+}
+.rb-x:hover {
+  color: var(--danger);
+}
+.rb-table th button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  color: inherit;
+}
+.rb-table .data-table th,
+.rb-table .data-table td {
+  padding: 8px 10px;
+}
+.rb-table .data-table {
+  font-size: 0.82rem;
+}
+.rb-table .data-table td {
+  max-width: 420px;
+  vertical-align: top;
+}
+.rb-table .data-table td.num {
+  white-space: nowrap;
+}
+.rb-table .data-table tr.rb-open-line td {
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+.rb-table .data-table tr.rb-next-line td {
+  padding-top: 2px;
+}
+.rb-table .data-table tr.rb-group-row td {
+  background: var(--accent-tint);
+  font-weight: 600;
+}
+.rb-table .data-table tr.rb-total-row td {
+  font-weight: 600;
+  border-bottom: 1px solid var(--text-secondary);
+}
+.rb-table .data-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  font-weight: 700;
+  background: var(--bg-sticky-header);
+  border-top: 2px solid var(--text-secondary);
+}
+.rb-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+@container main (max-width: 860px) {
+  .rb-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rb-fields {
+    position: static;
+    max-height: 260px;
+  }
+  .rb-label {
+    flex-basis: 100%;
   }
 }

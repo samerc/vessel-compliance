@@ -1586,6 +1586,7 @@ const api: Api = {
   reportBuilderGetSaved: () => ipcRenderer.invoke('reports:getSaved'),
   reportBuilderSave: (data) => ipcRenderer.invoke('reports:save', data),
   reportBuilderDelete: (id: string) => ipcRenderer.invoke('reports:delete', id),
+  reportBuilderData: () => ipcRenderer.invoke('reports:data'),
   reportBuilderRun: (dataSource: string, config) =>
     ipcRenderer.invoke('reports:run', dataSource, config),
 

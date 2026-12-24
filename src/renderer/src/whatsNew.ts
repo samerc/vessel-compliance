@@ -26,6 +26,18 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'report-builder',
+    date: '2026-12-24',
+    items: [
+      {
+        tag: 'New',
+        text: 'A new Report Builder. Choose what to list (vessels, companies, fleets or policies), click the columns you want, also from what is linked to it: the premium per cover, owners and managers with their contacts, missing documents. Filter on anything or tick exact vessels, group, and see the totals at once. Excel, PDF, save and share. Ready-made reports to start from, such as the particulars and premium of a fleet.',
+        featureId: 'report-builder'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'shorter-menu',
     date: '2026-12-24',
     items: [

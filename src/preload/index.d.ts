@@ -1,3 +1,4 @@
+import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
 import type {
   ScanFile,
@@ -2439,10 +2440,11 @@ export interface Api {
     name: string
     description?: string | null
     dataSource: string
-    config: ReportConfig
+    config: ReportConfig | ReportSpec
     isShared?: boolean
   }) => Promise<SavedReport | { id: string }>
   reportBuilderDelete: (id: string) => Promise<void>
+  reportBuilderData: () => Promise<ReportData | { error: true; message?: string }>
   reportBuilderRun: (dataSource: string, config: ReportConfig) => Promise<ReportResultRow[]>
 
   /** Save dialog + write. Cancel resolves { saved: false, cancelled: true }; a failed write rejects */

@@ -1,3 +1,4 @@
+import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
 export interface FileNode {
   name: string
@@ -2047,7 +2048,7 @@ export interface SavedReport {
   name: string
   description?: string | null
   dataSource: string
-  config: ReportConfig
+  config: ReportConfig | ReportSpec
   createdBy?: string | null
   isShared: boolean
   createdAt?: string

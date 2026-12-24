@@ -517,8 +517,8 @@ export const FEATURES: Feature[] = [
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'report-builder' },
     description:
-      'Build your own report from 9 data sources with columns, filters, grouping and charts; save and share it.',
-    keywords: 'custom report excel pdf chart'
+      'A list of vessels, companies, fleets or policies with the columns, filters, groups and totals you choose; Excel, PDF, save and share.',
+    keywords: 'custom report excel pdf premium particulars fleet broker list'
   },
   {
     id: 'report-loss',
@@ -559,7 +559,7 @@ export const FEATURES: Feature[] = [
     kind: 'view',
     permission: 'reports:view',
     target: { tab: 'reports', sub: 'assured-report' },
-    description: 'Assureds and their contacts per vessel or fleet, in Excel or PDF.',
+    description: 'Assureds and their contacts per vessel, ready-made in the Report Builder.',
     keywords: 'owners managers contacts'
   },
   {
