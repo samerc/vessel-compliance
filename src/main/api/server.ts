@@ -296,6 +296,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
     const code = (err as { code?: string }).code || ''
     if (code === 'ER_NO_SUCH_TABLE')
       return fail(res, 503, 'The app is not updated yet: the request table does not exist')
+    if (code === 'ER_TABLEACCESS_DENIED_ERROR' || code === 'ER_COLUMNACCESS_DENIED_ERROR')
+      return fail(
+        res,
+        503,
+        'The API may not read a table it needs: run create-db-user.ps1 -GrantsOnly on the database server'
+      )
     if (code === 'ER_DUP_ENTRY') return fail(res, 409, 'This request is already being saved')
     // The code only: a database message can carry values, host or user names
     console.error(`${url.pathname} failed: ${code || (err as Error).name}`)
