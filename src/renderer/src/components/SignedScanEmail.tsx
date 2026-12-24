@@ -6,6 +6,7 @@ import {
   isCreditAdvice,
   isDebitAdvice,
   joinAnd,
+  joinInstalments,
   mailFileLine,
   mailHasSurvey,
   signedMailSubject
@@ -351,10 +352,13 @@ export default function SignedScanEmail({
         }),
         warranties: surveyOn ? warrantyLines : null,
         instalments: premiums.length
-          ? premiums.map((p) => ({
-              label: policies.length > 1 ? policyLabel(p.target) : undefined,
-              dates: p.dates.filter(Boolean)
-            }))
+          ? joinInstalments(
+              premiums.map((p) => ({
+                label: policyLabel(p.target),
+                dates: p.dates.filter(Boolean)
+              })),
+              policies.length
+            )
           : null,
         documents: docsOn ? docLines : null,
         notices: noticesOn

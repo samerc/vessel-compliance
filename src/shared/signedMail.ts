@@ -167,6 +167,26 @@ export interface SignedMailContent {
   notices: boolean
 }
 
+/**
+ * Policies paid on the same dates share one list. The heading is left out when that one list is
+ * for every policy of the email (`policyCount`), and names the policies otherwise.
+ */
+export function joinInstalments(
+  list: { label: string; dates: string[] }[],
+  policyCount: number
+): { label?: string; dates: string[] }[] {
+  const groups = new Map<string, { labels: string[]; dates: string[] }>()
+  for (const { label, dates } of list) {
+    const had = groups.get(dates.join())
+    if (had) had.labels.push(label)
+    else groups.set(dates.join(), { labels: [label], dates })
+  }
+  return [...groups.values()].map((g) => ({
+    label: g.labels.length === policyCount ? undefined : joinAnd(g.labels),
+    dates: g.dates
+  }))
+}
+
 const esc = (s: string): string =>
   s
     .replace(/&/g, '&amp;')
