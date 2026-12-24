@@ -38,7 +38,13 @@ import type {
   ReportSubject
 } from '../../../shared/reportData'
 import type { SavedReport } from '../../../shared/types'
-import { buildSubjects, doubledPolicies, type Field, type SubjectDef } from '../reports/fields'
+import {
+  buildSubjects,
+  doubledPolicies,
+  policiesWithoutClient,
+  type Field,
+  type SubjectDef
+} from '../reports/fields'
 import {
   canGroup,
   cellText,
@@ -153,6 +159,14 @@ export default function ReportBuilder({
   const doubled = useMemo(
     () => (data?.can.policies && policyScope === 'force' ? doubledPolicies(data, policyScope) : []),
     [data, policyScope]
+  )
+  // Their premium is in no company's figures: said on the screen, a total cannot show it
+  const clientless = useMemo(
+    () =>
+      data?.can.policies && spec.subject === 'companies'
+        ? policiesWithoutClient(data, policyScope)
+        : [],
+    [data, policyScope, spec.subject]
   )
   const years = useMemo(
     () =>
@@ -514,6 +528,14 @@ export default function ReportBuilder({
                   .map((d) => `${d.vessel} (${d.cover})`)
                   .join(', ')}
                 {doubled.length > 5 ? '...' : ''}
+              </p>
+            )}
+            {clientless.length > 0 && spec.columns.some((c) => c.f.startsWith('b-')) && (
+              <p className="rb-note" title={clientless.join(', ')}>
+                {clientless.length === 1 ? 'One policy has' : `${clientless.length} policies have`}{' '}
+                no broker or client on record, so no company below includes{' '}
+                {clientless.length === 1 ? 'it' : 'them'}: {clientless.slice(0, 5).join(', ')}
+                {clientless.length > 5 ? '...' : ''}
               </p>
             )}
             {nothing ? (

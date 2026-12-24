@@ -748,3 +748,14 @@ export function doubledPolicies(
   }
   return out
 }
+
+/** Policies counted whose broker or client is not recorded, or was deleted from the Directory */
+export function policiesWithoutClient(data: ReportData, scope: string): string[] {
+  const names = new Map(data.vessels.map((v) => [v.id, v.name]))
+  const known = new Set(data.companies.map((c) => c.id))
+  return data.policies
+    .filter(
+      (p) => policyInScope(p, scope, data.today) && !(p.customerId && known.has(p.customerId))
+    )
+    .map((p) => `${names.get(p.vesselId) || p.number || ''} (${p.cover})`)
+}
