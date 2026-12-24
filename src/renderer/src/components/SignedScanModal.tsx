@@ -56,6 +56,7 @@ import { PageViewer, PdfPage } from './PdfPages'
 import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
 import YearFolderChoice from './YearFolderChoice'
+import AcceptQuotation, { type AcceptedQuotation } from './AcceptQuotation'
 import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { formDate, formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
@@ -204,6 +205,12 @@ export interface ScanVessel {
 const fieldText = (v: string | number): string =>
   typeof v === 'number' ? v.toLocaleString('en-US') : formatDate(v)
 
+/** The start date the policy record has already */
+const recordedStart = (r: VesselDynamicPolicy | null | undefined): string | null =>
+  r?.values?.find(
+    (x) => x.fieldType === 'date' && /inception|start/i.test(x.characteristicName || '')
+  )?.valueDate || null
+
 export default function SignedScanModal({
   vessel,
   vesselPolicyId,
@@ -275,8 +282,16 @@ export default function SignedScanModal({
   const nextKey = useRef(1)
   const [offerSplit, setOfferSplit] = useState(false)
   const [zoomed, setZoomed] = useState<number | null>(null)
+  const [accepts, setAccepts] = useState<Record<string, AcceptedQuotation>>({})
   const [saved, setSaved] = useState<
-    | { id: string; target: SignedScanTarget; result: SignedScanResult; instalments: string[] }[]
+    | {
+        id: string
+        target: SignedScanTarget
+        result: SignedScanResult
+        instalments: string[]
+        /** The quotation it accepted */
+        accepts?: string
+      }[]
     | null
   >(null)
   const [emailing, setEmailing] = useState(false)
@@ -939,7 +954,9 @@ export default function SignedScanModal({
             }),
             annualPremium: v.annual || undefined,
             premiumBeforeDiscount: v.beforeDiscount || undefined,
-            instalments: v.values?.instalments || []
+            instalments: v.values?.instalments || [],
+            acceptedQuotationId:
+              accepts[v.slot.key]?.id ?? (accepts[v.slot.key] as null | undefined)
           }))
         })
       )
@@ -948,7 +965,8 @@ export default function SignedScanModal({
           id: p.vesselPolicyId,
           target: views[i].target as SignedScanTarget,
           result: p.result,
-          instalments: views[i].values?.instalments || []
+          instalments: views[i].values?.instalments || [],
+          accepts: accepts[views[i].slot.key]?.reference
         }))
       )
       onSaved?.()
@@ -1233,7 +1251,7 @@ export default function SignedScanModal({
   else if (saved)
     body = (
       <div>
-        {saved.map(({ id, target, result }) => (
+        {saved.map(({ id, target, result, accepts: quotation }) => (
           <div key={id} style={{ marginBottom: 14 }}>
             <p style={{ margin: '0 0 4px' }}>
               <b>
@@ -1252,6 +1270,11 @@ export default function SignedScanModal({
                 </li>
               ))}
             </ul>
+            {quotation && !result.fillError && (
+              <p className="scan-note" style={{ margin: '4px 0 0' }}>
+                Quotation {quotation} accepted.
+              </p>
+            )}
           </div>
         ))}
       </div>
@@ -1316,6 +1339,7 @@ export default function SignedScanModal({
         {views.map((v) => {
           // One known policy: only its documents, as before
           const plain = slots.length === 1 && !!v.slot.recordId
+          const existing = records.find((r) => r.id === v.recordId)
           const content = (
             <>
               {v.vesselWarning && (
@@ -1356,6 +1380,16 @@ export default function SignedScanModal({
                       onCreateCustomer={onCreateCustomer}
                     />
                   )}
+              {reading === null && (
+                <AcceptQuotation
+                  vesselId={vesselId}
+                  policyTypeId={existing?.policyTypeId || v.slot.typeId}
+                  start={recordedStart(existing) || v.start}
+                  policyId={v.recordId}
+                  value={accepts[v.slot.key]}
+                  onChange={(x) => setAccepts((m) => ({ ...m, [v.slot.key]: x }))}
+                />
+              )}
               {v.own.map((p) => partView(v, p, doc))}
             </>
           )

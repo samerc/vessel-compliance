@@ -24,6 +24,8 @@ import {
   ExternalLink,
   Loader2
 } from 'lucide-react'
+import { LostQuotationModal, QuotationOutcomeBar } from './QuotationOutcome'
+import { useQuotationOutcome } from '../utils/useQuotationOutcome'
 import {
   Quotation,
   Vessel,
@@ -37,6 +39,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import {
   Plus,
+  ThumbsDown,
   Trash2,
   ChevronDown,
   GitBranch,
@@ -284,6 +287,8 @@ export default function QuotationEditor({
   >([])
   const [showStepMenu, setShowStepMenu] = useState(false)
   const [showActionsMenu, setShowActionsMenu] = useState(false)
+  const { info: outcome, reload: reloadOutcome } = useQuotationOutcome(quotation.id)
+  const [showLost, setShowLost] = useState(false)
   // Anchor positions of the step / actions menus, measured when the menu is opened
   const [stepMenuRect, setStepMenuRect] = useState<DOMRect | null>(null)
   const [actionsRect, setActionsRect] = useState<DOMRect | null>(null)
@@ -1348,6 +1353,29 @@ export default function QuotationEditor({
         </div>
       )}
 
+      {!policyContext && (
+        <QuotationOutcomeBar
+          info={outcome}
+          onEditLost={() => setShowLost(true)}
+          onChanged={reloadOutcome}
+        />
+      )}
+      {showLost && (
+        <LostQuotationModal
+          quotation={{
+            id: q.id,
+            reference: q.referenceNumber || '',
+            lost: !!outcome?.lostAt,
+            notes: outcome?.lostNotes || null
+          }}
+          onClose={() => setShowLost(false)}
+          onSaved={() => {
+            setShowLost(false)
+            reloadOutcome()
+          }}
+        />
+      )}
+
       {/* One read-only banner: the strongest reason wins */}
       {(() => {
         const olderRevision = revisions.some(
@@ -2029,6 +2057,35 @@ export default function QuotationEditor({
                         </button>
                       </>
                     )}
+                    {!policyContext &&
+                      hasPermission('quotations:edit') &&
+                      outcome &&
+                      outcome.outcome !== 'accepted' && (
+                        <button
+                          onClick={() => {
+                            setShowActionsMenu(false)
+                            setShowLost(true)
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            width: '100%',
+                            padding: '8px 12px',
+                            border: 'none',
+                            borderRadius: '6px',
+                            background: 'transparent',
+                            color: 'var(--text-primary)',
+                            cursor: 'pointer',
+                            fontSize: '0.85rem',
+                            textAlign: 'left'
+                          }}
+                          className="hover-effect"
+                        >
+                          <ThumbsDown size={15} />{' '}
+                          {outcome.lostAt ? 'Lost: notes or undo' : 'Mark as lost'}
+                        </button>
+                      )}
                     {!policyContext && hasPermission('quotations:delete') && (
                       <>
                         <div

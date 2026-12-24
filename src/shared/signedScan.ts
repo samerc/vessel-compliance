@@ -66,6 +66,8 @@ export interface SignedScanPolicyRequest {
   tcId?: string
   /** Due dates of the premium read from the scan, for the email */
   instalments?: string[]
+  /** The quotation this policy accepts; null = none, undefined = leave as it is */
+  acceptedQuotationId?: string | null
 }
 
 /** A policy record filled from the scan and checked by the user */

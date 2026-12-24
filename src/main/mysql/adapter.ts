@@ -170,6 +170,7 @@ import {
   QuotationPIAlternative,
   QuotationSavedFilter,
   QuotationSavedFilterValues,
+  QuotationViewFilter,
   QuotationSubLimit,
   QuotationSubjectivity,
   QuotationSurveyWarranty,
@@ -253,6 +254,7 @@ import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
+import { ACCEPTED_VESSELS_JOIN, outcomeSql } from './quotationOutcome'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -2059,6 +2061,31 @@ export class MySQLAdapter {
           'ALTER TABLE vessel_dynamic_policies ADD COLUMN quotation_sent_date DATE NULL'
         )
       }
+
+      // Migration: what became of a quotation. The link holds a quotation id: same collation as
+      // that column, whatever the tables were created with
+      const [accCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'accepted_quotation_id'"
+      )
+      if (accCols.length === 0) {
+        const [idCol] = await this.pool.query<RowDataPacket[]>(
+          "SHOW FULL COLUMNS FROM quotations LIKE 'id'"
+        )
+        const collation = String(idCol[0]?.Collation || 'utf8mb4_unicode_ci').replace(/\W/g, '')
+        await this.pool.query(
+          `ALTER TABLE vessel_dynamic_policies
+             ADD COLUMN accepted_quotation_id VARCHAR(36) COLLATE ${collation} NULL,
+             ADD INDEX idx_vdp_accepted_quotation (accepted_quotation_id)`
+        )
+      }
+      const [lostCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM quotations LIKE 'lost_at'"
+      )
+      if (lostCols.length === 0)
+        await this.pool.query(
+          `ALTER TABLE quotations ADD COLUMN lost_at DATETIME NULL,
+             ADD COLUMN lost_by VARCHAR(36) NULL, ADD COLUMN lost_notes TEXT NULL`
+        )
 
       // Migration: list entries a reviewer cleared for an entity / vessel, so the weekly check
       // flags only new hits instead of the same ones every week
@@ -15780,11 +15807,13 @@ export class MySQLAdapter {
                 q.co_name as coName, q.customer_entity_id as customerEntityId, q.customer_type as customerType, q.title as title,
                 q.revision_number as revisionNumber, q.revision_group_id as revisionGroupId, q.is_locked as isLocked,
                 q.created_at as createdAt, q.updated_at as updatedAt, q.created_by as createdBy,
-                q.workflow_step_id as workflowStepId, qws.name as workflowStepName, qws.color as workflowStepColor
+                q.workflow_step_id as workflowStepId, qws.name as workflowStepName, qws.color as workflowStepColor,
+                ${outcomeSql('(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)')} as outcome
             FROM quotations q
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN policy_types pt ON q.policy_type_id = pt.id
             LEFT JOIN quotation_workflow_steps qws ON q.workflow_step_id = qws.id
+            ${ACCEPTED_VESSELS_JOIN}
             WHERE q.deleted_at IS NULL
             ORDER BY q.created_at DESC
         `)
@@ -15934,7 +15963,7 @@ export class MySQLAdapter {
     dateFrom?: string
     dateTo?: string
     renewalFilter?: string
-    viewFilter?: 'all' | 'registry' | 'drafts' | 'active' | 'converted'
+    viewFilter?: QuotationViewFilter
     registryOnly?: boolean
     groupId?: string
     favoriteIds?: string[]
@@ -15965,6 +15994,7 @@ export class MySQLAdapter {
     // Build WHERE conditions
     const conditions: string[] = []
     const values: SqlValue[] = []
+    const outcome = outcomeSql('COALESCE(qv_agg.vessel_count, 0)')
 
     if (params.search) {
       conditions.push(
@@ -16010,7 +16040,18 @@ export class MySQLAdapter {
     } else if (params.viewFilter === 'drafts') {
       conditions.push("q.reference_number LIKE 'DRAFT-%'")
     } else if (params.viewFilter === 'active') {
-      conditions.push("q.status NOT IN ('converted', 'rejected')")
+      // A new revision still in draft is open, whatever became of the earlier one
+      conditions.push(
+        `q.status <> 'rejected' AND q.lost_at IS NULL
+         AND (q.status = 'draft' OR COALESCE(${outcome}, '') <> 'accepted')`
+      )
+    } else if (
+      params.viewFilter === 'waiting' ||
+      params.viewFilter === 'accepted' ||
+      params.viewFilter === 'lost'
+    ) {
+      conditions.push(`${outcome} = ?`)
+      values.push(params.viewFilter)
     } else if (params.viewFilter === 'converted') {
       conditions.push("q.status = 'converted'")
     } else if (params.registryOnly) {
@@ -16056,6 +16097,7 @@ export class MySQLAdapter {
                 LEFT JOIN vessels v2 ON qv2.vessel_id = v2.id
                 GROUP BY qv2.quotation_id
             ) qv_agg ON qv_agg.quotation_id = q.id
+            ${ACCEPTED_VESSELS_JOIN}
             LEFT JOIN users lu ON q.locked_by = lu.id
             WHERE q.id IN (${latestIdList}) AND q.deleted_at IS NULL ${whereClause}
         `
@@ -16083,7 +16125,8 @@ export class MySQLAdapter {
                 q.created_at as createdAt, q.updated_at as updatedAt, q.created_by as createdBy,
                 q.workflow_step_id as workflowStepId, qws.name as workflowStepName, qws.color as workflowStepColor,
                 qv_agg.vessel_name as vesselName, qv_agg.vessel_count as vesselCount,
-                q.locked_by as lockedBy, lu.username as lockedByName
+                q.locked_by as lockedBy, lu.username as lockedByName,
+                ${outcome} as outcome, COALESCE(acc.n, 0) as acceptedVessels, q.lost_notes as lostNotes
             ${baseQuery}
             ORDER BY ${orderCol} ${sortDir}
             LIMIT ? OFFSET ?
@@ -16105,7 +16148,8 @@ export class MySQLAdapter {
         isLocked: Boolean(r.isLocked),
         premiumAmount: r.premiumAmount != null ? Number(r.premiumAmount) : null,
         revisionNumber: Number(r.revisionNumber || 0),
-        vesselCount: Number(r.vesselCount || 0)
+        vesselCount: Number(r.vesselCount || 0),
+        acceptedVessels: Number(r.acceptedVessels || 0)
       })),
       total,
       stats: { byStatus: statsByStatus, byType: statsByType, total }
@@ -23979,7 +24023,9 @@ export class MySQLAdapter {
       `SELECT DISTINCT qv.vessel_id AS vesselId, q.id, q.reference_number AS reference
          FROM quotation_vessels qv JOIN quotations q ON q.id = qv.quotation_id
         WHERE qv.vessel_id IS NOT NULL AND q.deleted_at IS NULL
-          AND (q.status IS NULL OR q.status <> 'converted')
+          AND (q.status IS NULL OR q.status <> 'converted') AND q.lost_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM vessel_dynamic_policies ap
+                           WHERE ap.accepted_quotation_id = q.id AND ap.vessel_id = qv.vessel_id)
           AND q.updated_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)`
     )
     for (const r of quotes as RowDataPacket[]) {

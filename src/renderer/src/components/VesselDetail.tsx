@@ -115,6 +115,7 @@ import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
 import { addMonthsISO, parseRecordRate, shortPeriodDays } from '../../../shared/premium'
 import { AnnualPremiumField, BeforeDiscountField } from './AnnualPremiumField'
+import AcceptQuotation, { type AcceptedQuotation } from './AcceptQuotation'
 import { displayDates } from '../../../shared/displayDates'
 import { useMediaQuery } from '../utils/useMediaQuery'
 
@@ -4583,6 +4584,8 @@ function DynamicPoliciesView({
   const [formBefore, setFormBefore] = useState<number | null>(null)
   const [formValues, setFormValues] = useState<Record<string, PolicyFormValue>>({})
   const [formAssureds, setFormAssureds] = useState<VesselPolicyAssured[]>([])
+  /** The quotation this policy accepts */
+  const [formAccepts, setFormAccepts] = useState<AcceptedQuotation>(undefined)
 
   // Confirmation modal state
   const [confirmation, setConfirmation] = useState<{
@@ -4670,6 +4673,7 @@ function DynamicPoliciesView({
     setFormAnnual(null)
     setFormBefore(null)
     setFormValues({})
+    setFormAccepts(undefined)
 
     setShowAddModal(true)
   }
@@ -4699,6 +4703,7 @@ function DynamicPoliciesView({
     }
     setFormValues(vals)
     setFormAssureds(p.assureds || [])
+    setFormAccepts(undefined)
 
     setShowAddModal(true)
   }
@@ -4760,6 +4765,18 @@ function DynamicPoliciesView({
     }
   })()
 
+  // The policy is saved already: a failed link is only said
+  const saveAccepted = async (id: string): Promise<void> => {
+    if (formAccepts === undefined) return
+    try {
+      await window.api.policySetAcceptedQuotation(id, formAccepts?.id ?? null)
+    } catch (err) {
+      showError(
+        `The policy is saved, but the quotation was not marked as accepted: ${(err instanceof Error && err.message) || 'unknown error'}`
+      )
+    }
+  }
+
   const handleSavePolicy = async (thenScan = false): Promise<void> => {
     if (!formTypeId) return
     if (thenScan && !hasRealPolicyNumber(formNumber)) {
@@ -4806,6 +4823,7 @@ function DynamicPoliciesView({
         const before = dynamicPolicies.find((x) => x.id === editingPolicyId)?.assureds || []
         if (JSON.stringify(before) !== JSON.stringify(formAssureds))
           await window.api.setVesselPolicyAssureds(editingPolicyId, formAssureds)
+        await saveAccepted(editingPolicyId)
         showSuccess('Policy updated')
       } else {
         const newId = await window.api.addVesselDynamicPolicy({
@@ -4837,6 +4855,7 @@ function DynamicPoliciesView({
             c.fieldType === 'boolean' ? (formValues[c.id] as boolean) || false : undefined
         }))
         await window.api.setVesselDynamicPolicyValues(newId, vals)
+        await saveAccepted(newId)
         showSuccess('Policy added')
         if (thenScan) setScanPolicyId(newId)
       }
@@ -5010,6 +5029,11 @@ function DynamicPoliciesView({
     })
   }
 
+  const startField = characteristics.find(
+    (c) =>
+      c.policyTypeId === formTypeId && c.fieldType === 'date' && /inception|start/i.test(c.name)
+  )
+  const formStart = startField ? String(formValues[startField.id] || '') || null : null
   const typeCondsForForm = conditions.filter((c) => c.policyTypeId === formTypeId)
 
   const statusColors: Record<string, { bg: string; color: string }> = {
@@ -5729,6 +5753,23 @@ function DynamicPoliciesView({
                   )}
                 </div>
               </div>
+            )}
+
+            {!editingLinked && (
+              <AcceptQuotation
+                vesselId={vesselId}
+                policyTypeId={formTypeId}
+                start={formStart}
+                policyId={editingPolicyId}
+                preselect={
+                  !editingPolicyId ||
+                  !hasRealPolicyNumber(
+                    dynamicPolicies.find((x) => x.id === editingPolicyId)?.policyNumber
+                  )
+                }
+                value={formAccepts}
+                onChange={setFormAccepts}
+              />
             )}
 
             <div className="form-grid" style={{ marginTop: '14px' }}>

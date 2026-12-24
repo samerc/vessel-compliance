@@ -2122,6 +2122,56 @@ fieldset {
   width: 100%;
   accent-color: var(--accent-primary);
 }
+.accept-quotation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+  font-size: 0.86rem;
+}
+.accept-quotation > input {
+  margin: 0;
+}
+.accept-quotation > select {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.outcome-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  font-size: 0.85rem;
+}
+.outcome-bar > svg,
+.outcome-bar b {
+  flex-shrink: 0;
+  color: var(--tone);
+}
+.outcome-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.outcome-policy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .scan-warning,
 .scan-differs {
   display: flex;

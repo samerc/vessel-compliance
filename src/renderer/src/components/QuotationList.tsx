@@ -3,6 +3,7 @@ import {
   Plus,
   Search,
   FileText,
+  ThumbsDown,
   Trash2,
   Copy,
   ChevronUp,
@@ -31,6 +32,7 @@ import {
   Quotation,
   QuotationType,
   QuotationListRow,
+  QuotationViewFilter,
   QuotationSavedFilter,
   QuotationSavedFilterValues,
   DeletedQuotationRow
@@ -46,6 +48,7 @@ import { ok, isIpcError } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
 import { Badge, EmptyState, Modal, TypeChip, TableWrap } from './ui'
 import type { BadgeTone } from './ui'
+import { LostQuotationModal } from './QuotationOutcome'
 
 const STATUS_TONES: Record<string, BadgeTone> = {
   draft: 'neutral',
@@ -79,7 +82,7 @@ interface QuotationListProps {
   onCreateConsumed?: () => void
 }
 
-type ViewFilter = 'all' | 'registry' | 'drafts' | 'active' | 'converted' | 'deleted'
+type ViewFilter = QuotationViewFilter | 'deleted'
 
 /** List row as rendered here; the clause summaries come from the paginated query but are not
  *  in the shared QuotationListRow type. */
@@ -138,6 +141,9 @@ export default function QuotationList({
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [renewalFilter, setRenewalFilter] = useState<string>('all')
   const [viewFilter, setViewFilter] = useState<ViewFilter>('active')
+  const [lostModal, setLostModal] = useState<
+    React.ComponentProps<typeof LostQuotationModal>['quotation'] | null
+  >(null)
   const [deletedQuotations, setDeletedQuotations] = useState<DeletedQuotationRow[]>([])
   const [deletedLoading, setDeletedLoading] = useState(false)
   const [permDeleteId, setPermDeleteId] = useState<string | null>(null)
@@ -988,7 +994,15 @@ export default function QuotationList({
         )}
         {qVisibleSet.has('status') && (
           <td>
-            {q.workflowStepName ? (
+            {q.outcome === 'accepted' && q.status !== 'draft' ? (
+              <Badge tone="success" dot>
+                Accepted
+              </Badge>
+            ) : q.outcome === 'lost' ? (
+              <Badge tone="danger" dot title={q.lostNotes || undefined}>
+                Lost
+              </Badge>
+            ) : q.workflowStepName ? (
               <Badge color={q.workflowStepColor || '#6b7280'} dot>
                 {q.workflowStepName}
               </Badge>
@@ -999,6 +1013,11 @@ export default function QuotationList({
               >
                 {q.status}
               </Badge>
+            )}
+            {q.acceptedVessels > 0 && q.acceptedVessels < q.vesselCount && (
+              <div className="muted" style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
+                {q.acceptedVessels} of {q.vesselCount} accepted
+              </div>
             )}
           </td>
         )}
@@ -1026,6 +1045,25 @@ export default function QuotationList({
                   <Unlock size={15} />
                 </button>
               )}
+              {hasPermission('quotations:edit') &&
+                (q.outcome === 'waiting' || q.outcome === 'lost') && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setLostModal({
+                        id: q.id,
+                        reference: q.referenceNumber,
+                        lost: q.outcome === 'lost',
+                        notes: q.lostNotes
+                      })
+                    }}
+                    className="btn-ghost btn-icon"
+                    title={q.outcome === 'lost' ? 'Lost: notes or undo' : 'Mark as lost'}
+                    aria-label={q.outcome === 'lost' ? 'Lost: notes or undo' : 'Mark as lost'}
+                  >
+                    <ThumbsDown size={15} />
+                  </button>
+                )}
               {hasPermission('quotations:create') && (
                 <button
                   onClick={(e) => handleDuplicate(asQuotation(q), e)}
@@ -1164,12 +1202,24 @@ export default function QuotationList({
 
   return (
     <div>
+      {lostModal && (
+        <LostQuotationModal
+          quotation={lostModal}
+          onClose={() => setLostModal(null)}
+          onSaved={() => {
+            setLostModal(null)
+            loadData()
+          }}
+        />
+      )}
       {/* ═══ View Tabs ═══ */}
       <div className="tabs" style={{ marginBottom: '14px' }}>
-        {(['active', 'converted', 'all'] as const).map((vf) => {
+        {(['active', 'waiting', 'accepted', 'lost', 'all'] as const).map((vf) => {
           const labels: Record<string, string> = {
             active: 'Active',
-            converted: 'Converted',
+            waiting: 'Waiting for answer',
+            accepted: 'Accepted',
+            lost: 'Lost',
             all: 'All'
           }
           const active = viewFilter === vf && !savedFilters.some((sf) => sf.id === viewFilter)
@@ -1540,8 +1590,7 @@ export default function QuotationList({
                 { label: 'Draft', key: 'draft', color: 'var(--text-secondary)' },
                 { label: 'Sent', key: 'sent', color: 'var(--info)' },
                 { label: 'Approved', key: 'approved', color: 'var(--success)' },
-                { label: 'Exported', key: 'exported', color: 'var(--accent-primary)' },
-                { label: 'Rejected', key: 'rejected', color: 'var(--danger)' }
+                { label: 'Exported', key: 'exported', color: 'var(--accent-primary)' }
               ].map((s) => {
                 const count = data.stats.byStatus?.[s.key] || 0
                 const active = statusFilter === s.key

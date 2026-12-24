@@ -1062,6 +1062,12 @@ const api: Api = {
   // Quotations
   getQuotations: () => ipcRenderer.invoke('db:getQuotations'),
   quotationGetPaginated: (params) => ipcRenderer.invoke('quotation:getPaginated', params),
+  quotationGetOutcome: (id: string) => ipcRenderer.invoke('quotation:getOutcome', id),
+  quotationSetLost: (id: string, notes: string | null) =>
+    ipcRenderer.invoke('quotation:setLost', id, notes),
+  policyQuotationCandidates: (of) => ipcRenderer.invoke('policy:quotationCandidates', of),
+  policySetAcceptedQuotation: (policyId: string, quotationId: string | null) =>
+    ipcRenderer.invoke('policy:setAcceptedQuotation', policyId, quotationId),
   quotationGetCreators: () => ipcRenderer.invoke('quotation:getCreators'),
   quotationGetSavedFilters: () => ipcRenderer.invoke('quotation:getSavedFilters'),
   quotationSaveFilter: (name: string, filters) =>

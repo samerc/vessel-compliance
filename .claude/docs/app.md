@@ -39,7 +39,7 @@ User groups and granular permissions:
 The first page (tab id still `dashboard`, menu label "Home"; `src/renderer/src/components/HomePage.tsx`). It replaced the customizable widget Dashboard (removed 2026-10-16 with its `dashboard:*` IPC; the `users.dashboard_onboarded` column is left unused):
 
 - Greeting + date and "needs your attention" cards: Renewals in 30 days (`getRenewalPipeline`), Draft quotations, Expired documents (active vessels, filed documents, annual documents follow the vessel's policy end date), Sanctions to review (names, each once), and Claude requests to approve (`api:review`, only while some wait, `apiRequests:waiting`). Each card shows only with its permission and opens its page
-- My quotations (`createdBy` = user, not converted), Renewals this month (`getPolicyRenewalsByMonth`)
+- My quotations (`createdBy` = user, not converted, accepted or lost), Renewals this month (`getPolicyRenewalsByMonth`)
 - Alerts: up to 3 expired documents, 2 policies ending within 14 days, 2 overdue defects, filled to 6; each opens the vessel on the matching tab ("Back to Home")
 - Recent: shares `openRecentItem` (App.tsx) with the sidebar Recent list
 

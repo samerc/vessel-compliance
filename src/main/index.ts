@@ -104,6 +104,12 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { db } from './mysql/adapter'
 import { RenewalEngine } from './mysql/renewal'
+import {
+  getQuotationOutcome,
+  quotationCandidates,
+  setAcceptedQuotation,
+  setQuotationLost
+} from './mysql/quotationOutcome'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -7815,6 +7821,67 @@ app.whenReady().then(() => {
       return db.getQuotationsPaginated(params)
     }
   )
+  // What became of a quotation: accepted by a policy record (scan or typed), or lost
+  safeHandle('quotation:getOutcome', async (event, id: string) => {
+    await requirePermission(event, 'quotations:view')
+    return getQuotationOutcome(db.pool!, String(id))
+  })
+  safeHandle('quotation:setLost', async (event, id: string, notes: string | null) => {
+    const user = await requirePermission(event, 'quotations:edit')
+    const note = notes === null ? null : String(notes ?? '')
+    const reference = await setQuotationLost(db.pool!, String(id), user.id, note)
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UPDATE',
+      module: 'Quotations',
+      entityType: 'quotation',
+      entityId: id,
+      entityName: reference,
+      details:
+        note === null
+          ? `Quotation ${reference} is no longer marked as lost`
+          : `Marked quotation ${reference} as lost${note.trim() ? `: ${note.trim()}` : ''}`
+    }).catch(() => {})
+  })
+  safeHandle(
+    'policy:quotationCandidates',
+    async (event, of: Parameters<typeof quotationCandidates>[1]) => {
+      await requirePermission(event, 'policies:manage')
+      return quotationCandidates(db.pool!, {
+        vesselId: String(of.vesselId),
+        policyTypeId: String(of.policyTypeId),
+        start: of.start ? String(of.start) : null,
+        policyId: of.policyId ? String(of.policyId) : null
+      })
+    }
+  )
+  const acceptQuotation = async (
+    user: { id: string; username: string },
+    policyId: string,
+    quotationId: string | null
+  ): Promise<void> => {
+    const { reference, vesselName } = await setAcceptedQuotation(db.pool!, policyId, quotationId)
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UPDATE',
+      module: 'Quotations',
+      entityType: 'policy',
+      entityId: policyId,
+      entityName: vesselName,
+      details: quotationId
+        ? `Quotation ${reference} accepted by a policy of ${vesselName}`
+        : `A policy of ${vesselName} no longer accepts its quotation`
+    }).catch(() => {})
+  }
+  safeHandle(
+    'policy:setAcceptedQuotation',
+    async (event, policyId: string, quotationId: string | null) => {
+      const user = await requirePermission(event, 'policies:manage')
+      await acceptQuotation(user, String(policyId), quotationId ? String(quotationId) : null)
+    }
+  )
   safeHandle('quotation:getCreators', (event) => {
     requireSession(event)
     return db.getQuotationCreators()
@@ -10682,6 +10749,15 @@ app.whenReady().then(() => {
           if (yearly || before) await db.fillVesselPolicyPremiums(id, yearly, before)
         } catch (err) {
           fillError = (err as Error).message
+        }
+      const accepts = req.policies[i].acceptedQuotationId
+      if (accepts !== undefined)
+        try {
+          await acceptQuotation(user, id, accepts ? String(accepts) : null)
+        } catch (err) {
+          fillError = [fillError, `quotation not marked as accepted (${(err as Error).message})`]
+            .filter(Boolean)
+            .join('; ')
         }
       db.logActivity({
         userId: user.id,

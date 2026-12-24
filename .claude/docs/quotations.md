@@ -241,12 +241,12 @@ Per-quotation P&I alternatives (similar to hull):
 
 Redesigned quotation list with view tabs, month navigation, and chip filters:
 
-- **View tabs**: Active (default, excludes converted), Converted, All, plus saved custom views as tabs
+- **View tabs**: Active (default), Waiting for answer, Accepted, Lost, All, plus saved custom views as tabs. A search looks in every tab and month
 - **Month navigator**: Arrow-based navigation centering on M. Default range shows M-1, M, M+1 (3-month window). Label shows the range e.g. "Apr – Jun 2026"; handles year boundaries ("Dec 2025 – Feb 2026"). "Today" button resets to current month.
 - **Search**: Bypasses all date/view filters to search ALL quotations. Shows "ALL" indicator when active.
 - **Chip filters**: Status and type as toggle chips with counts (not dropdowns)
 - **Compact stats**: Inline total count instead of large glass cards
-- **Backend**: `viewFilter` supports `'active'` (excludes converted) and `'converted'` in addition to all/registry/drafts
+- **Backend**: `viewFilter` (`QuotationViewFilter`): `waiting` / `accepted` / `lost` (see Quotation Outcome), `active` (without converted, accepted and lost; a draft stays even when an earlier revision was accepted), `converted` (old saved views), all / registry / drafts
 
 ### War P&I Excess (Section 2)
 
@@ -358,6 +358,16 @@ Excel registry file for quotation numbering and logging:
 - **Write method**: Uses Excel COM via PowerShell to preserve tables/formulas/formatting. Falls back to `xlsx-js-style` if Excel is not installed. Reads still use `xlsx-js-style`. Everything is async (Excel COM takes seconds and the file is on a share; a sync call froze the app), reads parse only the current year's sheet, and the CANCELLED mark takes the same named lock as approvals (`vc_quotation_registry`)
 - **IPC**: `quotationRegistry:getPath`, `quotationRegistry:setPath`, `quotationRegistry:browse`
 - **Service**: `src/main/services/QuotationRegistryService.ts`
+
+### Quotation Outcome (accepted / lost, user 2026-12-24)
+
+Apart from `status` and the workflow step. SQL and rules in `src/main/mysql/quotationOutcome.ts`.
+
+- **Accepted** is never stored on the quotation: it is counted from its policies, per `revision_group_id` and distinct vessel. A policy counts through `vessel_dynamic_policies.accepted_quotation_id` (scanned or typed policy) or `policy_documents.quotation_id` (conversion). Deleting the policy or removing the link undoes it. All vessels = accepted; some = still waiting ("2 of 5 accepted")
+- **Lost** = `quotations.lost_at` / `lost_by` / `lost_notes`: "Mark as lost" (list row, editor Actions) with a note only, no reasons list (user). Not copied to revisions and copies: a new revision is open again. Partly accepted + lost = accepted, "the rest lost"
+- **Waiting** = approved / exported / sent without either. Older quotations were not matched (user: no backfill)
+- **Which quotation a policy accepts** (`quotationCandidates`, `AcceptQuotation.tsx` in the policy form and the scan window): same vessel (id, else IMO, else the exact name), same type code, quotation dated from 90 days before to 15 days after the policy's start, one per revision group, without the groups that already have a policy for that vessel. One = ticked, several = the user chooses, none = nothing shown; it never stops the save. Correcting an older policy does not tick by itself. Policies sent by the local API are not linked: edit the policy
+- **Editor**: `QuotationOutcomeBar` (policies, lost note, Remove link, Change), hook `utils/useQuotationOutcome.ts`
 
 ### Quotation Workflow Enforcement
 

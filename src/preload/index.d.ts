@@ -178,6 +178,9 @@ import {
   QuotationListRow,
   QuotationSavedFilter,
   QuotationSavedFilterValues,
+  QuotationViewFilter,
+  QuotationCandidates,
+  QuotationOutcomeInfo,
   VesselQuotationRow,
   DeletedQuotationRow,
   WarBreachRecordInput,
@@ -1467,7 +1470,7 @@ export interface Api {
     dateFrom?: string
     dateTo?: string
     renewalFilter?: string
-    viewFilter?: 'all' | 'registry' | 'drafts' | 'active' | 'converted'
+    viewFilter?: QuotationViewFilter
     registryOnly?: boolean
     groupId?: string
     favoriteIds?: string[]
@@ -1482,6 +1485,18 @@ export interface Api {
       total: number
     }
   }>
+  /** What became of a quotation: accepted by policies, or lost */
+  quotationGetOutcome: (id: string) => Promise<QuotationOutcomeInfo | null>
+  /** Marks as lost with a note; null takes it back */
+  quotationSetLost: (id: string, notes: string | null) => Promise<void>
+  /** The quotations a policy may come from (same vessel and cover, around its start date) */
+  policyQuotationCandidates: (of: {
+    vesselId: string
+    policyTypeId: string
+    start: string | null
+    policyId?: string | null
+  }) => Promise<QuotationCandidates>
+  policySetAcceptedQuotation: (policyId: string, quotationId: string | null) => Promise<void>
   quotationGetCreators: () => Promise<{ id: string; name: string }[]>
   quotationGetSavedFilters: () => Promise<QuotationSavedFilter[]>
   quotationSaveFilter: (

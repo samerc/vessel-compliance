@@ -2706,6 +2706,42 @@ export interface QuotationListRow {
   vesselCount: number
   lockedBy: string | null
   lockedByName: string | null
+  outcome: QuotationOutcome | null
+  /** Vessels of the quotation that have their policy */
+  acceptedVessels: number
+  lostNotes: string | null
+}
+
+/** What became of a quotation that went out */
+export type QuotationOutcome = 'waiting' | 'accepted' | 'lost'
+
+export type QuotationViewFilter =
+  'all' | 'registry' | 'drafts' | 'active' | 'converted' | QuotationOutcome
+
+export interface QuotationOutcomeInfo {
+  outcome: QuotationOutcome | null
+  accepted: number
+  vessels: number
+  lostAt: string | null
+  lostBy: string | null
+  lostNotes: string | null
+  /** Policies linked to it (a scan, or typed on the vessel); converted ones are not here */
+  policies: { id: string; number: string | null; vesselId: string; vesselName: string }[]
+}
+
+/** The quotations a policy may come from */
+export interface QuotationCandidates {
+  /** The one the policy is linked to */
+  linked: string | null
+  list: {
+    id: string
+    reference: string
+    date: string
+    premium: number | null
+    currency: string
+    vessels: number
+    lost: boolean
+  }[]
 }
 
 /** The quotation list filters stored in a saved view (quotation:saveFilter) */

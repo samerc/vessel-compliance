@@ -9,6 +9,7 @@ import type {
   OpenDefectRow,
   PolicyRenewalRow,
   Quotation,
+  QuotationOutcome,
   RecentItem,
   Vessel,
   VesselDocument
@@ -17,7 +18,10 @@ import { formatDate } from '../utils/dateUtils'
 
 // Home: what needs the user today
 
-type QuotationRow = Quotation & { vesselCount?: number }
+type QuotationRow = Quotation & {
+  vesselCount?: number
+  outcome?: QuotationOutcome | null
+}
 type VesselSection = 'documents' | 'policies' | 'surveys'
 
 interface Props {
@@ -335,13 +339,18 @@ export default function HomePage({
   }, [])
 
   const draftQuotations = useMemo(
-    () => quotations.filter((q) => q.status === 'draft'),
+    () => quotations.filter((q) => q.status === 'draft' && q.outcome !== 'lost'),
     [quotations]
   )
   const myQuotations = useMemo(
     () =>
       quotations
-        .filter((q) => q.createdBy === user?.id && q.status !== 'converted')
+        .filter(
+          (q) =>
+            q.createdBy === user?.id &&
+            q.outcome !== 'lost' &&
+            (q.status === 'draft' || q.outcome !== 'accepted')
+        )
         .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
         .slice(0, 5),
     [quotations, user?.id]
