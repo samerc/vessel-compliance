@@ -1,6 +1,7 @@
 import { useState, useEffect, type ReactElement } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import ConfirmationModal from './ConfirmationModal'
+import { Modal } from './ui'
 import { setDialogListener, type DialogRequest } from './DialogHost'
 
 // Renders the in-app confirm / alert / prompt dialogs requested through DialogHost.tsx
@@ -40,6 +41,51 @@ export function DialogHost(): ReactElement | null {
           r.resolve(false)
         }}
       />
+    )
+  }
+
+  if (req.kind === 'choice') {
+    const answer = (value: string | null): void => {
+      setReq(null)
+      req.resolve(value)
+    }
+    return (
+      <Modal
+        title={req.opts.title}
+        onClose={() => answer(null)}
+        width={560}
+        footer={
+          <button type="button" className="btn-secondary" onClick={() => answer(null)}>
+            Cancel
+          </button>
+        }
+      >
+        <p style={{ margin: '0 0 14px', lineHeight: 1.5 }}>{req.message}</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {req.opts.options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className="btn-secondary"
+              style={{
+                display: 'block',
+                height: 'auto',
+                textAlign: 'left',
+                whiteSpace: 'normal',
+                padding: '10px 14px'
+              }}
+              onClick={() => answer(o.value)}
+            >
+              <strong>{o.label}</strong>
+              {o.hint && (
+                <div className="muted" style={{ fontSize: '0.8rem', overflowWrap: 'anywhere' }}>
+                  {o.hint}
+                </div>
+              )}
+            </button>
+          ))}
+        </div>
+      </Modal>
     )
   }
 

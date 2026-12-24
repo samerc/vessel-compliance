@@ -20,6 +20,7 @@ import {
   DocFilingItem,
   PaperCandidate,
   DocFilingResult,
+  DocFilingPlace,
   DocFilingVesselInfo,
   VesselFolderKind,
   VesselFolders,
@@ -310,14 +311,16 @@ export interface Api {
   getVesselFolders: (vesselId: string) => Promise<VesselFolders>
   setVesselFolder: (vesselId: string, kind: VesselFolderKind, folder: string) => Promise<void>
   openVesselFolder: (vesselId: string, kind: VesselFolderKind) => Promise<void>
+  /** The documents folder a picked folder stands for (the vessel's folder = its year's Documents) */
+  docFilingPlace: (vesselId: string | null, picked: string) => Promise<DocFilingPlace>
   /** A vessel's folder (or a suggestion), custom types and linked files */
   docFilingVesselInfo: (vesselId: string) => Promise<DocFilingVesselInfo>
-  /** Moves each file into the folder, renames and links it (the folder is remembered) */
   docFilingReadExpiry: (
     path: string
   ) => Promise<{ date: string; words: string; scan: boolean } | null>
   /** The bytes of a PDF or picture, for the preview */
   docFilingRead: (path: string) => Promise<Uint8Array>
+  /** Moves each file into the folder, renames and links it (the first folder is remembered) */
   docFilingFile: (
     vesselId: string,
     folder: string,

@@ -82,6 +82,8 @@ const api: Api = {
     ipcRenderer.invoke('vessel:setFolder', vesselId, kind, folder),
   openVesselFolder: (vesselId: string, kind: string) =>
     ipcRenderer.invoke('vessel:openFolder', vesselId, kind),
+  docFilingPlace: (vesselId: string | null, picked: string) =>
+    ipcRenderer.invoke('docFiling:place', vesselId, picked),
   docFilingVesselInfo: (vesselId: string) => ipcRenderer.invoke('docFiling:vesselInfo', vesselId),
   docFilingAnalyze: (vesselId: string | null, paths: string[]) =>
     ipcRenderer.invoke('docFiling:analyze', vesselId, paths),

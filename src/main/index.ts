@@ -63,6 +63,7 @@ import type {
   PaperCandidate,
   DocFilingItem,
   DocFilingResult,
+  DocFilingPlace,
   DocFilingVesselInfo,
   SettingsItemKind
 } from '../shared/types'
@@ -117,6 +118,15 @@ import type { SanctionsEntity } from './sanctions/SanctionsDatabase'
 import { normalizeText } from './sanctions/normalize'
 import type { ParsedDefect } from './workers/defectParser'
 import { findYearFolder, prepareYearFolder, writeIntoFolder } from './policyFolder'
+import {
+  documentYears,
+  documentsFolderFor,
+  ensureDocumentsFolder,
+  inDocumentsOfAnyYear,
+  pickedDocumentsFolder,
+  policyBaseFolder,
+  vesselFolderOf
+} from './documentsFolder'
 import {
   assertPagesCovered,
   buildParts,
@@ -581,9 +591,44 @@ async function isLinkedFile(filePath: string): Promise<boolean> {
   return linked.length > 0
 }
 
+/** Where a vessel's documents go today; `picked` = a folder the user chose just now */
+async function documentsPlace(
+  vesselId: string | null,
+  kept: string | null,
+  picked?: string
+): Promise<DocFilingPlace> {
+  const { year, renewal } = documentYears(
+    vesselId ? await db.getActiveCovers(vesselId) : [],
+    localTodayISO()
+  )
+  if (picked) {
+    const p = pickedDocumentsFolder(picked, year, resolveFilePath)
+    if (!p.followsYear) return { folder: p.folder, renewal: null }
+    kept = p.folder
+  }
+  if (!kept) return { folder: null, renewal: null }
+  const folder = documentsFolderFor(kept, year, resolveFilePath)
+  const next = renewal && documentsFolderFor(kept, renewal.year, resolveFilePath)
+  return {
+    folder,
+    renewal: renewal && next && next !== folder ? { folder: next, date: renewal.date } : null
+  }
+}
+
+/** The vessel's own folder, picked for one kind of paper, is the other's too when it has none */
+async function shareVesselFolder(vesselId: string, documentsFolder: string): Promise<void> {
+  const base = vesselFolderOf(documentsFolder)
+  if (!base) return
+  const plain = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const { name, policies } = await db.getVesselFolders(vesselId)
+  if (!policies && plain(basename(base)) === plain(name))
+    await db.setVesselPolicyFolder(vesselId, canonicalizeFilePath(base))
+}
+
 /**
- * Files documents in the vessel folder (remembered for the vessel): each one is moved there (or
- * several joined into one PDF), then linked by `link`, which gets its new path
+ * Files documents in the vessel folder (the first one is remembered for the vessel, later ones
+ * are for that filing only): each file is moved there (or several joined into one PDF), then
+ * linked by `link`, which gets its new path
  */
 async function fileDocuments(
   vesselId: string,
@@ -595,8 +640,16 @@ async function fileDocuments(
   ) => Promise<{ filePath?: string; renameError?: string }>
 ): Promise<DocFilingResult[]> {
   const dir = resolveFilePath(folder)
-  if (!existsSync(dir)) throw new Error(`The folder ${folder} was not found`)
-  await db.setVesselDocumentsFolder(vesselId, canonicalizeFilePath(folder))
+  ensureDocumentsFolder(dir)
+  const { folder: kept } = await db.getVesselDocumentsFolder(vesselId)
+  if (!kept) {
+    await db.setVesselDocumentsFolder(vesselId, canonicalizeFilePath(folder))
+    await shareVesselFolder(vesselId, folder)
+  }
+  // Filed as usual (no other folder chosen): a file already in another year's folder stays there
+  const usual = kept ? (await documentsPlace(vesselId, kept)).folder : null
+  const anyYear =
+    !!usual && normalize(resolveFilePath(usual)).toLowerCase() === normalize(dir).toLowerCase()
   const results: DocFilingResult[] = []
   const olderFailed = new Map<string, string>()
   for (const item of Array.isArray(items) ? items : []) {
@@ -625,6 +678,7 @@ async function fileDocuments(
       const stays =
         !!joined ||
         normalize(source).toLowerCase().startsWith(root) ||
+        (anyYear && inDocumentsOfAnyYear(source, dir)) ||
         (await isLinkedFile(item.path))
       let target = source
       if (!stays) {
@@ -2189,11 +2243,16 @@ app.whenReady().then(() => {
       db.getVesselCustomDocTypes(vesselId),
       db.getVesselDocuments(vesselId)
     ])
+    const [[v]] = await db.pool!.query<RowDataPacket[]>('SELECT name FROM vessels WHERE id = ?', [
+      vesselId
+    ])
     return {
-      folder: place.folder,
+      ...(await documentsPlace(vesselId, place.folder)),
       suggestedFolder: place.folder
         ? null
-        : place.candidates.find((dir) => existsSync(resolveFilePath(dir))) || null,
+        : vesselFolderFrom(place.candidates, String(v?.name || '')) ||
+          place.candidates.find((dir) => existsSync(resolveFilePath(dir))) ||
+          null,
       customTypes: (Array.isArray(custom) ? custom : []).map((t) => ({ id: t.id, name: t.name })),
       current: docs
         .filter((d) => d.filePath)
@@ -2367,6 +2426,15 @@ app.whenReady().then(() => {
     }
   )
 
+  // The folder a picked one stands for; no vessel yet = a vessel being added
+  safeHandle(
+    'docFiling:place',
+    async (event, vesselId: string | null, picked: string): Promise<DocFilingPlace> => {
+      await requirePermission(event, 'documents:upload', 'entities:edit')
+      if (typeof picked !== 'string' || !picked.trim()) throw new Error('Choose a folder')
+      return documentsPlace(vesselId, null, picked)
+    }
+  )
   // A file shown in the filing window before it is filed
   safeHandle('docFiling:read', async (event, path: string) => {
     await requirePermission(event, 'documents:upload', 'entities:edit')
@@ -6744,7 +6812,7 @@ app.whenReady().then(() => {
     requireSession(event)
     const folders = await db.getVesselPolicyFolders(Array.isArray(vesselIds) ? vesselIds : [])
     return Object.fromEntries(
-      Object.entries(folders).map(([id, f]) => [id, normalize(resolveFilePath(f))])
+      Object.entries(folders).map(([id, f]) => [id, policyBaseFolder(resolveFilePath(f))])
     )
   })
   // The folders remembered for a vessel, on its page
@@ -6752,12 +6820,27 @@ app.whenReady().then(() => {
     if (kind !== 'documents' && kind !== 'policies') throw new Error('Unknown folder')
     return kind
   }
+  // The documents folder is the one of this year's policy, the policy folder the vessel's own
+  const vesselFoldersNow = async (
+    vesselId: string
+  ): Promise<Record<VesselFolderKind, string | null>> => {
+    const kept = await db.getVesselFolders(vesselId)
+    return {
+      documents: (await documentsPlace(vesselId, kept.documents)).folder,
+      policies: kept.policies && policyBaseFolder(kept.policies)
+    }
+  }
   safeHandle('vessel:getFolders', async (event, vesselId: string): Promise<VesselFolders> => {
     requireSession(event)
-    const stored = await db.getVesselFolders(vesselId)
-    const seen = (f: string | null): { folder: string | null; exists: boolean } => {
+    const stored = await vesselFoldersNow(vesselId)
+    const seen = (f: string | null): VesselFolders[VesselFolderKind] => {
       const folder = f ? normalize(resolveFilePath(f)) : null
-      return { folder, exists: !!folder && existsSync(folder) }
+      const above = folder && vesselFolderOf(folder)
+      return {
+        folder,
+        exists: !!folder && existsSync(folder),
+        willBeMade: !!above && existsSync(above)
+      }
     }
     return { documents: seen(stored.documents), policies: seen(stored.policies) }
   })
@@ -6770,10 +6853,13 @@ app.whenReady().then(() => {
     if (typeof dir !== 'string' || !dir.trim()) throw new Error('Choose a folder')
     if (!existsSync(resolveFilePath(dir))) throw new Error(`The folder ${dir} was not found`)
     const old = await db.getVesselFolders(vesselId)
-    const folder = canonicalizeFilePath(dir)
+    const place = kind === 'documents' ? (await documentsPlace(vesselId, null, dir)).folder : null
+    const folder = canonicalizeFilePath(place || policyBaseFolder(dir))
     if (old[kind] === folder) return
-    if (kind === 'documents') await db.setVesselDocumentsFolder(vesselId, folder)
-    else await db.setVesselPolicyFolder(vesselId, folder)
+    if (kind === 'documents') {
+      await db.setVesselDocumentsFolder(vesselId, folder)
+      await shareVesselFolder(vesselId, folder)
+    } else await db.setVesselPolicyFolder(vesselId, folder)
     db.addVesselAuditEntry(
       vesselId,
       kind === 'documents' ? 'Documents folder' : 'Policy folder',
@@ -6784,7 +6870,7 @@ app.whenReady().then(() => {
   })
   safeHandle('vessel:openFolder', async (event, vesselId: string, which: string) => {
     requireSession(event)
-    const stored = (await db.getVesselFolders(vesselId))[vesselFolderKind(which)]
+    const stored = (await vesselFoldersNow(vesselId))[vesselFolderKind(which)]
     if (!stored) throw new Error('No folder is set')
     const folder = normalize(resolveFilePath(stored))
     if (!existsSync(folder))
@@ -6796,16 +6882,17 @@ app.whenReady().then(() => {
   safeHandle('policy:previewFolder', (event, base: string) => {
     requireSession(event)
     if (typeof base !== 'string' || !base.trim()) throw new Error('Choose a folder')
-    return findYearFolder(normalize(resolveFilePath(base)), new Date().getFullYear())
+    return findYearFolder(policyBaseFolder(resolveFilePath(base)), new Date().getFullYear())
   })
   safeHandle('policy:setExportFolder', async (event, policyId: string, base: string) => {
     await requirePermission(event, 'quotations:edit', 'policies:manage')
     if (typeof base !== 'string' || !base.trim()) throw new Error('Choose a folder')
-    const folder = prepareYearFolder(normalize(resolveFilePath(base)), new Date().getFullYear())
+    const vesselFolder = policyBaseFolder(resolveFilePath(base))
+    const folder = prepareYearFolder(vesselFolder, new Date().getFullYear())
     await db.setPolicyExportFolder(
       policyId,
       canonicalizeFilePath(folder),
-      canonicalizeFilePath(base)
+      canonicalizeFilePath(vesselFolder)
     )
     return { folder }
   })
@@ -10187,7 +10274,9 @@ app.whenReady().then(() => {
           record,
           place: {
             folder,
-            base: record.vesselFolder ? open(record.vesselFolder) : dirname(folder),
+            base: record.vesselFolder
+              ? policyBaseFolder(open(record.vesselFolder))
+              : dirname(folder),
             exists: true
           }
         }
@@ -10195,7 +10284,11 @@ app.whenReady().then(() => {
       if (record.vesselFolder)
         return {
           record,
-          place: resolveSignedFolder(open(record.vesselFolder), record.policyNumber, year)
+          place: resolveSignedFolder(
+            policyBaseFolder(open(record.vesselFolder)),
+            record.policyNumber,
+            year
+          )
         }
       return { record, place: null }
     } catch (err) {

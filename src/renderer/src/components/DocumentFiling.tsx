@@ -10,6 +10,7 @@ import type {
 } from '../../../shared/types'
 import SameTypeFiles from './SameTypeFiles'
 import { filePaths } from '../utils/filePaths'
+import { ok } from '../utils/ipc'
 import { useFilePreview } from './useFilePreview'
 import {
   sameTypeItems,
@@ -21,6 +22,7 @@ import {
 import { Badge, Modal, FileDrop, DateInput } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
+import { formatDate } from '../utils/dateUtils'
 
 // Filing several documents at once: dropped files (from Outlook, Downloads, a folder) get a guessed
 // vessel and document type; the user reviews the list, then each file is moved into its vessel's
@@ -74,7 +76,9 @@ function FilingReview({
   )
   const [info, setInfo] = useState(vesselInfo)
   const [folders, setFolders] = useState<Record<string, string | null>>(() =>
-    Object.fromEntries(Object.entries(vesselInfo).map(([id, v]) => [id, v.folder]))
+    Object.fromEntries(
+      Object.entries(vesselInfo).map(([id, v]) => [id, v.renewal ? null : v.folder])
+    )
   )
   const [docTypes, setDocTypes] = useState<DocumentType[]>([])
   const [vessels, setVessels] = useState<Vessel[]>(fixedVessel ? [fixedVessel] : [])
@@ -147,7 +151,7 @@ function FilingReview({
     try {
       const vi = await window.api.docFilingVesselInfo(vesselId)
       setInfo((m) => ({ ...m, [vesselId]: vi }))
-      setFolders((m) => (vesselId in m ? m : { ...m, [vesselId]: vi.folder }))
+      setFolders((m) => (vesselId in m ? m : { ...m, [vesselId]: vi.renewal ? null : vi.folder }))
       // A type of the previous vessel's own list does not exist on this one
       if (
         row.choice &&
@@ -221,15 +225,25 @@ function FilingReview({
       : undecided.length > 0
         ? `Several files of one type: choose what to do with ${undecided.map((s) => s.title).join(', ')}.`
         : noFolder.length > 0
-          ? `Choose the folder of ${noFolder.map(vesselName).join(', ')}.`
+          ? noFolder.some((vid) => info[vid]?.renewal)
+            ? `Current or new policy? Choose the folder of ${noFolder.map(vesselName).join(', ')}.`
+            : `Choose the folder of ${noFolder.map(vesselName).join(', ')}.`
           : ''
   const canFile = chosen.length > 0 && !problem
 
   const pickFolder = async (vid: string): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(
-      folders[vid] || info[vid]?.suggestedFolder || undefined
+      folders[vid] || info[vid]?.folder || info[vid]?.suggestedFolder || undefined
     )
-    if (dir) setFolders((m) => ({ ...m, [vid]: dir }))
+    if (!dir) return
+    try {
+      // The vessel's folder stands for its year's Documents
+      const place = ok(await window.api.docFilingPlace(vid, dir))
+      if (place.renewal) setInfo((m) => ({ ...m, [vid]: { ...m[vid], ...place } }))
+      setFolders((m) => ({ ...m, [vid]: place.renewal ? null : place.folder }))
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The folder cannot be used')
+    }
   }
 
   const file = async (): Promise<void> => {
@@ -370,6 +384,7 @@ function FilingReview({
                 }}
               >
                 {folders[vid] ||
+                  (info[vid]?.renewal && 'Choose the current or the new policy.') ||
                   (info[vid]?.suggestedFolder
                     ? `Suggested: ${info[vid]?.suggestedFolder} (where its documents are). Confirm it with Choose.`
                     : 'None yet: choose the folder of this vessel.')}
@@ -379,8 +394,36 @@ function FilingReview({
                 className="btn-secondary btn-sm"
                 onClick={() => void pickFolder(vid)}
               >
-                {folders[vid] ? 'Change...' : 'Choose...'}
+                {folders[vid] || info[vid]?.folder ? 'Change...' : 'Choose...'}
               </button>
+              {info[vid]?.renewal && (
+                <div
+                  role="radiogroup"
+                  aria-label={`Policy of the documents of ${vesselName(vid)}`}
+                  style={{ flexBasis: '100%', display: 'flex', gap: '18px', flexWrap: 'wrap' }}
+                >
+                  <span style={{ fontSize: '0.85rem' }}>
+                    Renewal on {formatDate(info[vid].renewal?.date)}. These documents are for:
+                  </span>
+                  {[
+                    { label: 'The current policy', folder: info[vid].folder },
+                    { label: 'The new policy', folder: info[vid].renewal?.folder || null }
+                  ].map((o) => (
+                    <label
+                      key={o.label}
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <input
+                        type="radio"
+                        name={`policy-${vid}`}
+                        checked={folders[vid] === o.folder}
+                        onChange={() => setFolders((m) => ({ ...m, [vid]: o.folder }))}
+                      />
+                      {o.label}
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>

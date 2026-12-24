@@ -723,7 +723,10 @@ export type ApiRequestKind = 'vessel' | 'survey' | 'policy' | 'file'
 
 export type VesselFolderKind = 'documents' | 'policies'
 /** The folders remembered for a vessel, as this PC sees them */
-export type VesselFolders = Record<VesselFolderKind, { folder: string | null; exists: boolean }>
+export type VesselFolders = Record<
+  VesselFolderKind,
+  { folder: string | null; exists: boolean; /** Its year folder is new */ willBeMade: boolean }
+>
 
 export interface ApiRequestRow {
   id: string
@@ -3243,10 +3246,16 @@ export interface DocFilingCandidate {
   error?: string
 }
 
-/** What the filing window needs about a vessel */
-export interface DocFilingVesselInfo {
-  /** The vessel's documents folder, chosen before */
+/** Where a vessel's documents go now (documentsFolder.ts) */
+export interface DocFilingPlace {
+  /** The documents folder of its active policy's year; null = none chosen yet */
   folder: string | null
+  /** A renewal is near and has another folder: the user says which one */
+  renewal: { folder: string; date: string } | null
+}
+
+/** What the filing window needs about a vessel */
+export interface DocFilingVesselInfo extends DocFilingPlace {
   /** No folder chosen yet: where its documents already are, else its policy folder */
   suggestedFolder: string | null
   customTypes: { id: string; name: string }[]

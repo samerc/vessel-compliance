@@ -10,13 +10,13 @@ const ROWS = [
   {
     kind: 'documents',
     label: 'Documents folder',
-    hint: 'Certificates and other documents filed in the app are moved here.',
+    hint: 'New documents are moved here. The year is the one the active policy started in: pick the vessel folder once.',
     permission: 'documents:upload'
   },
   {
     kind: 'policies',
     label: 'Policy folder',
-    hint: 'The year folders (2026, 2027...) of its policies are in it.',
+    hint: 'The vessel folder: the app makes the year folders (2026, 2027...) of its policies in it.',
     permission: 'policies:manage'
   }
 ] as const
@@ -80,7 +80,7 @@ export default function VesselFoldersModal({
         <Spinner />
       ) : (
         ROWS.map(({ kind, label, hint, permission }) => {
-          const { folder, exists } = folders[kind]
+          const { folder, exists, willBeMade } = folders[kind]
           return (
             <div key={kind} style={{ marginBottom: 18 }}>
               <strong>{label}</strong>
@@ -98,9 +98,13 @@ export default function VesselFoldersModal({
               >
                 <span style={{ flex: 1, minWidth: 200, overflowWrap: 'anywhere' }}>
                   {folder || <span className="muted">Not set: asked the first time</span>}
-                  {folder && !exists && (
-                    <span style={{ color: 'var(--danger)' }}> (not found)</span>
-                  )}
+                  {folder &&
+                    !exists &&
+                    (kind === 'documents' && willBeMade ? (
+                      <span className="muted"> (made with the first document)</span>
+                    ) : (
+                      <span style={{ color: 'var(--danger)' }}> (not found)</span>
+                    ))}
                 </span>
                 {folder && exists && (
                   <button className="btn-ghost btn-sm" onClick={() => void open(kind)}>

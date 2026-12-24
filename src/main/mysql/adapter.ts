@@ -1,3 +1,4 @@
+import type { Cover } from '../documentsFolder'
 import {
   assertDocumentDate,
   isValidImo,
@@ -7896,6 +7897,23 @@ export class MySQLAdapter {
     const candidates = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([dir]) => dir)
     if (v?.policy_folder) candidates.push(String(v.policy_folder))
     return { folder: v?.documents_folder || null, candidates }
+  }
+
+  /** The vessel's active policies, for the year its documents go to (documentsFolder.ts) */
+  async getActiveCovers(vesselId: string): Promise<Cover[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT vdp.policy_type_id AS typeId,
+              DATE_FORMAT(MAX(CASE WHEN c.name = 'Inception Date' THEN v.value_date END), '%Y-%m-%d') AS start,
+              DATE_FORMAT(MAX(CASE WHEN c.name = 'End Date' THEN v.value_date END), '%Y-%m-%d') AS end
+         FROM vessel_dynamic_policies vdp
+         JOIN vessel_policy_values v ON v.policy_id = vdp.id
+         JOIN policy_type_characteristics c ON c.id = v.characteristic_id
+        WHERE vdp.vessel_id = ? AND vdp.status = 'active'
+        GROUP BY vdp.id, vdp.policy_type_id`,
+      [vesselId]
+    )
+    return rows as Cover[]
   }
 
   /** Both folders remembered for a vessel (stored form) */

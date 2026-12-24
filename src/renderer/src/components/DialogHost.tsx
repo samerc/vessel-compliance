@@ -12,9 +12,15 @@ export interface ConfirmOpts {
   isDangerous?: boolean
 }
 
+export interface ChoiceOpts {
+  title: string
+  options: { value: string; label: string; hint?: string }[]
+}
+
 export type DialogRequest =
   | { kind: 'confirm'; message: string; opts: ConfirmOpts; resolve: (v: boolean) => void }
   | { kind: 'alert'; message: string; opts: ConfirmOpts; resolve: () => void }
+  | { kind: 'choice'; message: string; opts: ChoiceOpts; resolve: (v: string | null) => void }
   | { kind: 'prompt'; message: string; defaultValue: string; resolve: (v: string | null) => void }
 
 let listener: ((req: DialogRequest) => void) | null = null
@@ -44,6 +50,14 @@ export function alertDialog(message: string, opts: ConfirmOpts = {}): Promise<vo
       return
     }
     listener({ kind: 'alert', message, opts, resolve })
+  })
+}
+
+/** One of several answers, each its own button; null when cancelled. */
+export function choiceDialog(message: string, opts: ChoiceOpts): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!listener) resolve(null)
+    else listener({ kind: 'choice', message, opts, resolve })
   })
 }
 
