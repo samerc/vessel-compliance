@@ -28681,7 +28681,8 @@ export class MySQLAdapter {
           typeName: 'qt.name AS typeName',
           status: 'q.status AS status',
           vesselNames: 'qvn.vesselNames AS vesselNames',
-          premiumAmount: 'q.premium_amount AS premiumAmount',
+          premiumAmount:
+            'q.premium_amount + IF(q.iv_enabled, COALESCE(q.iv_premium_amount, 0), 0) AS premiumAmount',
           premiumCurrency: 'q.premium_currency AS premiumCurrency',
           quotationDate: 'q.quotation_date AS quotationDate',
           createdAt: 'q.created_at AS createdAt',
@@ -28730,6 +28731,7 @@ export class MySQLAdapter {
           inceptionDate: 'pd.inception_date AS inceptionDate',
           expiryDate: 'pd.expiry_date AS expiryDate',
           premiumAmount: 'pd.premium_amount AS premiumAmount',
+          premiumCurrency: 'q.premium_currency AS premiumCurrency',
           commissionPercent: 'pd.commission_percent AS commissionPercent',
           bankName: 'b.name AS bankName',
           status: 'pd.status AS status',
@@ -28778,7 +28780,7 @@ export class MySQLAdapter {
           vesselName: 'v.name AS vesselName',
           docTypeName: 'dt.name AS docTypeName',
           requirement:
-            "CASE WHEN dt.required = TRUE THEN 'Mandatory' ELSE 'Optional' END AS requirement",
+            "CASE WHEN COALESCE(vd.required, dt.required) = TRUE THEN 'Mandatory' ELSE 'Optional' END AS requirement",
           fileStatus:
             "CASE WHEN COALESCE(vd.file_path, '') <> '' THEN 'Linked' ELSE 'Missing' END AS fileStatus",
           receivedDate: 'vd.received_date AS receivedDate',
