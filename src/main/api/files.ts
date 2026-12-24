@@ -6,7 +6,7 @@
 
 import { createHash } from 'crypto'
 import { constants, copyFileSync, existsSync, mkdirSync, unlinkSync } from 'fs'
-import { readFile, stat } from 'fs/promises'
+import { readdir, readFile, stat } from 'fs/promises'
 import { basename, dirname, extname, join, normalize } from 'path'
 import type { MySQLAdapter } from '../mysql/adapter'
 import type { ApiRequestRow } from '../../shared/types'
@@ -62,6 +62,8 @@ export interface ResolvedFile {
   /** The folder it goes to (stored form); '' when the approver has to choose */
   folder: string
   fileName: string
+  /** The same file already in the vessel's folders (stored form): linked instead of copied; '' = none */
+  existing: string
   payload: FilePayload
 }
 
@@ -104,18 +106,67 @@ export async function heldFile(p: FilePayload, disk: FileDisk): Promise<string> 
   return sha256Of(await readFile(path)) === p.sha256 ? path : ''
 }
 
-/** Whether one of the files is these bytes. Only one of the same size is read */
-async function sameAs(p: FilePayload, paths: string[], disk: FileDisk): Promise<boolean> {
+/** The first of the files that is these bytes, '' = none. Only one of the same size is read */
+async function sameAs(p: FilePayload, paths: string[], disk: FileDisk): Promise<string> {
   for (const stored of new Set(paths)) {
     try {
       const path = disk.local(stored)
       if ((await stat(path)).size === p.size && sha256Of(await readFile(path)) === p.sha256)
-        return true
+        return stored
     } catch {
       /* gone or offline: nothing to compare with */
     }
   }
-  return false
+  return ''
+}
+
+/** Sizes of the files in a folder, kept a moment: every waiting file of a vessel looks there */
+const listings = new Map<string, { at: number; files: Promise<[string, number][]> }>()
+const LISTING_MS = 15_000
+
+function filesIn(folder: string): Promise<[string, number][]> {
+  const now = Date.now()
+  for (const [k, l] of listings) if (now - l.at > LISTING_MS) listings.delete(k)
+  const key = folder.toLowerCase()
+  const known = listings.get(key)
+  if (known) return known.files
+  const files = readdir(folder, { withFileTypes: true })
+    .then((all) =>
+      Promise.all(
+        all
+          .filter((e) => e.isFile())
+          .map(async (e): Promise<[string, number]> => {
+            const info = await stat(join(folder, e.name)).catch(() => null)
+            return [e.name, info ? info.size : -1]
+          })
+      )
+    )
+    .catch(() => []) // not there or offline: nothing to compare with
+  listings.set(key, { at: now, files })
+  return files
+}
+
+/** The same file (bytes and type) already in one of the folders, in their order; '' = none */
+async function alreadyIn(p: FilePayload, folders: string[], disk: FileDisk): Promise<string> {
+  for (const folder of new Map(folders.map((f) => [normalize(f).toLowerCase(), f])).values()) {
+    const same = (await filesIn(disk.local(folder)))
+      .filter(([name, size]) => size === p.size && extOf(name) === extOf(p.name))
+      .map(([name]) => join(folder, name))
+    const found = await sameAs(p, same, disk)
+    if (found) return found
+  }
+  return ''
+}
+
+/** The year folders of a vessel's folder and those the app and the office file into */
+async function yearFolders(vesselFolder: string, disk: FileDisk): Promise<string[]> {
+  const all = await readdir(disk.local(vesselFolder), { withFileTypes: true }).catch(() => [])
+  return all
+    .filter((e) => e.isDirectory() && /^(19|20)\d\d(-\d+)?$/.test(e.name))
+    .map((e) => join(vesselFolder, e.name))
+    .sort()
+    .reverse()
+    .flatMap((y) => [y, join(y, 'PDF'), join(y, 'Survey'), join(y, 'Survey', 'Rectification')])
 }
 
 /** The folder named after the vessel above each stored folder; one answer, or none */
@@ -295,12 +346,14 @@ export async function checkFile(
 
   // Where it goes
   let folder = ''
+  let existing = ''
   if (vessel) {
     const known = await db.getVesselDocumentsFolder(vessel.id)
     const dirs = [...(known.folder ? [known.folder] : []), ...known.candidates]
     for (const s of await db.getConditionSurveys(vessel.id))
       dirs.push(...(await db.getSurveyAttachments(s.id)).map((a) => dirname(a.filePath)))
     const roots = vesselFolders(dirs, vessel.name).filter((f) => !disk || existsSync(disk.local(f)))
+    const places: string[] = []
     if (type !== 'endorsement') {
       if (roots.length === 1) folder = surveyFolder(roots[0], year, type)
     } else if (p.policyNumber) {
@@ -313,12 +366,21 @@ export async function checkFile(
           .map((f) => [f.toLowerCase(), f])
       )
       if (distinct.size === 1) folder = [...distinct.values()][0]
+      places.push(...distinct.values())
+    }
+    // Already saved by the office: that file is linked, no second copy
+    if (disk) {
+      if (folder) places.unshift(folder)
+      for (const root of roots) places.push(...(await yearFolders(root, disk)))
+      existing = await alreadyIn(p, places, disk)
     }
   }
-  if (!folder) r.needsFolder = true
+  if (existing)
+    r.warnings.push("This file is already in the vessel's folder: it is linked there, not copied")
+  else if (!folder) r.needsFolder = true
 
-  let shownName = fileName
-  if (disk && folder)
+  let shownName = existing ? basename(existing) : fileName
+  if (disk && folder && !existing)
     for (let n = 2; existsSync(join(disk.local(folder), shownName)); n++)
       shownName = numbered(fileName, n)
 
@@ -326,7 +388,7 @@ export async function checkFile(
     error('file', 'The file sent is gone or was changed: reject this')
   // The app's own file type settings: said on the card, not only when approving fails
   if (disk) {
-    const allowed = await db.validateFileExtension(fileName)
+    const allowed = await db.validateFileExtension(shownName)
     if (!allowed.valid) error('file', `${allowed.reason} (Settings, file types)`)
   }
 
@@ -344,7 +406,7 @@ export async function checkFile(
     ],
     [
       'Folder',
-      folder ||
+      (existing ? dirname(existing) : folder) ||
         (type === 'endorsement' ? 'You choose the policy folder' : 'You choose the vessel folder')
     ],
     ['File name', shownName]
@@ -363,6 +425,7 @@ export async function checkFile(
       year,
       folder,
       fileName,
+      existing,
       payload: p
     }
   return r
@@ -370,7 +433,8 @@ export async function checkFile(
 
 /**
  * Copies the held file to its folder without overwriting, links it to the survey or its
- * defects, then removes the held one. `chosen` = the folder the approver picked (stored form).
+ * defects, then removes the held one. The same file already there is linked instead of copied.
+ * `chosen` = the folder the approver picked (stored form): then only that folder counts.
  */
 export async function fileSurveyFile(
   db: MySQLAdapter,
@@ -387,14 +451,19 @@ export async function fileSurveyFile(
       ? inPolicyFolder(chosen, extOf(f.payload.name))
       : surveyFolder(chosen, f.year, f.type)
     : f.folder
-  if (!folder) throw new Error('Choose the folder first')
+  // Read again now: it may have been changed, moved or removed since the check
+  listings.clear()
+  let existing = !chosen && f.existing ? await sameAs(f.payload, [f.existing], disk) : ''
+  if (!existing && folder) existing = await alreadyIn(f.payload, [folder], disk)
+  if (!existing && !folder) throw new Error('Choose the folder first')
   const allowed = await db.validateFileExtension(f.fileName)
   if (!allowed.valid) throw new Error(allowed.reason)
 
-  mkdirSync(disk.local(folder), { recursive: true })
+  // `target` = the copy made here, the only file that may be removed again
   let target = ''
-  let name = f.fileName
-  for (let n = 2; !target; n++) {
+  let name = existing ? basename(existing) : f.fileName
+  if (!existing) mkdirSync(disk.local(folder), { recursive: true })
+  for (let n = 2; !existing && !target; n++) {
     const path = join(disk.local(folder), name)
     try {
       copyFileSync(source, path, constants.COPYFILE_EXCL)
@@ -405,7 +474,7 @@ export async function fileSurveyFile(
     }
   }
 
-  const filePath = join(folder, name)
+  const filePath = existing || join(folder, name)
   try {
     if (f.defectIds.length)
       for (const defectId of f.defectIds)
@@ -423,7 +492,7 @@ export async function fileSurveyFile(
     const linked = (await db.getSurveyAttachments(f.surveyId)).map((a) => a.filePath)
     for (const id of f.defectIds)
       linked.push(...(await db.getDefectAttachments(id)).map((a) => a.filePath))
-    if (!linked.includes(filePath)) unlinkSync(target)
+    if (target && !linked.includes(filePath)) unlinkSync(target)
     throw err
   }
   try {

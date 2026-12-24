@@ -106,6 +106,7 @@ import ConditionSurveyManager from './ConditionSurveyManager'
 import WarrantyManager from './WarrantyManager'
 import ConfirmationModal from './ConfirmationModal'
 import RemapFilePathsModal from './RemapFilePathsModal'
+import VesselFoldersModal from './VesselFoldersModal'
 import VesselQuotationsView from './VesselQuotationsView'
 import ReceiptManager from './ReceiptManager'
 import { ok, asArray } from '../utils/ipc'
@@ -170,6 +171,7 @@ export default function VesselDetail({
   const [fileStatus, setFileStatus] = useState<Record<string, boolean>>({})
   const [vesselActive, setVesselActive] = useState(vessel.isActive)
   const [activating, setActivating] = useState(false)
+  const [showFolders, setShowFolders] = useState(false)
   const [showRemapModal, setShowRemapModal] = useState(false)
   const [remapEntityIds, setRemapEntityIds] = useState<string[]>([])
 
@@ -2597,13 +2599,36 @@ export default function VesselDetail({
                 </button>
               </div>
             )}
+            {(detailView === 'documents' || detailView === 'policies') && (
+              <button
+                onClick={() => setShowFolders(true)}
+                title="The folders where this vessel's documents and policies are filed"
+                style={{
+                  marginLeft: detailView === 'documents' ? 0 : 'auto',
+                  marginBottom: '2px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--glass-border-color)',
+                  borderRadius: '8px',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer'
+                }}
+              >
+                <FolderOpen size={15} />
+                Folders
+              </button>
+            )}
             {notesBeside && (
               <button
                 onClick={toggleSidePanel}
                 aria-pressed={showSidePanel}
                 title={showSidePanel ? 'Hide the notes' : 'Show the notes beside the page'}
                 style={{
-                  marginLeft: detailView === 'documents' ? 0 : 'auto',
+                  marginLeft: detailView === 'documents' || detailView === 'policies' ? 0 : 'auto',
                   marginBottom: '2px',
                   display: 'flex',
                   alignItems: 'center',
@@ -3936,6 +3961,7 @@ export default function VesselDetail({
         </Modal>
       )}
 
+      {showFolders && <VesselFoldersModal vessel={vessel} onClose={() => setShowFolders(false)} />}
       {showRemapModal && (
         <RemapFilePathsModal
           vesselId={vessel.id}

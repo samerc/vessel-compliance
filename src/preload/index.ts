@@ -77,6 +77,11 @@ const api: Api = {
     ipcRenderer.invoke('settingsItems:setHidden', kind, id, hidden),
   docFilingStage: (name: string, data: Uint8Array) =>
     ipcRenderer.invoke('docFiling:stage', name, data),
+  getVesselFolders: (vesselId: string) => ipcRenderer.invoke('vessel:getFolders', vesselId),
+  setVesselFolder: (vesselId: string, kind: string, folder: string) =>
+    ipcRenderer.invoke('vessel:setFolder', vesselId, kind, folder),
+  openVesselFolder: (vesselId: string, kind: string) =>
+    ipcRenderer.invoke('vessel:openFolder', vesselId, kind),
   docFilingVesselInfo: (vesselId: string) => ipcRenderer.invoke('docFiling:vesselInfo', vesselId),
   docFilingAnalyze: (vesselId: string | null, paths: string[]) =>
     ipcRenderer.invoke('docFiling:analyze', vesselId, paths),

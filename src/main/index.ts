@@ -6,6 +6,8 @@ import { heldFile, type FileDisk, type FilePayload } from './api/files'
 import type {
   ApiRequestItem,
   ApiRequestRow,
+  VesselFolderKind,
+  VesselFolders,
   AnalyticsFilters,
   AssuredRole,
   ClassificationSociety,
@@ -6744,6 +6746,51 @@ app.whenReady().then(() => {
     return Object.fromEntries(
       Object.entries(folders).map(([id, f]) => [id, normalize(resolveFilePath(f))])
     )
+  })
+  // The folders remembered for a vessel, on its page
+  const vesselFolderKind = (kind: unknown): VesselFolderKind => {
+    if (kind !== 'documents' && kind !== 'policies') throw new Error('Unknown folder')
+    return kind
+  }
+  safeHandle('vessel:getFolders', async (event, vesselId: string): Promise<VesselFolders> => {
+    requireSession(event)
+    const stored = await db.getVesselFolders(vesselId)
+    const seen = (f: string | null): { folder: string | null; exists: boolean } => {
+      const folder = f ? normalize(resolveFilePath(f)) : null
+      return { folder, exists: !!folder && existsSync(folder) }
+    }
+    return { documents: seen(stored.documents), policies: seen(stored.policies) }
+  })
+  safeHandle('vessel:setFolder', async (event, vesselId: string, which: string, dir: string) => {
+    const kind = vesselFolderKind(which)
+    const user = await requirePermission(
+      event,
+      kind === 'documents' ? 'documents:upload' : 'policies:manage'
+    )
+    if (typeof dir !== 'string' || !dir.trim()) throw new Error('Choose a folder')
+    if (!existsSync(resolveFilePath(dir))) throw new Error(`The folder ${dir} was not found`)
+    const old = await db.getVesselFolders(vesselId)
+    const folder = canonicalizeFilePath(dir)
+    if (old[kind] === folder) return
+    if (kind === 'documents') await db.setVesselDocumentsFolder(vesselId, folder)
+    else await db.setVesselPolicyFolder(vesselId, folder)
+    db.addVesselAuditEntry(
+      vesselId,
+      kind === 'documents' ? 'Documents folder' : 'Policy folder',
+      old[kind],
+      folder,
+      user.username
+    ).catch(() => {})
+  })
+  safeHandle('vessel:openFolder', async (event, vesselId: string, which: string) => {
+    requireSession(event)
+    const stored = (await db.getVesselFolders(vesselId))[vesselFolderKind(which)]
+    if (!stored) throw new Error('No folder is set')
+    const folder = normalize(resolveFilePath(stored))
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} was not found: it was moved, renamed or is offline`)
+    const err = await shell.openPath(folder)
+    if (err) throw new Error(err)
   })
   // The year folder the conversion would use (nothing is created): shown in the converter
   safeHandle('policy:previewFolder', (event, base: string) => {

@@ -216,7 +216,8 @@ export default function ApiRequests(): React.JSX.Element {
                 {folders[item.id] && (
                   <div style={{ marginTop: 10 }}>
                     Chosen: {folders[item.id]}
-                    {!endorsement && ' (it goes into the year\\Survey folder inside)'}
+                    {!endorsement && ' (it goes into the year\\Survey folder inside)'}. This choice
+                    is used instead of the folder below.
                   </div>
                 )}
                 <Lines

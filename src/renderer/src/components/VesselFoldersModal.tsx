@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useState } from 'react'
+import { FolderOpen } from 'lucide-react'
+import type { VesselFolderKind, VesselFolders } from '../../../shared/types'
+import { useAuth } from '../contexts/AuthContext'
+import { useToast } from '../contexts/ToastContext'
+import { ok } from '../utils/ipc'
+import { Modal, Spinner } from './ui'
+
+const ROWS = [
+  {
+    kind: 'documents',
+    label: 'Documents folder',
+    hint: 'Certificates and other documents filed in the app are moved here.',
+    permission: 'documents:upload'
+  },
+  {
+    kind: 'policies',
+    label: 'Policy folder',
+    hint: 'The year folders (2026, 2027...) of its policies are in it.',
+    permission: 'policies:manage'
+  }
+] as const
+
+const errText = (e: unknown, other: string): string => (e instanceof Error && e.message) || other
+
+/** Where the app files a vessel's papers: seen, opened and changed here */
+export default function VesselFoldersModal({
+  vessel,
+  onClose
+}: {
+  vessel: { id: string; name: string }
+  onClose: () => void
+}): React.JSX.Element {
+  const { hasPermission } = useAuth()
+  const { showError, showSuccess } = useToast()
+  const [folders, setFolders] = useState<VesselFolders | null>(null)
+  const [failed, setFailed] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(
+    (): Promise<void> =>
+      window.api
+        .getVesselFolders(vessel.id)
+        .then((r) => setFolders(ok(r)))
+        .catch((e) => setFailed(errText(e, 'Could not read the folders'))),
+    [vessel.id]
+  )
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const change = async (kind: VesselFolderKind): Promise<void> => {
+    const at = folders?.[kind].folder || folders?.documents.folder || folders?.policies.folder
+    const dir = await window.api.dialogOpenFolder(at || undefined)
+    if (!dir || typeof dir !== 'string') return
+    setBusy(true)
+    try {
+      await window.api.setVesselFolder(vessel.id, kind, dir)
+      showSuccess('Folder changed')
+      await load()
+    } catch (e) {
+      showError(errText(e, 'The folder was not changed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const open = async (kind: VesselFolderKind): Promise<void> => {
+    try {
+      ok(await window.api.openVesselFolder(vessel.id, kind))
+    } catch (e) {
+      showError(errText(e, 'Could not open the folder'))
+    }
+  }
+
+  return (
+    <Modal title={`Folders of ${vessel.name}`} onClose={onClose} width={620}>
+      {failed ? (
+        <p style={{ color: 'var(--danger)' }}>{failed}</p>
+      ) : !folders ? (
+        <Spinner />
+      ) : (
+        ROWS.map(({ kind, label, hint, permission }) => {
+          const { folder, exists } = folders[kind]
+          return (
+            <div key={kind} style={{ marginBottom: 18 }}>
+              <strong>{label}</strong>
+              <div className="muted" style={{ fontSize: '0.8rem' }}>
+                {hint}
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  marginTop: 6
+                }}
+              >
+                <span style={{ flex: 1, minWidth: 200, overflowWrap: 'anywhere' }}>
+                  {folder || <span className="muted">Not set: asked the first time</span>}
+                  {folder && !exists && (
+                    <span style={{ color: 'var(--danger)' }}> (not found)</span>
+                  )}
+                </span>
+                {folder && exists && (
+                  <button className="btn-ghost btn-sm" onClick={() => void open(kind)}>
+                    <FolderOpen size={14} /> Open
+                  </button>
+                )}
+                {hasPermission(permission) && (
+                  <button
+                    className="btn-secondary btn-sm"
+                    disabled={busy}
+                    onClick={() => void change(kind)}
+                  >
+                    {folder ? 'Change...' : 'Choose...'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })
+      )}
+      <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
+        A change is for the next files. Files already filed stay where they are.
+      </p>
+    </Modal>
+  )
+}

@@ -7898,6 +7898,28 @@ export class MySQLAdapter {
     return { folder: v?.documents_folder || null, candidates }
   }
 
+  /** Both folders remembered for a vessel (stored form) */
+  async getVesselFolders(
+    vesselId: string
+  ): Promise<{ name: string; documents: string | null; policies: string | null }> {
+    if (!this.pool) throw new Error('DB not connected')
+    const [[v]] = await this.pool.query<RowDataPacket[]>(
+      'SELECT name, documents_folder, policy_folder FROM vessels WHERE id = ?',
+      [vesselId]
+    )
+    if (!v) throw new Error('The vessel was not found')
+    return {
+      name: v.name,
+      documents: v.documents_folder || null,
+      policies: v.policy_folder || null
+    }
+  }
+
+  async setVesselPolicyFolder(vesselId: string, folder: string): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    await this.pool.execute('UPDATE vessels SET policy_folder = ? WHERE id = ?', [folder, vesselId])
+  }
+
   async setVesselDocumentsFolder(vesselId: string, folder: string): Promise<void> {
     if (!this.pool) return
     await this.pool.execute('UPDATE vessels SET documents_folder = ? WHERE id = ?', [

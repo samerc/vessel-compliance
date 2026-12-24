@@ -167,6 +167,12 @@ Filed as `<vessel folder>\<survey year>\Survey\` (evidence: `...\Survey\Rectific
 refused twice on one survey. The vessel folder is taken from the vessel's documents; when that does
 not give exactly one, the approver chooses. Filing never closes or changes a defect.
 
+**Already saved by the office** (2026-12-24): when the same bytes (same type of file) are already in the
+target folder, the policy's folder, or a year folder of the vessel (itself, `PDF`, `Survey`,
+`Survey\Rectification`), the card says so and approving links **that file, under its own name**; nothing is
+copied or renamed, and `needsFolder` is not asked. A folder the approver chooses wins: then only that folder
+is looked at. The server does not see the shared folder, so a dry run or the send's answer never says it.
+
 ```python
 r = requests.post(cfg["url"] + "/v1/survey-files?dry_run=true",
     params={"imo": "9123456", "code": "S1", "type": "evidence", "date": "2026-12-20",

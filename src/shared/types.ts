@@ -721,6 +721,10 @@ export interface SurveyImportResult {
 
 export type ApiRequestKind = 'vessel' | 'survey' | 'policy' | 'file'
 
+export type VesselFolderKind = 'documents' | 'policies'
+/** The folders remembered for a vessel, as this PC sees them */
+export type VesselFolders = Record<VesselFolderKind, { folder: string | null; exists: boolean }>
+
 export interface ApiRequestRow {
   id: string
   idempotencyKey: string
