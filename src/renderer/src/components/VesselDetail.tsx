@@ -88,6 +88,7 @@ import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
+import VesselSummary from './VesselSummary'
 import VesselSidePanel from './VesselSidePanel'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
 import {
@@ -497,6 +498,8 @@ export default function VesselDetail({
     if (initialSection) setDetailView(initialSection)
   }
   const [dynamicPolicies, setDynamicPolicies] = useState<VesselDynamicPolicy[]>([])
+  /** The vessel whose documents and policies are read: the summary waits for them */
+  const [summaryFor, setSummaryFor] = useState<string | null>(null)
   // auditLog removed — merged into Activity (timeline) tab
   const [showExportMenu, setShowExportMenu] = useState(false)
   const [showActionsMenu, setShowActionsMenu] = useState(false)
@@ -658,7 +661,11 @@ export default function VesselDetail({
     expired: docStatuses.filter((x) => x === 'expired').length,
     expiring: docStatuses.filter((x) => x === 'expiring').length
   }
-  const tabStatus = useVesselTabStatus(vessel.id, docCounts, dynamicPolicies)
+  const { status: tabStatus, surveys: surveyFacts } = useVesselTabStatus(
+    vessel.id,
+    docCounts,
+    dynamicPolicies
+  )
   const docStatusMatches = (f: typeof docTableFilter, st: DocStatus): boolean =>
     f === 'all' ||
     (f === 'attention' ? st === 'missing' || st === 'expired' || st === 'expiring' : st === f)
@@ -798,6 +805,7 @@ export default function VesselDetail({
     setVesselPolicies(vesselPols)
     setAssignedPolicyTypeIds(new Set(vesselPols.map((p) => p.policyTypeId)))
     setDynamicPolicies(asArray(dp))
+    setSummaryFor(Array.isArray(dp) ? vessel.id : null)
     setVesselNoteCount(asArray(notes).length)
   }, [vessel.id, loadDocuments, setVesselClassificationIds])
 
@@ -2441,6 +2449,14 @@ export default function VesselDetail({
             </>
           )}
         </div>
+        {!isEditing && summaryFor === vessel.id && surveyFacts && (
+          <VesselSummary
+            policies={dynamicPolicies}
+            docs={docCounts}
+            {...surveyFacts}
+            onOpen={setDetailView}
+          />
+        )}
       </header>
 
       {/* Tabs and their content, with the notes panel beside them */}

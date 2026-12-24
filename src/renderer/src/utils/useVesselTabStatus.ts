@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type {
   SurveyHistoryRow,
+  SurveyWarranty,
   VesselDynamicPolicy,
   VesselQuotationRow
 } from '../../../shared/types'
@@ -22,9 +23,18 @@ export function useVesselTabStatus(
   vesselId: string,
   docs: Record<'missing' | 'expired' | 'expiring', number>,
   dynamicPolicies: VesselDynamicPolicy[]
-): Partial<Record<'documents' | 'policies' | 'quotations' | 'surveys', TabStatus>> {
+): {
+  status: Partial<Record<'documents' | 'policies' | 'quotations' | 'surveys', TabStatus>>
+  /** For the summary under the vessel's name; null until read */
+  surveys: {
+    lastSurvey: SurveyHistoryRow | null
+    openDefects: number
+    warranties: SurveyWarranty[]
+  } | null
+} {
   const [quotations, setQuotations] = useState<VesselQuotationRow[]>([])
   const [surveys, setSurveys] = useState<SurveyHistoryRow[]>([])
+  const [warranties, setWarranties] = useState<{ of: string; list: SurveyWarranty[] } | null>(null)
   // Any save in the app may change them; a burst of saves reloads once
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
@@ -50,12 +60,15 @@ export function useVesselTabStatus(
       .getSurveyHistory(vesselId)
       .then((d) => !cancelled && setSurveys(Array.isArray(d) ? d : []))
       .catch(() => !cancelled && setSurveys([]))
+      .then(() => window.api.surveyWarrantyGetByVessel(vesselId))
+      .catch(() => [])
+      .then((d) => !cancelled && setWarranties({ of: vesselId, list: Array.isArray(d) ? d : [] }))
     return () => {
       cancelled = true
     }
   }, [vesselId, refresh])
 
-  const status: ReturnType<typeof useVesselTabStatus> = {}
+  const status: ReturnType<typeof useVesselTabStatus>['status'] = {}
 
   const toFix = docs.missing + docs.expired
   if (toFix + docs.expiring > 0)
@@ -93,5 +106,11 @@ export function useVesselTabStatus(
       title: `${plural(defects, 'open defect')}${surveys[0]?.surveyDate ? `, last survey ${formatDate(surveys[0].surveyDate)}` : ''}`
     }
 
-  return status
+  return {
+    status,
+    surveys:
+      warranties?.of === vesselId
+        ? { lastSurvey: surveys[0] || null, openDefects: defects, warranties: warranties.list }
+        : null
+  }
 }

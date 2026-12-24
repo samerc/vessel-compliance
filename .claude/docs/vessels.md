@@ -2,6 +2,10 @@
 
 Vessel detail, documents and the annual rule, document history, audit log, vessel list and filters, surveys and warranties, fleets, analytics, Directory / entities, flag states, address book. Read with the root CLAUDE.md (architecture, IPC chain, migrations, code style).
 
+### Vessel Summary (2026-12-24)
+
+`components/VesselSummary.tsx`, a strip in the vessel page's header (hidden while editing): the active covers with end date and premium (amber within 30 days, red when ended; an ended one is hidden when the cover is in force again; "No cover in force"), documents missing / expired / expiring (the Documents tab's own counts), last survey, open defects and the next survey warranty deadline. Each part opens its tab. Survey facts come from `useVesselTabStatus`, which reloads after any save. Shown only once the policies were read (a failed read shows nothing rather than "No cover").
+
 ### Vessel Detail Navigation
 
 - **Header card** (redesign 2026-10): name, flag, Active/Inactive pill, sanctions badge, labelled key facts, actions. The boxes that repeated the tabs under it are gone (2026-12-24): each tab carries its number instead (`useVesselTabStatus`: documents to fix in red or expiring in amber, active policies, open quotations, open defects), the detail on hover, reloaded after every save
