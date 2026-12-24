@@ -458,6 +458,7 @@ Configurable subjectivity compliance period per quotation and policy:
 - **UI**: Number input in SubjectivitiesTab
 - **Export**: Uses `{subjectivity_days}` placeholder in standard text intro. Handles both placeholder and old hardcoded text.
 - **Rendering**: 0 = "prior inception", N = "within N days"
+- **Assured documents** (fixed 2026-12-24): a master subjectivity links to them as `entity:coi` / `aoa` / `kyc` / `passport`, matched to the entity document types by name (`entityTypesOf`, `subjectivityDefaults.ts`) for the automatic fill and the vessel scope. No assured recorded = missing
 - **Select All**: Button in master subjectivity list picker for bulk selection — skips subjectivities that are "optional". A subjectivity is optional when it has ≥1 linked doc types AND all of those doc types have `required = false` in Document Types settings. Subjectivities with no linked doc types are always included.
 - **Sort order**: Items sorted by master list order from settings (`resortByMasterOrder`)
 

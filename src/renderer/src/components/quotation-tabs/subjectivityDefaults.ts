@@ -84,11 +84,17 @@ const SETTINGS_ENTITY_LINKS: [string, RegExp][] = [
   ['entity:passport', /passport/i]
 ]
 
+/** The assured document types a link of a subjectivity stands for: "entity:<id>" or a name above */
+function entityTypesOf(link: string, types: EntityDocumentType[]): EntityDocumentType[] {
+  const name = SETTINGS_ENTITY_LINKS.find(([l]) => l === link)?.[1]
+  return types.filter((t) => link === `entity:${t.id}` || name?.test(t.name))
+}
+
 /**
  * Document types the vessels and the assured entities miss: required ones with no file, and annual
  * ones that run out within 60 days. An entity's are returned as "entity:<id>", the way a
- * subjectivity links to them. `notRequiredToo` = every document with no file, required or not
- * (dry-dock report, applications), and the assureds' ones also under the names below.
+ * subjectivity links to them, and under the names above. `notRequiredToo` = every document with no
+ * file, required or not (dry-dock report, applications).
  */
 export async function findMissingDocTypes(
   vesselIds: string[],
@@ -137,8 +143,7 @@ export async function findMissingDocTypes(
     const allEdDocs = Array.isArray(edDocsRaw) ? edDocsRaw : []
     const entities = entityIds.flatMap((id) => allEntities.find((e) => id && e.id === id) || [])
     // No assured recorded: none of their documents is in the app
-    if (notRequiredToo && !entities.length)
-      for (const edt of activeEdTypes) missing.add(`entity:${edt.id}`)
+    if (!entities.length) for (const edt of activeEdTypes) missing.add(`entity:${edt.id}`)
     for (const entity of entities) {
       for (const edt of activeEdTypes.filter(
         (t) => t.entityScope === 'both' || t.entityScope === entity.type
@@ -151,10 +156,9 @@ export async function findMissingDocTypes(
           missing.add(`entity:${edt.id}`)
       }
     }
-    if (notRequiredToo)
-      for (const [link, name] of SETTINGS_ENTITY_LINKS)
-        if (activeEdTypes.some((t) => name.test(t.name) && missing.has(`entity:${t.id}`)))
-          missing.add(link)
+    for (const [link] of SETTINGS_ENTITY_LINKS)
+      if (entityTypesOf(link, activeEdTypes).some((t) => missing.has(`entity:${t.id}`)))
+        missing.add(link)
   } catch {
     /* ignore entity doc check errors */
   }
@@ -323,29 +327,22 @@ export async function autoSetSubjectivityScopes(
 
       // Check entity documents dynamically
       if (vesselHasAll && entityDocTypeIds.length > 0) {
-        const assureds = vesselAssuredsMap.get(qv.vesselId) || []
-        for (const assured of assureds) {
-          if (!assured.entityId) continue
-          const entity = allEntities.find((e) => e.id === assured.entityId)
-          if (!entity) continue
-          for (const eid of entityDocTypeIds) {
-            const edtId = eid.startsWith('entity:') ? eid.slice(7) : null
-            if (edtId) {
-              const edt = scopeEdTypes.find((t) => t.id === edtId)
-              if (edt && (edt.entityScope === 'both' || edt.entityScope === entity.type)) {
-                if (
-                  !scopeEdDocs.some(
-                    (d) => d.entityId === entity.id && d.documentTypeId === edtId && d.filePath
+        const entities = (vesselAssuredsMap.get(qv.vesselId) || []).flatMap(
+          (a) => allEntities.find((e) => a.entityId && e.id === a.entityId) || []
+        )
+        const linked = entityDocTypeIds.flatMap((link) => entityTypesOf(link, scopeEdTypes))
+        // No assured recorded on the vessel: none of their documents is in the app
+        vesselHasAll = entities.length
+          ? entities.every((entity) =>
+              linked
+                .filter((edt) => edt.entityScope === 'both' || edt.entityScope === entity.type)
+                .every((edt) =>
+                  scopeEdDocs.some(
+                    (d) => d.entityId === entity.id && d.documentTypeId === edt.id && d.filePath
                   )
-                ) {
-                  vesselHasAll = false
-                  break
-                }
-              }
-            }
-          }
-          if (!vesselHasAll) break
-        }
+                )
+            )
+          : linked.length === 0
       }
 
       if (!vesselHasAll) needsVessels.push(qv.id)
