@@ -715,7 +715,7 @@ export default function EntityEditPanel({
                   setDocHistoryFor({ entityId: ent.id, typeId: dt.id, name: dt.name })
                 }}
                 className="btn-secondary"
-                style={{ padding: '3px 6px', fontSize: '0.68rem' }}
+                style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                 title={`Earlier files (${historyCount})`}
               >
                 <History size={10} />
@@ -781,7 +781,7 @@ export default function EntityEditPanel({
                       window.api.shellShowItemInFolder(doc!.filePath!)
                     }}
                     className="btn-secondary"
-                    style={{ padding: '3px 6px', fontSize: '0.68rem' }}
+                    style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                     title="Open location"
                   >
                     <FolderOpen size={10} />
@@ -793,7 +793,7 @@ export default function EntityEditPanel({
                         handleClickUploadDoc(ent.id, dt.id, dt.name)
                       }}
                       className="btn-secondary"
-                      style={{ padding: '3px 6px', fontSize: '0.68rem' }}
+                      style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                       title="Replace"
                     >
                       <Upload size={10} />
@@ -806,7 +806,7 @@ export default function EntityEditPanel({
                         handleDeleteDoc(ent.id, dt.id)
                       }}
                       className="btn-secondary"
-                      style={{ padding: '3px 6px', fontSize: '0.68rem', color: 'var(--danger)' }}
+                      style={{ padding: '3px 6px', fontSize: '0.7rem', color: 'var(--danger)' }}
                       title="Remove"
                     >
                       <Trash2 size={10} />
@@ -848,7 +848,7 @@ export default function EntityEditPanel({
   if (!entity) return null
 
   const sectionLabel: React.CSSProperties = {
-    fontSize: '0.68rem',
+    fontSize: '0.7rem',
     textTransform: 'uppercase',
     letterSpacing: '0.7px',
     color: 'var(--text-secondary)',
@@ -876,7 +876,7 @@ export default function EntityEditPanel({
                 background: accentBg,
                 color: 'var(--accent-primary)',
                 fontWeight: 700,
-                fontSize: '0.65rem'
+                fontSize: '0.7rem'
               }}
             >
               {addresses.length}
@@ -1567,7 +1567,7 @@ export default function EntityEditPanel({
                   background: accentBg,
                   color: 'var(--accent-primary)',
                   fontWeight: 700,
-                  fontSize: '0.6rem'
+                  fontSize: '0.7rem'
                 }}
               >
                 {commissions.length} override{commissions.length !== 1 ? 's' : ''}
@@ -1659,7 +1659,7 @@ export default function EntityEditPanel({
                       {override && (
                         <span
                           style={{
-                            fontSize: '0.6rem',
+                            fontSize: '0.7rem',
                             padding: '1px 4px',
                             borderRadius: '3px',
                             background: 'var(--accent-tint)',

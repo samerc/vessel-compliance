@@ -267,7 +267,7 @@ export default function WhatsNewModal({
                       color: 'var(--accent-primary)',
                       marginTop: '5px',
                       flexShrink: 0,
-                      fontSize: '0.6rem'
+                      fontSize: '0.7rem'
                     }}
                   >
                     ●

@@ -34,7 +34,7 @@ import { formatDate } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { Badge, Field, Modal, EmptyState } from './ui'
+import { Badge, Field, Modal, EmptyState, TableWrap } from './ui'
 
 function useDebounceValue<T>(value: T, delay: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value)
@@ -495,14 +495,15 @@ export default function SurveyorDirectory(): React.JSX.Element {
       {/* Main: table + slide-in */}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
         {/* Table */}
-        <div className="table-wrap" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-          <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 380px)' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <TableWrap>
             <table className="data-table" style={{ tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: 'auto' }} />
                 <col style={{ width: '130px' }} />
                 <col style={{ width: '160px' }} />
-                <col style={{ width: '80px' }} />
+                <col style={{ width: '110px' }} />
+                <col style={{ width: '56px' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -729,7 +730,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
 
           {/* Pagination */}
           {!isLoading && totalPages > 1 && (
@@ -1040,7 +1041,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
               >
                 <div
                   style={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     textTransform: 'uppercase',
                     letterSpacing: '0.7px',
                     color: 'var(--text-secondary)',
@@ -1057,7 +1058,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
                         background: accentBg,
                         color: 'var(--accent-primary)',
                         fontWeight: 700,
-                        fontSize: '0.65rem'
+                        fontSize: '0.7rem'
                       }}
                     >
                       {selectedSurveys.length}

@@ -16,7 +16,7 @@ export function HiddenInSettingsBadge({
     <Badge
       tone="neutral"
       title="No longer offered for new quotations; kept here"
-      style={{ fontSize: '0.66rem', opacity: 0.8, flexShrink: 0 }}
+      style={{ fontSize: '0.7rem', opacity: 0.8, flexShrink: 0 }}
     >
       Hidden in settings
     </Badge>
@@ -40,7 +40,7 @@ export function AlternativeScopeChips({
         style={{
           padding: '2px 8px',
           borderRadius: '4px',
-          fontSize: '0.68rem',
+          fontSize: '0.7rem',
           fontWeight: 600,
           border: !currentAltId
             ? '1.5px solid var(--accent-primary)'
@@ -62,7 +62,7 @@ export function AlternativeScopeChips({
             style={{
               padding: '2px 8px',
               borderRadius: '4px',
-              fontSize: '0.68rem',
+              fontSize: '0.7rem',
               fontWeight: 600,
               border: active ? `1.5px solid ${color}` : '1px solid var(--input-border)',
               background: active ? `${color}18` : 'transparent',
@@ -121,7 +121,7 @@ export function AlternativeMultiScopeChips({
       style={{
         padding: '2px 8px',
         borderRadius: '4px',
-        fontSize: '0.68rem',
+        fontSize: '0.7rem',
         fontWeight: 600,
         border: active ? `1.5px solid ${color}` : '1px solid var(--input-border)',
         background: active

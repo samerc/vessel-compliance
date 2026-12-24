@@ -35,7 +35,7 @@ export default function Directory({
   )
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<BookOpen size={26} />}
         title="Directory"

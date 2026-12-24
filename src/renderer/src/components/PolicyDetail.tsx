@@ -101,6 +101,7 @@ import {
   type QuotationChanges,
   type QuotationChangeKey
 } from '../utils/policyQuotationSync'
+import { useStickyBar } from '../utils/useStickyBar'
 
 const DEFAULT_TIMEZONE_OPTIONS = [
   'Lebanon Standard Time',
@@ -256,6 +257,7 @@ export default function PolicyDetail({
   onNavigateToQuotation,
   onNavigateToPolicy
 }: PolicyDetailProps): React.JSX.Element | null {
+  const stickyBar = useStickyBar()
   const [policy, setPolicy] = useState<PolicyRecord | null>(null)
   // Read view tabs, their counts, and "Add Endorsement" from the header (remounts the manager in
   // add mode)
@@ -1628,8 +1630,8 @@ export default function PolicyDetail({
   }
 
   const headerBtnStyle: React.CSSProperties = {
-    padding: '10px 20px',
-    fontSize: '0.9rem',
+    padding: '7px 14px',
+    fontSize: '0.85rem',
     fontWeight: 600,
     display: 'flex',
     alignItems: 'center',
@@ -2037,14 +2039,17 @@ export default function PolicyDetail({
   }
 
   return (
-    <div style={{ padding: '32px', maxWidth: '1200px', margin: '0 auto' }}>
+    <div className="page">
       {/* Header: the title keeps its line; the actions wrap below it when space runs out */}
       <div
+        ref={stickyBar}
+        className="glass-card sticky-bar"
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '12px',
-          marginBottom: '24px',
+          gap: '8px 12px',
+          padding: '10px 14px',
+          marginBottom: '16px',
           flexWrap: 'wrap'
         }}
       >
@@ -2060,7 +2065,7 @@ export default function PolicyDetail({
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
             <h1
               style={{
-                fontSize: '1.75rem',
+                fontSize: '1.3rem',
                 margin: 0,
                 display: 'flex',
                 alignItems: 'center',
@@ -2068,7 +2073,7 @@ export default function PolicyDetail({
                 whiteSpace: 'nowrap'
               }}
             >
-              <FileCheck size={26} />
+              <FileCheck size={22} />
               {policy.policyNumber || 'Untitled Policy'}
               {policy.revisionNumber > 0 ? `-R${policy.revisionNumber}` : ''}
             </h1>
@@ -3891,7 +3896,7 @@ export default function PolicyDetail({
                               {policy.selectedLolOptionId === opt.id && (
                                 <span
                                   style={{
-                                    fontSize: '0.65rem',
+                                    fontSize: '0.7rem',
                                     padding: '1px 6px',
                                     borderRadius: '4px',
                                     background: 'rgba(34,197,94,0.15)',
@@ -4525,7 +4530,7 @@ export default function PolicyDetail({
                                           style={{
                                             padding: '2px 6px',
                                             borderRadius: '4px',
-                                            fontSize: '0.68rem',
+                                            fontSize: '0.7rem',
                                             fontWeight: 600,
                                             background: 'rgba(255, 176, 32, 0.15)',
                                             color: '#ffb020'
@@ -4610,7 +4615,7 @@ export default function PolicyDetail({
                               style={{
                                 padding: '2px 8px',
                                 borderRadius: '4px',
-                                fontSize: '0.68rem',
+                                fontSize: '0.7rem',
                                 fontWeight: 600,
                                 textTransform: 'uppercase',
                                 background: 'rgba(var(--accent-primary-rgb), 0.08)',
@@ -4820,7 +4825,7 @@ export default function PolicyDetail({
                                 style={{
                                   padding: '2px 8px',
                                   borderRadius: '4px',
-                                  fontSize: '0.68rem',
+                                  fontSize: '0.7rem',
                                   fontWeight: 600,
                                   textTransform: 'uppercase',
                                   background: isActive
@@ -4835,7 +4840,7 @@ export default function PolicyDetail({
                               {card.revisionNumber > 0 && (
                                 <span
                                   style={{
-                                    fontSize: '0.68rem',
+                                    fontSize: '0.7rem',
                                     color: 'var(--text-secondary)',
                                     fontWeight: 500
                                   }}

@@ -39,14 +39,14 @@ export default function RenewalsPage({
   }, [])
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<Calendar size={26} />}
         title="Renewals"
         subtitle="Policies expiring in the period you choose, with their renewal status."
       />
       <Tabs
-        style={{ marginBottom: '20px' }}
+        style={{ marginBottom: '12px' }}
         value={tab}
         onChange={setTab}
         items={[

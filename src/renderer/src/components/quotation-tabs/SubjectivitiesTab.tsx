@@ -341,13 +341,13 @@ export default function SubjectivitiesTab({
             >
               {m.text}
               {m.manualOnly && (
-                <span style={{ fontSize: '0.68rem', color: 'var(--warning)', marginLeft: '8px' }}>
+                <span style={{ fontSize: '0.7rem', color: 'var(--warning)', marginLeft: '8px' }}>
                   by hand only
                 </span>
               )}
               {m.docTypeIds && m.docTypeIds.length > 0 && (
                 <span
-                  style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginLeft: '8px' }}
+                  style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginLeft: '8px' }}
                 >
                   (
                   {m.docTypeIds
@@ -416,7 +416,7 @@ export default function SubjectivitiesTab({
                   {item.isAutoPopulated && (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         color: 'var(--accent-primary)',
                         marginLeft: '6px'
                       }}
@@ -427,7 +427,7 @@ export default function SubjectivitiesTab({
                   {item.isCustom && (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         color: 'var(--text-secondary)',
                         marginLeft: '6px'
                       }}
@@ -437,7 +437,7 @@ export default function SubjectivitiesTab({
                   )}
                   {scopeAutoDetected && item.vesselScope && item.vesselScope.length > 0 && (
                     <span
-                      style={{ fontSize: '0.68rem', color: 'var(--success)', marginLeft: '4px' }}
+                      style={{ fontSize: '0.7rem', color: 'var(--success)', marginLeft: '4px' }}
                     >
                       (scope auto-detected)
                     </span>

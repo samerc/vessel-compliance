@@ -71,7 +71,7 @@ import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
-import { SanctionsBadge, EmptyState, Modal, Field, SegmentedControl, Tabs } from './ui'
+import { SanctionsBadge, EmptyState, Modal, Field, SegmentedControl, Tabs, TableWrap } from './ui'
 import { confirmDialog } from './DialogHost'
 import { formatDate } from '../utils/dateUtils'
 
@@ -244,6 +244,7 @@ export default function EntityDirectory({
   )
   const entVisSet = new Set(entVisibleCols)
   const COLUMN_WIDTHS: Record<string, string> = {
+    name: '280px',
     type: '100px',
     profile: '110px',
     sanctions: '132px',
@@ -1498,22 +1499,15 @@ export default function EntityDirectory({
       {/* Main: table + slide-in panel */}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
         {/* Table */}
-        <div className="table-wrap" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-          <div
-            style={{
-              overflowX: 'auto',
-              overflowY: 'auto',
-              maxHeight: 'calc(100vh - 380px)',
-              position: 'relative'
-            }}
-          >
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <TableWrap>
             <table className="data-table" style={{ tableLayout: 'fixed' }}>
               <colgroup>
                 {selectMode && <col style={{ width: '40px' }} />}
                 {ENTITY_COLUMNS.filter((c) => entVisSet.has(c.id)).map((c) => (
                   <col key={c.id} style={{ width: COLUMN_WIDTHS[c.id] ?? 'auto' }} />
                 ))}
-                <col style={{ width: '36px' }} />
+                <col style={{ width: '56px' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1540,9 +1534,14 @@ export default function EntityDirectory({
                     </th>
                   )}
                   {ENTITY_COLUMNS.filter((col) => entVisSet.has(col.id)).map((col) => (
-                    <th key={col.id}>{col.label}</th>
+                    <th
+                      key={col.id}
+                      data-drop={{ screened: 1, profile: 2, documents: 3 }[col.id as string]}
+                    >
+                      {col.label}
+                    </th>
                   ))}
-                  <th style={{ width: '36px', padding: '10px 8px' }}>
+                  <th style={{ width: '56px', padding: '10px 8px' }}>
                     <ColumnSelector
                       pageKey="entities"
                       allColumns={ENTITY_COLUMNS}
@@ -1782,7 +1781,7 @@ export default function EntityDirectory({
                 )}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
 
           {/* Pagination */}
           {!isLoading && totalPages > 1 && (
@@ -2175,7 +2174,7 @@ export default function EntityDirectory({
                   >
                     <div
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         textTransform: 'uppercase',
                         letterSpacing: '0.7px',
                         color: 'var(--text-secondary)',
@@ -2192,7 +2191,7 @@ export default function EntityDirectory({
                             background: accentBg,
                             color: 'var(--accent-primary)',
                             fontWeight: 700,
-                            fontSize: '0.65rem'
+                            fontSize: '0.7rem'
                           }}
                         >
                           {associatedVessels.length}
@@ -2358,7 +2357,7 @@ export default function EntityDirectory({
                   key={selectedEntity.id}
                   entityId={selectedEntity.id}
                   sectionLabel={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     textTransform: 'uppercase',
                     letterSpacing: '0.7px',
                     color: 'var(--text-secondary)',

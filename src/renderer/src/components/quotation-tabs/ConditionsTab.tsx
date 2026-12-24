@@ -635,7 +635,7 @@ export default function ConditionsTab({
                     {c.isCargoRelated && (
                       <span
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           padding: '1px 6px',
                           borderRadius: '4px',
                           background: 'rgba(255, 180, 0, 0.15)',
@@ -646,7 +646,7 @@ export default function ConditionsTab({
                       </span>
                     )}
                     {getOverride(c.id) && (
-                      <span style={{ fontSize: '0.65rem', color: 'var(--accent-primary)' }}>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--accent-primary)' }}>
                         (edited)
                       </span>
                     )}

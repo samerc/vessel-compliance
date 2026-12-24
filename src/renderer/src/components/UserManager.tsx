@@ -24,7 +24,7 @@ import ConfirmationModal from './ConfirmationModal'
 import ResetPasswordModal from './ResetPasswordModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, Modal, Field, Badge } from './ui'
+import { PageHeader, Modal, Field, Badge, TableWrap } from './ui'
 import { asArray } from '../utils/ipc'
 
 interface UsersPageData {
@@ -440,7 +440,7 @@ export default function UserManager(): React.JSX.Element {
     !v ? 'neutral' : v === currentVersion ? 'success' : isOldVersion(v) ? 'warning' : 'neutral'
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<UserCog size={26} />}
         title="User Management"
@@ -704,16 +704,28 @@ export default function UserManager(): React.JSX.Element {
       {loading ? (
         <div style={{ color: 'var(--text-secondary)' }}>Loading users...</div>
       ) : (
-        <div className="table-wrap">
-          <table className="data-table" style={{ minWidth: '900px' }}>
+        <TableWrap>
+          <table className="data-table">
             <caption className="sr-only">User accounts</caption>
             <thead>
               <tr>
                 {userVisibleSet.has('user') && <th scope="col">User</th>}
                 {userVisibleSet.has('groups') && <th scope="col">Groups</th>}
-                {userVisibleSet.has('permissions') && <th scope="col">Permissions</th>}
-                {userVisibleSet.has('version') && <th scope="col">Version</th>}
-                {userVisibleSet.has('lastLogin') && <th scope="col">Last Login</th>}
+                {userVisibleSet.has('permissions') && (
+                  <th data-drop="2" scope="col">
+                    Permissions
+                  </th>
+                )}
+                {userVisibleSet.has('version') && (
+                  <th data-drop="1" scope="col">
+                    Version
+                  </th>
+                )}
+                {userVisibleSet.has('lastLogin') && (
+                  <th data-drop="3" scope="col">
+                    Last Login
+                  </th>
+                )}
                 {userVisibleSet.has('actions') ? (
                   <th scope="col" style={{ textAlign: 'right' }}>
                     <div
@@ -1053,7 +1065,7 @@ export default function UserManager(): React.JSX.Element {
               })}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
 
       {/* Groups & Permissions Modal */}
@@ -1134,7 +1146,7 @@ export default function UserManager(): React.JSX.Element {
                       style={{
                         padding: '2px 6px',
                         borderRadius: '4px',
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         fontWeight: '700',
                         background: adminBg,
                         color: adminColor,
@@ -1280,7 +1292,7 @@ export default function UserManager(): React.JSX.Element {
                               }}
                               style={{
                                 padding: '6px 8px',
-                                fontSize: '0.68rem',
+                                fontSize: '0.7rem',
                                 fontWeight: '700',
                                 letterSpacing: '0.8px',
                                 textTransform: 'uppercase',
@@ -1403,7 +1415,7 @@ export default function UserManager(): React.JSX.Element {
                       style={{
                         padding: '2px 8px',
                         borderRadius: '4px',
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         fontWeight: '700',
                         letterSpacing: '0.5px',
                         background: override.granted ? grantBg : 'rgba(255,77,77,0.15)',

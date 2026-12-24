@@ -70,7 +70,7 @@ export default function SanctionsBadge({
       style={{ cursor: reviewable ? 'pointer' : 'default', display: 'inline-flex' }}
       title={title}
     >
-      <Badge tone={tone} style={{ fontSize: '0.68rem', borderRadius: '6px' }}>
+      <Badge tone={tone} style={{ fontSize: '0.7rem', borderRadius: '6px' }}>
         {icon}
         {text}
         {onRecheck && (

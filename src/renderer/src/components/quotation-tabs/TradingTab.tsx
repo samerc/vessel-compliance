@@ -243,7 +243,7 @@ export default function TradingTab({
                   >
                     {v.vesselLabel} {(v.name || '').toUpperCase()}
                     {hasOverride && (
-                      <span style={{ marginLeft: '4px', fontSize: '0.65rem' }}>●</span>
+                      <span style={{ marginLeft: '4px', fontSize: '0.7rem' }}>●</span>
                     )}
                   </button>
                 )

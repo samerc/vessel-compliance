@@ -523,9 +523,7 @@ export default function LiabilityTab({
         >
           <Pencil size={12} /> {showStandardText ? 'Hide Editor' : 'Override Standard Text'}
           {quotation.sectionTextsOverride?.limitOfLiabilityDefaultText && (
-            <span
-              style={{ fontSize: '0.68rem', color: 'var(--accent-primary)', marginLeft: '4px' }}
-            >
+            <span style={{ fontSize: '0.7rem', color: 'var(--accent-primary)', marginLeft: '4px' }}>
               (customized)
             </span>
           )}

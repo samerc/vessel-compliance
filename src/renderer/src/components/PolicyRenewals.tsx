@@ -14,9 +14,6 @@ import {
   Check,
   MessageSquare,
   Search,
-  DollarSign,
-  TrendingUp,
-  Percent,
   Filter,
   RefreshCw
 } from 'lucide-react'
@@ -26,7 +23,7 @@ import { formatDate, formatDateTime } from '../utils/dateUtils'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { Modal, DateInput } from './ui'
+import { Modal, DateInput, TableWrap } from './ui'
 import RenewDialog from './RenewDialog'
 import type { PolicyRenewalRow, PolicyRenewalNote, RenewalStatusType } from '../../../shared/types'
 
@@ -96,79 +93,8 @@ interface PolicyTypeOption {
   name: string
 }
 
-// ── KPI card ──────────────────────────────────────────────────────────────────
-function KPI({
-  icon,
-  gradient,
-  label,
-  value,
-  sub
-}: {
-  icon: React.ReactNode
-  gradient: string
-  label: string
-  value: string | number
-  sub?: string
-}): React.JSX.Element {
-  return (
-    <div
-      className="glass-card"
-      style={{ padding: '20px', display: 'flex', alignItems: 'center', gap: '16px' }}
-    >
-      <div
-        style={{
-          width: '48px',
-          height: '48px',
-          borderRadius: '14px',
-          background: gradient,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-          boxShadow: '0 4px 14px rgba(0,0,0,0.25)'
-        }}
-      >
-        {icon}
-      </div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: '0.7rem',
-            color: 'var(--text-secondary)',
-            fontWeight: '600',
-            textTransform: 'uppercase',
-            letterSpacing: '0.5px',
-            marginBottom: '3px'
-          }}
-        >
-          {label}
-        </div>
-        <div
-          style={{
-            fontSize:
-              String(value).length > 12 ? '1rem' : String(value).length > 8 ? '1.25rem' : '1.75rem',
-            fontWeight: '800',
-            lineHeight: 1,
-            letterSpacing: '-0.03em',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            width: '100%'
-          }}
-        >
-          {value}
-        </div>
-        {sub && (
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            {sub}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
 // Default column widths: Vessel, Customer, PolicyType, PolicyNo, EndDate, Premium, Days, Status, QuotSent, Actions
-const DEFAULT_COL_WIDTHS = [200, 170, 120, 130, 110, 95, 90, 130, 140, 110]
+const DEFAULT_COL_WIDTHS = [185, 155, 120, 130, 112, 125, 105, 130, 140, 125]
 
 // premium arrives as the raw DECIMAL string from policies:getRenewalsByMonth
 function formatPremium(value: string | number | null, currency: string | null): string {
@@ -633,13 +559,6 @@ export default function PolicyRenewals({
     })
   }, [sortedRenewals, groupByFleet])
 
-  const G = {
-    blue: 'linear-gradient(135deg, #0ea5e9, #2563eb)',
-    green: 'linear-gradient(135deg, #10b981, #059669)',
-    amber: 'linear-gradient(135deg, #f59e0b, #d97706)',
-    teal: 'linear-gradient(135deg, #14b8a6, #0d9488)'
-  }
-
   const kpis = useMemo(() => {
     const filterPt =
       policyTypeFilter !== 'all' ? policyTypes.find((pt) => pt.id === policyTypeFilter) : null
@@ -728,10 +647,7 @@ export default function PolicyRenewals({
     return sortDir === 'asc' ? <ChevronUp size={14} /> : <ChevronDownIcon size={14} />
   }
 
-  const thBase: React.CSSProperties = {
-    zIndex: 2,
-    overflow: 'hidden'
-  }
+  const thBase: React.CSSProperties = { overflow: 'hidden' }
 
   const renderResizeHandle = (colIdx: number): React.JSX.Element => (
     <div
@@ -768,7 +684,7 @@ export default function PolicyRenewals({
                 style={{
                   padding: '1px 6px',
                   borderRadius: '8px',
-                  fontSize: '0.65rem',
+                  fontSize: '0.7rem',
                   fontWeight: 600,
                   background: 'rgba(var(--accent-primary-rgb), 0.1)',
                   color: 'var(--accent-primary)',
@@ -1005,7 +921,7 @@ export default function PolicyRenewals({
           )}
         </td>
       )}
-      {rnVisSet.has('actions') && (
+      {rnVisSet.has('actions') ? (
         <td style={{ textAlign: 'center' }}>
           <div
             style={{
@@ -1134,51 +1050,26 @@ export default function PolicyRenewals({
             </button>
           </div>
         </td>
+      ) : (
+        <td />
       )}
     </tr>
   )
 
-  const totalWidth = colWidths.reduce((a, b) => a + b, 0)
-
   return (
     <div>
-      {/* ── KPI Row ── */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '14px',
-          marginBottom: '24px'
-        }}
-      >
-        <KPI
-          icon={<Calendar size={20} color="#fff" />}
-          gradient={G.blue}
-          label="Total Renewals"
-          value={kpis.total}
-          sub={periodLabel}
-        />
-        <KPI
-          icon={<DollarSign size={20} color="#fff" />}
-          gradient={G.green}
-          label="Total Premium"
-          value={kpis.totalPremiumLabel}
-          sub="combined value"
-        />
-        <KPI
-          icon={<TrendingUp size={20} color="#fff" />}
-          gradient={G.amber}
-          label="Avg Premium"
-          value={kpis.avgPremiumLabel}
-          sub="per policy"
-        />
-        <KPI
-          icon={<Percent size={20} color="#fff" />}
-          gradient={G.teal}
-          label="Renewal Rate"
-          value={`${kpis.renewalRate}%`}
-          sub="with status assigned"
-        />
+      <div className="stat-strip">
+        {[
+          ['Renewals', kpis.total],
+          ['Total premium', kpis.totalPremiumLabel],
+          ['Average', kpis.avgPremiumLabel],
+          ['With a status', `${kpis.renewalRate}%`]
+        ].map(([label, value]) => (
+          <div key={label} className="glass-card stat">
+            <strong>{value}</strong>
+            <span>{label}</span>
+          </div>
+        ))}
       </div>
 
       {/* Month Selector */}
@@ -1186,8 +1077,8 @@ export default function PolicyRenewals({
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '16px',
-          marginBottom: '24px',
+          gap: '8px',
+          marginBottom: '10px',
           flexWrap: 'wrap'
         }}
       >
@@ -1195,17 +1086,17 @@ export default function PolicyRenewals({
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            gap: '2px',
             background: 'var(--bg-card)',
             borderRadius: '10px',
-            padding: '4px',
+            padding: '1px',
             border: 'var(--glass-border)'
           }}
         >
           <button
             onClick={goToPreviousMonth}
             style={{
-              padding: '8px',
+              padding: '6px',
               background: 'transparent',
               border: 'none',
               borderRadius: '6px',
@@ -1216,27 +1107,27 @@ export default function PolicyRenewals({
             }}
             title={span === 'month' ? 'Previous month' : 'Earlier'}
           >
-            <ChevronLeft size={20} />
+            <ChevronLeft size={18} />
           </button>
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '8px',
-              padding: '8px 16px',
-              minWidth: '200px',
+              padding: '4px 8px',
+              minWidth: '170px',
               justifyContent: 'center'
             }}
           >
             <Calendar size={18} color="var(--accent-primary)" />
-            <span style={{ fontWeight: '700', fontSize: '1.1rem', color: 'var(--text-primary)' }}>
+            <span style={{ fontWeight: '700', fontSize: '0.95rem', color: 'var(--text-primary)' }}>
               {periodLabel}
             </span>
           </div>
           <button
             onClick={goToNextMonth}
             style={{
-              padding: '8px',
+              padding: '6px',
               background: 'transparent',
               border: 'none',
               borderRadius: '6px',
@@ -1247,24 +1138,19 @@ export default function PolicyRenewals({
             }}
             title={span === 'month' ? 'Next month' : 'Later'}
           >
-            <ChevronRight size={20} />
+            <ChevronRight size={18} />
           </button>
         </div>
 
-        <button
-          onClick={goToCurrentMonth}
-          className="btn-secondary"
-          style={{ padding: '8px 16px', fontSize: '0.85rem' }}
-        >
+        <button onClick={goToCurrentMonth} className="btn-secondary btn-sm">
           Today
         </button>
 
         {/* Year selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            Year:
-          </label>
+        <div>
           <select
+            aria-label="Year"
+            title="Year"
             value={selectedYear}
             onChange={(e) => setSelectedYear(Number(e.target.value))}
             style={{
@@ -1297,17 +1183,18 @@ export default function PolicyRenewals({
           />
           <input
             type="text"
-            placeholder="Search renewals..."
+            placeholder="Search..."
+            aria-label="Search renewals"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
-              padding: '8px 28px 8px 36px',
+              padding: '6px 24px 6px 32px',
               fontSize: '0.85rem',
               borderRadius: '8px',
               border: '1px solid var(--input-border)',
               background: 'var(--input-bg)',
               color: 'var(--text-primary)',
-              width: '200px'
+              width: '150px'
             }}
           />
           {search && (
@@ -1333,7 +1220,7 @@ export default function PolicyRenewals({
           onChange={(e) => setSpan(e.target.value as Span)}
           aria-label="Period shown"
           title="Period shown; the totals above follow it"
-          style={{ fontSize: '0.85rem' }}
+          style={{ fontSize: '0.85rem', padding: '6px 10px' }}
         >
           {SPANS.map((s) => (
             <option key={s.key} value={s.key}>
@@ -1344,48 +1231,28 @@ export default function PolicyRenewals({
 
         <button
           onClick={() => setGroupByFleet((v) => !v)}
-          className={groupByFleet ? 'btn-primary' : 'btn-secondary'}
-          style={{
-            padding: '8px 16px',
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}
+          className={`${groupByFleet ? 'btn-primary' : 'btn-secondary'} btn-sm`}
           title={groupByFleet ? 'Switch to flat list' : 'Group rows by fleet'}
         >
-          Group by Fleet
+          By fleet
         </button>
 
         {canManage && (
           <button
             onClick={() => setShowStatusManager((v) => !v)}
-            className={showStatusManager ? 'btn-primary' : 'btn-secondary'}
-            style={{
-              padding: '8px 16px',
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
+            className={`${showStatusManager ? 'btn-primary' : 'btn-secondary'} btn-sm`}
           >
-            <Edit3 size={14} /> Manage Statuses
+            <Edit3 size={14} /> Statuses
           </button>
         )}
 
         {renewals.length > 0 && (
           <button
             onClick={exportToExcel}
-            className="btn-primary"
-            style={{
-              padding: '8px 16px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              marginLeft: 'auto'
-            }}
+            className="btn-primary btn-sm"
+            style={{ marginLeft: 'auto' }}
           >
-            <Download size={16} /> Export to Excel
+            <Download size={14} /> Excel
           </button>
         )}
       </div>
@@ -1591,8 +1458,8 @@ export default function PolicyRenewals({
         <div
           style={{
             display: 'flex',
-            gap: '8px',
-            marginBottom: '20px',
+            gap: '6px',
+            marginBottom: '10px',
             flexWrap: 'wrap',
             alignItems: 'center'
           }}
@@ -1600,23 +1467,7 @@ export default function PolicyRenewals({
           <Filter size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
           <button
             onClick={() => setPolicyTypeFilter('all')}
-            style={{
-              padding: '5px 14px',
-              borderRadius: '8px',
-              fontSize: '0.8rem',
-              fontWeight: policyTypeFilter === 'all' ? 600 : 400,
-              cursor: 'pointer',
-              border:
-                policyTypeFilter === 'all'
-                  ? '2px solid var(--accent-primary)'
-                  : '1px solid var(--glass-border-color)',
-              background:
-                policyTypeFilter === 'all'
-                  ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                  : 'transparent',
-              color: policyTypeFilter === 'all' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              transition: 'all 0.15s'
-            }}
+            className={policyTypeFilter === 'all' ? 'chip active' : 'chip'}
           >
             All
           </button>
@@ -1624,24 +1475,7 @@ export default function PolicyRenewals({
             <button
               key={pt.id}
               onClick={() => setPolicyTypeFilter(pt.id)}
-              style={{
-                padding: '5px 14px',
-                borderRadius: '8px',
-                fontSize: '0.8rem',
-                fontWeight: policyTypeFilter === pt.id ? 600 : 400,
-                cursor: 'pointer',
-                border:
-                  policyTypeFilter === pt.id
-                    ? '2px solid var(--accent-primary)'
-                    : '1px solid var(--glass-border-color)',
-                background:
-                  policyTypeFilter === pt.id
-                    ? 'rgba(var(--accent-primary-rgb), 0.08)'
-                    : 'transparent',
-                color:
-                  policyTypeFilter === pt.id ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                transition: 'all 0.15s'
-              }}
+              className={policyTypeFilter === pt.id ? 'chip active' : 'chip'}
             >
               {pt.name}
             </button>
@@ -1686,8 +1520,8 @@ export default function PolicyRenewals({
           </p>
         </div>
       ) : (
-        <div className="table-wrap" style={{ maxHeight: 'calc(100vh - 320px)' }}>
-          <table className="data-table" style={{ width: `${totalWidth}px`, tableLayout: 'fixed' }}>
+        <TableWrap>
+          <table className="data-table" style={{ tableLayout: 'fixed' }}>
             <caption className="sr-only">
               Policy renewals for {MONTH_NAMES[selectedMonth - 1]} {selectedYear}
             </caption>
@@ -1708,6 +1542,8 @@ export default function PolicyRenewals({
                 {rnVisSet.has('customer') && (
                   <th
                     scope="col"
+                    data-drop="5"
+                    data-label="Customer"
                     style={{ ...thBase, width: colWidths[1], cursor: 'pointer' }}
                     onClick={() => handleSort('customerName')}
                   >
@@ -1720,6 +1556,8 @@ export default function PolicyRenewals({
                 {rnVisSet.has('policyType') && (
                   <th
                     scope="col"
+                    data-drop="1"
+                    data-label="Policy type"
                     style={{ ...thBase, width: colWidths[2], cursor: 'pointer' }}
                     onClick={() => handleSort('policyTypeName')}
                   >
@@ -1732,6 +1570,8 @@ export default function PolicyRenewals({
                 {rnVisSet.has('policyNo') && (
                   <th
                     scope="col"
+                    data-drop="2"
+                    data-label="Policy number"
                     style={{ ...thBase, width: colWidths[3], cursor: 'pointer' }}
                     onClick={() => handleSort('policyNumber')}
                   >
@@ -1768,6 +1608,8 @@ export default function PolicyRenewals({
                 {rnVisSet.has('days') && (
                   <th
                     scope="col"
+                    data-drop="3"
+                    data-label="Days"
                     style={{
                       ...thBase,
                       width: colWidths[6],
@@ -1804,6 +1646,8 @@ export default function PolicyRenewals({
                 {rnVisSet.has('quotSent') && (
                   <th
                     scope="col"
+                    data-drop="4"
+                    data-label="Quotation sent"
                     style={{ ...thBase, width: colWidths[8], cursor: 'pointer' }}
                     onClick={() => handleSort('quotationSentDate')}
                   >
@@ -1895,7 +1739,7 @@ export default function PolicyRenewals({
                               fontSize: '0.85rem',
                               color: 'var(--text-primary)',
                               position: 'sticky' as const,
-                              top: '52px',
+                              top: 'calc(var(--sticky-top, 0px) + 40px)',
                               zIndex: 1,
                               background: 'var(--bg-sticky-header)',
                               letterSpacing: '0.02em'
@@ -1968,7 +1812,7 @@ export default function PolicyRenewals({
                           textTransform: 'uppercase' as const,
                           letterSpacing: '0.5px',
                           position: 'sticky' as const,
-                          top: '52px',
+                          top: 'calc(var(--sticky-top, 0px) + 40px)',
                           zIndex: 1,
                           background: 'var(--bg-sticky-header)'
                         }}
@@ -2025,7 +1869,7 @@ export default function PolicyRenewals({
               </span>
             </div>
           )}
-        </div>
+        </TableWrap>
       )}
 
       {renewRow && (

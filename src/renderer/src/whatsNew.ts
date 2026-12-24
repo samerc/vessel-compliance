@@ -34,6 +34,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         text: 'A shorter menu. Nothing is gone, some pages moved: Fleets is a tab in Vessels; Survey Follow-Up is in Surveys; Fleet Analytics is in Reports; policies still active after their end date and the quarterly view are in Renewals; the customer compliance report is in Compliance Center, Document Alerts, By customer; Activity Log is in Settings. Ctrl+K finds them all.'
       },
       {
+        tag: 'Improved',
+        text: 'The app fits every window size. In a small window the lists hide their less important columns and say which (Show all brings them back), and the menu shrinks to icons; on a large screen the lists use the whole width. The top of a quotation or policy stays in view while you scroll. On the vessel page, Copy details, Vessel sold, Set inactive and Delete are under Actions.'
+      },
+      {
         tag: 'New',
         text: 'The Policies page lists every policy, also those only recorded on a vessel page. Search by number, vessel or customer; a click opens the policy or the vessel.',
         featureId: 'policies'

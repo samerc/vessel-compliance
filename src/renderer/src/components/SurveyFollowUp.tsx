@@ -12,7 +12,7 @@ import {
   Download,
   CheckSquare
 } from 'lucide-react'
-import { Badge, Field, Modal, DateInput } from './ui'
+import { Badge, Field, Modal, DateInput, TableWrap } from './ui'
 import type { BadgeTone } from './ui'
 import {
   SurveyWarranty,
@@ -675,17 +675,18 @@ export default function SurveyFollowUp({
                 : 'No warranties found.'}
             </div>
           ) : (
-            <div className="table-wrap">
+            <TableWrap>
               <table ref={tableRef} className="data-table" style={{ tableLayout: 'fixed' }}>
                 <colgroup>
+                  {selectMode && <col style={{ width: '40px' }} />}
                   {[
-                    { key: 'vessel', def: '14%' },
-                    { key: 'warranty', def: '24%' },
-                    { key: 'policy', def: '7%' },
-                    { key: 'deadline', def: '13%' },
-                    { key: 'status', def: '9%' },
-                    { key: 'reminders', def: '13%' },
-                    { key: 'actions', def: '20%' }
+                    { key: 'vessel', def: '120px' },
+                    { key: 'warranty', def: '165px' },
+                    { key: 'policy', def: '62px' },
+                    { key: 'deadline', def: '130px' },
+                    { key: 'status', def: '100px' },
+                    { key: 'reminders', def: '115px' },
+                    { key: 'actions', def: '205px' }
                   ].map((c) => (
                     <col
                       key={c.key}
@@ -695,6 +696,7 @@ export default function SurveyFollowUp({
                 </colgroup>
                 <thead>
                   <tr>
+                    {selectMode && <th aria-label="Select" />}
                     {[
                       { key: 'vessel', label: 'Vessel' },
                       { key: 'warranty', label: 'Warranty' },
@@ -704,7 +706,11 @@ export default function SurveyFollowUp({
                       { key: 'reminders', label: 'Reminders' },
                       { key: 'actions', label: 'Actions' }
                     ].map((h) => (
-                      <th key={h.key}>
+                      <th
+                        key={h.key}
+                        data-drop={{ policy: 1, reminders: 2, status: 3 }[h.key]}
+                        data-label={h.label}
+                      >
                         {h.key !== 'actions' ? (
                           <SortHeader field={h.key} label={h.label} />
                         ) : (
@@ -734,7 +740,7 @@ export default function SurveyFollowUp({
                         <tr key={w.id} style={{ background: rowBg }}>
                           {/* Bulk select checkbox */}
                           {selectMode && (
-                            <td style={{ width: '24px', ...hbStyle }}>
+                            <td style={hbStyle}>
                               {(w.status === 'pending' || w.status === 'survey_done') && (
                                 <input
                                   type="checkbox"
@@ -780,7 +786,7 @@ export default function SurveyFollowUp({
                             {w.imoNumber && (
                               <div
                                 className="mono"
-                                style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}
+                                style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}
                               >
                                 {w.imoNumber}
                               </div>
@@ -802,7 +808,7 @@ export default function SurveyFollowUp({
                             {w.notes && (
                               <div
                                 style={{
-                                  fontSize: '0.68rem',
+                                  fontSize: '0.7rem',
                                   color: 'var(--text-secondary)',
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
@@ -867,7 +873,7 @@ export default function SurveyFollowUp({
                               </span>
                               {w.nextReminderDate &&
                                 (w.status === 'pending' || w.status === 'survey_done') && (
-                                  <span style={{ fontSize: '0.68rem', color: 'var(--warning)' }}>
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--warning)' }}>
                                     → {formatDateOrDash(w.nextReminderDate)}
                                   </span>
                                 )}
@@ -879,7 +885,7 @@ export default function SurveyFollowUp({
                                 border: 'none',
                                 cursor: 'pointer',
                                 color: 'var(--accent-primary)',
-                                fontSize: '0.68rem',
+                                fontSize: '0.7rem',
                                 padding: '1px 0',
                                 display: 'flex',
                                 alignItems: 'center',
@@ -903,7 +909,7 @@ export default function SurveyFollowUp({
                               style={{
                                 display: 'flex',
                                 gap: '4px',
-                                flexWrap: 'nowrap',
+                                flexWrap: 'wrap',
                                 alignItems: 'center'
                               }}
                             >
@@ -1131,7 +1137,7 @@ export default function SurveyFollowUp({
                   })}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
 
           {/* Pagination */}
@@ -1197,7 +1203,7 @@ export default function SurveyFollowUp({
                   No unsent endorsements.
                 </div>
               ) : (
-                <div className="table-wrap">
+                <TableWrap>
                   <table className="data-table" style={{ tableLayout: 'fixed' }}>
                     <colgroup>
                       {[
@@ -1226,7 +1232,7 @@ export default function SurveyFollowUp({
                           { key: 'e_status', label: 'Status' },
                           { key: 'e_action', label: 'Action' }
                         ].map((h) => (
-                          <th key={h.key}>
+                          <th key={h.key} data-drop={{ e_type: 1, e_ref: 2, e_status: 3 }[h.key]}>
                             {h.label}
                             <ResizeHandle colKey={h.key} />
                           </th>
@@ -1349,7 +1355,7 @@ export default function SurveyFollowUp({
                       })}
                     </tbody>
                   </table>
-                </div>
+                </TableWrap>
               )}
             </div>
           )

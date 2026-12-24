@@ -15,7 +15,7 @@ import { formatDate } from '../utils/dateUtils'
 import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { Badge, EmptyState, Spinner } from './ui'
+import { Badge, EmptyState, Spinner, TableWrap } from './ui'
 import type { BadgeTone } from './ui'
 import type { PolicyListRow, VesselPolicyListRow } from '../../../shared/types'
 
@@ -307,7 +307,7 @@ export default function PolicyList({
   return (
     <div>
       {/* Stats strip */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '16px', flexWrap: 'wrap' }}>
+      <div className="stat-strip">
         {[
           { label: 'Total Policies', value: stats.total, color: 'var(--accent-primary)' },
           { label: 'Active', value: stats.byStatus['active'] || 0, color: 'var(--success)' },
@@ -321,30 +321,9 @@ export default function PolicyList({
           },
           { label: 'Made in the app', value: stats.app, color: 'var(--violet)' }
         ].map((s) => (
-          <div
-            key={s.label}
-            className="glass-card"
-            style={{
-              padding: '10px 18px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              flex: '1 1 0',
-              minWidth: '100px'
-            }}
-          >
-            <span style={{ fontSize: '1.3rem', fontWeight: 700, color: s.color }}>{s.value}</span>
-            <span
-              style={{
-                fontSize: '0.75rem',
-                color: 'var(--text-secondary)',
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em',
-                fontWeight: 600
-              }}
-            >
-              {s.label}
-            </span>
+          <div key={s.label} className="glass-card stat">
+            <strong style={{ color: s.color }}>{s.value}</strong>
+            <span>{s.label}</span>
           </div>
         ))}
       </div>
@@ -354,7 +333,7 @@ export default function PolicyList({
         style={{
           display: 'flex',
           gap: '10px',
-          marginBottom: '16px',
+          marginBottom: '10px',
           alignItems: 'center',
           flexWrap: 'wrap'
         }}
@@ -436,7 +415,7 @@ export default function PolicyList({
       </div>
 
       {/* Table */}
-      <div className="table-wrap">
+      <TableWrap>
         <table className="data-table">
           <thead>
             <tr>
@@ -447,7 +426,11 @@ export default function PolicyList({
                 </th>
               )}
               {visibleSet.has('type') && (
-                <th style={thStyle('policyTypeName')} onClick={() => toggleSort('policyTypeName')}>
+                <th
+                  data-drop="3"
+                  style={thStyle('policyTypeName')}
+                  onClick={() => toggleSort('policyTypeName')}
+                >
                   Type <SortIcon field="policyTypeName" sortField={sortField} sortDir={sortDir} />
                 </th>
               )}
@@ -457,12 +440,17 @@ export default function PolicyList({
                 </th>
               )}
               {visibleSet.has('customer') && (
-                <th style={thStyle('customerName')} onClick={() => toggleSort('customerName')}>
+                <th
+                  data-drop="4"
+                  style={thStyle('customerName')}
+                  onClick={() => toggleSort('customerName')}
+                >
                   Customer <SortIcon field="customerName" sortField={sortField} sortDir={sortDir} />
                 </th>
               )}
               {visibleSet.has('period') && (
                 <th
+                  data-drop="5"
                   style={{ ...thStyle('inceptionDate'), whiteSpace: 'nowrap' }}
                   onClick={() => toggleSort('inceptionDate')}
                 >
@@ -483,12 +471,20 @@ export default function PolicyList({
                 </th>
               )}
               {visibleSet.has('converted') && (
-                <th style={thStyle('createdAt')} onClick={() => toggleSort('createdAt')}>
+                <th
+                  data-drop="1"
+                  style={thStyle('createdAt')}
+                  onClick={() => toggleSort('createdAt')}
+                >
                   Converted <SortIcon field="createdAt" sortField={sortField} sortDir={sortDir} />
                 </th>
               )}
               {visibleSet.has('exported') && (
-                <th style={thStyle('exportedAt')} onClick={() => toggleSort('exportedAt')}>
+                <th
+                  data-drop="2"
+                  style={thStyle('exportedAt')}
+                  onClick={() => toggleSort('exportedAt')}
+                >
                   Exported <SortIcon field="exportedAt" sortField={sortField} sortDir={sortDir} />
                 </th>
               )}
@@ -698,7 +694,7 @@ export default function PolicyList({
             )}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
 
       {/* Pagination */}
       {sorted.length > PAGE_SIZE && (

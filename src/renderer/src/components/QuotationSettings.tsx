@@ -1579,7 +1579,7 @@ function ClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element {
                     ) && (
                       <span
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           color: 'var(--text-secondary)',
                           marginLeft: '4px'
                         }}
@@ -2324,13 +2324,13 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
               }}
             >
               <span>{ws.name}</span>
-              <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
                 ({(ws.warrantyIds || []).length})
               </span>
               {ws.defaultSelected && (
                 <span
                   style={{
-                    fontSize: '0.65rem',
+                    fontSize: '0.7rem',
                     padding: '1px 5px',
                     borderRadius: '4px',
                     background: 'color-mix(in srgb, var(--success) 15%, transparent)',
@@ -2874,7 +2874,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                     {w.defaultSelected && (
                       <span
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           padding: '1px 6px',
                           borderRadius: '4px',
                           background: 'color-mix(in srgb, var(--success) 15%, transparent)',
@@ -2887,7 +2887,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                     {w.isCargoRelated && (
                       <span
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           padding: '1px 6px',
                           borderRadius: '4px',
                           background: 'rgba(255, 180, 0, 0.15)',
@@ -2916,7 +2916,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                           <span
                             key={s}
                             style={{
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               padding: '1px 6px',
                               borderRadius: '4px',
                               background: c.bg,
@@ -2933,7 +2933,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                         <span
                           key={tid}
                           style={{
-                            fontSize: '0.68rem',
+                            fontSize: '0.7rem',
                             padding: '1px 6px',
                             borderRadius: '4px',
                             background: 'rgba(var(--accent-primary-rgb), 0.12)',
@@ -3370,7 +3370,7 @@ function DeductiblesTab({ showSuccess, showError }: TabProps): React.JSX.Element
                   {d.letterCode && (
                     <span
                       style={{
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         padding: '1px 5px',
                         borderRadius: '4px',
                         background: 'rgba(255, 176, 32, 0.15)',
@@ -3386,7 +3386,7 @@ function DeductiblesTab({ showSuccess, showError }: TabProps): React.JSX.Element
                   {d.hasSecondary && (
                     <span
                       style={{
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         padding: '1px 5px',
                         borderRadius: '4px',
                         background: 'rgba(var(--accent-primary-rgb), 0.12)',
@@ -3629,7 +3629,7 @@ function DeductiblesTab({ showSuccess, showError }: TabProps): React.JSX.Element
                   {td.defaultIncluded && (
                     <span
                       style={{
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         padding: '1px 5px',
                         borderRadius: '4px',
                         background: 'color-mix(in srgb, var(--success) 15%, transparent)',
@@ -3861,7 +3861,7 @@ function ExclusionsTab({ showSuccess, showError }: TabProps): React.JSX.Element 
         key={vtId}
         onClick={onClick}
         style={{
-          fontSize: '0.68rem',
+          fontSize: '0.7rem',
           padding: '1px 7px',
           borderRadius: '10px',
           cursor: 'pointer',
@@ -4172,7 +4172,7 @@ function ExclusionsTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                   {ex.isCargoRelated && (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         padding: '1px 6px',
                         borderRadius: '4px',
                         background: 'rgba(255, 180, 0, 0.15)',
@@ -4188,7 +4188,7 @@ function ExclusionsTab({ showSuccess, showError }: TabProps): React.JSX.Element 
                       <span
                         key={vtId}
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           padding: '1px 6px',
                           borderRadius: '4px',
                           background: 'rgba(160, 100, 255, 0.12)',
@@ -5130,7 +5130,7 @@ function AdditionalClausesTab({ showSuccess, showError }: TabProps): React.JSX.E
                     {s.defaultSelected && (
                       <span
                         style={{
-                          fontSize: '0.65rem',
+                          fontSize: '0.7rem',
                           padding: '1px 6px',
                           borderRadius: '4px',
                           background: 'rgba(var(--accent-primary-rgb), 0.12)',
@@ -5455,7 +5455,7 @@ function TradingCountriesTab({ showSuccess, showError, isLight }: TabProps): Rea
                   onClick={() => handleToggleType(c.id, c.listType)}
                   className="btn-secondary"
                   title="Move to DDQ list"
-                  style={{ padding: '3px 6px', fontSize: '0.68rem' }}
+                  style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                 >
                   DDQ
                 </button>
@@ -5549,7 +5549,7 @@ function TradingCountriesTab({ showSuccess, showError, isLight }: TabProps): Rea
                   onClick={() => handleToggleType(c.id, c.listType)}
                   className="btn-secondary"
                   title="Move to Excluded list"
-                  style={{ padding: '3px 6px', fontSize: '0.68rem' }}
+                  style={{ padding: '3px 6px', fontSize: '0.7rem' }}
                 >
                   Excl.
                 </button>
@@ -8062,7 +8062,7 @@ function InstalmentDefaultsTab({ showSuccess }: TabProps): React.JSX.Element {
                       color: 'var(--text-primary)'
                     }}
                   />
-                  <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>days</span>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>days</span>
                 </div>
               ))}
             </div>
@@ -8385,7 +8385,7 @@ function HullAgreedValueTextsTab({ showSuccess }: TabProps): React.JSX.Element {
           </div>
           <span
             style={{
-              fontSize: '0.68rem',
+              fontSize: '0.7rem',
               padding: '2px 7px',
               borderRadius: '4px',
               fontWeight: 600,
@@ -8912,7 +8912,7 @@ function HullClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element
                   </span>
                   <span
                     style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       padding: '2px 7px',
                       borderRadius: '4px',
                       fontWeight: 600,
@@ -9187,7 +9187,7 @@ function HullClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element
                   {cond.hasAmount && (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         padding: '2px 7px',
                         borderRadius: '4px',
                         fontWeight: 600,
@@ -9604,7 +9604,7 @@ function HullAdditionalConditionsTab({ showSuccess, showError }: TabProps): Reac
             {c.hasAmount && (
               <span
                 style={{
-                  fontSize: '0.68rem',
+                  fontSize: '0.7rem',
                   padding: '2px 7px',
                   borderRadius: '4px',
                   fontWeight: 600,

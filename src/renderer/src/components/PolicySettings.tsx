@@ -2072,7 +2072,7 @@ function TcTemplatesTab({
               </div>
               <span
                 style={{
-                  fontSize: '0.66rem',
+                  fontSize: '0.7rem',
                   fontWeight: 700,
                   letterSpacing: '0.5px',
                   textTransform: 'uppercase',
@@ -2548,7 +2548,7 @@ function SignaturesTab({
                   {sig ? (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         padding: '1px 8px',
                         borderRadius: '8px',
                         background: 'rgba(34,197,94,0.1)',
@@ -2561,7 +2561,7 @@ function SignaturesTab({
                   ) : (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         padding: '1px 8px',
                         borderRadius: '8px',
                         background: 'rgba(128,128,128,0.1)',

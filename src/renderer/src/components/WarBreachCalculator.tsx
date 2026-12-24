@@ -969,7 +969,7 @@ export default function WarBreachCalculator(): React.JSX.Element {
                     <div key={item.label} style={{ textAlign: 'right' }}>
                       <div
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           color: 'var(--text-secondary)',
                           marginBottom: '2px',
                           letterSpacing: '0.03em'

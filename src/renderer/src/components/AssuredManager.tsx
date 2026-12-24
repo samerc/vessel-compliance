@@ -645,7 +645,7 @@ export default function AssuredManager({
                 >
                   <div
                     style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       textTransform: 'uppercase',
                       letterSpacing: '0.7px',
                       color: 'var(--text-secondary)',

@@ -59,7 +59,7 @@ export default function VesselScopeChips({
         type="button"
         onClick={selectAll}
         style={{
-          fontSize: '0.65rem',
+          fontSize: '0.7rem',
           padding: '1px 6px',
           borderRadius: 3,
           border: `1px solid ${allSelected ? 'var(--accent-primary)' : 'var(--glass-border)'}`,
@@ -79,7 +79,7 @@ export default function VesselScopeChips({
             type="button"
             onClick={() => toggle(v.id)}
             style={{
-              fontSize: '0.65rem',
+              fontSize: '0.7rem',
               padding: '1px 6px',
               borderRadius: 3,
               border: `1px solid ${checked && !allSelected ? 'var(--accent-primary)' : 'var(--glass-border)'}`,

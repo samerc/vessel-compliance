@@ -23,7 +23,7 @@ import {
 import { FileNode } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
-import { Modal, Field } from './ui'
+import { Modal, Field, TableWrap } from './ui'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -794,6 +794,8 @@ export default function FileManager(): React.JSX.Element {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
           marginBottom: 20
         }}
       >
@@ -846,21 +848,11 @@ export default function FileManager(): React.JSX.Element {
       </div>
 
       {/* Main two-panel layout */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 16,
-          flex: 1,
-          minHeight: 0,
-          overflow: 'hidden'
-        }}
-      >
+      <div className="file-panels">
         {/* Tree panel (left) */}
         <div
-          className="glass-card"
+          className="glass-card file-tree"
           style={{
-            width: 260,
-            minWidth: 260,
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden'
@@ -1034,7 +1026,7 @@ export default function FileManager(): React.JSX.Element {
           </div>
 
           {/* File list */}
-          <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div style={{ flex: 1, overflowY: 'auto', '--page-pad': '0px' } as React.CSSProperties}>
             {filteredContents.length === 0 ? (
               <div
                 style={{
@@ -1058,131 +1050,133 @@ export default function FileManager(): React.JSX.Element {
                 </div>
               </div>
             ) : (
-              <table className="data-table" style={{ tableLayout: 'fixed' }}>
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th className="num" style={{ width: 100 }}>
-                      Size
-                    </th>
-                    <th className="num" style={{ width: 150 }}>
-                      Modified
-                    </th>
-                    <th style={{ width: 160, textAlign: 'center' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredContents.map((item) => (
-                    <tr
-                      key={item.path}
-                      className="clickable"
-                      onDoubleClick={() => handleDoubleClickItem(item)}
-                      onContextMenu={(e) =>
-                        handleContentsContextMenu(e, item.path, item.isDirectory)
-                      }
-                    >
-                      {/* Name + icon */}
-                      <td>
-                        <span
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 12,
-                            overflow: 'hidden'
-                          }}
-                        >
+              <TableWrap style={{ border: 'none', borderRadius: 0 }}>
+                <table className="data-table" style={{ tableLayout: 'fixed' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: 200 }}>Name</th>
+                      <th className="num" data-drop="1" style={{ width: 90 }}>
+                        Size
+                      </th>
+                      <th className="num" data-drop="2" style={{ width: 130 }}>
+                        Modified
+                      </th>
+                      <th style={{ width: 160, textAlign: 'center' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredContents.map((item) => (
+                      <tr
+                        key={item.path}
+                        className="clickable"
+                        onDoubleClick={() => handleDoubleClickItem(item)}
+                        onContextMenu={(e) =>
+                          handleContentsContextMenu(e, item.path, item.isDirectory)
+                        }
+                      >
+                        {/* Name + icon */}
+                        <td>
                           <span
                             style={{
-                              width: 36,
-                              height: 36,
-                              borderRadius: 8,
                               display: 'flex',
                               alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                              background: item.isDirectory
-                                ? 'rgba(255,176,32,0.12)'
-                                : 'rgba(var(--accent-primary-rgb), 0.08)'
+                              gap: 12,
+                              overflow: 'hidden'
                             }}
                           >
-                            {item.isDirectory ? (
-                              <Folder size={18} style={{ color: '#ffb020' }} />
+                            <span
+                              style={{
+                                width: 36,
+                                height: 36,
+                                borderRadius: 8,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                                background: item.isDirectory
+                                  ? 'rgba(255,176,32,0.12)'
+                                  : 'rgba(var(--accent-primary-rgb), 0.08)'
+                              }}
+                            >
+                              {item.isDirectory ? (
+                                <Folder size={18} style={{ color: '#ffb020' }} />
+                              ) : (
+                                getFileIcon(item.name)
+                              )}
+                            </span>
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                fontWeight: item.isDirectory ? 600 : 400
+                              }}
+                            >
+                              {item.name}
+                            </span>
+                          </span>
+                        </td>
+
+                        <td className="num muted">
+                          {!item.isDirectory && item.size != null ? formatSize(item.size) : '—'}
+                        </td>
+
+                        <td className="num muted">{formatDate(item.modified)}</td>
+
+                        {/* Action buttons */}
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <span style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+                            {!item.isDirectory ? (
+                              <button
+                                className="btn-ghost btn-icon btn-sm"
+                                onClick={() => handleOpenFile(item.path)}
+                                title="Open file"
+                                style={{ color: 'var(--accent-primary)' }}
+                              >
+                                <ExternalLink size={15} />
+                              </button>
                             ) : (
-                              getFileIcon(item.name)
+                              <button
+                                className="btn-ghost btn-icon btn-sm"
+                                onClick={() => handleSelectFolder(item.path)}
+                                title="Open folder"
+                                style={{ color: '#ffb020' }}
+                              >
+                                <FolderOpen size={15} />
+                              </button>
                             )}
-                          </span>
-                          <span
-                            style={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                              fontWeight: item.isDirectory ? 600 : 400
-                            }}
-                          >
-                            {item.name}
-                          </span>
-                        </span>
-                      </td>
-
-                      <td className="num muted">
-                        {!item.isDirectory && item.size != null ? formatSize(item.size) : '—'}
-                      </td>
-
-                      <td className="num muted">{formatDate(item.modified)}</td>
-
-                      {/* Action buttons */}
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <span style={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
-                          {!item.isDirectory ? (
                             <button
                               className="btn-ghost btn-icon btn-sm"
-                              onClick={() => handleOpenFile(item.path)}
-                              title="Open file"
-                              style={{ color: 'var(--accent-primary)' }}
+                              onClick={() => {
+                                setRenameModal({ path: item.path, name: item.name })
+                              }}
+                              title="Rename"
                             >
-                              <ExternalLink size={15} />
+                              <Edit3 size={15} />
                             </button>
-                          ) : (
                             <button
                               className="btn-ghost btn-icon btn-sm"
-                              onClick={() => handleSelectFolder(item.path)}
-                              title="Open folder"
-                              style={{ color: '#ffb020' }}
+                              onClick={() => {
+                                setMoveModal({ sourcePath: item.path })
+                              }}
+                              title="Move"
                             >
-                              <FolderOpen size={15} />
+                              <Move size={15} />
                             </button>
-                          )}
-                          <button
-                            className="btn-ghost btn-icon btn-sm"
-                            onClick={() => {
-                              setRenameModal({ path: item.path, name: item.name })
-                            }}
-                            title="Rename"
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                          <button
-                            className="btn-ghost btn-icon btn-sm"
-                            onClick={() => {
-                              setMoveModal({ sourcePath: item.path })
-                            }}
-                            title="Move"
-                          >
-                            <Move size={15} />
-                          </button>
-                          <button
-                            className="btn-ghost btn-icon btn-sm"
-                            onClick={() => handleOpenInExplorer(item.path)}
-                            title="Show in Explorer"
-                          >
-                            <HardDrive size={15} />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                            <button
+                              className="btn-ghost btn-icon btn-sm"
+                              onClick={() => handleOpenInExplorer(item.path)}
+                              title="Show in Explorer"
+                            >
+                              <HardDrive size={15} />
+                            </button>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
             )}
           </div>
 

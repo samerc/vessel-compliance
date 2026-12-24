@@ -289,7 +289,7 @@ function HullConditionPicker({
                       }}
                       style={{
                         padding: '2px 8px',
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         borderRadius: '4px',
                         border: '1px solid var(--accent-primary)',
                         background: 'rgba(var(--accent-primary-rgb), 0.08)',
@@ -308,7 +308,7 @@ function HullConditionPicker({
                       }}
                       style={{
                         padding: '2px 8px',
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         borderRadius: '4px',
                         border: '1px solid var(--table-border)',
                         background: 'transparent',
@@ -2524,7 +2524,7 @@ export default function HullConditionsTab({
                         <>
                           <span
                             style={{
-                              fontSize: '0.62rem',
+                              fontSize: '0.7rem',
                               fontWeight: 700,
                               color: 'var(--accent-primary)',
                               textTransform: 'uppercase',

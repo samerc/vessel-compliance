@@ -710,7 +710,7 @@ export default function SicLetterImport({
   }
   // Caption in the menu on the page (kept as it was)
   const menuLabel: CSSProperties = {
-    fontSize: '0.68rem',
+    fontSize: '0.7rem',
     fontWeight: 700,
     color: 'var(--text-secondary)',
     textTransform: 'uppercase',

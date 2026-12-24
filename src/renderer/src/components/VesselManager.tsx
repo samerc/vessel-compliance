@@ -33,7 +33,7 @@ import { useAuth } from '../contexts/AuthContext'
 import SanctionsModal from './SanctionsModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, SanctionsBadge, EmptyState, Badge, Spinner, Tabs } from './ui'
+import { PageHeader, SanctionsBadge, EmptyState, Badge, Spinner, Tabs, TableWrap } from './ui'
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
 import { asArray, ok } from '../utils/ipc'
@@ -654,7 +654,7 @@ export default function VesselManager({
 
   if (listTab !== 'list') {
     return (
-      <div className="fade-in page">
+      <div className="fade-in page wide">
         <Suspense fallback={<Spinner label="Loading..." />}>
           <FleetManager
             view={listTab}
@@ -680,7 +680,7 @@ export default function VesselManager({
 
   if (showFilters) {
     return (
-      <div className="fade-in page">
+      <div className="fade-in page wide">
         <PageHeader
           icon={<Ship size={26} />}
           title="Vessels"
@@ -703,7 +703,7 @@ export default function VesselManager({
   }
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<Ship size={26} />}
         title="Vessels"
@@ -1078,7 +1078,7 @@ export default function VesselManager({
         </div>
       )}
 
-      <div className="table-wrap" style={{ minHeight: '300px' }}>
+      <TableWrap style={{ minHeight: '300px' }}>
         {isLoading && (
           <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}>
             <Loader2 className="spinner" style={{ margin: '0 auto 16px', display: 'block' }} />
@@ -1112,7 +1112,7 @@ export default function VesselManager({
         )}
 
         {!isLoading && vessels.length > 0 && (
-          <table className="data-table" style={{ minWidth: '800px' }}>
+          <table className="data-table">
             <caption className="sr-only">Vessel registry</caption>
             <thead>
               <tr>
@@ -1149,6 +1149,7 @@ export default function VesselManager({
                 {visibleSet.has('imo') && (
                   <th
                     scope="col"
+                    data-drop="3"
                     style={{ cursor: 'pointer' }}
                     onClick={() => toggleSort('imoNumber')}
                   >
@@ -1161,14 +1162,22 @@ export default function VesselManager({
                     </span>
                   </th>
                 )}
-                {visibleSet.has('vesselType') && <th scope="col">Vessel Type</th>}
+                {visibleSet.has('vesselType') && (
+                  <th data-drop="1" scope="col">
+                    Vessel Type
+                  </th>
+                )}
                 {visibleSet.has('sanctions') && (
                   <th scope="col" style={{ width: '120px' }}>
                     Sanctions
                   </th>
                 )}
                 {visibleSet.has('compliance') && <th scope="col">Documents</th>}
-                {visibleSet.has('fleet') && <th scope="col">Fleet</th>}
+                {visibleSet.has('fleet') && (
+                  <th data-drop="2" scope="col">
+                    Fleet
+                  </th>
+                )}
                 {visibleSet.has('actions') && (
                   <th scope="col" style={{ textAlign: 'right' }}>
                     <div
@@ -1254,7 +1263,7 @@ export default function VesselManager({
                               ) : (
                                 <span
                                   style={{
-                                    fontSize: '0.65rem',
+                                    fontSize: '0.7rem',
                                     color: 'var(--text-secondary)',
                                     fontWeight: '500'
                                   }}
@@ -1286,7 +1295,7 @@ export default function VesselManager({
                             {!v.isActive && (
                               <span
                                 style={{
-                                  fontSize: '0.65rem',
+                                  fontSize: '0.7rem',
                                   background: 'var(--table-header-bg)',
                                   padding: '1px 6px',
                                   borderRadius: '3px',
@@ -1660,7 +1669,7 @@ export default function VesselManager({
             </div>
           </div>
         )}
-      </div>
+      </TableWrap>
 
       {sanctionsDialog}
 

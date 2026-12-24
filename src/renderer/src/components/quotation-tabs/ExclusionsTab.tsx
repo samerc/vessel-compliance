@@ -452,7 +452,7 @@ export default function ExclusionsTab({
                     {e.isCargoRelated && (
                       <span
                         style={{
-                          fontSize: '0.65rem',
+                          fontSize: '0.7rem',
                           padding: '1px 5px',
                           borderRadius: '4px',
                           background: 'rgba(255, 180, 0, 0.15)',
@@ -468,7 +468,7 @@ export default function ExclusionsTab({
                         <span
                           key={vtId}
                           style={{
-                            fontSize: '0.65rem',
+                            fontSize: '0.7rem',
                             padding: '1px 5px',
                             borderRadius: '4px',
                             background: 'rgba(160, 100, 255, 0.12)',

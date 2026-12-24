@@ -485,7 +485,7 @@ export default function DeductiblesTab({
                 {!d.piDeductibleId && (
                   <span
                     style={{
-                      fontSize: '0.6rem',
+                      fontSize: '0.7rem',
                       padding: '1px 4px',
                       borderRadius: '3px',
                       background: 'rgba(var(--accent-primary-rgb), 0.1)',
@@ -543,7 +543,7 @@ export default function DeductiblesTab({
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span
-                    style={{ fontSize: '0.68rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}
+                    style={{ fontSize: '0.7rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}
                   >
                     Previous:
                   </span>
@@ -570,7 +570,7 @@ export default function DeductiblesTab({
                 {(d.secondaryDescription || /\{currency\}|\{amount\}/.test(d.description)) && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                     <span
-                      style={{ fontSize: '0.68rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}
+                      style={{ fontSize: '0.7rem', color: 'var(--danger)', whiteSpace: 'nowrap' }}
                     >
                       Previous 2nd:
                     </span>

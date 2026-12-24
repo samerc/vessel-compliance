@@ -1070,7 +1070,7 @@ export default function VesselFilter({
                     color: 'var(--accent-contrast)',
                     borderRadius: '10px',
                     padding: '0 5px',
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     fontWeight: '700'
                   }}
                 >

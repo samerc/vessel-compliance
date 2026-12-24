@@ -890,10 +890,20 @@ function createWindow(): void {
     }
   }
 
+  // Never larger than the screen it opens on (a size saved on a bigger monitor), and never
+  // smaller than what the pages are laid out for
+  const area = (
+    validX !== undefined && validY !== undefined
+      ? screen.getDisplayMatching({ ...windowState, x: validX, y: validY })
+      : screen.getPrimaryDisplay()
+  ).workAreaSize
+
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: windowState.width,
-    height: windowState.height,
+    width: Math.min(windowState.width, area.width + 16),
+    height: Math.min(windowState.height, area.height + 16),
+    minWidth: Math.min(800, area.width),
+    minHeight: Math.min(560, area.height),
     x: validX,
     y: validY,
     show: false,
@@ -1178,6 +1188,14 @@ app.whenReady().then(() => {
             bounds.y = user.windowY
           }
         }
+        // A size saved on a bigger monitor: never larger than the screen it opens on
+        const area = (
+          positionValid
+            ? screen.getDisplayMatching({ x: 0, y: 0, ...bounds })
+            : screen.getPrimaryDisplay()
+        ).workAreaSize
+        bounds.width = Math.min(bounds.width, area.width + 16)
+        bounds.height = Math.min(bounds.height, area.height + 16)
         window.setBounds(bounds)
         if (!positionValid) {
           window.center()

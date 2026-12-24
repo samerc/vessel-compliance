@@ -306,7 +306,7 @@ export default function VesselQuotationsView({
                   >
                     <div
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         fontWeight: 600,
                         color: 'var(--text-secondary)',
                         textTransform: 'uppercase',
@@ -373,7 +373,7 @@ export default function VesselQuotationsView({
                         />
                         <div
                           style={{
-                            fontSize: '0.68rem',
+                            fontSize: '0.7rem',
                             fontWeight: 600,
                             color: 'var(--text-secondary)',
                             textTransform: 'uppercase',
@@ -504,7 +504,7 @@ export default function VesselQuotationsView({
                         {q.revisionNumber > 0 && (
                           <span
                             style={{
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               fontWeight: 600,
                               padding: '1px 5px',
                               borderRadius: '4px',
@@ -518,7 +518,7 @@ export default function VesselQuotationsView({
                         {q.isRenewal && (
                           <span
                             style={{
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               fontWeight: 600,
                               padding: '1px 5px',
                               borderRadius: '4px',

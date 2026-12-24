@@ -10,7 +10,7 @@ React components in `src/renderer/src/components/ui/` (import from `./ui`) and m
 
 | Need | Use |
 |---|---|
-| Page wrapper | `<div className="page">` (max-width 1400, centered; `.main-content` already pads) |
+| Page wrapper | `<div className="page">` (max-width 1400, centered; `page wide` = 1760 for list pages; `.main-content` already pads) |
 | Page title row | `<PageHeader icon={<Icon size={26} />} title="..." subtitle="..." actions={...} />` |
 | List / Settings switch in a header | `<SegmentedControl items value onChange />` (`.segmented`) |
 | View tabs inside a page | `<Tabs items value onChange trailing? />` or `.tabs` + `.tab.active` + `.tab-count` |
@@ -22,7 +22,8 @@ React components in `src/renderer/src/components/ui/` (import from `./ui`) and m
 | Modal | `<Modal title icon onClose footer width closeOnOverlay>` (Escape closes the top one; `closeOnOverlay={false}` for forms). Every dialog uses it, never a hand-built overlay |
 | Form | `.form-section` (+ `.form-section-title`) > `.form-grid` (auto columns, or `.cols-2`/`.cols-3`) > `<Field label hint error required span>` wrapping the control; buttons in `.form-actions` (or the Modal footer) |
 | Buttons | `.btn-primary` / `.btn-secondary` / `.btn-danger` / `.btn-ghost` + size `.btn-sm`, icon-only `.btn-icon` (all inline-flex with 8px gap) |
-| Table | `.table-wrap` > `table.data-table` (sticky header, `.num` right-aligned, `.muted`, `tr.clickable`, `tr.selected`). Every list table uses it; inline styles only for column widths/alignment |
+| List table | `<TableWrap>` > `table.data-table`, `data-drop="1"`, `"2"`... on the `<th>` of the columns that can go first in a small window (never the name, amount, status or buttons), `data-label` when the header text is not the column name. No `minWidth` or px width on the table, no `maxHeight` or scrolling div around it; with `tableLayout: 'fixed'` give every column a px width |
+| Small table inside a card | `.table-wrap` > `table.data-table` (sticky header, `.num` right-aligned, `.muted`, `tr.clickable`, `tr.selected`). Every list table uses it; inline styles only for column widths/alignment |
 | Type-to-search pick-list | `<Combobox options getKey getLabel getDetail? onSelect value? onInputChange? />` (`.combo-list`, floats above dialogs, opens upward near the window bottom). Keys: Down/Up/Page, Enter picks, Escape closes only the list. Free-text fields: `autoHighlight={false}` (Enter keeps the typed text); `minChars` / `hideWhenEmpty` for "type first" fields; `clearOnSelect` for add-boxes; `footer` for "+ add new"; `onKeyDown` gets the keys the list did not use; `dir="auto"` for Arabic. Never a hand-built input + absolute list or a `<datalist>`; a native `<select>` is fine for short fixed lists |
 | Reorderable list | `const sort = useDragSort(items.length, (from, to) => ...)`; row `{...sort.rowProps(i)}` (merge its `className`), `<DragHandle {...sort.handleProps(i, 'Move ...')} />` at the row start. Drag by the handle (drop line shows where), or Up/Down on the focused handle. `moveInArray` for the new order; filtered settings lists use `dragAmongVisible` (settings/SettingsItemUsage). No up/down arrow buttons (user 2026-11-03: drag everywhere). Never set `dataTransfer.effectAllowed` / `dropEffect` (the drop never arrives on Windows) |
 | Amount field | `<MoneyInput value onChange onBlur? showZero? readOnly? />` (number state) or `<StrMoneyInput>` (string state), from `components/ui`. Shows `1,250,000` when not focused, the plain number while editing; accepts pasted `USD 1,250,000.00` and `250k` / `2.5m`. Never `type="number"` for money (no thousands separators). Percentages, days and counts stay plain number fields |

@@ -327,7 +327,7 @@ export function UpdateNotification(): React.ReactElement | null {
                       color: 'var(--accent-primary)',
                       marginTop: '5px',
                       flexShrink: 0,
-                      fontSize: '0.5rem'
+                      fontSize: '0.7rem'
                     }}
                   >
                     ●

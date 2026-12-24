@@ -26,7 +26,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useToast } from '../contexts/ToastContext'
 import SanctionsCheckReport from './SanctionsCheckReport'
 import SicLetterImport from './SicLetterImport'
-import { PageHeader, Modal, Field, Tabs, DateInput } from './ui'
+import { PageHeader, Modal, Field, Tabs, DateInput, TableWrap } from './ui'
 import { ok, isIpcError } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { hasArabic } from '../utils/arabicNames'
@@ -636,7 +636,7 @@ export default function SanctionsSearch({
   }
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<Search size={26} />}
         title="Sanctions Search"
@@ -848,7 +848,7 @@ export default function SanctionsSearch({
                           {source !== 'SIC' && (
                             <span
                               style={{
-                                fontSize: '0.64rem',
+                                fontSize: '0.7rem',
                                 fontWeight: 500,
                                 color: stale ? 'var(--warning)' : 'var(--text-secondary)'
                               }}
@@ -1172,7 +1172,7 @@ export default function SanctionsSearch({
                                     borderRadius: '4px',
                                     background: `${getSourceColor(match.source)}20`,
                                     color: getSourceColor(match.source),
-                                    fontSize: '0.66rem',
+                                    fontSize: '0.7rem',
                                     fontWeight: 800,
                                     textTransform: 'uppercase'
                                   }}
@@ -1195,7 +1195,7 @@ export default function SanctionsSearch({
                                 <div style={{ fontWeight: 800, color: band.color }}>
                                   {Math.round((match.score || 0) * 100)}%
                                 </div>
-                                <div style={{ fontSize: '0.68rem', color: band.color }}>
+                                <div style={{ fontSize: '0.7rem', color: band.color }}>
                                   {band.label}
                                 </div>
                               </td>
@@ -1288,8 +1288,16 @@ export default function SanctionsSearch({
       {activeTab === 'sic' && (
         <div>
           {/* Toolbar */}
-          <div style={{ display: 'flex', gap: '12px', marginBottom: '16px', alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: '12px',
+              marginBottom: '16px',
+              alignItems: 'center',
+              flexWrap: 'wrap'
+            }}
+          >
+            <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: '400px' }}>
               <Search
                 size={16}
                 style={{
@@ -1355,15 +1363,15 @@ export default function SanctionsSearch({
               </p>
             </div>
           ) : (
-            <div className="table-wrap">
+            <TableWrap>
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Name</th>
-                    <th>Father</th>
-                    <th>Mother</th>
+                    <th data-drop="1">Father</th>
+                    <th data-drop="2">Mother</th>
                     <th>Nationality</th>
-                    <th>DOB</th>
+                    <th data-drop="3">DOB</th>
                     <th>Date</th>
                     <th>SIC Ref</th>
                     <th style={{ textAlign: 'right', width: '80px' }}>Actions</th>
@@ -1481,7 +1489,7 @@ export default function SanctionsSearch({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </TableWrap>
           )}
         </div>
       )}

@@ -44,7 +44,7 @@ import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { ok, isIpcError } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
-import { Badge, EmptyState, Modal, TypeChip } from './ui'
+import { Badge, EmptyState, Modal, TypeChip, TableWrap } from './ui'
 import type { BadgeTone } from './ui'
 
 const STATUS_TONES: Record<string, BadgeTone> = {
@@ -878,7 +878,7 @@ export default function QuotationList({
                   marginLeft: '6px',
                   padding: '2px 6px',
                   borderRadius: '4px',
-                  fontSize: '0.65rem',
+                  fontSize: '0.7rem',
                   fontWeight: 700,
                   background: 'rgba(180, 100, 255, 0.15)',
                   color: 'var(--violet)'
@@ -893,7 +893,7 @@ export default function QuotationList({
                   marginLeft: '4px',
                   padding: '2px 5px',
                   borderRadius: '4px',
-                  fontSize: '0.6rem',
+                  fontSize: '0.7rem',
                   fontWeight: 700,
                   background: 'rgba(var(--accent-primary-rgb), 0.12)',
                   color: 'var(--accent-primary)'
@@ -963,7 +963,7 @@ export default function QuotationList({
         )}
         {qVisibleSet.has('conditions') && (
           <td
-            className="hide-narrow muted"
+            className="muted"
             style={{
               maxWidth: '130px',
               overflow: 'hidden',
@@ -1003,7 +1003,7 @@ export default function QuotationList({
           </td>
         )}
         {qVisibleSet.has('updatedAt') && (
-          <td className="hide-narrow muted" style={{ whiteSpace: 'nowrap' }}>
+          <td className="muted" style={{ whiteSpace: 'nowrap' }}>
             {formatDateOrDash(q.updatedAt)}
           </td>
         )}
@@ -1091,12 +1091,20 @@ export default function QuotationList({
           </th>
         )}
         {qVisibleSet.has('quotationTypeName') && (
-          <th style={thStyle('quotationTypeName')} onClick={() => toggleSort('quotationTypeName')}>
+          <th
+            data-drop="3"
+            style={thStyle('quotationTypeName')}
+            onClick={() => toggleSort('quotationTypeName')}
+          >
             Type <SortIcon field="quotationTypeName" />
           </th>
         )}
         {qVisibleSet.has('quotationDate') && (
-          <th style={thStyle('quotationDate')} onClick={() => toggleSort('quotationDate')}>
+          <th
+            data-drop="4"
+            style={thStyle('quotationDate')}
+            onClick={() => toggleSort('quotationDate')}
+          >
             Date <SortIcon field="quotationDate" />
           </th>
         )}
@@ -1106,16 +1114,12 @@ export default function QuotationList({
           </th>
         )}
         {qVisibleSet.has('coName') && (
-          <th style={thStyle('coName')} onClick={() => toggleSort('coName')}>
+          <th data-drop="5" style={thStyle('coName')} onClick={() => toggleSort('coName')}>
             Customer <SortIcon field="coName" />
           </th>
         )}
         {qVisibleSet.has('conditions') && (
-          <th
-            className="hide-narrow"
-            style={thStyle('conditions')}
-            onClick={() => toggleSort('conditions')}
-          >
+          <th data-drop="1" style={thStyle('conditions')} onClick={() => toggleSort('conditions')}>
             Conditions <SortIcon field="conditions" />
           </th>
         )}
@@ -1130,11 +1134,7 @@ export default function QuotationList({
           </th>
         )}
         {qVisibleSet.has('updatedAt') && (
-          <th
-            className="hide-narrow"
-            style={thStyle('updatedAt')}
-            onClick={() => toggleSort('updatedAt')}
-          >
+          <th data-drop="2" style={thStyle('updatedAt')} onClick={() => toggleSort('updatedAt')}>
             Updated <SortIcon field="updatedAt" />
           </th>
         )}
@@ -1340,13 +1340,19 @@ export default function QuotationList({
               background: 'var(--bg-card)',
               border: '1px solid var(--glass-border-color)',
               borderRadius: 'var(--radius-card)',
-              padding: '14px 16px 2px',
+              padding: '10px 14px 0',
               marginBottom: '12px'
             }}
           >
             {/* ═══ Search + Month Nav ═══ */}
             <div
-              style={{ display: 'flex', gap: '12px', marginBottom: '12px', alignItems: 'center' }}
+              style={{
+                display: 'flex',
+                gap: '8px 12px',
+                marginBottom: '8px',
+                alignItems: 'center',
+                flexWrap: 'wrap'
+              }}
             >
               <div style={{ position: 'relative', flex: 1, minWidth: '200px' }}>
                 <Search
@@ -1385,7 +1391,7 @@ export default function QuotationList({
                       right: loading ? '30px' : '10px',
                       top: '50%',
                       transform: 'translateY(-50%)',
-                      fontSize: '0.65rem',
+                      fontSize: '0.7rem',
                       color: 'var(--accent-primary)',
                       fontWeight: 600
                     }}
@@ -1415,7 +1421,7 @@ export default function QuotationList({
                   style={{
                     fontSize: '0.85rem',
                     fontWeight: 600,
-                    minWidth: '180px',
+                    minWidth: '150px',
                     textAlign: 'center',
                     whiteSpace: 'nowrap'
                   }}
@@ -1524,7 +1530,7 @@ export default function QuotationList({
               style={{
                 display: 'flex',
                 gap: '6px',
-                marginBottom: '10px',
+                marginBottom: '8px',
                 flexWrap: 'wrap',
                 alignItems: 'center'
               }}
@@ -1568,7 +1574,7 @@ export default function QuotationList({
                   >
                     <span
                       style={{
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         fontWeight: 700,
                         padding: '0 4px',
                         borderRadius: '3px',
@@ -1590,7 +1596,7 @@ export default function QuotationList({
               style={{
                 display: 'flex',
                 gap: '8px',
-                marginBottom: '14px',
+                marginBottom: '10px',
                 alignItems: 'center',
                 flexWrap: 'wrap'
               }}
@@ -1611,7 +1617,7 @@ export default function QuotationList({
                 <select
                   value={createdByFilter}
                   onChange={(e) => setCreatedByFilter(e.target.value)}
-                  style={{ ...selectStyle, fontSize: '0.78rem' }}
+                  style={{ ...selectStyle, fontSize: '0.78rem', maxWidth: '150px' }}
                   title="Created by"
                 >
                   <option value="all">All Users</option>
@@ -1652,7 +1658,7 @@ export default function QuotationList({
                         : 'rgba(255,176,32,0.2)',
                       padding: '0 5px',
                       borderRadius: '8px',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       fontWeight: 700,
                       color: showFavoritesOnly ? '#fff' : '#ffb020'
                     }}
@@ -1785,7 +1791,7 @@ export default function QuotationList({
                 style={{
                   display: 'flex',
                   gap: '6px',
-                  marginBottom: '12px',
+                  marginBottom: '8px',
                   flexWrap: 'wrap',
                   alignItems: 'center'
                 }}
@@ -1834,7 +1840,7 @@ export default function QuotationList({
                     {g.userId && <User size={9} style={{ opacity: 0.5 }} />}
                     <span
                       style={{
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         background:
                           activeGroupId === g.id
                             ? 'rgba(255,255,255,0.2)'
@@ -2130,7 +2136,7 @@ export default function QuotationList({
           )}
 
           {/* Main table */}
-          <div className="table-wrap" style={{ position: 'relative' }}>
+          <TableWrap style={{ position: 'relative' }}>
             {/* Loading overlay */}
             {loading && (
               <div
@@ -2241,7 +2247,7 @@ export default function QuotationList({
                 )}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
 
           {/* Pagination */}
           {data.total > PAGE_SIZE && (
@@ -2337,7 +2343,7 @@ export default function QuotationList({
                           marginLeft: '6px',
                           padding: '2px 6px',
                           borderRadius: '4px',
-                          fontSize: '0.65rem',
+                          fontSize: '0.7rem',
                           fontWeight: 700,
                           background: 'rgba(180, 100, 255, 0.15)',
                           color: 'var(--violet)'

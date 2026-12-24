@@ -85,7 +85,7 @@ export default function QuotationManager({
   }
 
   return (
-    <div className="page">
+    <div className={view === 'editor' ? 'page' : 'page wide'}>
       {view !== 'editor' && <PageHeader icon={<FileText size={26} />} title="Quotations" />}
 
       {view === 'list' && (

@@ -288,6 +288,198 @@ button[class*='btn-']:active {
   margin: 0 auto;
 }
 
+.page.wide {
+  max-width: 1760px;
+}
+
+/* Settings: its own menu on the left, the chosen section scrolls on the right */
+.settings-pane {
+  --page-pad: 28px;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--page-pad) 36px;
+  position: relative;
+  container: main / inline-size;
+}
+
+@media (max-width: 1400px) {
+  .settings-pane {
+    padding: var(--page-pad) 20px;
+  }
+}
+
+/* A record's top bar that stays in view while the page scrolls (ref={useStickyBar()}) */
+.sticky-bar {
+  position: sticky;
+  top: calc(-1 * var(--page-pad));
+  z-index: 20;
+}
+
+/* Figures above a list, one line high */
+.stat-strip {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.stat-strip .stat {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.stat-strip .stat strong {
+  font-size: 1.15rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-strip .stat span {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Menu under a button */
+.drop-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  z-index: 100;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--bg-primary);
+  border: 1px solid var(--glass-border-color);
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+}
+
+.drop-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.drop-menu button:hover {
+  background: var(--row-hover);
+}
+
+.drop-menu button.danger {
+  color: var(--danger);
+}
+
+/* Sanctions review: the list, and the open match beside it */
+.sanctions-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(330px, 3fr);
+  gap: 20px;
+}
+
+/* Two panels side by side: pick from the left, the choice on the right */
+.pick-panels {
+  display: flex;
+  height: 500px;
+  border: 1px solid var(--table-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.pick-panels-from {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--table-border);
+  overflow: hidden;
+}
+
+.file-panels {
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.file-tree {
+  width: 260px;
+  flex-shrink: 0;
+}
+
+@container main (max-width: 640px) {
+  .file-panels {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .file-panels > .file-tree {
+    width: auto;
+    max-height: 180px;
+  }
+
+  .file-panels > :last-child {
+    min-height: 320px;
+  }
+}
+
+@container main (max-width: 860px) {
+  .sanctions-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The open match comes first, then the list, then the check history */
+  .sanctions-grid > :last-child {
+    display: contents !important;
+  }
+
+  .sanctions-grid [aria-label^='Review of'] {
+    order: -1;
+  }
+
+  .pick-panels {
+    flex-direction: column;
+    height: 760px;
+  }
+
+  .pick-panels-from {
+    width: auto;
+    height: 300px;
+    border-right: none;
+    border-bottom: 1px solid var(--table-border);
+  }
+
+  .file-tree {
+    width: 190px;
+  }
+}
+
+/* Short windows: less room for titles, more for the list */
+@media (max-height: 760px) {
+  .page-header {
+    margin-bottom: 12px !important;
+  }
+
+  .page-header h1 {
+    font-size: 1.4rem !important;
+  }
+}
+
 .page-header {
   display: flex;
   align-items: flex-start;
@@ -589,7 +781,7 @@ button[class*='btn-']:active {
   background: var(--bg-card-hover);
   color: var(--text-secondary);
   font-family: var(--font-family);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -604,11 +796,48 @@ button[class*='btn-']:active {
   transform: translateY(-1px);
 }
 
-/* Secondary table columns dropped on narrow windows so the table fits */
-@media (max-width: 1440px) {
-  .hide-narrow {
-    display: none;
-  }
+/* A list table that fits scrolls with the page, its header stays at the top of the window.
+   One that is still too wide (.is-over, set by TableWrap) scrolls in its own frame. */
+.table-wrap.pin-end:not(.is-over) {
+  overflow: clip;
+}
+
+.table-wrap.pin-end:not(.is-over) .data-table th {
+  top: calc(var(--sticky-top, 0px) - var(--page-pad));
+  z-index: 2;
+}
+
+.table-wrap.is-over {
+  max-height: calc(100vh - 90px);
+}
+
+.table-wrap.pin-end.is-over > .data-table > * > tr > :last-child:not([colspan]) {
+  position: sticky;
+  right: 0;
+  background-color: var(--bg-card);
+  box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.35);
+}
+
+.table-wrap.pin-end.is-over > .data-table > tbody > tr:hover > :last-child:not([colspan]) {
+  background-image: linear-gradient(var(--row-hover), var(--row-hover));
+}
+
+.table-wrap.pin-end.is-over > .data-table > tbody > tr.selected > :last-child:not([colspan]) {
+  background-image: linear-gradient(var(--row-selected), var(--row-selected));
+}
+
+.table-wrap.pin-end.is-over > .data-table > thead > tr > :last-child {
+  z-index: 3;
+  background-color: var(--bg-sticky-header);
+}
+
+.table-fit-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 
 /* Modal */
@@ -795,17 +1024,25 @@ button[class*='btn-']:active {
   overflow: hidden;
 }
 
-.main-content {
-  flex: 1;
-  padding: 32px;
-  overflow-y: auto;
-  min-width: 0;
-  transition: padding 0.3s ease;
+/* Short windows: the menu scrolls, its icons are not squashed */
+.sidebar nav > * {
+  flex-shrink: 0;
 }
 
-@media (max-width: 1024px) {
+.main-content {
+  flex: 1;
+  /* Pages use the variable to reach the window edge (Settings, bars that stay at the top) */
+  --page-pad: 32px;
+  padding: var(--page-pad);
+  overflow-y: auto;
+  min-width: 0;
+  /* Pages lay themselves out by the room they have, whatever the menu's width */
+  container: main / inline-size;
+}
+
+@media (max-width: 1400px), (max-height: 760px) {
   .main-content {
-    padding: 20px;
+    --page-pad: 20px;
   }
 }
 
@@ -829,7 +1066,7 @@ button[class*='btn-']:active {
   }
 
   .main-content {
-    padding: 16px;
+    --page-pad: 16px;
   }
 }
 
@@ -1455,7 +1692,7 @@ body.density-spacious .glass-card {
   color: var(--accent-contrast);
   border-radius: 10px;
   padding: 0 6px;
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 700;
 }
 .multi-select-pop {

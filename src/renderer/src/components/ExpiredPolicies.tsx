@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle, Eye } from 'lucide-react'
 import type { PolicyExpiryRow, VesselDynamicPolicy } from '../../../shared/types'
-import { Badge, EmptyState, Spinner } from './ui'
+import { Badge, EmptyState, Spinner, TableWrap } from './ui'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { asArray } from '../utils/ipc'
@@ -70,15 +70,19 @@ export default function ExpiredPolicies({
     )
 
   return (
-    <div className="table-wrap">
+    <TableWrap>
       <table className="data-table">
         <caption className="sr-only">Expired policies still marked active</caption>
         <thead>
           <tr>
             <th scope="col">Vessel</th>
-            <th scope="col">Policy type</th>
+            <th data-drop="1" scope="col">
+              Policy type
+            </th>
             <th scope="col">Policy number</th>
-            <th scope="col">End date</th>
+            <th data-drop="2" scope="col">
+              End date
+            </th>
             <th scope="col">Ended</th>
             <th scope="col">Status</th>
             <th scope="col">Actions</th>
@@ -120,6 +124,6 @@ export default function ExpiredPolicies({
           ))}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   )
 }

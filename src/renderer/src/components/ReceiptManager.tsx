@@ -3,7 +3,17 @@ import { Receipt, Vessel, VesselAssured, ReceiptInput } from '../../../shared/ty
 import { isIpcError } from '../utils/ipc'
 import { useToast } from '../contexts/ToastContext'
 import { confirmDialog } from './DialogHost'
-import { PageHeader, EmptyState, Modal, Field, Spinner, Combobox, DateRange, DateInput } from './ui'
+import {
+  PageHeader,
+  EmptyState,
+  Modal,
+  Field,
+  Spinner,
+  Combobox,
+  DateRange,
+  DateInput,
+  TableWrap
+} from './ui'
 import { ordinal, formatReceiptAmount } from '../services/receiptFormat'
 import { numberToWords } from '../utils/numberToWords'
 import { useAuth } from '../contexts/AuthContext'
@@ -331,114 +341,112 @@ export default function ReceiptManager({
         )}
       </div>
 
-      <div className="table-wrap">
-        <div style={{ overflowX: 'auto' }}>
-          <table className="data-table">
-            <thead>
+      <TableWrap>
+        <table className="data-table">
+          <thead>
+            <tr>
+              {sortHeader('receiptNumber', 'Number')}
+              {sortHeader('receiptDate', 'Date')}
+              {!vesselId && sortHeader('vesselName', 'Vessel')}
+              {sortHeader('payerName', 'Received From')}
+              <th data-drop="1">Covers</th>
+              {sortHeader('amount', 'Amount', 'num')}
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
               <tr>
-                {sortHeader('receiptNumber', 'Number')}
-                {sortHeader('receiptDate', 'Date')}
-                {!vesselId && sortHeader('vesselName', 'Vessel')}
-                {sortHeader('payerName', 'Received From')}
-                <th>Covers</th>
-                {sortHeader('amount', 'Amount', 'num')}
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <td colSpan={vesselId ? 6 : 7} style={{ textAlign: 'center', padding: '32px' }}>
+                  <Spinner label="Loading receipts..." />
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={vesselId ? 6 : 7} style={{ textAlign: 'center', padding: '32px' }}>
-                    <Spinner label="Loading receipts..." />
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td
-                    className="muted"
-                    style={{ textAlign: 'center', padding: '40px' }}
-                    colSpan={vesselId ? 6 : 7}
-                  >
-                    <EmptyState
-                      compact
-                      icon={<ReceiptIcon size={34} />}
-                      title={filtersOn ? 'No receipts match your filters' : 'No receipts yet'}
-                      text={
-                        filtersOn
-                          ? undefined
-                          : 'Issue a receipt when a premium payment comes in; it can be exported to Word.'
-                      }
-                      action={
-                        filtersOn ? (
-                          <button
-                            className="btn-secondary btn-sm"
-                            onClick={() => {
-                              setSearch('')
-                              setCurrencyFilter('all')
-                              setDateFrom('')
-                              setDateTo('')
-                            }}
-                          >
-                            Clear filters
-                          </button>
-                        ) : (
-                          <button className="btn-primary btn-sm" onClick={openCreate}>
-                            <Plus size={14} /> New Receipt
-                          </button>
-                        )
-                      }
-                    />
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((r) => (
-                  <tr
-                    key={r.id}
-                    className="clickable"
-                    onClick={() => openEdit(r)}
-                    title="Open the receipt"
-                  >
-                    <td className="mono" style={{ fontWeight: 600 }}>
-                      {r.receiptNumber}
-                    </td>
-                    <td>{formatDate(r.receiptDate) || r.receiptDate}</td>
-                    {!vesselId && <td>{r.vesselName || '—'}</td>}
-                    <td>{r.payerName}</td>
-                    <td className="mono" style={{ fontSize: '0.78rem' }}>
-                      {r.policies && r.policies.length > 0
-                        ? r.policies.map((p) => p.policyNumber).join(' & ')
-                        : r.coversText || '—'}
-                    </td>
-                    <td className="num" style={{ fontWeight: 600 }}>
-                      {formatReceiptAmount(r.amount, r.currency)}
-                    </td>
-                    <td
-                      style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button title="Export DOCX" onClick={() => handleExport(r)} style={iconBtn}>
-                        <FileDown size={16} />
-                      </button>
-                      <button title="Edit" onClick={() => openEdit(r)} style={iconBtn}>
-                        <Pencil size={16} />
-                      </button>
-                      {canManage && (
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td
+                  className="muted"
+                  style={{ textAlign: 'center', padding: '40px' }}
+                  colSpan={vesselId ? 6 : 7}
+                >
+                  <EmptyState
+                    compact
+                    icon={<ReceiptIcon size={34} />}
+                    title={filtersOn ? 'No receipts match your filters' : 'No receipts yet'}
+                    text={
+                      filtersOn
+                        ? undefined
+                        : 'Issue a receipt when a premium payment comes in; it can be exported to Word.'
+                    }
+                    action={
+                      filtersOn ? (
                         <button
-                          title="Delete"
-                          onClick={() => handleDelete(r)}
-                          style={{ ...iconBtn, color: 'var(--danger)' }}
+                          className="btn-secondary btn-sm"
+                          onClick={() => {
+                            setSearch('')
+                            setCurrencyFilter('all')
+                            setDateFrom('')
+                            setDateTo('')
+                          }}
                         >
-                          <Trash2 size={16} />
+                          Clear filters
                         </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                      ) : (
+                        <button className="btn-primary btn-sm" onClick={openCreate}>
+                          <Plus size={14} /> New Receipt
+                        </button>
+                      )
+                    }
+                  />
+                </td>
+              </tr>
+            ) : (
+              filtered.map((r) => (
+                <tr
+                  key={r.id}
+                  className="clickable"
+                  onClick={() => openEdit(r)}
+                  title="Open the receipt"
+                >
+                  <td className="mono" style={{ fontWeight: 600 }}>
+                    {r.receiptNumber}
+                  </td>
+                  <td>{formatDate(r.receiptDate) || r.receiptDate}</td>
+                  {!vesselId && <td>{r.vesselName || '—'}</td>}
+                  <td>{r.payerName}</td>
+                  <td className="mono" style={{ fontSize: '0.78rem' }}>
+                    {r.policies && r.policies.length > 0
+                      ? r.policies.map((p) => p.policyNumber).join(' & ')
+                      : r.coversText || '—'}
+                  </td>
+                  <td className="num" style={{ fontWeight: 600 }}>
+                    {formatReceiptAmount(r.amount, r.currency)}
+                  </td>
+                  <td
+                    style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button title="Export DOCX" onClick={() => handleExport(r)} style={iconBtn}>
+                      <FileDown size={16} />
+                    </button>
+                    <button title="Edit" onClick={() => openEdit(r)} style={iconBtn}>
+                      <Pencil size={16} />
+                    </button>
+                    {canManage && (
+                      <button
+                        title="Delete"
+                        onClick={() => handleDelete(r)}
+                        style={{ ...iconBtn, color: 'var(--danger)' }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </TableWrap>
 
       {showModal && (
         <ReceiptModal

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from 'react'
 import { Download, Search, FileText, ClipboardCheck } from 'lucide-react'
 import { SurveyWarranty } from '../../../shared/types'
-import { Badge, EmptyState, type BadgeTone } from './ui'
+import { Badge, EmptyState, type BadgeTone, TableWrap } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { getReportSettings } from '../services/ReportSettingsService'
 import type { jsPDF } from 'jspdf'
@@ -501,17 +501,17 @@ export default function ConditionSurveyReport(): React.JSX.Element {
           <EmptyState icon={<ClipboardCheck size={40} />} title="No survey warranties recorded." />
         </div>
       ) : (
-        <div className="table-wrap">
+        <TableWrap pinEnd={false}>
           <table className="data-table">
             <thead>
               <tr>
                 <th>Vessel</th>
-                <th>IMO</th>
-                <th>Policy</th>
+                <th data-drop="1">IMO</th>
+                <th data-drop="3">Policy</th>
                 <th>Warranty</th>
                 <th>Due Date</th>
-                <th>Carried Out</th>
-                <th>Surveyor</th>
+                <th data-drop="4">Carried Out</th>
+                <th data-drop="2">Surveyor</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -576,7 +576,7 @@ export default function ConditionSurveyReport(): React.JSX.Element {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </div>
   )

@@ -35,7 +35,7 @@ export default function Reports({ subTab, subTabNonce }: SubTabProps = {}): Reac
   )
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<FileBarChart2 size={26} />}
         title="Reports"

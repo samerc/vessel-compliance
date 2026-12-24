@@ -498,26 +498,9 @@ export default function WarrantiesTab({
       )}
 
       {allWarranties.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            border: '1px solid var(--table-border)',
-            borderRadius: '8px',
-            height: '500px',
-            overflow: 'hidden'
-          }}
-        >
+        <div className="pick-panels">
           {/* ═══════ Left Panel: Available ═══════ */}
-          <div
-            style={{
-              width: '280px',
-              flexShrink: 0,
-              borderRight: '1px solid var(--table-border)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden'
-            }}
-          >
+          <div className="pick-panels-from">
             <div style={{ padding: '10px 10px 0', flexShrink: 0 }}>
               <div
                 style={{
@@ -603,7 +586,7 @@ export default function WarrantiesTab({
                         {ws.defaultSelected && (
                           <span
                             style={{
-                              fontSize: '0.58rem',
+                              fontSize: '0.7rem',
                               padding: '0px 4px',
                               borderRadius: '3px',
                               background: 'rgba(0, 200, 100, 0.12)',
@@ -617,7 +600,7 @@ export default function WarrantiesTab({
                         )}
                         <span
                           style={{
-                            fontSize: '0.65rem',
+                            fontSize: '0.7rem',
                             color: 'var(--text-secondary)',
                             background: 'rgba(var(--accent-primary-rgb), 0.08)',
                             padding: '0px 5px',
@@ -630,7 +613,7 @@ export default function WarrantiesTab({
                         {fullyApplied ? (
                           <span
                             style={{
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               color: 'var(--success)',
                               whiteSpace: 'nowrap',
                               display: 'flex',
@@ -648,7 +631,7 @@ export default function WarrantiesTab({
                               border: '1px solid var(--accent-primary)',
                               borderRadius: '4px',
                               padding: '1px 8px',
-                              fontSize: '0.68rem',
+                              fontSize: '0.7rem',
                               cursor: 'pointer',
                               color: 'var(--accent-primary)',
                               whiteSpace: 'nowrap'
@@ -671,7 +654,7 @@ export default function WarrantiesTab({
                   style={{
                     padding: '2px 8px',
                     borderRadius: '10px',
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     cursor: 'pointer',
                     background:
                       activeTab === 'all' ? 'rgba(var(--accent-primary-rgb), 0.12)' : 'transparent',
@@ -694,7 +677,7 @@ export default function WarrantiesTab({
                       style={{
                         padding: '2px 8px',
                         borderRadius: '10px',
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         cursor: 'pointer',
                         background:
                           activeTab === tag.id
@@ -715,7 +698,7 @@ export default function WarrantiesTab({
                     style={{
                       padding: '2px 8px',
                       borderRadius: '10px',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       cursor: 'pointer',
                       background:
                         activeTab === 'untagged'
@@ -743,7 +726,7 @@ export default function WarrantiesTab({
                       background: 'transparent',
                       border: 'none',
                       cursor: 'pointer',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       color: 'var(--accent-primary)',
                       padding: '0',
                       opacity: tabAllSelected ? 0.3 : 1
@@ -759,7 +742,7 @@ export default function WarrantiesTab({
                       background: 'transparent',
                       border: 'none',
                       cursor: 'pointer',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       color: 'var(--accent-primary)',
                       padding: '0',
                       opacity: tabNoneSelected ? 0.3 : 1
@@ -769,7 +752,7 @@ export default function WarrantiesTab({
                   </button>
                   <span
                     style={{
-                      fontSize: '0.66rem',
+                      fontSize: '0.7rem',
                       color: 'var(--text-secondary)',
                       marginLeft: 'auto'
                     }}
@@ -838,7 +821,7 @@ export default function WarrantiesTab({
                           {w.isCargoRelated && (
                             <span
                               style={{
-                                fontSize: '0.58rem',
+                                fontSize: '0.7rem',
                                 padding: '0px 4px',
                                 borderRadius: '3px',
                                 background: 'rgba(255,180,0,0.15)',
@@ -854,7 +837,7 @@ export default function WarrantiesTab({
                               <span
                                 key={tid}
                                 style={{
-                                  fontSize: '0.58rem',
+                                  fontSize: '0.7rem',
                                   padding: '0px 4px',
                                   borderRadius: '3px',
                                   background: 'rgba(var(--accent-primary-rgb), 0.1)',
@@ -923,7 +906,7 @@ export default function WarrantiesTab({
               </span>
               <span
                 style={{
-                  fontSize: '0.68rem',
+                  fontSize: '0.7rem',
                   color: 'var(--text-secondary)',
                   background: 'rgba(var(--accent-primary-rgb), 0.1)',
                   padding: '1px 8px',
@@ -994,7 +977,7 @@ export default function WarrantiesTab({
                       </span>
                       <span
                         style={{
-                          fontSize: '0.65rem',
+                          fontSize: '0.7rem',
                           color: 'var(--text-secondary)',
                           background: 'rgba(var(--accent-primary-rgb), 0.1)',
                           padding: '0px 6px',
@@ -1313,7 +1296,7 @@ export default function WarrantiesTab({
                                 </span>
                                 <span
                                   style={{
-                                    fontSize: '0.58rem',
+                                    fontSize: '0.7rem',
                                     padding: '1px 4px',
                                     borderRadius: '3px',
                                     background: 'rgba(var(--accent-primary-rgb), 0.1)',

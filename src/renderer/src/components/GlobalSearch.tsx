@@ -233,7 +233,7 @@ export default function GlobalSearch({
         <div
           style={{
             padding: '8px 16px 4px',
-            fontSize: '0.68rem',
+            fontSize: '0.7rem',
             fontWeight: 700,
             textTransform: 'uppercase',
             letterSpacing: '0.8px',
@@ -369,7 +369,7 @@ export default function GlobalSearch({
           )}
           <kbd
             style={{
-              fontSize: '0.68rem',
+              fontSize: '0.7rem',
               padding: '2px 6px',
               borderRadius: '4px',
               background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
@@ -424,7 +424,7 @@ export default function GlobalSearch({
                     </div>
                   </div>
                   <span
-                    style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', flexShrink: 0 }}
+                    style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', flexShrink: 0 }}
                   >
                     {f.area}
                   </span>
@@ -493,7 +493,7 @@ export default function GlobalSearch({
                         {!v.isActive && (
                           <span
                             style={{
-                              fontSize: '0.65rem',
+                              fontSize: '0.7rem',
                               marginLeft: '6px',
                               color: 'var(--text-secondary)',
                               fontWeight: 400
@@ -691,7 +691,7 @@ export default function GlobalSearch({
                   borderRadius: '3px',
                   background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
                   border: `1px solid ${borderColor}`,
-                  fontSize: '0.65rem'
+                  fontSize: '0.7rem'
                 }}
               >
                 &#8593;&#8595;
@@ -705,7 +705,7 @@ export default function GlobalSearch({
                   borderRadius: '3px',
                   background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
                   border: `1px solid ${borderColor}`,
-                  fontSize: '0.65rem'
+                  fontSize: '0.7rem'
                 }}
               >
                 Enter
@@ -719,7 +719,7 @@ export default function GlobalSearch({
                   borderRadius: '3px',
                   background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)',
                   border: `1px solid ${borderColor}`,
-                  fontSize: '0.65rem'
+                  fontSize: '0.7rem'
                 }}
               >
                 Esc

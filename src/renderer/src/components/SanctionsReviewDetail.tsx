@@ -242,6 +242,7 @@ export default function SanctionsReviewDetail({
             borderTop: '1px solid var(--table-border)',
             display: 'flex',
             gap: '8px',
+            flexWrap: 'wrap',
             alignItems: 'center'
           }}
         >
@@ -263,7 +264,7 @@ export default function SanctionsReviewDetail({
           >
             <ShieldAlert size={15} /> Sanction
           </button>
-          <span style={{ marginLeft: 'auto', fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
             J / K next / previous · C clear · S sanction
           </span>
         </div>

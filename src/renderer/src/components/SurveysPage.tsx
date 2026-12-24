@@ -52,7 +52,7 @@ export default function SurveysPage({
   const openPolicy = (vesselId: string): void => onNavigateToVessel(vesselId, 'policies', tab)
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<ClipboardList size={26} />}
         title="Surveys"

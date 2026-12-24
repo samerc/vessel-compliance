@@ -67,6 +67,7 @@ import {
   UNHANDLED_DROP_EVENT
 } from './components/DocumentFiling'
 import type { RecentItem } from '../../shared/types'
+import { useMediaQuery } from './utils/useMediaQuery'
 
 // Heavy components — lazy loaded to reduce initial bundle size
 const SanctionsSearch = lazy(() => import('./components/SanctionsSearch'))
@@ -153,6 +154,9 @@ function App(): React.JSX.Element {
   const userMenuRef = useRef<HTMLDivElement>(null)
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false)
+  // A narrow window shows the menu as icons; opening it there is not saved as the preference
+  const narrow = useMediaQuery('(max-width: 1100px)')
+  const [narrowMenuOpen, setNarrowMenuOpen] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set<string>(['admin']))
   // Recent: the last 6, or all of them (up to 20) when expanded
   const [showAllRecent, setShowAllRecent] = useState(false)
@@ -483,6 +487,10 @@ function App(): React.JSX.Element {
   }
 
   const toggleSidebar = (): void => {
+    if (narrow) {
+      setNarrowMenuOpen((v) => !v)
+      return
+    }
     setSidebarCollapsed((prev) => {
       const next = !prev
       saveSidebarState(next, collapsedGroups)
@@ -672,7 +680,7 @@ function App(): React.JSX.Element {
   if (!isAuthenticated) return <LoginScreen />
 
   const userInitials = user?.username ? user.username.slice(0, 2).toUpperCase() : '??'
-  const sc = sidebarCollapsed
+  const sc = narrow ? !narrowMenuOpen : sidebarCollapsed
 
   const menuBg = 'var(--bg-primary)'
   const menuBorder = isLight ? '1px solid rgba(0,0,0,0.1)' : '1px solid rgba(255,255,255,0.15)'
@@ -1130,7 +1138,7 @@ function App(): React.JSX.Element {
                   </div>
                   <div
                     style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       fontWeight: 600,
                       color: 'var(--text-secondary)',
                       textTransform: 'uppercase',
@@ -1395,27 +1403,26 @@ function App(): React.JSX.Element {
               {navItem('templates', <Mail size={18} />, 'Templates')}
               {navItem('wiki', <Library size={18} />, 'Wiki')}
             </NavGroup>
-
-            {/* Help and settings sit at the bottom of the menu */}
-            <div
-              style={{
-                marginTop: 'auto',
-                paddingTop: '8px',
-                borderTop: '1px solid var(--glass-border-color)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '2px'
-              }}
-            >
-              {(hasPermission('admin:settings') ||
-                hasPermission('fileManager:view') ||
-                hasPermission('quotations:settings') ||
-                hasPermission('admin:activityLog') ||
-                hasPermission('api:review') ||
-                hasPermission('admin:users')) &&
-                navItem('admin', <Settings size={18} />, 'Settings')}
-            </div>
           </nav>
+
+          {/* Settings stays in view under the scrolling menu */}
+          <div
+            style={{
+              paddingTop: '8px',
+              borderTop: '1px solid var(--glass-border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '2px'
+            }}
+          >
+            {(hasPermission('admin:settings') ||
+              hasPermission('fileManager:view') ||
+              hasPermission('quotations:settings') ||
+              hasPermission('admin:activityLog') ||
+              hasPermission('api:review') ||
+              hasPermission('admin:users')) &&
+              navItem('admin', <Settings size={18} />, 'Settings')}
+          </div>
 
           {/* Footer: version + collapse toggle */}
           <div
@@ -1433,7 +1440,7 @@ function App(): React.JSX.Element {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
-                  fontSize: '0.68rem',
+                  fontSize: '0.7rem',
                   color: 'var(--text-secondary)',
                   opacity: 0.5
                 }}
@@ -1447,7 +1454,7 @@ function App(): React.JSX.Element {
                     border: 'none',
                     color: 'var(--accent-primary)',
                     cursor: 'pointer',
-                    fontSize: '0.63rem',
+                    fontSize: '0.7rem',
                     padding: '1px 3px',
                     borderRadius: '4px',
                     display: 'flex',
@@ -1467,7 +1474,7 @@ function App(): React.JSX.Element {
                     border: 'none',
                     color: 'var(--accent-primary)',
                     cursor: checkingUpdate ? 'wait' : 'pointer',
-                    fontSize: '0.63rem',
+                    fontSize: '0.7rem',
                     padding: '1px 3px',
                     borderRadius: '4px',
                     display: 'flex',
@@ -1551,7 +1558,7 @@ function App(): React.JSX.Element {
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '8px 32px 0',
+                padding: '0 0 12px',
                 fontSize: '0.82rem',
                 color: 'var(--text-secondary)'
               }}
@@ -1869,7 +1876,7 @@ function App(): React.JSX.Element {
             )}
             {activeTab === 'policies-list' && (
               <Suspense fallback={<LoadingFallback />}>
-                <div className="page">
+                <div className="page wide">
                   <PageHeader
                     icon={<FileCheck size={26} />}
                     title="Policies"
@@ -2227,7 +2234,7 @@ function NavGroup({
           border: 'none',
           cursor: 'pointer',
           color: 'var(--text-secondary)',
-          fontSize: '0.68rem',
+          fontSize: '0.7rem',
           fontWeight: '700',
           textTransform: 'uppercase',
           letterSpacing: '0.8px',

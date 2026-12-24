@@ -36,7 +36,7 @@ const cell: React.CSSProperties = {
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap'
 }
-const head: React.CSSProperties = { padding: '6px 8px', fontSize: '0.64rem' }
+const head: React.CSSProperties = { padding: '6px 8px', fontSize: '0.7rem' }
 const mono: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: '0.76rem' }
 
 /**

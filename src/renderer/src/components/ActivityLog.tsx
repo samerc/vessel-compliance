@@ -19,7 +19,7 @@ import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { getReportSettings } from '../services/ReportSettingsService'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, EmptyState, DateRange } from './ui'
+import { PageHeader, EmptyState, DateRange, TableWrap } from './ui'
 import { confirmDialog } from './DialogHost'
 import { displayDates } from '../../../shared/displayDates'
 
@@ -361,7 +361,7 @@ function ActivityLogView(): React.JSX.Element {
   const inputStyle: React.CSSProperties = { minWidth: '100px' }
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       {/* Header */}
       <PageHeader
         icon={<ScrollText size={26} />}
@@ -500,7 +500,7 @@ function ActivityLogView(): React.JSX.Element {
       </div>
 
       {/* Table */}
-      <div className="table-wrap">
+      <TableWrap>
         <table className="data-table">
           <thead>
             <tr>
@@ -514,7 +514,11 @@ function ActivityLogView(): React.JSX.Element {
               ]
                 .filter((h) => actVisibleSet.has(h.id))
                 .map((h) => (
-                  <th key={h.id} style={{ width: h.width }}>
+                  <th
+                    key={h.id}
+                    data-drop={{ module: 1, entity: 2, action: 3 }[h.id]}
+                    style={{ width: h.width }}
+                  >
                     {h.label}
                   </th>
                 ))}
@@ -665,7 +669,7 @@ function ActivityLogView(): React.JSX.Element {
                         className="muted"
                         style={{
                           fontSize: '0.8rem',
-                          maxWidth: '350px',
+                          maxWidth: '260px',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: expandedEntry === entry.id ? 'pre-wrap' : 'nowrap',
@@ -696,7 +700,7 @@ function ActivityLogView(): React.JSX.Element {
             )}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
 
       {/* Pagination */}
       {totalPages > 1 && (

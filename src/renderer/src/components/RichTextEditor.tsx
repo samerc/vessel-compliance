@@ -724,7 +724,7 @@ export default function RichTextEditor({
                         <div
                           style={{
                             padding: '4px 10px',
-                            fontSize: '0.68rem',
+                            fontSize: '0.7rem',
                             fontWeight: 700,
                             textTransform: 'uppercase',
                             letterSpacing: '0.05em',

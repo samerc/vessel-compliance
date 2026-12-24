@@ -87,6 +87,7 @@ import { hullConditionsMissingAmount } from '../utils/hullConditionAmounts'
 import { confirmDialog } from './DialogHost'
 import { isPiLike, textsForType } from '../../../shared/quotationTypes'
 import { formatDate } from '../utils/dateUtils'
+import { useStickyBar } from '../utils/useStickyBar'
 
 // A safeHandle IPC call resolved with { error, message } instead of the value
 const hasIpcError = (r: unknown): boolean =>
@@ -250,6 +251,7 @@ export default function QuotationEditor({
   policyContext,
   onReturnToPolicy
 }: QuotationEditorProps): React.JSX.Element {
+  const stickyBar = useStickyBar()
   const [activeTab, setActiveTab] = useState<EditorTab>(() => {
     const last = lastTabByQuotation.get(quotation.id)
     return last && getTabsForType(quotation.quotationTypeCode).some((t) => t.key === last)
@@ -1236,25 +1238,40 @@ export default function QuotationEditor({
 
   return (
     <div className="fade-in">
-      {policyContext ? (
-        <button
-          onClick={() =>
-            onReturnToPolicy ? onReturnToPolicy(policyContext.policyId) : handleBack()
-          }
-          className="btn-secondary"
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}
-        >
-          <ArrowLeft size={18} /> Return to Policy
-        </button>
-      ) : (
-        <button
-          onClick={handleBack}
-          className="btn-secondary"
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}
-        >
-          <ArrowLeft size={18} /> Back to Quotations
-        </button>
-      )}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '14px',
+          flexWrap: 'wrap',
+          marginBottom: '12px'
+        }}
+      >
+        {policyContext ? (
+          <button
+            onClick={() =>
+              onReturnToPolicy ? onReturnToPolicy(policyContext.policyId) : handleBack()
+            }
+            className="btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+          >
+            <ArrowLeft size={18} /> Return to Policy
+          </button>
+        ) : (
+          <button
+            onClick={handleBack}
+            className="btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+          >
+            <ArrowLeft size={18} /> Back to Quotations
+          </button>
+        )}
+        {q.quotationTypeName && (
+          <h2 style={{ fontSize: '1.2rem', color: 'var(--accent-primary)', margin: 0 }}>
+            {q.quotationTypeName} Quotation
+          </h2>
+        )}
+      </div>
 
       {/* Policy editing context banner */}
       {policyContext && (
@@ -1390,33 +1407,19 @@ export default function QuotationEditor({
         )
       })()}
 
-      {/* Type title */}
-      {q.quotationTypeName && (
-        <h2
-          style={{
-            fontSize: '1.3rem',
-            fontWeight: 700,
-            color: 'var(--accent-primary)',
-            margin: '0 0 14px',
-            letterSpacing: '0.02em'
-          }}
-        >
-          {q.quotationTypeName} Quotation
-        </h2>
-      )}
-
       {/* Header — Row 1: Identity + Badges + Actions */}
       <div
-        className="glass-card"
-        style={{ padding: '16px 20px', marginBottom: '20px', overflow: 'visible' }}
+        ref={stickyBar}
+        className="glass-card sticky-bar"
+        style={{ padding: '10px 16px', marginBottom: '16px', overflow: 'visible' }}
       >
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '8px 12px',
-            marginBottom: '12px'
+            gap: '6px 12px',
+            marginBottom: '8px'
           }}
         >
           {/* Reference number */}
@@ -2257,7 +2260,7 @@ export default function QuotationEditor({
                       marginLeft: '6px',
                       padding: '2px 6px',
                       borderRadius: '4px',
-                      fontSize: '0.65rem',
+                      fontSize: '0.7rem',
                       fontWeight: 700,
                       background: 'rgba(180, 100, 255, 0.15)',
                       color: 'var(--violet)'
@@ -2384,7 +2387,9 @@ export default function QuotationEditor({
             width: '196px',
             flexShrink: 0,
             position: 'sticky',
-            top: '12px',
+            top: 'calc(var(--sticky-top, 0px) - var(--page-pad) + 12px)',
+            maxHeight: 'calc(100vh - var(--sticky-top, 0px) - 24px)',
+            overflowY: 'auto',
             display: 'flex',
             flexDirection: 'column',
             gap: '2px'
@@ -2399,7 +2404,7 @@ export default function QuotationEditor({
               <div key={group} style={{ marginBottom: '10px' }}>
                 <div
                   style={{
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     fontWeight: 700,
                     letterSpacing: '0.06em',
                     textTransform: 'uppercase',
@@ -3010,7 +3015,7 @@ function CopyFromQuotationModal({
                   style={{
                     padding: '1px 6px',
                     borderRadius: '4px',
-                    fontSize: '0.68rem',
+                    fontSize: '0.7rem',
                     fontWeight: 600,
                     background: typeColor(fq.quotationTypeCode) + '22',
                     color: typeColor(fq.quotationTypeCode),

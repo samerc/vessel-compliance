@@ -294,7 +294,7 @@ export default function SurveyWarrantiesTab({
                         <span
                           key={p}
                           style={{
-                            fontSize: '0.65rem',
+                            fontSize: '0.7rem',
                             padding: '0px 4px',
                             borderRadius: '3px',
                             background: pc.bg,
@@ -641,7 +641,7 @@ export default function SurveyWarrantiesTab({
                   >
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         fontWeight: 600,
                         color: hasUnresolved ? 'var(--warning)' : 'var(--accent-primary)',
                         marginRight: '6px'

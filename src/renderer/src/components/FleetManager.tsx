@@ -383,7 +383,7 @@ export default function FleetManager({
             {!vessel.isActive && (
               <span
                 style={{
-                  fontSize: '0.6rem',
+                  fontSize: '0.7rem',
                   background: 'rgba(0,0,0,0.1)',
                   padding: '1px 5px',
                   borderRadius: '3px',
@@ -1057,7 +1057,7 @@ export default function FleetManager({
                           </div>
                           <div
                             style={{
-                              fontSize: '0.65rem',
+                              fontSize: '0.7rem',
                               color: 'var(--text-secondary)',
                               marginTop: '2px',
                               letterSpacing: '0.04em'
@@ -1089,7 +1089,7 @@ export default function FleetManager({
                             </div>
                             <div
                               style={{
-                                fontSize: '0.65rem',
+                                fontSize: '0.7rem',
                                 color: 'var(--text-secondary)',
                                 marginTop: '2px',
                                 letterSpacing: '0.04em'
@@ -1121,7 +1121,7 @@ export default function FleetManager({
                           </div>
                           <div
                             style={{
-                              fontSize: '0.65rem',
+                              fontSize: '0.7rem',
                               color: 'var(--text-secondary)',
                               marginTop: '2px',
                               letterSpacing: '0.04em'

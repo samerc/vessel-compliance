@@ -1797,7 +1797,12 @@ export default function AdminPanel({
   return (
     <div
       className="fade-in"
-      style={{ display: 'flex', height: 'calc(100vh - 60px)', margin: '-24px', overflow: 'hidden' }}
+      style={{
+        display: 'flex',
+        height: '100vh',
+        margin: 'calc(-1 * var(--page-pad))',
+        overflow: 'hidden'
+      }}
     >
       {/* ── Left sidebar ── */}
       <aside
@@ -1923,7 +1928,7 @@ export default function AdminPanel({
               <div
                 style={{
                   padding: '12px 20px 4px',
-                  fontSize: '0.65rem',
+                  fontSize: '0.7rem',
                   fontWeight: '700',
                   letterSpacing: '0.9px',
                   textTransform: 'uppercase',
@@ -2016,7 +2021,7 @@ export default function AdminPanel({
       </aside>
 
       {/* ── Content area ── */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '28px 36px', position: 'relative' }}>
+      <div className="settings-pane">
         {/* Saves of any section (auto-saved or with a Save button) confirm here */}
         <div style={{ position: 'absolute', top: '10px', right: '36px' }}>
           <SaveStatus />
@@ -2548,7 +2553,7 @@ export default function AdminPanel({
                                 {!doc.policyTypeIds || doc.policyTypeIds.length === 0 ? (
                                   <span
                                     style={{
-                                      fontSize: '0.68rem',
+                                      fontSize: '0.7rem',
                                       padding: '1px 6px',
                                       borderRadius: '3px',
                                       background: 'rgba(0,200,100,0.1)',
@@ -2564,7 +2569,7 @@ export default function AdminPanel({
                                       <span
                                         key={ptId}
                                         style={{
-                                          fontSize: '0.68rem',
+                                          fontSize: '0.7rem',
                                           padding: '1px 6px',
                                           borderRadius: '3px',
                                           background: 'rgba(var(--accent-primary-rgb), 0.1)',
@@ -5652,7 +5657,7 @@ export default function AdminPanel({
                                 style={{
                                   padding: '2px 8px',
                                   borderRadius: '4px',
-                                  fontSize: '0.68rem',
+                                  fontSize: '0.7rem',
                                   fontWeight: '700',
                                   letterSpacing: '0.5px',
                                   background: 'rgba(147,51,234,0.1)',
@@ -6894,7 +6899,7 @@ function SanctionsDataSection({
                 ) : (
                   <span
                     style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       color: 'var(--text-secondary)',
                       fontStyle: 'italic'
                     }}
@@ -6915,7 +6920,7 @@ function SanctionsDataSection({
                   <div
                     style={{
                       color: 'var(--text-secondary)',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       textTransform: 'uppercase',
                       letterSpacing: '0.5px'
                     }}
@@ -6935,7 +6940,7 @@ function SanctionsDataSection({
                   <div
                     style={{
                       color: 'var(--text-secondary)',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       textTransform: 'uppercase',
                       letterSpacing: '0.5px'
                     }}
@@ -6949,7 +6954,7 @@ function SanctionsDataSection({
                     <div
                       style={{
                         color: 'var(--text-secondary)',
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         textTransform: 'uppercase',
                         letterSpacing: '0.5px'
                       }}

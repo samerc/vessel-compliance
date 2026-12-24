@@ -2310,7 +2310,7 @@ export default function FleetAnalytics(): React.JSX.Element {
                     {isExcelOnly && (
                       <span
                         style={{
-                          fontSize: '0.68rem',
+                          fontSize: '0.7rem',
                           color: 'var(--text-secondary)',
                           fontStyle: 'italic'
                         }}

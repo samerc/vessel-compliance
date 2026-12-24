@@ -41,7 +41,7 @@ export default function MissingFilePath({
         <span
           title="Click to copy the folder"
           onClick={(e) => copy(e, folder, 'Folder')}
-          style={{ ...part, fontSize: '0.68rem', fontFamily: 'monospace', opacity: 0.8 }}
+          style={{ ...part, fontSize: '0.7rem', fontFamily: 'monospace', opacity: 0.8 }}
         >
           {folder}
         </span>

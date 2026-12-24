@@ -287,7 +287,7 @@ export default function FleetDetail({
                         {!v.isActive && (
                           <span
                             style={{
-                              fontSize: '0.65rem',
+                              fontSize: '0.7rem',
                               background: 'rgba(0,0,0,0.1)',
                               padding: '1px 6px',
                               borderRadius: '3px',
@@ -501,7 +501,7 @@ export default function FleetDetail({
                   {!v.isActive && (
                     <span
                       style={{
-                        fontSize: '0.6rem',
+                        fontSize: '0.7rem',
                         background: 'rgba(0,0,0,0.1)',
                         padding: '1px 5px',
                         borderRadius: '3px',

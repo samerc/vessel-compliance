@@ -36,7 +36,9 @@ import {
   Loader2,
   Receipt,
   History,
-  ScanLine
+  ScanLine,
+  MoreHorizontal,
+  ArrowRightLeft
 } from 'lucide-react'
 import {
   SIGNED_SCAN_SETTINGS_KEY,
@@ -96,7 +98,8 @@ import {
   EmptyState,
   Combobox,
   MultiSelect,
-  DateInput
+  DateInput,
+  TableWrap
 } from './ui'
 import { addRegistryVessel } from '../utils/addRegistryVessel'
 import ConditionSurveyManager from './ConditionSurveyManager'
@@ -112,6 +115,7 @@ import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policy
 import { addMonthsISO, parseRecordRate, shortPeriodDays } from '../../../shared/premium'
 import { AnnualPremiumField, BeforeDiscountField } from './AnnualPremiumField'
 import { displayDates } from '../../../shared/displayDates'
+import { useMediaQuery } from '../utils/useMediaQuery'
 
 /** Vessel update where null clears the column (updateVessel accepts it at runtime) */
 type NullableVesselUpdate = { [K in keyof Vessel]?: Vessel[K] | null }
@@ -492,18 +496,37 @@ export default function VesselDetail({
   const [dynamicPolicies, setDynamicPolicies] = useState<VesselDynamicPolicy[]>([])
   // auditLog removed — merged into Activity (timeline) tab
   const [showExportMenu, setShowExportMenu] = useState(false)
+  const [showActionsMenu, setShowActionsMenu] = useState(false)
   // "New quotation" for this vessel: the type menu and its types (loaded when first opened)
   const [showNewQuoteMenu, setShowNewQuoteMenu] = useState(false)
   // Notes & activity panel beside the tabs; hidden/shown choice remembered on this computer
   // An assured's slide-in panel is open: the notes side panel steps aside to give it room
   const [assuredPanelOpen, setAssuredPanelOpen] = useState(false)
-  const [showSidePanel, setShowSidePanel] = useState(() => {
+  // No room for it on a small window: the notes open from the Notes button instead
+  const notesBeside = useMediaQuery('(min-width: 1440px)')
+  const [notesPanelOn, setShowSidePanel] = useState(() => {
     try {
       return localStorage.getItem('vessel_side_panel') !== '0'
     } catch {
       return true
     }
   })
+  const copyVesselDetails = (): void => {
+    const vt = vessel.vesselTypeId
+      ? vesselTypes.find((t) => t.id === vessel.vesselTypeId)
+      : vesselTypes.find((t) => t.name === vessel.vesselType)
+    const typeName = vt?.name || vessel.vesselType || ''
+    const currentFlag = flagStates.find((f) => f.id === selectedFlagStateId)
+    const flagName = currentFlag?.name || ''
+    const built = vessel.rebuiltYear
+      ? `${vessel.builtYear} / Rebuilt ${vessel.rebuiltYear}`
+      : vessel.builtYear || ''
+    const gt = vessel.grossTonnage ? vessel.grossTonnage.toLocaleString('en-US') : ''
+    const text = `M/V ${vessel.name}, Type ${typeName}, Flag ${flagName}, Built ${built}, GT ${gt}, IMO ${vessel.imoNumber || ''}`
+    navigator.clipboard.writeText(text)
+    showSuccess('Vessel details copied')
+  }
+  const showSidePanel = notesPanelOn && notesBeside
   const toggleSidePanel = (): void => {
     setShowSidePanel((v) => {
       try {
@@ -1933,36 +1956,6 @@ export default function VesselDetail({
           )}
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {!isEditing && (
-            <button
-              onClick={() => {
-                const vt = vessel.vesselTypeId
-                  ? vesselTypes.find((t) => t.id === vessel.vesselTypeId)
-                  : vesselTypes.find((t) => t.name === vessel.vesselType)
-                const typeName = vt?.name || vessel.vesselType || ''
-                const currentFlag = flagStates.find((f) => f.id === selectedFlagStateId)
-                const flagName = currentFlag?.name || ''
-                const built = vessel.rebuiltYear
-                  ? `${vessel.builtYear} / Rebuilt ${vessel.rebuiltYear}`
-                  : vessel.builtYear || ''
-                const gt = vessel.grossTonnage ? vessel.grossTonnage.toLocaleString('en-US') : ''
-                const text = `M/V ${vessel.name}, Type ${typeName}, Flag ${flagName}, Built ${built}, GT ${gt}, IMO ${vessel.imoNumber || ''}`
-                navigator.clipboard.writeText(text)
-                showSuccess('Vessel details copied')
-              }}
-              className="btn-secondary"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 12px',
-                fontSize: '0.82rem'
-              }}
-              title="Copy vessel details"
-            >
-              <Copy size={15} /> Copy details
-            </button>
-          )}
           {isEditing ? (
             <>
               <button
@@ -1999,31 +1992,6 @@ export default function VesselDetail({
                   Edit Details
                 </button>
               )}
-              {hasPermission('vessels:edit') && hasPermission('assureds:manage') && (
-                <button
-                  onClick={() => setShowSold(true)}
-                  className="btn-secondary"
-                  style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-                  title="Record a sale: date, new name, new owners, and what happens on the policies"
-                >
-                  Vessel sold
-                </button>
-              )}
-              <button
-                onClick={handleToggleVesselActive}
-                className="btn-secondary"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 12px',
-                  fontSize: '0.82rem',
-                  color: 'var(--text-primary)'
-                }}
-              >
-                {vesselActive ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
-                {vesselActive ? 'Set inactive' : 'Set active'}
-              </button>
               {/* The notes side panel already shows the notes (and opens them all): this
                   button is for when the panel is hidden */}
               {!showSidePanel && (
@@ -2347,24 +2315,52 @@ export default function VesselDetail({
                   </>
                 )}
               </div>
-              {user?.role === 'admin' && (
+              <div style={{ position: 'relative' }}>
                 <button
-                  type="button"
-                  onClick={handleDeleteVessel}
+                  onClick={() => setShowActionsMenu(!showActionsMenu)}
                   className="btn-secondary"
+                  aria-expanded={showActionsMenu}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
                     padding: '6px 12px',
-                    fontSize: '0.82rem',
-                    color: 'var(--danger)',
-                    borderColor: 'rgba(255, 77, 77, 0.3)'
+                    fontSize: '0.82rem'
                   }}
                 >
-                  <Trash size={16} /> Delete
+                  <MoreHorizontal size={16} /> Actions
                 </button>
-              )}
+                {showActionsMenu && (
+                  <>
+                    <div
+                      style={{ position: 'fixed', inset: 0, zIndex: 99 }}
+                      onClick={() => setShowActionsMenu(false)}
+                    />
+                    <div className="drop-menu" onClick={() => setShowActionsMenu(false)}>
+                      <button onClick={copyVesselDetails}>
+                        <Copy size={16} /> Copy details
+                      </button>
+                      {hasPermission('vessels:edit') && hasPermission('assureds:manage') && (
+                        <button
+                          onClick={() => setShowSold(true)}
+                          title="Record a sale: date, new name, new owners, and what happens on the policies"
+                        >
+                          <ArrowRightLeft size={16} /> Vessel sold
+                        </button>
+                      )}
+                      <button onClick={handleToggleVesselActive}>
+                        {vesselActive ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
+                        {vesselActive ? 'Set inactive' : 'Set active'}
+                      </button>
+                      {user?.role === 'admin' && (
+                        <button onClick={handleDeleteVessel} className="danger">
+                          <Trash size={16} /> Delete vessel
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
               {hasPermission('quotations:create') && onNavigateToQuotation && (
                 <div style={{ position: 'relative' }}>
                   <button
@@ -2601,28 +2597,30 @@ export default function VesselDetail({
                 </button>
               </div>
             )}
-            <button
-              onClick={toggleSidePanel}
-              aria-pressed={showSidePanel}
-              title={showSidePanel ? 'Hide the notes' : 'Show the notes beside the page'}
-              style={{
-                marginLeft: detailView === 'documents' ? 0 : 'auto',
-                marginBottom: '2px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 12px',
-                background: 'var(--bg-card)',
-                border: '1px solid var(--glass-border-color)',
-                borderRadius: '8px',
-                color: 'var(--text-secondary)',
-                fontSize: '0.8rem',
-                cursor: 'pointer'
-              }}
-            >
-              <MessageSquare size={15} />
-              {showSidePanel ? 'Hide notes' : 'Show notes'}
-            </button>
+            {notesBeside && (
+              <button
+                onClick={toggleSidePanel}
+                aria-pressed={showSidePanel}
+                title={showSidePanel ? 'Hide the notes' : 'Show the notes beside the page'}
+                style={{
+                  marginLeft: detailView === 'documents' ? 0 : 'auto',
+                  marginBottom: '2px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--glass-border-color)',
+                  borderRadius: '8px',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer'
+                }}
+              >
+                <MessageSquare size={15} />
+                {showSidePanel ? 'Hide notes' : 'Show notes'}
+              </button>
+            )}
           </div>
 
           {docDatesRequest && (
@@ -2673,8 +2671,8 @@ export default function VesselDetail({
                   </button>
                 ))}
               </div>
-              <div className="table-wrap">
-                <table className="data-table data-table-tight" style={{ minWidth: '900px' }}>
+              <TableWrap>
+                <table className="data-table data-table-tight">
                   <caption className="sr-only">Document compliance</caption>
                   <thead>
                     <tr>
@@ -2703,10 +2701,16 @@ export default function VesselDetail({
                           </button>
                         </div>
                       </th>
-                      <th scope="col">Requirement</th>
+                      <th data-drop="1" scope="col">
+                        Requirement
+                      </th>
                       <th scope="col">File Status</th>
-                      <th scope="col">Date of Receipt</th>
-                      <th scope="col">Expiry Date</th>
+                      <th data-drop="2" scope="col" style={{ minWidth: '126px' }}>
+                        Date of Receipt
+                      </th>
+                      <th scope="col" style={{ minWidth: '126px' }}>
+                        Expiry Date
+                      </th>
                       <th scope="col" style={{ textAlign: 'right' }}>
                         Actions
                       </th>
@@ -3302,7 +3306,7 @@ export default function VesselDetail({
                               {customType.name}
                               <span
                                 style={{
-                                  fontSize: '0.65rem',
+                                  fontSize: '0.7rem',
                                   padding: '2px 6px',
                                   borderRadius: '4px',
                                   background: isLight
@@ -3652,7 +3656,7 @@ export default function VesselDetail({
                     )}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             </>
           )}
 
@@ -4231,7 +4235,7 @@ export default function VesselDetail({
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            fontSize: '0.65rem',
+                            fontSize: '0.7rem',
                             fontWeight: '700',
                             color: '#fff',
                             flexShrink: 0
@@ -4427,7 +4431,7 @@ function DocExpiryBadge({
         gap: '4px',
         padding: '2px 8px',
         borderRadius: '6px',
-        fontSize: '0.68rem',
+        fontSize: '0.7rem',
         fontWeight: 700,
         letterSpacing: '0.3px',
         textTransform: 'uppercase',
@@ -5877,7 +5881,7 @@ function VesselTemplateGenerateModal({
                     style={{
                       padding: '1px 5px',
                       borderRadius: '3px',
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       background: 'var(--accent-tint)',
                       color: 'var(--accent-primary)'
                     }}

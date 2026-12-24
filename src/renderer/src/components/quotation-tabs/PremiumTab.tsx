@@ -2342,7 +2342,7 @@ export default function PremiumTab({
                                         display: 'flex',
                                         alignItems: 'center',
                                         gap: '2px',
-                                        fontSize: '0.68rem',
+                                        fontSize: '0.7rem',
                                         color: v.ncbExcluded
                                           ? 'var(--danger)'
                                           : 'var(--accent-primary)',
@@ -2400,7 +2400,7 @@ export default function PremiumTab({
                                         />
                                         <span
                                           style={{
-                                            fontSize: '0.68rem',
+                                            fontSize: '0.7rem',
                                             color: 'var(--text-secondary)'
                                           }}
                                         >
@@ -2429,7 +2429,7 @@ export default function PremiumTab({
                                         display: 'flex',
                                         alignItems: 'center',
                                         gap: '2px',
-                                        fontSize: '0.68rem',
+                                        fontSize: '0.7rem',
                                         color: v.upccExcluded
                                           ? 'var(--danger)'
                                           : 'var(--accent-primary)',
@@ -2489,7 +2489,7 @@ export default function PremiumTab({
                                     !v.upccExcluded && (
                                       <span
                                         style={{
-                                          fontSize: '0.68rem',
+                                          fontSize: '0.7rem',
                                           color: 'var(--text-secondary)'
                                         }}
                                       >

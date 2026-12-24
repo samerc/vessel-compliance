@@ -42,7 +42,7 @@ export default function TypeScopeToggle({ scope, onChange }: Props): React.JSX.E
               toggle(o.v)
             }}
             style={{
-              fontSize: '0.66rem',
+              fontSize: '0.7rem',
               fontWeight: 600,
               padding: '1px 6px',
               borderRadius: '4px',

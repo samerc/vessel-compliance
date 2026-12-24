@@ -1046,7 +1046,7 @@ export default function AgreedValueTab({
                   {quotation.ivEnabled && (
                     <span
                       style={{
-                        fontSize: '0.68rem',
+                        fontSize: '0.7rem',
                         padding: '1px 6px',
                         borderRadius: '4px',
                         fontWeight: 600,

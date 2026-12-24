@@ -772,7 +772,7 @@ export default function EndorsementManager({
         style={{
           padding: '2px 8px',
           borderRadius: '10px',
-          fontSize: '0.68rem',
+          fontSize: '0.7rem',
           fontWeight: 700,
           background: c.bg,
           color: c.color,
@@ -1156,7 +1156,7 @@ export default function EndorsementManager({
                         borderRadius: '4px',
                         cursor: 'pointer',
                         padding: '1px 6px',
-                        fontSize: '0.65rem',
+                        fontSize: '0.7rem',
                         fontWeight: 600,
                         color: s.isFullWidth ? 'var(--accent-primary)' : 'var(--text-secondary)'
                       }}
@@ -1549,7 +1549,7 @@ export default function EndorsementManager({
               {end.isCancellation && (
                 <span
                   style={{
-                    fontSize: '0.65rem',
+                    fontSize: '0.7rem',
                     padding: '1px 6px',
                     borderRadius: '8px',
                     fontWeight: 700,

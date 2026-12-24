@@ -32,7 +32,7 @@ const sectionTitle: React.CSSProperties = {
   alignItems: 'center',
   gap: '6px',
   margin: '0 0 8px',
-  fontSize: '0.68rem',
+  fontSize: '0.7rem',
   textTransform: 'uppercase',
   letterSpacing: '0.7px',
   color: 'var(--text-secondary)',

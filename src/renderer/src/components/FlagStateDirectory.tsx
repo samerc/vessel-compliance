@@ -18,7 +18,7 @@ import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 import { getFlagClass, countryNameToIso3 } from '../utils/countryCodeMap'
 import ConfirmationModal from './ConfirmationModal'
-import { Field, Modal, Combobox } from './ui'
+import { Field, Modal, Combobox, TableWrap } from './ui'
 import 'flag-icons/css/flag-icons.min.css'
 
 interface FlagStateDirectoryProps {
@@ -488,8 +488,8 @@ const FlagStateDirectory: React.FC<FlagStateDirectoryProps> = () => {
       {/* Main: table + slide-in */}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
         {/* Table */}
-        <div className="table-wrap" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-          <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 380px)' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <TableWrap pinEnd={false}>
             <table className="data-table" style={{ tableLayout: 'fixed' }}>
               <colgroup>
                 <col style={{ width: 'auto' }} />
@@ -677,7 +677,7 @@ const FlagStateDirectory: React.FC<FlagStateDirectoryProps> = () => {
                 )}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         </div>
 
         {/* Slide-in panel */}
@@ -939,7 +939,7 @@ const FlagStateDirectory: React.FC<FlagStateDirectoryProps> = () => {
                         background: accentBg,
                         color: 'var(--accent-primary)',
                         fontWeight: 700,
-                        fontSize: '0.65rem'
+                        fontSize: '0.7rem'
                       }}
                     >
                       {panelPorts.length}
@@ -1048,7 +1048,7 @@ const FlagStateDirectory: React.FC<FlagStateDirectoryProps> = () => {
                             {port.isDefault && (
                               <span
                                 style={{
-                                  fontSize: '0.62rem',
+                                  fontSize: '0.7rem',
                                   padding: '1px 6px',
                                   borderRadius: '4px',
                                   background: 'rgba(var(--accent-primary-rgb), 0.2)',

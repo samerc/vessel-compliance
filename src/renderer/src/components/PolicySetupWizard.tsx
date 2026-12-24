@@ -1793,7 +1793,7 @@ export default function PolicySetupWizard({
 
   const labelStyle: React.CSSProperties = {
     display: 'block',
-    fontSize: '0.65rem',
+    fontSize: '0.7rem',
     fontWeight: 700,
     letterSpacing: '0.8px',
     textTransform: 'uppercase',
@@ -2656,7 +2656,7 @@ function StepVesselAlternative({
                     {isConverted && (
                       <span
                         style={{
-                          fontSize: '0.62rem',
+                          fontSize: '0.7rem',
                           fontWeight: 700,
                           letterSpacing: '0.5px',
                           textTransform: 'uppercase',
@@ -3779,7 +3779,7 @@ function StepDetails({
                 {!r.entityId && (r.entityName || '').trim() && (
                   <p
                     style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.7rem',
                       color: 'var(--accent-primary)',
                       margin: '4px 0 0'
                     }}
@@ -4658,7 +4658,7 @@ function StepReview({
 }): React.JSX.Element {
   const labelStyle: React.CSSProperties = {
     display: 'block',
-    fontSize: '0.65rem',
+    fontSize: '0.7rem',
     fontWeight: 700,
     letterSpacing: '0.8px',
     textTransform: 'uppercase',

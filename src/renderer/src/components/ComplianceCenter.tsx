@@ -660,7 +660,7 @@ export default function ComplianceCenter({
   const docDueCount = docAlerts.filter((a) => a.type !== 'missing').length
 
   return (
-    <div className="fade-in page">
+    <div className="fade-in page wide">
       <PageHeader
         icon={<ShieldAlert size={26} />}
         title="Compliance Center"
@@ -1096,7 +1096,7 @@ export default function ComplianceCenter({
                             style={{
                               padding: '1px 6px',
                               borderRadius: '4px',
-                              fontSize: '0.65rem',
+                              fontSize: '0.7rem',
                               fontWeight: '700',
                               background: sevDef.color + '22',
                               color: sevDef.color,
@@ -1400,7 +1400,7 @@ export default function ComplianceCenter({
                                             item.type === 'vessel' && rule.id.startsWith('vessels-')
                                               ? '8px'
                                               : 'auto',
-                                          fontSize: '0.68rem',
+                                          fontSize: '0.7rem',
                                           fontWeight: '600',
                                           padding: '1px 6px',
                                           borderRadius: '4px',
@@ -1574,7 +1574,7 @@ export default function ComplianceCenter({
               role="tabpanel"
               id="panel-sanctions"
               aria-labelledby="tab-sanctions"
-              style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }}
+              className="sanctions-grid"
             >
               {/* Pending Reviews */}
               <div className="table-wrap">
