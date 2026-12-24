@@ -2010,6 +2010,11 @@ tr.drag-row-drop-after > td {
   font-size: 0.86rem;
   border-bottom: 1px solid var(--table-border);
 }
+/* A fieldset is as wide as its content by default, so it would not follow a small window */
+fieldset {
+  min-width: 0;
+}
+
 .plain-fieldset {
   border: none;
   margin: 0;

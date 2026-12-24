@@ -70,6 +70,10 @@ export default function TableWrap({
       // Row density and theme are body classes
       document.body.className,
       ...[...heads].map((th) => `${(th as HTMLElement).style.width}${th.textContent}`),
+      // Widths the user dragged may sit on the <col> instead of the header
+      ...[...(table?.querySelectorAll<HTMLElement>(':scope > colgroup > col') || [])].map(
+        (col) => col.style.width
+      ),
       fixed ? '' : table?.tBodies[0]?.textContent
     ].join('|')
     if (key === fittedRef.current.key) {

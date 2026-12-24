@@ -681,7 +681,7 @@ export default function SurveyFollowUp({
                   {selectMode && <col style={{ width: '40px' }} />}
                   {[
                     { key: 'vessel', def: '120px' },
-                    { key: 'warranty', def: '165px' },
+                    { key: 'warranty', def: '150px' },
                     { key: 'policy', def: '62px' },
                     { key: 'deadline', def: '130px' },
                     { key: 'status', def: '100px' },
