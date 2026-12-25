@@ -350,7 +350,8 @@ Excel registry file for quotation numbering and logging:
 - **Format**: `Q/{R|N}/{branch}/{YY}/{serial}` — R=Renewal, N=New, branch=P/H/W/C/F
 - **Serial**: Read from last row column D of current year sheet, incremented
 - **Row data**: Date, Quotation Type, Branch, Serial, Reference, Managers, Vessel, IMO, Type, Broker, Remarks
-- **Cancelled**: Moving away from Approved marks row as CANCELLED in Remarks column (K)
+- **Editing an approved quotation** (user 2026-12-25, `EditApprovedQuotation.tsx`): **Edit** in the green banner asks whether the client has it. No = back to the Draft step with the SAME number (register row kept, export snapshot cleared, no revision), a blue banner says who reopened it, and it has to be approved again (Approve again, or Approve & Export). Yes = a revision. With policies, or accepted, only the revision is offered; the server refuses to move a quotation with policies back. Moving Approved -> Draft from the step menu does the same (`reopened` in `moveQuotationLocked`; needs `quotations:edit`). The next approval keeps the number (`wasQuotationApproved` = its workflow log left Approved before) and brings managers, vessel, IMO, type and broker of its register row up to date (`updateRegistryRow`, written only when something changed, in the sheet of the number's year). While reopened, the number and New / Renewal cannot be changed
+- Before 2026-12-25 leaving Approved released the number, marked the row CANCELLED and the next approval took a new number; moving to Sent did that too (now it keeps number and status)
 - **Year sheets**: Auto-created when year changes
 - **Fallback**: DB counter used if no registry path configured
 - **File locked**: Approval fails with error if Excel is open

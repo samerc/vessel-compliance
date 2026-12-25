@@ -129,7 +129,7 @@ import { FileManagerService } from './services/FileManagerService'
 import { DailyAlertScheduler } from './services/DailyAlertScheduler'
 import { updateService } from './services/UpdateService'
 import { formatDateForMySQL } from './mysql/utils'
-import { assignRegistryNumber, markRegistryCancelled } from './services/QuotationRegistryService'
+import { assignRegistryNumber, updateRegistryRow } from './services/QuotationRegistryService'
 import { hotUpdateService } from './services/HotUpdateService'
 import { sanctionsService } from './sanctions/SanctionsService'
 import { searchSanctions, stopSanctionsSearchProcess } from './sanctions/searchProcess'
@@ -388,17 +388,21 @@ async function assignRegistryNumberLocked(
   }
 
   try {
+    const row = {
+      managers,
+      vessel: vesselNames.join(' / '),
+      imo: vesselIMOs.join(' / '),
+      vesselType: vesselTypes[0] || '',
+      broker
+    }
+    // Approved before and opened again to be edited: same number, its row brought up to date
+    if (q.referenceNumber?.startsWith('Q/') && (await db.wasQuotationApproved(quotationId))) {
+      await updateRegistryRow(resolvedPath, q.referenceNumber, row)
+      return q.referenceNumber
+    }
     const result = await assignRegistryNumber(
       resolvedPath,
-      {
-        isRenewal: q.isRenewal || false,
-        typeCode: q.quotationTypeCode || 'P',
-        managers,
-        vessel: vesselNames.join(' / '),
-        imo: vesselIMOs.join(' / '),
-        vesselType: vesselTypes[0] || '',
-        broker
-      },
+      { isRenewal: q.isRenewal || false, typeCode: q.quotationTypeCode || 'P', ...row },
       await db.getMaxRegistrySerial()
     )
 
@@ -9310,10 +9314,13 @@ app.whenReady().then(() => {
     // Get current step
     const transitions = await db.getWorkflowTransitions()
     const [qRows] = await db.pool!.query<RowDataPacket[]>(
-      'SELECT workflow_step_id FROM quotations WHERE id = ?',
+      `SELECT workflow_step_id, reference_number,
+              (SELECT COUNT(*) FROM policy_documents pd WHERE pd.quotation_id = q.id) AS policies
+         FROM quotations q WHERE q.id = ?`,
       [quotationId]
     )
     const currentStepId = qRows[0]?.workflow_step_id
+    const hadNumber = !String(qRows[0]?.reference_number || 'DRAFT-').startsWith('DRAFT-')
     // Find valid path (BFS)
     const userPerms = await db.resolveUserPermissions(user.id)
     const reachable = await db.getReachableSteps(currentStepId, userPerms)
@@ -9328,6 +9335,18 @@ app.whenReady().then(() => {
     const steps = await db.getWorkflowSteps()
     const toStep = steps.find((s) => s.id === toStepId)
     const toApproved = !!toStep && toStep.name.toLowerCase() === 'approved'
+    // Back from Approved to an earlier step: opened again to be edited. It keeps its number and
+    // its row in the register (user 2026-12-25; before, the row was marked CANCELLED and the next
+    // approval took a new number)
+    const fromStep = steps.find((s) => s.id === currentStepId)
+    const reopened =
+      !!toStep && fromStep?.name.toLowerCase() === 'approved' && toStep.order < fromStep.order
+    if (reopened) {
+      if (user.role !== 'admin' && !userPerms.includes('quotations:edit'))
+        throw new Error('You do not have the permission to edit quotations')
+      if (Number(qRows[0]?.policies))
+        throw new Error('This quotation has policies: create a revision to change it')
+    }
 
     // Moving TO "Approved": assign the real quotation number FIRST. If the registry write fails
     // (e.g. the Excel file is open) the quotation must stay where it is, not sit in Approved
@@ -9343,9 +9362,14 @@ app.whenReady().then(() => {
     try {
       await db.moveQuotationToStep(quotationId, toStepId, user.id, user.username, comment)
       if (toApproved) await db.updateQuotation(quotationId, { status: 'approved' })
+      if (reopened) {
+        await db.updateQuotation(quotationId, { status: 'draft' })
+        // The next export is made from the settings as they are then, as for any draft
+        await db.clearExportSnapshot(quotationId)
+      }
     } catch (e) {
       // Step move failed after the number was assigned: give the number back
-      if (toApproved && assignedRef) {
+      if (toApproved && assignedRef && !hadNumber) {
         try {
           await db.releaseQuotationNumber(quotationId)
         } catch {
@@ -9357,40 +9381,6 @@ app.whenReady().then(() => {
     // A revision that took over the policies of its quotation is converted once approved
     if (toApproved) await db.markQuotationConvertedIfCovered(quotationId)
 
-    // Get the current step info to check if we're moving FROM "Approved"
-    const fromStep = steps.find((s) => s.id === currentStepId)
-    if (
-      fromStep &&
-      fromStep.name.toLowerCase() === 'approved' &&
-      toStep &&
-      toStep.name.toLowerCase() !== 'approved'
-    ) {
-      // Moving away from Approved — release the number, mark cancelled in registry, revert status
-      try {
-        // Get reference before releasing
-        const qData = await db.getQuotation(quotationId)
-        const releasedRef = qData?.referenceNumber
-        await db.releaseQuotationNumber(quotationId)
-        await db.updateQuotation(quotationId, { status: 'draft' })
-        // Mark as cancelled in registry
-        if (releasedRef && !releasedRef.startsWith('DRAFT-')) {
-          const registryPath = await db.getSetting('quotationRegistryPath')
-          if (registryPath) {
-            try {
-              // Same lock as approvals: two Excel writes to the file at once would fail
-              await db.withNamedLock('vc_quotation_registry', () =>
-                markRegistryCancelled(resolveFilePath(registryPath), releasedRef)
-              )
-            } catch {
-              /* registry file locked or missing: the DB release already happened */
-            }
-          }
-        }
-      } catch (e) {
-        console.error('Failed to release quotation number:', e)
-      }
-    }
-
     db.logActivity({
       userId: user.id,
       username: user.username,
@@ -9399,7 +9389,7 @@ app.whenReady().then(() => {
       entityType: 'quotation',
       entityId: quotationId,
       entityName: assignedRef || '',
-      details: `Moved to ${toStep?.name || 'unknown'}${comment ? ': ' + comment : ''}`
+      details: `${reopened ? 'Reopened for editing: moved' : 'Moved'} to ${toStep?.name || 'unknown'}${comment ? ': ' + comment : ''}`
     }).catch(() => {})
     // Notify users with relevant permissions about workflow transitions
     try {

@@ -65,9 +65,9 @@ async function readWorkbook(filePath: string, opts: XLSX.ParsingOptions): Promis
 }
 
 async function getYearSheetReadOnly(
-  filePath: string
+  filePath: string,
+  year = String(new Date().getFullYear())
 ): Promise<{ ws: XLSX.WorkSheet; sheetName: string }> {
-  const year = String(new Date().getFullYear())
   if (!existsSync(filePath)) throw new Error('Registry file not found')
 
   // Only values are read here (serial, reference): parse just this year's sheet
@@ -179,12 +179,14 @@ try {
   }
 }
 
-async function setCellViaCom(
+/** Cells of one row; the column is 1-based (A = 1) */
+type RowCells = { col: number; value: string }[]
+
+async function setCellsViaCom(
   filePath: string,
   sheetName: string,
   row: number,
-  col: number,
-  value: string
+  cells: RowCells
 ): Promise<void> {
   const ps = `
 $excel = New-Object -ComObject Excel.Application
@@ -193,7 +195,9 @@ $excel.DisplayAlerts = $false
 try {
   $wb = $excel.Workbooks.Open([string]$d.filePath)
   $ws = $wb.Sheets.Item([string]$d.sheetName)
-  $ws.Cells.Item([int]$d.row, [int]$d.col).Value2 = [string]$d.value
+  foreach ($c in @($d.cells)) {
+    $ws.Cells.Item([int]$d.row, [int]$c.col).Value2 = [string]$c.value
+  }
   $wb.Save()
   $wb.Close()
   Write-Output 'OK'
@@ -204,7 +208,7 @@ try {
   [System.Runtime.Interopservices.Marshal]::ReleaseComObject($excel) | Out-Null
 }
 `
-  const result = await runPowerShellScript(ps, { filePath, sheetName, row, col, value })
+  const result = await runPowerShellScript(ps, { filePath, sheetName, row, cells })
   if (result.startsWith('ERR:')) {
     throw new Error(result.substring(4))
   }
@@ -258,17 +262,17 @@ async function appendRowViaXlsx(
   await writeWorkbook(wb, filePath)
 }
 
-async function setCellViaXlsx(
+async function setCellsViaXlsx(
   filePath: string,
   sheetName: string,
-  row0based: number,
-  col0based: number,
-  value: string
+  row: number,
+  cells: RowCells
 ): Promise<void> {
   const wb = await readWorkbook(filePath, { cellFormula: true, cellStyles: true })
   const ws = wb.Sheets[sheetName]
   if (!ws) return
-  ws[XLSX.utils.encode_cell({ r: row0based, c: col0based })] = { v: value, t: 's' }
+  for (const { col, value } of cells)
+    ws[XLSX.utils.encode_cell({ r: row - 1, c: col - 1 })] = { v: value, t: 's' }
   await writeWorkbook(wb, filePath)
 }
 
@@ -355,21 +359,33 @@ export async function getLastRegistrySerial(filePath: string): Promise<number> {
   return getLastSerial(ws)
 }
 
-/** Mark a registry entry as cancelled */
-export async function markRegistryCancelled(filePath: string, reference: string): Promise<void> {
-  if (!existsSync(filePath)) return
-  const { ws, sheetName } = await getYearSheetReadOnly(filePath)
+/**
+ * A quotation edited after its approval keeps its number: its row gets the vessel, broker and so
+ * on it has now. Nothing is written when they are the same or the row is not there.
+ */
+export async function updateRegistryRow(
+  filePath: string,
+  reference: string,
+  data: { managers: string; vessel: string; imo: string; vesselType: string; broker: string }
+): Promise<void> {
+  const yy = /\/(\d{2})\/\d+$/.exec(reference)?.[1]
+  if (!yy || !existsSync(filePath)) return
+  const { ws, sheetName } = await getYearSheetReadOnly(filePath, `20${yy}`)
   const range = XLSX.utils.decode_range(ws['!ref'] || 'A1')
-
-  for (let r = 2; r <= range.e.r; r++) {
-    const refCell = ws[XLSX.utils.encode_cell({ r, c: 4 })]
-    if (refCell && refCell.v === reference) {
-      if (await checkExcelCom()) {
-        await setCellViaCom(filePath, sheetName, r + 1, 11, 'CANCELLED') // 1-based row, col K=11
-      } else {
-        await setCellViaXlsx(filePath, sheetName, r, 10, 'CANCELLED') // 0-based row, col K=10
-      }
-      return
-    }
+  const at = (r: number, col: number): string =>
+    String(ws[XLSX.utils.encode_cell({ r, c: col - 1 })]?.v ?? '').trim()
+  for (let r = 1; r <= range.e.r; r++) {
+    if (at(r, 5) !== reference) continue
+    const cells: RowCells = [
+      { col: 6, value: data.managers },
+      { col: 7, value: data.vessel },
+      { col: 8, value: data.imo },
+      { col: 9, value: data.vesselType },
+      { col: 10, value: data.broker }
+    ].filter((c) => c.value.trim() !== at(r, c.col))
+    if (!cells.length) return
+    if (await checkExcelCom()) await setCellsViaCom(filePath, sheetName, r + 1, cells)
+    else await setCellsViaXlsx(filePath, sheetName, r + 1, cells)
+    return
   }
 }

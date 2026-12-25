@@ -26996,6 +26996,18 @@ export class MySQLAdapter {
     }
   }
 
+  /** Whether it was at Approved before (and moved away from there) */
+  async wasQuotationApproved(quotationId: string): Promise<boolean> {
+    if (!this.pool) return false
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT 1 FROM quotation_workflow_log l
+         JOIN quotation_workflow_steps s ON s.id = l.from_step_id AND LOWER(s.name) = 'approved'
+        WHERE l.quotation_id = ? LIMIT 1`,
+      [quotationId]
+    )
+    return rows.length > 0
+  }
+
   async getQuotationWorkflowLog(
     quotationId: string
   ): Promise<import('../../shared/types').QuotationWorkflowLog[]> {

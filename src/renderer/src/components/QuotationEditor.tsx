@@ -22,7 +22,8 @@ import {
   LayoutList,
   ClipboardCheck,
   ExternalLink,
-  Loader2
+  Loader2,
+  Pencil
 } from 'lucide-react'
 import { LostQuotationModal, QuotationOutcomeBar } from './QuotationOutcome'
 import { useQuotationOutcome } from '../utils/useQuotationOutcome'
@@ -82,6 +83,7 @@ import {
   clearMasterDataCache,
   masterData
 } from './quotation-tabs/masterDataCache'
+import EditApprovedQuotation from './EditApprovedQuotation'
 import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox, DateInput, RecordNav } from './ui'
 import { ScreeningBadge } from './ScreeningPanel'
 import { ReadOnlyContext } from '../contexts/ReadOnlyContext'
@@ -412,6 +414,21 @@ export default function QuotationEditor({
     }
   }
 
+  // Approved, then opened again: it keeps its number until the next approval
+  const reopened =
+    q.status === 'draft' && (q.referenceNumber || '').startsWith('Q/')
+      ? workflowLog.find((e) => e.fromStepName?.toLowerCase() === 'approved')
+      : undefined
+  const approvedAgain = reopened && reachableSteps.find((s) => s.name.toLowerCase() === 'approved')
+  const [showEditApproved, setShowEditApproved] = useState(false)
+  const draftStep = reachableSteps.find((s) => s.isInitial)
+  /** Edit on an approved quotation: this one again, or a revision when it was sent */
+  const editApproved = async (): Promise<void> => {
+    const policies = asArray(await window.api.policyGetForQuotation(q.id).catch(() => []))
+    if (draftStep && !policies.length && outcome?.outcome !== 'accepted') setShowEditApproved(true)
+    else await handleCreateRevision()
+  }
+
   // The server fills a renewal's EMPTY previous premiums from the vessel's active policy when a
   // vessel is added or the quotation is switched to Renewal (fillRenewalPreviousPremiums): show
   // them, or the export prints a previous premium the Premium tab never showed (user 2026-12-15)
@@ -652,7 +669,11 @@ export default function QuotationEditor({
     }
   }
 
-  const handleMoveToStep = async (stepId: string, comment?: string): Promise<void> => {
+  const handleMoveToStep = async (
+    stepId: string,
+    comment?: string,
+    done = 'Workflow step updated'
+  ): Promise<void> => {
     // One move at a time: a double click on Confirm reserved two registry numbers
     if (movingRef.current) return
     movingRef.current = true
@@ -663,7 +684,7 @@ export default function QuotationEditor({
         showError(ipcMessage(result) || 'Failed to move')
         return
       }
-      showSuccess('Workflow step updated')
+      showSuccess(done)
       setShowStepMenu(false)
       setShowStepCommentModal(null)
       setStepComment('')
@@ -1416,7 +1437,7 @@ export default function QuotationEditor({
                 ? {
                     tone: 'var(--success)',
                     icon: <Shield size={16} />,
-                    text: 'This quotation is approved and read-only. To make changes, create a new revision from the Actions menu.'
+                    text: 'This quotation is approved and read-only.'
                   }
                 : !stepCanEdit
                   ? {
@@ -1424,7 +1445,13 @@ export default function QuotationEditor({
                       icon: <Lock size={16} />,
                       text: `Editing is disabled at the "${currentStep?.name}" workflow step.`
                     }
-                  : null
+                  : reopened
+                    ? {
+                        tone: 'var(--info)',
+                        icon: <Pencil size={16} />,
+                        text: `Reopened by ${reopened.username} on ${formatDate(reopened.createdAt)}. It keeps its number and has to be approved again.`
+                      }
+                    : null
         if (!banner) return null
         return (
           <div
@@ -1448,6 +1475,25 @@ export default function QuotationEditor({
             {neverApproved && !isLocked && !isLockedByOther && hasPermission('quotations:edit') && (
               <button className="btn-secondary btn-sm" onClick={() => void backToDraft()}>
                 Back to draft
+              </button>
+            )}
+            {isApproved &&
+              !neverApproved &&
+              q.status !== 'converted' &&
+              !isLocked &&
+              !isLockedByOther &&
+              !policyContext &&
+              hasPermission('quotations:edit') && (
+                <button className="btn-secondary btn-sm" onClick={() => void editApproved()}>
+                  <Pencil size={14} /> Edit
+                </button>
+              )}
+            {approvedAgain && canEdit && !isLocked && (
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() => setShowStepCommentModal(approvedAgain.id)}
+              >
+                Approve again
               </button>
             )}
           </div>
@@ -1476,7 +1522,7 @@ export default function QuotationEditor({
             onChange={(e) => setQ((prev) => ({ ...prev, referenceNumber: e.target.value }))}
             onBlur={(e) => updateField('referenceNumber', e.target.value)}
             placeholder="Reference"
-            disabled={isLocked || !canEdit}
+            disabled={isLocked || !canEdit || !!reopened}
             style={{
               padding: '6px 10px',
               borderRadius: '6px',
@@ -1850,8 +1896,12 @@ export default function QuotationEditor({
               })
               setSettingsNonce((n) => n + 1)
             }}
-            disabled={isLocked || !canEdit}
-            title="New business or renewal (renewals show the previous premium fields)"
+            disabled={isLocked || !canEdit || !!reopened}
+            title={
+              reopened
+                ? 'Part of the number, which stays'
+                : 'New business or renewal (renewals show the previous premium fields)'
+            }
             aria-label="New business or renewal"
             style={{
               marginLeft: '8px',
@@ -2197,6 +2247,23 @@ export default function QuotationEditor({
         </Modal>
       )}
 
+      {showEditApproved && draftStep && (
+        <EditApprovedQuotation
+          reference={q.referenceNumber || ''}
+          nextRevision={Math.max(0, ...revisions.map((r) => r.revisionNumber || 0)) + 1}
+          exported={q.status === 'exported'}
+          onReopen={async () => {
+            await handleMoveToStep(draftStep.id, undefined, 'Open for editing, same number')
+            setShowEditApproved(false)
+          }}
+          onRevise={async () => {
+            await handleCreateRevision()
+            setShowEditApproved(false)
+          }}
+          onClose={() => setShowEditApproved(false)}
+        />
+      )}
+
       {/* Draft export confirmation modal */}
       {showDraftExportModal && (
         <Modal
@@ -2244,8 +2311,9 @@ export default function QuotationEditor({
               lineHeight: 1.5
             }}
           >
-            This quotation still has a draft reference number. Would you like to approve it first to
-            assign an official number?
+            {(q.referenceNumber || '').startsWith('Q/')
+              ? 'This quotation is a draft: it has to be approved before it goes to the client. It keeps its number.'
+              : 'This quotation still has a draft reference number. Would you like to approve it first to assign an official number?'}
           </p>
         </Modal>
       )}
