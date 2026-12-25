@@ -452,8 +452,9 @@ const api: Api = {
     id: string,
     checkHash: string,
     sanctions?: Record<string, unknown>,
-    folder?: string
-  ) => ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions, folder),
+    folder?: string,
+    nameChange?: { kind: 'rename' | 'typo'; date?: string }
+  ) => ipcRenderer.invoke('apiRequests:approve', id, checkHash, sanctions, folder, nameChange),
   openApiRequestFile: (id: string) => ipcRenderer.invoke('apiRequests:openFile', id),
   chooseApiRequestFolder: () => ipcRenderer.invoke('apiRequests:chooseFolder'),
   rejectApiRequest: (id: string, note: string) =>
@@ -1011,6 +1012,8 @@ const api: Api = {
     ipcRenderer.invoke('vessels:cancelDynamicPolicy', id, data),
   changeVesselPolicyStatuses: (changes, undo) =>
     ipcRenderer.invoke('vessels:changeDynamicPolicyStatuses', changes, undo),
+  setVesselPolicyField: (id: string, field: string, from, to, undo) =>
+    ipcRenderer.invoke('vessels:setDynamicPolicyField', id, field, from, to, undo),
   deleteVesselDynamicPolicy: (id: string) => ipcRenderer.invoke('vessels:deleteDynamicPolicy', id),
   setVesselDynamicPolicyValues: (policyId: string, values) =>
     ipcRenderer.invoke('vessels:setDynamicPolicyValues', policyId, values),

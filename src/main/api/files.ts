@@ -331,7 +331,7 @@ export async function checkFile(
 
   // The same bytes twice on one survey: among what was sent, then among what is attached
   const sent = (await db.listApiFileRequests()).some((x) => {
-    if (x.id === selfId || x.status === 'rejected') return false
+    if (x.id === selfId || x.status === 'rejected' || x.status === 'withdrawn') return false
     const o = JSON.parse(x.payload) as FilePayload
     return o.sha256 === p.sha256 && normalizeImo(o.imo) === imo && low(o.code) === low(p.code)
   })

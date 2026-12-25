@@ -1,16 +1,33 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, FileText, FolderOpen, Inbox, RefreshCw, X } from 'lucide-react'
-import type { ApiRequestItem } from '../../../shared/types'
+import type { ApiRequestItem, VesselNameChange } from '../../../shared/types'
 import { displayDates } from '../../../shared/displayDates'
 import { useToast } from '../contexts/ToastContext'
 import { OfacService } from '../services/OfacService'
 import { formatDateTime } from '../utils/dateUtils'
 import { promptDialog } from './DialogHost'
-import { EmptyState, PageHeader } from './ui'
+import { DateInput, EmptyState, PageHeader } from './ui'
 
-const KIND = { vessel: 'Vessel', survey: 'Survey', policy: 'Policy', file: 'File' }
-// What a request may wait for comes first in the list
-const ORDER = { vessel: 0, survey: 1, policy: 1, file: 2 }
+const KIND = {
+  vessel: 'Vessel',
+  survey: 'Survey',
+  policy: 'Policy',
+  file: 'File',
+  vesselEdit: 'Vessel change',
+  surveyEdit: 'Survey change',
+  defectEdit: 'Defect change'
+}
+// What a request may depend on comes first: a survey change may give the code a survey needs
+const ORDER = {
+  vessel: 0,
+  vesselEdit: 1,
+  surveyEdit: 1,
+  survey: 2,
+  policy: 2,
+  defectEdit: 2,
+  file: 3
+}
+const DECIDED = { approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' }
 
 /** One list of the preview: what would be added, changed, or should be noticed */
 function Lines({
@@ -46,6 +63,8 @@ export default function ApiRequests(): React.JSX.Element {
   const [busy, setBusy] = useState('')
   // Folders the approver picked, per survey file
   const [folders, setFolders] = useState<Record<string, string>>({})
+  // For a new vessel name: rename or typo, per request
+  const [names, setNames] = useState<Record<string, VesselNameChange>>({})
 
   const load = useCallback(
     (): Promise<void> =>
@@ -67,19 +86,27 @@ export default function ApiRequests(): React.JSX.Element {
     setBusy(item.id)
     try {
       let sanctions
-      if (item.kind === 'vessel') {
-        // As when a vessel is added by hand: its name is checked first
-        const scan = await OfacService.checkNewRecord(
-          String(JSON.parse(item.payload).name || '')
-            .trim()
-            .toUpperCase()
-        )
+      const name =
+        item.kind === 'vessel'
+          ? String(JSON.parse(item.payload).name || '')
+              .trim()
+              .toUpperCase()
+          : item.check?.newName
+      if (name) {
+        // As when a vessel is added by hand: a new name is checked first
+        const scan = await OfacService.checkNewRecord(name)
         if (scan.warning) showError(scan.warning)
         else if (scan.result?.matchFound)
           showError('Possible sanctions match: review it on the vessel page')
         sanctions = scan.fields
       }
-      await window.api.approveApiRequest(item.id, item.checkHash || '', sanctions, folders[item.id])
+      await window.api.approveApiRequest(
+        item.id,
+        item.checkHash || '',
+        sanctions,
+        folders[item.id],
+        names[item.id]
+      )
       showSuccess('Approved and saved')
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to approve')
@@ -120,7 +147,7 @@ export default function ApiRequests(): React.JSX.Element {
   const waiting = (items || [])
     .filter((i) => i.status === 'pending' || i.status === 'applying')
     .sort((a, b) => ORDER[a.kind] - ORDER[b.kind])
-  const decided = (items || []).filter((i) => i.status === 'approved' || i.status === 'rejected')
+  const decided = (items || []).filter((i) => i.status in DECIDED)
 
   return (
     <div className="fade-in page">
@@ -139,7 +166,7 @@ export default function ApiRequests(): React.JSX.Element {
         <EmptyState
           icon={<Inbox size={32} />}
           title="Nothing is waiting"
-          text="Vessels, surveys, survey files and policies sent by Claude appear here."
+          text="Vessels, surveys, survey files, policies and changes sent by Claude appear here."
         />
       )}
 
@@ -151,7 +178,8 @@ export default function ApiRequests(): React.JSX.Element {
           check.errors.length > 0 ||
           check.waitsForVessel ||
           !!check.waitsForSurvey ||
-          (!!check.needsFolder && !folders[item.id])
+          (!!check.needsFolder && !folders[item.id]) ||
+          (!!check.newName && !names[item.id])
         // An endorsement goes into the folder chosen itself, the others into its year\Survey
         const endorsement = item.kind === 'file' && JSON.parse(item.payload).type === 'endorsement'
         return (
@@ -251,6 +279,46 @@ export default function ApiRequests(): React.JSX.Element {
                     ))}
                   </dl>
                 )}
+                {check.newName && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 16,
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      marginTop: 10
+                    }}
+                  >
+                    <strong>The new name is:</strong>
+                    {(['rename', 'typo'] as const).map((kind) => (
+                      <label key={kind} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="radio"
+                          name={`name-${item.id}`}
+                          checked={names[item.id]?.kind === kind}
+                          onChange={() => setNames((n) => ({ ...n, [item.id]: { kind } }))}
+                        />
+                        {kind === 'rename'
+                          ? 'a rename (the old name is kept in the history)'
+                          : 'a typo being corrected'}
+                      </label>
+                    ))}
+                    {names[item.id]?.kind === 'rename' && (
+                      <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        Renamed on
+                        <DateInput
+                          value={names[item.id].date || ''}
+                          onChange={(e) =>
+                            setNames((n) => ({
+                              ...n,
+                              [item.id]: { kind: 'rename', date: e.target.value }
+                            }))
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
                 <Lines title="Added" lines={check.additions} />
                 <Lines
                   title="Changes to what is already there"
@@ -284,7 +352,7 @@ export default function ApiRequests(): React.JSX.Element {
                   <tr key={item.id}>
                     <td>{KIND[item.kind]}</td>
                     <td>{item.summary}</td>
-                    <td>{item.status === 'approved' ? 'Approved' : 'Rejected'}</td>
+                    <td>{DECIDED[item.status as keyof typeof DECIDED]}</td>
                     <td>{item.decidedBy}</td>
                     <td>{item.decidedAt ? formatDateTime(item.decidedAt) : ''}</td>
                     <td>{item.decisionNote}</td>

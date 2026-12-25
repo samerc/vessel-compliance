@@ -198,6 +198,8 @@ import {
   SavedReport,
   SurveyAttachment,
   SurveyDefect,
+  SurveyForEdit,
+  DefectForEdit,
   SurveyHistoryRow,
   SurveyWarranty,
   SurveyWarrantyReminder,
@@ -9891,6 +9893,87 @@ export class MySQLAdapter {
     return done
   }
 
+  /**
+   * One value of a policy record on a vessel (its number, or a field by its id), the others stay
+   * untouched. Refused when it is no longer `from`, or when a policy made in the app rules it.
+   */
+  async setVesselPolicyField(
+    id: string,
+    field: string,
+    from: string | number | null,
+    to: string | number | null
+  ): Promise<{ vesselId: string; policy: string; label: string }> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const same = (a: unknown, b: unknown): boolean => String(a ?? '') === String(b ?? '')
+    const changed = 'Changed meanwhile: open the policy again to see its current value'
+    return this.inTransaction(async (conn) => {
+      const [[p]] = await conn.query<RowDataPacket[]>(
+        `SELECT vdp.vessel_id AS vesselId, vdp.policy_number AS number, pt.name AS typeName,
+                pd.id AS docId
+           FROM vessel_dynamic_policies vdp
+           LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
+           LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id
+          WHERE vdp.id = ? FOR UPDATE`,
+        [id]
+      )
+      if (!p) throw new Error('The policy was not found')
+      const ruled = 'This policy was made in the app: change it on its own page'
+      const policy = `${p.typeName || 'Policy'} ${p.number || ''}`.trim()
+      if (field === 'policyNumber') {
+        if (p.docId) throw new Error(ruled)
+        if (!same(p.number, from)) throw new Error(changed)
+        await conn.execute('UPDATE vessel_dynamic_policies SET policy_number = ? WHERE id = ?', [
+          String(to ?? '').trim() || null,
+          id
+        ])
+        return { vesselId: p.vesselId, policy, label: 'Policy number' }
+      }
+      const [values] = await conn.query<RowDataPacket[]>(
+        `SELECT vpv.id, vpv.characteristic_id AS charId, vpv.value_text AS t, vpv.value_amount AS a,
+                LEFT(vpv.value_date, 10) AS d, c.name, c.field_type AS type
+           FROM vessel_policy_values vpv
+           JOIN policy_type_characteristics c ON c.id = vpv.characteristic_id
+          WHERE vpv.policy_id = ? FOR UPDATE`,
+        [id]
+      )
+      const v = values.find((x) => x.charId === field)
+      if (!v) throw new Error(changed)
+      const isStart = (x: RowDataPacket): boolean =>
+        x.type === 'date' && /inception|start/i.test(x.name)
+      const isEnd = (x: RowDataPacket): boolean => x.type === 'date' && /end|expir/i.test(x.name)
+      if (p.docId && (isStart(v) || isEnd(v))) throw new Error(ruled)
+      if (v.type === 'date') {
+        if (!same(v.d, from)) throw new Error(changed)
+        if (to && !/^\d{4}-\d{2}-\d{2}$/.test(String(to))) throw new Error('Enter a valid date')
+        const start = isStart(v) ? to : values.find(isStart)?.d
+        const end = isEnd(v) ? to : values.find(isEnd)?.d
+        if (start && end && String(end) < String(start))
+          throw new Error('The end date cannot be before the start date')
+        await conn.execute('UPDATE vessel_policy_values SET value_date = ? WHERE id = ?', [
+          to || null,
+          v.id
+        ])
+      } else if (v.type === 'amount') {
+        const num = (x: unknown): number | null =>
+          x === null || x === undefined || x === '' ? null : Number(x)
+        if (num(v.a) !== num(from)) throw new Error(changed)
+        const n = num(to)
+        if (n !== null && !Number.isFinite(n)) throw new Error('Enter a valid amount')
+        await conn.execute('UPDATE vessel_policy_values SET value_amount = ? WHERE id = ?', [
+          n,
+          v.id
+        ])
+      } else if (v.type === 'text') {
+        if (!same(v.t, from)) throw new Error(changed)
+        await conn.execute('UPDATE vessel_policy_values SET value_text = ? WHERE id = ?', [
+          String(to ?? '').trim() || null,
+          v.id
+        ])
+      } else throw new Error('Change this one with Edit')
+      return { vesselId: p.vesselId, policy, label: String(v.name) }
+    })
+  }
+
   /** A policy filled in by hand, set to cancelled with a line in its notes */
   async cancelVesselPolicyRecord(
     id: string,
@@ -11235,6 +11318,10 @@ export class MySQLAdapter {
     if (updates.coverLine !== undefined) {
       fields.push('cover_line = ?')
       values.push(updates.coverLine || null)
+    }
+    if (updates.surveyCode !== undefined) {
+      fields.push('survey_code = ?')
+      values.push(updates.surveyCode || null)
     }
     if (fields.length === 0) return
     values.push(id)
@@ -20665,14 +20752,27 @@ export class MySQLAdapter {
     return rows.map((r) => ({ id: String(r.id), name: String(r.name) }))
   }
 
-  private apiRequestColumns = `id, idempotency_key AS idempotencyKey, kind, payload,
-    payload_hash AS payloadHash, summary, status, created_at AS createdAt,
-    decided_at AS decidedAt, decided_by AS decidedBy, decision_note AS decisionNote`
+  /**
+   * The requests as they stand. A withdrawal is a second row (kind 'withdraw', its key names the
+   * request): the API's database user may only add rows. A request still pending with one is
+   * 'withdrawn'.
+   */
+  private apiRequests = `SELECT * FROM (
+    SELECT r.id, r.idempotency_key AS idempotencyKey, r.kind, r.payload,
+      r.payload_hash AS payloadHash, r.summary,
+      IF(r.status = 'pending' AND w.id IS NOT NULL, 'withdrawn', r.status) AS status,
+      r.created_at AS createdAt,
+      IF(r.status = 'pending' AND w.id IS NOT NULL, w.created_at, r.decided_at) AS decidedAt,
+      IF(r.status = 'pending' AND w.id IS NOT NULL, 'Claude', r.decided_by) AS decidedBy,
+      r.decision_note AS decisionNote
+    FROM api_requests r
+    LEFT JOIN api_requests w ON w.idempotency_key = CONCAT('withdraw:', r.id)
+    WHERE r.kind <> 'withdraw') x`
 
   async getApiRequestByKey(key: string): Promise<ApiRequestRow | null> {
     if (!this.pool) throw new Error('DB Not connected')
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE idempotency_key = ?`,
+      `${this.apiRequests} WHERE idempotencyKey = ?`,
       [key]
     )
     return (rows[0] as ApiRequestRow) || null
@@ -20680,10 +20780,7 @@ export class MySQLAdapter {
 
   async getApiRequest(id: string): Promise<ApiRequestRow | null> {
     if (!this.pool) throw new Error('DB Not connected')
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE id = ?`,
-      [id]
-    )
+    const [rows] = await this.pool.query<RowDataPacket[]>(`${this.apiRequests} WHERE id = ?`, [id])
     return (rows[0] as ApiRequestRow) || null
   }
 
@@ -20691,7 +20788,7 @@ export class MySQLAdapter {
   async countWaitingApiRequests(): Promise<number> {
     if (!this.pool) return 0
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS n FROM api_requests WHERE status = 'pending'`
+      `SELECT COUNT(*) AS n FROM (${this.apiRequests}) y WHERE status = 'pending'`
     )
     return Number(rows[0]?.n || 0)
   }
@@ -20699,12 +20796,11 @@ export class MySQLAdapter {
   async listApiRequests(): Promise<ApiRequestRow[]> {
     if (!this.pool) return []
     const [open] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${this.apiRequestColumns} FROM api_requests
-        WHERE status IN ('pending', 'applying') ORDER BY created_at, id`
+      `${this.apiRequests} WHERE status IN ('pending', 'applying') ORDER BY createdAt, id`
     )
     const [done] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${this.apiRequestColumns} FROM api_requests
-        WHERE status NOT IN ('pending', 'applying') ORDER BY decided_at DESC LIMIT 50`
+      `${this.apiRequests} WHERE status NOT IN ('pending', 'applying')
+        ORDER BY decidedAt DESC LIMIT 50`
     )
     return [...open, ...done] as ApiRequestRow[]
   }
@@ -20712,10 +20808,112 @@ export class MySQLAdapter {
   /** Every survey file ever sent: the same file must not be taken twice */
   async listApiFileRequests(): Promise<ApiRequestRow[]> {
     if (!this.pool) return []
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ${this.apiRequestColumns} FROM api_requests WHERE kind = 'file'`
-    )
+    const [rows] = await this.pool.query<RowDataPacket[]>(`${this.apiRequests} WHERE kind = 'file'`)
     return rows as ApiRequestRow[]
+  }
+
+  /** Takes a request back; false when it was decided (or is being approved) in the meantime */
+  async withdrawApiRequest(id: string): Promise<boolean> {
+    if (!this.pool) throw new Error('DB Not connected')
+    try {
+      await this.pool.execute(
+        `INSERT INTO api_requests (id, idempotency_key, kind, payload, payload_hash, summary, status)
+         VALUES (?, ?, 'withdraw', '{}', '', 'Withdrawal', 'done')`,
+        [uuidv4(), `withdraw:${id}`]
+      )
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'ER_DUP_ENTRY') throw err
+    }
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT status FROM api_requests WHERE id = ?',
+      [id]
+    )
+    return rows[0]?.status === 'pending'
+  }
+
+  async isApiRequestWithdrawn(id: string): Promise<boolean> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT 1 FROM api_requests WHERE idempotency_key = ?',
+      [`withdraw:${id}`]
+    )
+    return rows.length > 0
+  }
+
+  // --- What the API may change: one record by id, as it stands ---
+  async getSurveyForEdit(id: string): Promise<SurveyForEdit | null> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT cs.id, cs.vessel_id, cs.survey_code, cs.location, cs.cover_line, cs.reference,
+              cs.endorsement_issued, DATE_FORMAT(cs.survey_date, '%Y-%m-%d') AS date,
+              v.name AS vesselName, v.imo_number, s.company_name AS surveyor
+         FROM condition_surveys cs
+         JOIN vessels v ON v.id = cs.vessel_id
+         LEFT JOIN surveyors s ON s.id = cs.surveyor_id
+        WHERE cs.id = ?`,
+      [id]
+    )
+    const r = rows[0]
+    if (!r) return null
+    return {
+      id: r.id,
+      vesselId: r.vessel_id,
+      vesselName: r.vesselName,
+      vesselImo: normalizeImo(r.imo_number || ''),
+      code: r.survey_code || '',
+      date: r.date || '',
+      surveyor: r.surveyor || '',
+      place: r.location || '',
+      line: r.cover_line || '',
+      reference: r.reference || '',
+      endorsementIssued: Number(r.endorsement_issued) === 1
+    }
+  }
+
+  async hasSurveyCode(vesselId: string, code: string, exceptId: string): Promise<boolean> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT 1 FROM condition_surveys WHERE vessel_id = ? AND survey_code = ? AND id <> ? LIMIT 1',
+      [vesselId, code, exceptId]
+    )
+    return rows.length > 0
+  }
+
+  /** A survey entered without a code on this date: a sent survey would not match it */
+  async hasCodelessSurvey(vesselId: string, date: string): Promise<boolean> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT 1 FROM condition_surveys
+        WHERE vessel_id = ? AND survey_date = ? AND COALESCE(survey_code, '') = '' LIMIT 1`,
+      [vesselId, date]
+    )
+    return rows.length > 0
+  }
+
+  async getDefectForEdit(id: string): Promise<DefectForEdit | null> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT sd.id, sd.defect_number, sd.description, sd.notes, sd.status, cs.vessel_id,
+              cs.survey_code, DATE_FORMAT(cs.survey_date, '%Y-%m-%d') AS date, v.name AS vesselName
+         FROM survey_defects sd
+         JOIN condition_surveys cs ON cs.id = sd.survey_id
+         JOIN vessels v ON v.id = cs.vessel_id
+        WHERE sd.id = ?`,
+      [id]
+    )
+    const r = rows[0]
+    if (!r) return null
+    return {
+      id: r.id,
+      item: r.defect_number || '',
+      text: r.description || '',
+      notes: r.notes || '',
+      status: r.status || 'OPEN',
+      vesselId: r.vessel_id,
+      vesselName: r.vesselName,
+      surveyCode: r.survey_code || '',
+      surveyDate: r.date || ''
+    }
   }
 
   /** Folders already recorded for a vessel's policy of this number */

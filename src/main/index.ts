@@ -3641,9 +3641,11 @@ app.whenReady().then(() => {
       const { errors, fields, additions, changes, warnings } = check
       const { waitsForVessel, waitsForSurvey, needsFolder } = check
       const waits = { waitsForVessel, waitsForSurvey, needsFolder }
+      const newName =
+        check.resolved?.kind === 'vesselEdit' ? check.resolved.newName || undefined : undefined
       items.push({
         ...request,
-        check: { errors, fields, additions, changes, warnings, ...waits },
+        check: { errors, fields, additions, changes, warnings, ...waits, newName },
         checkHash
       })
     }
@@ -3656,7 +3658,8 @@ app.whenReady().then(() => {
       id: string,
       checkHash: string,
       sanctions: Partial<Vessel> | undefined,
-      folder?: string
+      folder?: string,
+      nameChange?: VesselNameChange
     ) => {
       const user = await requirePermission(event, 'api:review')
       const request = await db.getApiRequest(id)
@@ -3671,10 +3674,20 @@ app.whenReady().then(() => {
         throw new Error('Already decided')
       let done: Awaited<ReturnType<typeof applyRequest>>
       try {
-        done = await applyRequest(db, request, fresh.check, user.username, sanctions, {
-          disk: apiDisk,
-          folder: folder ? canonicalizeFilePath(String(folder)) : undefined
-        })
+        // Claimed, then looked at: taken back before this point = nothing is saved
+        if (await db.isApiRequestWithdrawn(id)) throw new Error('It was withdrawn')
+        done = await applyRequest(
+          db,
+          request,
+          fresh.check,
+          user.username,
+          sanctions,
+          { disk: apiDisk, folder: folder ? canonicalizeFilePath(String(folder)) : undefined },
+          nameChange && {
+            kind: nameChange.kind === 'typo' ? 'typo' : 'rename',
+            date: /^\d{4}-\d{2}-\d{2}$/.test(nameChange.date || '') ? nameChange.date : undefined
+          }
+        )
       } catch (err) {
         await db.setApiRequestStatus(
           id,
@@ -3701,6 +3714,7 @@ app.whenReady().then(() => {
   safeHandle('apiRequests:reject', async (event, id: string, note: string) => {
     const user = await requirePermission(event, 'api:review')
     const request = await db.getApiRequest(id)
+    if (request?.status === 'withdrawn') throw new Error('It was withdrawn')
     // 'applying' too: an approval cut off half way (app closed) can only be closed by hand
     if (
       !(await db.setApiRequestStatus(
@@ -6808,6 +6822,39 @@ app.whenReady().then(() => {
         }).catch(() => {})
       }
       return done.map((d) => d.id)
+    }
+  )
+  safeHandle(
+    'vessels:setDynamicPolicyField',
+    async (
+      event,
+      id: string,
+      field: string,
+      from: string | number | null,
+      to: string | number | null,
+      undo?: boolean
+    ) => {
+      const user = await requirePermission(event, 'policies:manage')
+      const { vesselId, policy, label } = await db.setVesselPolicyField(id, field, from, to)
+      const shown = (v: string | number | null): string => displayDates(String(v ?? '')) || '-'
+      const what = undo ? 'Policy Edited (undone)' : 'Policy Edited'
+      db.addVesselAuditEntry(
+        vesselId,
+        what,
+        `${policy}, ${label}: ${shown(from)}`,
+        `${policy}, ${label}: ${shown(to)}`,
+        user.username
+      ).catch(() => {})
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: 'UPDATE',
+        module: 'Policies',
+        entityType: 'policy',
+        entityId: id,
+        entityName: policy,
+        details: `${what}: ${label} from ${shown(from)} to ${shown(to)}`
+      }).catch(() => {})
     }
   )
   safeHandle('vessels:deleteDynamicPolicy', async (event, id: string) => {

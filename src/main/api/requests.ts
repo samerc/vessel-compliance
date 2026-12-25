@@ -28,6 +28,7 @@ import {
   type FilePayload,
   type ResolvedFile
 } from './files'
+import { applyEdit, checkEdit, type EditKind, type ResolvedEdit } from './edits'
 
 export const API_ACTOR = 'Claude'
 
@@ -48,6 +49,7 @@ interface PolicyValue {
 
 type Resolved =
   | ResolvedFile
+  | ResolvedEdit
   | {
       kind: 'vessel'
       vessel: Partial<Vessel> & {
@@ -415,8 +417,14 @@ async function checkSurvey(db: MySQLAdapter, body: Obj): Promise<CheckResult> {
       continue
     }
     const head = `${row.vesselName}: survey ${row.code} of ${s.date}`
-    if (row.action === 'created') r.additions.push(`${head} (new)`)
-    else r.fields.push({ label: 'Already in the app', value: head })
+    if (row.action === 'created') {
+      r.additions.push(`${head} (new)`)
+      const vessel = await db.findVesselByNumber(normalizeImo(s.imo), s.imo.trim())
+      if (vessel && s.date && (await db.hasCodelessSurvey(vessel.id, s.date)))
+        r.warnings.push(
+          `${row.vesselName} has a survey of ${s.date} without a code: approving adds a second one`
+        )
+    } else r.fields.push({ label: 'Already in the app', value: head })
     r.additions.push(...(row.added || []))
     r.changes.push(...(row.changes || []))
     if (row.newSurveyor) r.warnings.push(`New surveyor will be created: ${row.newSurveyor}`)
@@ -675,7 +683,13 @@ export async function checkRequest(
   if (kind === 'survey') return checkSurvey(db, body)
   if (kind === 'file')
     return checkFile(db, emptyCheck(), body as unknown as FilePayload, selfId, disk)
-  return checkPolicy(db, body, selfId)
+  if (kind === 'policy') return checkPolicy(db, body, selfId)
+  if (kind === 'vesselEdit' || kind === 'surveyEdit' || kind === 'defectEdit')
+    return checkEdit(db, emptyCheck(), kind as EditKind, body, selfId)
+  return {
+    ...emptyCheck(),
+    errors: [{ field: '', message: 'This request is of a newer version: update the app' }]
+  }
 }
 
 /** An audit line that fails after the save must not put the request back to pending */
@@ -700,7 +714,8 @@ export async function applyRequest(
   check: CheckResult,
   approvedBy: string,
   extra: Partial<Vessel> = {},
-  files?: { disk: FileDisk; folder?: string }
+  files?: { disk: FileDisk; folder?: string },
+  nameChange?: { kind: 'rename' | 'typo'; date?: string }
 ): Promise<{ action: 'CREATE' | 'UPDATE'; module: string; entityType: string; name: string }> {
   const resolved = check.resolved
   if (!resolved) throw new Error(check.errors[0]?.message || 'Approve the vessel first')
@@ -727,6 +742,41 @@ export async function applyRequest(
       module: 'Surveys',
       entityType: 'condition_survey',
       name: `${resolved.vesselName} ${resolved.payload.code}`
+    }
+  }
+
+  if (
+    resolved.kind === 'vesselEdit' ||
+    resolved.kind === 'surveyEdit' ||
+    resolved.kind === 'defectEdit'
+  ) {
+    await applyEdit(
+      db,
+      resolved,
+      by,
+      async (vesselId, field, from, to) => {
+        try {
+          await db.addVesselAuditEntry(vesselId, field, from, to, by)
+        } catch (err) {
+          console.error('API approval audit entry failed:', (err as Error).name)
+        }
+      },
+      nameChange,
+      extra
+    )
+    const vesselLevel = resolved.kind === 'vesselEdit'
+    return {
+      action: 'UPDATE',
+      module: vesselLevel ? 'Vessels' : 'Surveys',
+      entityType: vesselLevel
+        ? 'vessel'
+        : resolved.kind === 'defectEdit'
+          ? 'defect'
+          : 'condition_survey',
+      name:
+        resolved.kind === 'vesselEdit'
+          ? resolved.newName || resolved.vesselName
+          : `${resolved.vesselName} ${resolved.kind === 'defectEdit' ? resolved.item : resolved.label}`
     }
   }
 

@@ -729,7 +729,8 @@ export interface Api {
     id: string,
     checkHash: string,
     sanctions?: Partial<import('../shared/types').Vessel>,
-    folder?: string
+    folder?: string,
+    nameChange?: import('../shared/types').VesselNameChange
   ) => Promise<boolean>
   openApiRequestFile: (id: string) => Promise<boolean | { error: true; message: string }>
   chooseApiRequestFolder: () => Promise<string | null | { error: true; message: string }>
@@ -1414,6 +1415,14 @@ export interface Api {
   cancelVesselPolicy: (id: string, data: { effectiveDate: string; note: string }) => Promise<string>
   /** All or none; resolves the ids changed (one no longer `from` is left alone) */
   changeVesselPolicyStatuses: (changes: PolicyStatusChange[], undo?: boolean) => Promise<string[]>
+  /** One value ('policyNumber' or the id of a field), refused when it is no longer `from` */
+  setVesselPolicyField: (
+    id: string,
+    field: string,
+    from: string | number | null,
+    to: string | number | null,
+    undo?: boolean
+  ) => Promise<void>
   deleteVesselDynamicPolicy: (id: string) => Promise<void>
   setVesselDynamicPolicyValues: (
     policyId: string,

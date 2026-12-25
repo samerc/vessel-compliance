@@ -97,8 +97,15 @@ const preview = (c: CheckResult): Record<string, unknown> => ({
 const ROUTES: Record<string, ApiRequestKind> = {
   '/v1/vessels': 'vessel',
   '/v1/surveys': 'survey',
-  '/v1/policies': 'policy'
+  '/v1/policies': 'policy',
+  '/v1/vessel-edits': 'vesselEdit',
+  '/v1/survey-edits': 'surveyEdit',
+  '/v1/defect-edits': 'defectEdit'
 }
+
+/** Keys of this form are the app's own (a withdrawal row) */
+const validKey = (key: string): boolean =>
+  /^[\w.:-]{8,100}$/.test(key) && !key.startsWith('withdraw:')
 
 // One write at a time: two requests for the same vessel must not both pass the duplicate check
 let queue: Promise<unknown> = Promise.resolve()
@@ -128,7 +135,7 @@ async function submit(
   if (!/^application\/json\b/.test(req.headers['content-type'] || ''))
     return fail(res, 415, 'Send Content-Type: application/json')
   const key = String(req.headers['idempotency-key'] || '')
-  if (!dryRun && !/^[\w.:-]{8,100}$/.test(key))
+  if (!dryRun && !validKey(key))
     return fail(res, 400, 'Give an Idempotency-Key header: 8-100 letters, digits, . _ : -')
   const text = (await readBytes(req, MAX_BODY))?.toString('utf8') ?? null
   if (text === null) return fail(res, 413, 'The body is larger than 2 MB')
@@ -182,7 +189,7 @@ async function submitFile(
   if (req.headers['content-type'] !== 'application/octet-stream')
     return fail(res, 415, 'Send Content-Type: application/octet-stream')
   const key = String(req.headers['idempotency-key'] || '')
-  if (!dryRun && !/^[\w.:-]{8,100}$/.test(key))
+  if (!dryRun && !validKey(key))
     return fail(res, 400, 'Give an Idempotency-Key header: 8-100 letters, digits, . _ : -')
   const unknown = [...query.keys()].find((k) => !FILE_PARAMS.includes(k))
   if (unknown) return fail(res, 400, `Unknown field "${unknown}"`)
@@ -252,6 +259,32 @@ async function submitFile(
   })
 }
 
+/** Takes back a request that still waits; a file it held is removed at once */
+async function withdraw(res: ServerResponse, key: string, dryRun: boolean): Promise<void> {
+  await oneAtATime(async () => {
+    const sent = await db.getApiRequestByKey(key)
+    if (!sent) return fail(res, 404, 'Nothing was sent with this key')
+    const answer = { id: sent.id, status: 'withdrawn' }
+    if (sent.status === 'withdrawn') return reply(res, 200, { ...answer, repeated: true })
+    const late = 'It can no longer be withdrawn: it was decided or is being approved'
+    if (sent.status !== 'pending') return fail(res, 409, late)
+    if (dryRun) return reply(res, 200, { dryRun: true, id: sent.id, summary: sent.summary })
+    if (!(await db.withdrawApiRequest(sent.id))) return fail(res, 409, late)
+    if (sent.kind === 'file') {
+      try {
+        const held = String((JSON.parse(sent.payload) as FilePayload).held)
+        const { sharedFolder } = readConfig()
+        // Only from the holding folder this server writes to
+        if (sharedFolder && dirname(resolve(held)) === resolve(sharedFolder, HOLDING_FOLDER))
+          unlinkSync(held)
+      } catch (err) {
+        console.error('Held file not removed:', (err as NodeJS.ErrnoException).code)
+      }
+    }
+    reply(res, 200, answer)
+  })
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, port: number): Promise<void> {
   // A web page in a browser must not reach this: no other host name, no cross-origin call
   const host = req.headers.host || ''
@@ -262,9 +295,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
   const url = new URL(req.url || '/', 'http://localhost')
   const kind = ROUTES[url.pathname]
   const status = /^\/v1\/requests\/([\w.:-]{8,100})$/.exec(url.pathname)
+  const back = /^\/v1\/requests\/([\w.:-]{8,100})\/withdraw$/.exec(url.pathname)
   const health = url.pathname === '/v1/health'
   const file = url.pathname === '/v1/survey-files'
-  const allowed = kind || file ? 'POST' : status || health ? 'GET' : null
+  const allowed = kind || file || back ? 'POST' : status || health ? 'GET' : null
   if (!allowed) return fail(res, 404, 'No such endpoint')
   if (req.method !== allowed) return fail(res, 405, `Use ${allowed}`)
 
@@ -290,7 +324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, port: number): 
         note: sent.decisionNote
       })
     }
-    if (file) await submitFile(req, res, url.searchParams, dry === 'true')
+    if (back) await withdraw(res, back[1], dry === 'true')
+    else if (file) await submitFile(req, res, url.searchParams, dry === 'true')
     else await submit(req, res, kind, dry === 'true')
   } catch (err) {
     const code = (err as { code?: string }).code || ''

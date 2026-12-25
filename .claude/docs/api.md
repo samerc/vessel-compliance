@@ -1,6 +1,7 @@
 # API for Claude (PST Reader)
 
-Lets Claude, working in PST Reader, send **new vessels, condition surveys, survey files and vessel policies**.
+Lets Claude, working in PST Reader, send **new vessels, condition surveys, survey files and vessel policies**, and **changes** to a
+vessel's details, a survey's details and a defect's text.
 Nothing is saved until a user approves it in the app (Settings > Claude Requests; Home shows a card while one is waiting). Built 2026-12-23.
 
 ## How it is put together
@@ -10,6 +11,7 @@ Nothing is saved until a user approves it in the app (Settings > Claude Requests
 | Server (plain Node, `127.0.0.1` only) | `src/main/api/server.ts`, built to `out-api/` (`vite.api.config.ts`) |
 | Checks and saving, one copy for server and app | `src/main/api/requests.ts` |
 | Survey files: check and filing | `src/main/api/files.ts` |
+| Changes to existing records: check and saving | `src/main/api/edits.ts` |
 | Request table | `api_requests` (schema.sql) |
 | Approval screen | `components/ApiRequests.tsx`, permission `api:review` (every admin account has it) |
 | Database user | `scripts/api/create-db-user.ps1` |
@@ -27,9 +29,17 @@ Rules that must stay true:
 - A policy and its assureds are saved in one transaction. An approval that fails goes back to
   `pending`; an audit line failing after the save does not. A survey import is not one transaction,
   but approving it again matches what was already saved.
-- No delete, update-vessel, quotation or policy-document endpoint. A "policy" is a record on the
+- Changes (user, 2026-12-25) are three narrow endpoints with a field list each, never a general write.
+  No delete, quotation, policy-change or policy-document endpoint. A "policy" is a record on the
   vessel's Policies tab, never a converted or issued policy. Vessels, surveys and vessel policies have
   no editing lock (only quotations do).
+- A change carries the old value of each field and is refused when the app has neither the old nor
+  the new one. The new one already there passes, so a half-finished approval can be approved again.
+- A withdrawal is a second `api_requests` row (kind `withdraw`, key `withdraw:<request id>`): the
+  database user cannot update rows. `withdrawn` is worked out when reading (`apiRequests` in the
+  adapter); approval looks for the row after claiming the request.
+- A change to a new name asks the approver: rename (name history) or typo; the new name is
+  sanctions checked. Approving does **not** prepare an endorsement: the card names the active policies.
 - Server and app must be built from the same code: rebuild (`npm run api:build`) after a deploy.
 - **The database never holds file bytes** (the app stores links only). A sent file waits in
   `_Claude pending` on the shared folder; the request holds its path, size and SHA-256. The app only
@@ -86,7 +96,11 @@ print(r.status_code, r.json())
 | `POST /v1/surveys` | Condition surveys and their defects (adds and updates) |
 | `POST /v1/survey-files` | One survey file (report, follow-up, evidence, endorsement) |
 | `POST /v1/policies` | New record on a vessel's Policies tab |
-| `GET /v1/requests/{key}` | `{ id, kind, summary, status, decidedAt, note }`, status `pending` / `approved` / `rejected` |
+| `POST /v1/vessel-edits` | Change a vessel's details |
+| `POST /v1/survey-edits` | Change a survey's details |
+| `POST /v1/defect-edits` | Change a defect's text |
+| `POST /v1/requests/{key}/withdraw` | Take back a request that is still waiting |
+| `GET /v1/requests/{key}` | `{ id, kind, summary, status, decidedAt, note }`, status `pending` / `approved` / `rejected` / `withdrawn` |
 
 Answers to a write:
 
@@ -96,7 +110,8 @@ Answers to a write:
 | 201 | Stored: `{ id, status: "pending", preview }` |
 | 400 | `{ error, errors: [{ field, message }] }` |
 | 401 / 403 | Token missing or wrong / not a local, non-browser call |
-| 409 | The key was used for a different request |
+| 404 | Withdraw: nothing was sent with this key |
+| 409 | The key was used for a different request; withdraw: already decided |
 | 503 | Database not reachable, or the app not updated |
 
 `preview` = `{ summary, fields: [{label, value}], additions, changes, warnings, waitsForVessel }`.
@@ -208,3 +223,39 @@ number on the same vessel and type is refused. An active policy copies the vesse
   "additions": [], "changes": [], "warnings": ["SEA EXAMPLE has no assureds: the policy will have none"],
   "waitsForVessel": false } }
 ```
+
+### Changes: /v1/vessel-edits, /v1/survey-edits, /v1/defect-edits
+
+`{ "id": "<record id>", "changes": { "<field>": { "from": <value now>, "to": <new value> } } }`.
+`id` is `vessels.id`, `condition_surveys.id` or `survey_defects.id` (read with the SELECT-only user).
+Empty is `null` or `""`. Dates `YYYY-MM-DD`. A change that changes nothing is refused.
+
+| Endpoint | Fields |
+|---|---|
+| vessel-edits | `name`, `imoNumber`, `registryNumber`, `flag` (name or code), `vesselType`, `classification` (`"NK / BV"`), `builtYear`, `grossTonnage`, `callSign` |
+| survey-edits | `code` (unique per vessel), `date`, `surveyor` (by name; unknown = created), `place`, `line`, `reference`, `endorsementIssued` (true / false; false brings the reminder back in 2 days) |
+| defect-edits | `text` |
+
+`code`, `date`, `surveyor`, `name` and a defect's `text` cannot be emptied; a vessel keeps an IMO or a
+registry number. `from` of a text must be the app's exact text. defect-edits also takes
+`"surveyorWording": true`: the text is now the surveyor's, so the note "Text auto-generated, not the
+surveyor's wording" is removed. Status, due dates and closing are not changed here.
+
+**A survey entered in the app without a code**: give it one with survey-edits and wait for approval,
+then send `/v1/surveys` with that code; its defects are added to that survey. Sending the survey first
+makes a second one (the card warns). That later `/v1/surveys` also updates the survey's date, type,
+surveyor, line, and reference / place when given; the card lists them.
+
+```json
+{ "id": "…", "changes": { "code": { "from": null, "to": "S1" } } }
+```
+```json
+{ "id": "…", "changes": { "text": { "from": "Hatch summary", "to": "No. 1 hatch cover seal found deformed." } },
+  "surveyorWording": true }
+```
+
+### POST /v1/requests/{key}/withdraw
+
+No body, no `Idempotency-Key`. For a request that is still `pending`; a waiting survey file is removed
+at once. Answers `{ id, status: "withdrawn" }` (sent again: also `repeated`). A withdrawn key stays
+withdrawn: send again under a new key.

@@ -719,7 +719,34 @@ export interface SurveyImportResult {
   noteLines: number
 }
 
-export type ApiRequestKind = 'vessel' | 'survey' | 'policy' | 'file'
+export type ApiRequestKind =
+  'vessel' | 'survey' | 'policy' | 'file' | 'vesselEdit' | 'surveyEdit' | 'defectEdit'
+
+/** A survey and a defect as the API's edit checks read them */
+export interface SurveyForEdit {
+  id: string
+  vesselId: string
+  vesselName: string
+  vesselImo: string
+  code: string
+  date: string
+  surveyor: string
+  place: string
+  line: string
+  reference: string
+  endorsementIssued: boolean
+}
+export interface DefectForEdit {
+  id: string
+  item: string
+  text: string
+  notes: string
+  status: string
+  vesselId: string
+  vesselName: string
+  surveyCode: string
+  surveyDate: string
+}
 
 export type VesselFolderKind = 'documents' | 'policies'
 /** The folders remembered for a vessel, as this PC sees them */
@@ -736,7 +763,7 @@ export interface ApiRequestRow {
   payload: string
   payloadHash: string
   summary: string
-  status: 'pending' | 'applying' | 'approved' | 'rejected'
+  status: 'pending' | 'applying' | 'approved' | 'rejected' | 'withdrawn'
   createdAt: string
   decidedAt: string | null
   decidedBy: string | null
@@ -761,6 +788,8 @@ export interface ApiCheck {
   waitsForSurvey?: boolean
   /** A survey file whose folder cannot be told: the approver chooses it */
   needsFolder?: boolean
+  /** A new vessel name: the approver says rename or typo, and it is sanctions checked */
+  newName?: string
 }
 
 export interface ApiRequestItem extends ApiRequestRow {
@@ -2610,7 +2639,6 @@ export type VesselBusinessMap = Record<
   }
 >
 
-/** One line of Home's to-do list */
 /** One policy record whose status changes. Skipped when it is no longer `from` */
 export interface PolicyStatusChange {
   id: string
@@ -2620,6 +2648,7 @@ export interface PolicyStatusChange {
   removeNote?: string
 }
 
+/** One line of Home's to-do list */
 export interface HomeTodoItem {
   key: string
   kind: 'renewal' | 'quotation' | 'policy' | 'document' | 'survey'
