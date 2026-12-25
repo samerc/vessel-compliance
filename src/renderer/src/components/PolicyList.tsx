@@ -16,7 +16,7 @@ import { startTrail, type TrailItem } from '../utils/recordTrail'
 import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { Badge, EmptyState, Spinner, TableWrap } from './ui'
+import { Badge, EmptyState, Spinner, TableWrap, QuickLookButton } from './ui'
 import type { BadgeTone } from './ui'
 import type { PolicyListRow, VesselPolicyListRow } from '../../../shared/types'
 
@@ -680,7 +680,12 @@ export default function PolicyList({
                         )}
                       </td>
                     )}
-                    <td style={{ textAlign: 'right' }}>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <QuickLookButton
+                        type={p.app ? 'policy' : 'vesselPolicy'}
+                        id={p.id}
+                        vesselId={p.vesselId}
+                      />
                       {visibleSet.has('actions') &&
                         hasPermission('policies:manage') &&
                         p.app &&

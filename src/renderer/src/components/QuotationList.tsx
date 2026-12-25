@@ -47,7 +47,7 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { ok, isIpcError } from '../utils/ipc'
 import { startTrail } from '../utils/recordTrail'
 import { confirmDialog } from './DialogHost'
-import { Badge, EmptyState, Modal, TypeChip, TableWrap } from './ui'
+import { Badge, EmptyState, Modal, TypeChip, TableWrap, QuickLookButton } from './ui'
 import type { BadgeTone } from './ui'
 import { LostQuotationModal } from './QuotationOutcome'
 
@@ -1057,6 +1057,7 @@ export default function QuotationList({
         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
           {qVisibleSet.has('actions') && (
             <div style={{ display: 'inline-flex', gap: '2px' }}>
+              <QuickLookButton type="quotation" id={q.id} />
               {q.lockedBy && hasPermission('admin:settings') && (
                 <button
                   onClick={async (e) => {

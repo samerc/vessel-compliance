@@ -56,6 +56,7 @@ import WhatsNewModal from './components/WhatsNewModal'
 import GlobalSearch from './components/GlobalSearch'
 import { PageHeader, Field } from './components/ui'
 import { ACCENT_PRESETS, DEFAULT_ACCENT } from './utils/accent'
+import QuickLook from './components/QuickLook'
 import { clearTrail, moveTrail, type VesselTab } from './utils/recordTrail'
 import { leaveThen } from './utils/useUnsavedGuard'
 import { PAGE_HELP_EVENT } from './utils/pageHelp'
@@ -606,32 +607,35 @@ function App(): React.JSX.Element {
   }, [loadRecentItems])
 
   // Records opened from inside a panel (entity Business section): vessel, quotation or policy
-  const onOpenRecord = useEffectEvent((type: string, id: string): void => {
-    if (type === 'vessel') {
-      leaveThen(() => {
-        clearTrail()
-        setNavigateToVesselId(id)
-        setNavigateToVesselSection(undefined)
-        setNavigateBackTab(activeTab !== 'vessels' ? activeTab : undefined)
-        setActiveTab('vessels')
-      })
-    } else if (type === 'entity') {
-      leaveThen(() => {
-        setInitialEntityId(id)
-        setNavigateBackTab(activeTab !== 'directory' ? activeTab : undefined)
-        setActiveTab('directory')
-      })
-    } else if (type === 'quotation' || type === 'policy') {
-      openRecentItem({
-        id,
-        userId: '',
-        itemType: type,
-        itemId: id,
-        itemLabel: '',
-        viewedAt: ''
-      })
+  const onOpenRecord = useEffectEvent(
+    (type: string, id: string, section?: VesselTab, recordId?: string): void => {
+      if (type === 'vessel') {
+        leaveThen(() => {
+          clearTrail()
+          setNavigateToVesselId(id)
+          setNavigateToVesselSection(section)
+          setNavigateToPolicyId(recordId || null)
+          setNavigateBackTab(activeTab !== 'vessels' ? activeTab : undefined)
+          setActiveTab('vessels')
+        })
+      } else if (type === 'entity') {
+        leaveThen(() => {
+          setInitialEntityId(id)
+          setNavigateBackTab(activeTab !== 'directory' ? activeTab : undefined)
+          setActiveTab('directory')
+        })
+      } else if (type === 'quotation' || type === 'policy') {
+        openRecentItem({
+          id,
+          userId: '',
+          itemType: type,
+          itemId: id,
+          itemLabel: '',
+          viewedAt: ''
+        })
+      }
     }
-  })
+  )
   // Previous / Next on a record page: the entry of the list it was opened from
   const onTrailStep = useEffectEvent((index: number, section?: VesselTab): void => {
     leaveThen(() => {
@@ -657,10 +661,16 @@ function App(): React.JSX.Element {
   useEffect(() => {
     const handler = (e: Event): void => {
       const d = (
-        e as CustomEvent<{ type: string; id: string; section?: VesselTab; trail?: number }>
+        e as CustomEvent<{
+          type: string
+          id: string
+          section?: VesselTab
+          recordId?: string
+          trail?: number
+        }>
       ).detail
       if (d?.trail !== undefined) onTrailStep(d.trail, d.section)
-      else if (d?.id) onOpenRecord(d.type, d.id)
+      else if (d?.id) onOpenRecord(d.type, d.id, d.section, d.recordId)
     }
     window.addEventListener('app-open-record', handler)
     return () => window.removeEventListener('app-open-record', handler)
@@ -1668,6 +1678,7 @@ function App(): React.JSX.Element {
             </div>
           )}
           <GlobalDocumentFiling />
+          <QuickLook />
           <ErrorBoundary key={activeTab} variant="page">
             {activeTab === 'dashboard' && (
               <HomePage

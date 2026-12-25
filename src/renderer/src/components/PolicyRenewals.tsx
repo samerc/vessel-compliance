@@ -24,7 +24,7 @@ import { startTrail, type TrailItem } from '../utils/recordTrail'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
-import { Modal, DateInput, TableWrap } from './ui'
+import { Modal, DateInput, TableWrap, QuickLookButton } from './ui'
 import RenewDialog from './RenewDialog'
 import type { PolicyRenewalRow, PolicyRenewalNote, RenewalStatusType } from '../../../shared/types'
 
@@ -1047,6 +1047,7 @@ export default function PolicyRenewals({
                 <RefreshCw size={14} />
               </button>
             )}
+            <QuickLookButton type="vessel" id={r.vesselId} />
             {/* View */}
             <button
               onClick={() => openVessel(r.vesselId)}

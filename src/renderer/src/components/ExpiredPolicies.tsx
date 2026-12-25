@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle, Eye } from 'lucide-react'
 import type { PolicyExpiryRow } from '../../../shared/types'
 import CancelVesselPolicy from './CancelVesselPolicy'
-import { Badge, EmptyState, Spinner, TableWrap } from './ui'
+import { Badge, EmptyState, Spinner, TableWrap, QuickLookButton } from './ui'
 import { useAuth } from '../contexts/AuthContext'
 import { asArray } from '../utils/ipc'
 import { usePolicyStatus } from '../utils/usePolicyStatus'
@@ -185,7 +185,8 @@ export default function ExpiredPolicies({
                     <option value="inactive">Inactive</option>
                   </select>
                 </td>
-                <td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  <QuickLookButton type="vesselPolicy" id={r.id} vesselId={r.vesselId} />{' '}
                   <button
                     onClick={() => {
                       const item = (x: PolicyExpiryRow): TrailItem => ({

@@ -33,7 +33,16 @@ import { useAuth } from '../contexts/AuthContext'
 import SanctionsModal from './SanctionsModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
-import { PageHeader, SanctionsBadge, EmptyState, Badge, Spinner, Tabs, TableWrap } from './ui'
+import {
+  PageHeader,
+  SanctionsBadge,
+  EmptyState,
+  Badge,
+  Spinner,
+  Tabs,
+  TableWrap,
+  QuickLookButton
+} from './ui'
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
 import { asArray, ok } from '../utils/ipc'
@@ -1578,7 +1587,8 @@ export default function VesselManager({
                       </td>
                     )}
                     {visibleSet.has('actions') && (
-                      <td style={{ textAlign: 'right' }}>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <QuickLookButton type="vessel" id={v.id} />{' '}
                         <button
                           onClick={() => openFromList(v)}
                           className="btn-secondary"
