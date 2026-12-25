@@ -1105,9 +1105,28 @@ function createWindow(): void {
     }
   })
 
-  // Right-click context menu (Cut/Copy/Paste/Select All)
+  // Right-click context menu: corrections for a word underlined in red, then Cut/Copy/Paste
   mainWindow.webContents.on('context-menu', (_event, params) => {
+    const web = mainWindow.webContents
+    const word = params.isEditable ? params.misspelledWord : ''
+    const spelling: Electron.MenuItemConstructorOptions[] = word
+      ? [
+          ...(params.dictionarySuggestions.length
+            ? params.dictionarySuggestions.map((s) => ({
+                label: s,
+                click: () => web.replaceMisspelling(s)
+              }))
+            : [{ label: 'No suggestions', enabled: false }]),
+          { type: 'separator' },
+          {
+            label: `Add "${word}" to the dictionary`,
+            click: () => void web.session.addWordToSpellCheckerDictionary(word)
+          },
+          { type: 'separator' }
+        ]
+      : []
     const menu = Menu.buildFromTemplate([
+      ...spelling,
       { label: 'Cut', role: 'cut', enabled: params.editFlags.canCut },
       { label: 'Copy', role: 'copy', enabled: params.editFlags.canCopy },
       { label: 'Paste', role: 'paste', enabled: params.editFlags.canPaste },

@@ -396,6 +396,7 @@ Apart from `status` and the workflow step. SQL and rules in `src/main/mysql/quot
 - **Export date**: Always today (not quotation creation date)
 - **Filename**: `{subject} - {type} Quote {year} - {broker}` — 1 vessel=name, 2=Name1 & Name2, 2+ same fleet=fleet, 3+ same manager=manager, else first and others
 - **Draft export**: Users without `quotations:approve` get toast "Exporting as draft"; users with permission get Approve & Export modal
+- **Exported status only from Approved** (user 2026-12-25): `doExport` looks at the status, not the number. A revision keeps the real number (`...-R1`), so its draft export used to set `exported` and lock it. One locked that way (exported, still at the initial step) shows a banner with **Back to draft**
 - **TBA**: When no assureds defined, shows "TBA" as Registered Owners
 - **IACS first**: Dual-classed vessels show IACS classification first in all displays/exports
 - **Previous premium in red**: UPCC discount table shows "(previously USD X)" in red in DOCX

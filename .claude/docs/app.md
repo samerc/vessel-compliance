@@ -64,6 +64,9 @@ The first page (tab id still `dashboard`, menu label "Home"; `components/HomePag
 - **Settings hub** (AdminPanel = the Settings page): one place for every setting. The left list is grouped (`SETTINGS_GROUPS`: Quotations & policies, Vessels & documents, Compliance, Users & access, Files, System) with a search box (section names + `SECTION_KEYWORDS`). Quotation Settings, Policy Settings & Banks, User Management, Activity Log and Claude Requests open INSIDE it (`HUB_PAGES`, outside the read-only fieldset, each with its own permission); a dot marks sections shared with regular users. The sidebar shows Settings when the user has admin:settings, fileManager:view, quotations:settings, admin:users, admin:activityLog or api:review. Quotation and policy settings open only here (no Settings toggle on their pages since 2026-12-24). Banks are managed only in Policy Settings
 - **First-run tip**: one-time Home banner about Ctrl+K and Features (`localStorage tip_discover_u{userId}`)
 
+### Right-click Menu
+Spelling suggestions for a word underlined in red (Chromium's checker, `dictionarySuggestions`), "Add to the dictionary" (kept per PC), then Cut / Copy / Paste / Select All (`context-menu` in main/index.ts)
+
 ### Recent Items
 
 - **Table**: `user_recent_items` with UPSERT, max 20 per user

@@ -400,6 +400,18 @@ export default function QuotationEditor({
   const isApproved = q.status === 'approved' || q.status === 'exported' || q.status === 'converted'
   const canEdit = hasPermission('quotations:edit') && !isLockedByOther && stepCanEdit && !isApproved
 
+  /** Locked by a draft export before the 2026-12-25 fix: sent, but still at the first step */
+  const neverApproved = q.status === 'exported' && !!currentStep?.isInitial
+  const backToDraft = async (): Promise<void> => {
+    try {
+      ok(await window.api.updateQuotation(q.id, { status: 'draft' }))
+      setQ((prev) => ({ ...prev, status: 'draft' }))
+      showSuccess('Back to draft: you can edit it again')
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Could not set it back to draft')
+    }
+  }
+
   // The server fills a renewal's EMPTY previous premiums from the vessel's active policy when a
   // vessel is added or the quotation is switched to Renewal (fillRenewalPreviousPremiums): show
   // them, or the export prints a previous premium the Premium tab never showed (user 2026-12-15)
@@ -955,13 +967,9 @@ export default function QuotationEditor({
   ): Promise<void> => {
     const { exportQuotationToWord } = await import('../services/QuotationExportService')
     await exportQuotationToWord(quotation)
-    // Mark as exported if approved (a converted quotation stays converted)
-    if (
-      quotation.status !== 'converted' &&
-      quotation.status !== 'exported' &&
-      (quotation.status === 'approved' ||
-        (quotation.referenceNumber && !quotation.referenceNumber.startsWith('DRAFT-')))
-    ) {
+    // Mark as exported if approved. By the status, never by the number: a draft revision keeps
+    // the real number (user 2026-12-25: exporting one as a draft approved and locked it)
+    if (quotation.status === 'approved') {
       try {
         ok(await window.api.updateQuotation(quotation.id, { status: 'exported' }))
         setQ((prev) => ({ ...prev, status: 'exported' }))
@@ -1398,19 +1406,25 @@ export default function QuotationEditor({
                       ? 'This is an older revision (read-only). Switch to the latest revision to make changes.'
                       : 'This quotation is locked (read-only).'
               }
-            : isApproved
+            : neverApproved
               ? {
-                  tone: 'var(--success)',
-                  icon: <Shield size={16} />,
-                  text: 'This quotation is approved and read-only. To make changes, create a new revision from the Actions menu.'
+                  tone: 'var(--warning)',
+                  icon: <Lock size={16} />,
+                  text: 'This quotation was exported as a draft and locked by mistake. It was never approved.'
                 }
-              : !stepCanEdit
+              : isApproved
                 ? {
-                    tone: 'var(--info)',
-                    icon: <Lock size={16} />,
-                    text: `Editing is disabled at the "${currentStep?.name}" workflow step.`
+                    tone: 'var(--success)',
+                    icon: <Shield size={16} />,
+                    text: 'This quotation is approved and read-only. To make changes, create a new revision from the Actions menu.'
                   }
-                : null
+                : !stepCanEdit
+                  ? {
+                      tone: 'var(--info)',
+                      icon: <Lock size={16} />,
+                      text: `Editing is disabled at the "${currentStep?.name}" workflow step.`
+                    }
+                  : null
         if (!banner) return null
         return (
           <div
@@ -1431,6 +1445,11 @@ export default function QuotationEditor({
           >
             {banner.icon}
             {banner.text}
+            {neverApproved && !isLocked && !isLockedByOther && hasPermission('quotations:edit') && (
+              <button className="btn-secondary btn-sm" onClick={() => void backToDraft()}>
+                Back to draft
+              </button>
+            )}
           </div>
         )
       })()}
