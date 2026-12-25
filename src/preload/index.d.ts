@@ -1407,6 +1407,9 @@ export interface Api {
     >
   ) => Promise<string>
   updateVesselDynamicPolicy: (id: string, updates: Partial<VesselDynamicPolicy>) => Promise<void>
+  /** One policy filled in on a vessel, with the figures its cancellation needs */
+  getVesselPolicyForCancel: (id: string) => Promise<SalePolicy>
+  cancelVesselPolicy: (id: string, data: { effectiveDate: string; note: string }) => Promise<void>
   deleteVesselDynamicPolicy: (id: string) => Promise<void>
   setVesselDynamicPolicyValues: (
     policyId: string,

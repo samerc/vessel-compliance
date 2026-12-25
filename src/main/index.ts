@@ -6726,6 +6726,38 @@ app.whenReady().then(() => {
       return db.updateVesselDynamicPolicy(id, updates)
     }
   )
+  safeHandle('vessels:getPolicyForCancel', async (event, id: string) => {
+    await requirePermission(event, 'policies:manage')
+    const [policy] = await db.getVesselSalePolicies('', id)
+    if (!policy) throw new Error('The policy was not found')
+    return policy
+  })
+  safeHandle(
+    'vessels:cancelDynamicPolicy',
+    async (event, id: string, data: { effectiveDate: string; note: string }) => {
+      const user = await requirePermission(event, 'policies:manage')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data.effectiveDate || ''))
+        throw new Error('Enter the cancellation date')
+      const { vesselId, label } = await db.cancelVesselPolicyRecord(id, data.note)
+      db.addVesselAuditEntry(
+        vesselId,
+        'Policy Cancelled',
+        null,
+        `${label}: ${data.note}`,
+        user.username
+      ).catch(() => {})
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: 'UPDATE',
+        module: 'Policies',
+        entityType: 'policy',
+        entityId: id,
+        entityName: label,
+        details: `Cancelled effective ${data.effectiveDate}`
+      }).catch(() => {})
+    }
+  )
   safeHandle('vessels:deleteDynamicPolicy', async (event, id: string) => {
     const user = await requirePermission(event, 'policies:manage')
     const [polDelRows] = await db.pool!.query<RowDataPacket[]>(

@@ -1006,6 +1006,9 @@ const api: Api = {
   addVesselDynamicPolicy: (policy) => ipcRenderer.invoke('vessels:addDynamicPolicy', policy),
   updateVesselDynamicPolicy: (id: string, updates) =>
     ipcRenderer.invoke('vessels:updateDynamicPolicy', id, updates),
+  getVesselPolicyForCancel: (id: string) => ipcRenderer.invoke('vessels:getPolicyForCancel', id),
+  cancelVesselPolicy: (id: string, data) =>
+    ipcRenderer.invoke('vessels:cancelDynamicPolicy', id, data),
   deleteVesselDynamicPolicy: (id: string) => ipcRenderer.invoke('vessels:deleteDynamicPolicy', id),
   setVesselDynamicPolicyValues: (policyId: string, values) =>
     ipcRenderer.invoke('vessels:setDynamicPolicyValues', policyId, values),

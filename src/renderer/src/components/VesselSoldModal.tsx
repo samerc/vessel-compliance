@@ -8,24 +8,27 @@ import type {
   VesselAssured
 } from '../../../shared/types'
 import { Combobox, Field, Modal, DateInput } from './ui'
-import { StrMoneyInput } from './quotation-tabs/shared'
 import { OfacService } from '../services/OfacService'
 import { asArray } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { todayIso } from '../utils/policyAssureds'
 import { givenFromQuotation } from '../utils/givenFromQuotation'
-import type { GivenDiscount } from '../utils/premiumCalc'
 import {
   atTime,
-  calcCancellation,
-  nonRefundablePart,
   cancellationWhen,
   parseGivenText,
   reclaimSentence,
-  RECLAIM_BASIS_LABEL,
-  type CancellationResult,
-  type ReclaimBasis
+  type CancellationResult
 } from '../utils/cancellationCalc'
+import {
+  asField,
+  money,
+  returnFor,
+  returnNote,
+  type PolicyChoice,
+  type SaleAction
+} from '../utils/cancellationChoice'
+import ReturnPremium from './ReturnPremium'
 
 interface NewOwnerRow {
   key: string
@@ -41,50 +44,7 @@ const newRow = (role: string): NewOwnerRow => ({
   entityId: null
 })
 
-type SaleAction = 'advice' | 'quiet' | 'leave'
-interface DiscountField {
-  type: GivenDiscount['type']
-  value: string
-}
-interface PolicyChoice {
-  action: SaleAction
-  reclaim: boolean
-  reclaimBasis: ReclaimBasis
-  ncb: DiscountField
-  upcc: DiscountField
-  instalments: {
-    instalmentNumber: number
-    dueDate: string
-    premiumAmount?: number
-    isNonRefundable?: boolean
-  }[]
-  /** An exception: the non-refundable part is refunded too */
-  refundNR: boolean
-  /** Commission %, as typed (asked for when a broker policy has none) */
-  commission: string
-}
-
-/** The non-refundable part of a policy made in the app (none for one entered on the vessel) */
-const nrPartOf = (
-  p: SalePolicy,
-  c: PolicyChoice | undefined
-): ReturnType<typeof nonRefundablePart> =>
-  p.policyDocId && c
-    ? nonRefundablePart(
-        Number(p.premium) || 0,
-        c.instalments,
-        p.nonRefundableType,
-        p.nonRefundablePercent
-      )
-    : null
-
 const keyOf = (p: SalePolicy): string => p.vesselPolicyId || p.policyDocId || ''
-const asField = (d: GivenDiscount | null): DiscountField =>
-  d && d.value > 0 ? { type: d.type, value: String(d.value) } : { type: 'pct', value: '' }
-const asGiven = (d: DiscountField): GivenDiscount | null =>
-  parseFloat(d.value) > 0 ? { type: d.type, value: parseFloat(d.value) } : null
-const money = (n: number): string =>
-  n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /**
  * A sale in one step: date and time, new name, who ends, who comes on, and the vessel's active
@@ -191,21 +151,7 @@ export default function VesselSoldModal({
   const resultOf = (p: SalePolicy): CancellationResult | null => {
     const c = choices[keyOf(p)]
     if (!c) return null
-    return calcCancellation({
-      annualPremium: Number(p.premium) || 0,
-      inceptionDate: p.inceptionDate || '',
-      inceptionTime: p.inceptionTime,
-      expiryDate: p.expiryDate || '',
-      expiryTime: p.expiryTime,
-      cancelDate: date,
-      cancelTime: time,
-      commissionPct: parseFloat(c.commission) || 0,
-      reclaim: c.reclaim
-        ? { ncb: asGiven(c.ncb), upcc: asGiven(c.upcc), basis: c.reclaimBasis }
-        : null,
-      instalments: c.action === 'advice' ? c.instalments : [],
-      nonRefundable: c.refundNR ? null : nrPartOf(p, c)
-    })
+    return returnFor(p, c, date, time)
   }
 
   const filled = rows.filter((r) => r.text.trim() && r.role.trim())
@@ -272,19 +218,7 @@ export default function VesselSoldModal({
         const advice = c.action === 'advice' && !!p.policyDocId
         const note =
           `Cancelled ${formatDate(date)} ${time}: vessel sold.` +
-          (res
-            ? ` Return premium ${cur} ${money(res.returnPremium)} (${daysText(res.remainingDays)}/${daysText(res.totalDays)} days` +
-              (res.given
-                ? `, NCB/UPCC ${cur} ${money(res.reclaimed)} reclaimed` +
-                  (res.reclaimBasis === 'onRisk'
-                    ? ` for ${daysText(res.onRiskDays)} days on risk (of ${money(res.given.total)} given)`
-                    : '')
-                : '') +
-              ').' +
-              (parseFloat(c.commission) > 0
-                ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`
-                : '')
-            : ' No return premium worked out (premium or dates missing).') +
+          returnNote(res, c, cur) +
           (advice ? ' DA/CA issued.' : '')
         return {
           vesselPolicyId: p.vesselPolicyId,
@@ -480,9 +414,6 @@ export default function VesselSoldModal({
   )
 }
 
-/** Days with decimals from the hourly pro-rata: "365", "30.92" */
-const daysText = (d: number): string => (Number.isInteger(d) ? String(d) : d.toFixed(2))
-
 /** One active policy: its period and premium, what happens to it, and its return premium */
 function SalePolicyCard({
   policy: p,
@@ -500,7 +431,6 @@ function SalePolicyCard({
 }): React.JSX.Element {
   const cur = p.currency || 'USD'
   const label = p.policyNumber || 'No number'
-  const hasGiven = !!c && (parseFloat(c.ncb.value) > 0 || parseFloat(c.upcc.value) > 0)
   const ended = !!p.expiryDate && atTime(p.expiryDate, p.expiryTime) <= saleAt
   const at = (d: string | null, t: string | null, none: string): string =>
     d ? `${formatDate(d)} ${t || '12:00'}` : none
@@ -551,150 +481,7 @@ function SalePolicyCard({
       </div>
       {c && c.action !== 'leave' && (
         <div style={{ marginTop: '8px', fontSize: '0.84rem' }}>
-          {res ? (
-            <div>
-              {daysText(res.remainingDays)} of {daysText(res.totalDays)} days (to the hour): {cur}{' '}
-              {money(res.grossReturn)}
-              {res.given &&
-                ` less NCB/UPCC ${cur} ${money(res.reclaimed)}` +
-                  (res.reclaimBasis === 'onRisk'
-                    ? ` (${money(res.given.total)} x ${daysText(res.onRiskDays)}/${daysText(res.totalDays)} days on risk)`
-                    : '')}{' '}
-              ={' '}
-              <strong style={{ color: res.returnPremium <= 0 ? 'var(--danger)' : undefined }}>
-                return premium {cur} {money(res.returnPremium)}
-              </strong>
-              {res.returnCommission > 0 && (
-                <span style={{ color: 'var(--text-secondary)' }}>
-                  {' '}
-                  (commission {cur} {money(res.returnCommission)})
-                </span>
-              )}
-            </div>
-          ) : (
-            <div style={{ color: 'var(--danger)' }}>
-              The premium or the dates are missing: no return premium can be worked out
-              {c.action === 'quiet' ? ' (the policy is still set to cancelled)' : ''}
-            </div>
-          )}
-          {(p.viaBroker || Number(p.commissionPercent) > 0) && (
-            <div
-              style={{
-                display: 'flex',
-                gap: '6px',
-                alignItems: 'center',
-                marginTop: '6px',
-                flexWrap: 'wrap'
-              }}
-            >
-              <span>Commission{p.brokerName ? ` (${p.brokerName})` : ''}</span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={c.commission}
-                onChange={(e) => onChange({ commission: e.target.value })}
-                aria-label={`Commission % for ${label}`}
-                style={{ width: '80px' }}
-              />
-              <span>%</span>
-              {!(parseFloat(c.commission) > 0) &&
-                p.commissionRates.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    onClick={() => onChange({ commission: String(r) })}
-                  >
-                    {r}%
-                  </button>
-                ))}
-              {p.viaBroker && !(parseFloat(c.commission) > 0) && (
-                <span style={{ color: 'var(--danger)' }}>
-                  Through a broker: enter the commission for the credit advice
-                </span>
-              )}
-            </div>
-          )}
-          {nrPartOf(p, c) && (
-            <div style={{ marginTop: '6px' }}>
-              <div style={{ color: 'var(--text-secondary)' }}>
-                Non-refundable: {nrPartOf(p, c)!.label} ({cur} {money(nrPartOf(p, c)!.amount)})
-                {res && res.nonRefundableHeld > 0
-                  ? `: ${cur} ${money(res.nonRefundableHeld)} is not returned`
-                  : ''}
-              </div>
-              <label
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}
-              >
-                <input
-                  type="checkbox"
-                  checked={c.refundNR}
-                  onChange={(e) => onChange({ refundNR: e.target.checked })}
-                />
-                Refund the non-refundable part too (exception)
-              </label>
-            </div>
-          )}
-          {hasGiven && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
-              <input
-                type="checkbox"
-                checked={c.reclaim}
-                onChange={(e) => onChange({ reclaim: e.target.checked })}
-              />
-              Reclaim the NCB/UPCC given (taken off the return premium)
-            </label>
-          )}
-          {hasGiven && c.reclaim && (
-            <div className="segmented" style={{ marginTop: '6px' }}>
-              {(['onRisk', 'full'] as const).map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  className={c.reclaimBasis === b ? 'active' : ''}
-                  onClick={() => onChange({ reclaimBasis: b })}
-                >
-                  {RECLAIM_BASIS_LABEL[b]}
-                </button>
-              ))}
-            </div>
-          )}
-          {hasGiven && c.reclaim && (
-            <div style={{ display: 'flex', gap: '16px', marginTop: '6px', flexWrap: 'wrap' }}>
-              {(['ncb', 'upcc'] as const).map((k) => (
-                <div key={k} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                  <span style={{ width: '40px' }}>{k.toUpperCase()}</span>
-                  <select
-                    value={c[k].type}
-                    onChange={(e) =>
-                      onChange({ [k]: { ...c[k], type: e.target.value as GivenDiscount['type'] } })
-                    }
-                    aria-label={`${k.toUpperCase()} type`}
-                    style={{ width: '90px' }}
-                  >
-                    <option value="pct">%</option>
-                    <option value="amount">Amount</option>
-                  </select>
-                  {c[k].type === 'amount' ? (
-                    <StrMoneyInput
-                      value={c[k].value}
-                      onChange={(v) => onChange({ [k]: { ...c[k], value: v } })}
-                      aria-label={`${k.toUpperCase()} given`}
-                    />
-                  ) : (
-                    <input
-                      type="number"
-                      value={c[k].value}
-                      onChange={(e) => onChange({ [k]: { ...c[k], value: e.target.value } })}
-                      aria-label={`${k.toUpperCase()} given`}
-                      style={{ width: '90px' }}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+          <ReturnPremium policy={p} choice={c} result={res} onChange={onChange} />
         </div>
       )}
     </div>

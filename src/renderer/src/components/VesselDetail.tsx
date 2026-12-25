@@ -86,6 +86,7 @@ import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
+import CancelVesselPolicy from './CancelVesselPolicy'
 import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
@@ -4558,6 +4559,8 @@ function DynamicPoliciesView({
   } | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null)
+  /** Policy being cancelled in its window */
+  const [cancelPolicyId, setCancelPolicyId] = useState<string | null>(null)
 
   // Add/edit form state
   const [formTypeId, setFormTypeId] = useState('')
@@ -4644,7 +4647,11 @@ function DynamicPoliciesView({
   // The policy (Policies page) a record follows, if any
   const linkedOf = (p: VesselDynamicPolicy | undefined): VesselDynamicPolicy | null =>
     p && p.policyDocumentId && p.linkedPolicyStatus ? p : null
-  const editingLinked = linkedOf(dynamicPolicies.find((x) => x.id === editingPolicyId))
+  const editingPolicy = dynamicPolicies.find((x) => x.id === editingPolicyId)
+  const editingLinked = linkedOf(editingPolicy)
+  /** The form sets a running policy to Cancelled: its window opens once the rest is saved */
+  const formCancels =
+    !!editingPolicy && formStatus === 'cancelled' && editingPolicy.status !== 'cancelled'
   const isPeriodChar = (name?: string): boolean =>
     /inception|start|end|expir/i.test(name || '') && !/premium|amount/i.test(name || '')
   const periodOf = (p: VesselDynamicPolicy): { inc?: string; end?: string } => ({
@@ -4804,6 +4811,10 @@ function DynamicPoliciesView({
       showError(`${inverted.entityName}: the To date cannot be before the From date`)
       return
     }
+    if (formCancels && editingLinked?.linkedPolicyStatus === 'active') {
+      showError('This policy was made in the app: open it and cancel it on its page')
+      return
+    }
     try {
       const typeChars = characteristics.filter((c) => c.policyTypeId === formTypeId)
       if (editingPolicyId) {
@@ -4811,7 +4822,7 @@ function DynamicPoliciesView({
           await window.api.updateVesselDynamicPolicy(editingPolicyId, {
             policyNumber: formNumber,
             conditionId: formConditionId || undefined,
-            status: formStatus,
+            status: formCancels ? undefined : formStatus,
             currency: formCurrency,
             brokerEntityId: formBrokerId || undefined,
             customerEntityId: formBrokerId || undefined,
@@ -4840,7 +4851,8 @@ function DynamicPoliciesView({
         if (JSON.stringify(before) !== JSON.stringify(formAssureds))
           await window.api.setVesselPolicyAssureds(editingPolicyId, formAssureds)
         await saveAccepted(editingPolicyId)
-        showSuccess('Policy updated')
+        if (formCancels) setCancelPolicyId(editingPolicyId)
+        showSuccess(formCancels ? 'Changes saved' : 'Policy updated')
       } else {
         const newId = await window.api.addVesselDynamicPolicy({
           vesselId,
@@ -5424,6 +5436,18 @@ function DynamicPoliciesView({
                       >
                         <RefreshCcw size={14} /> Renew
                       </button>
+                      {p.status === 'active' &&
+                        linkedOf(p)?.linkedPolicyStatus !== 'active' &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() => setCancelPolicyId(p.id)}
+                            className="btn-secondary"
+                            title="Cancel the policy from a date, with or without its return premium"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            Cancel policy
+                          </button>
+                        )}
                       <button
                         onClick={() => handleDeletePolicy(p.id)}
                         style={{
@@ -5459,6 +5483,18 @@ function DynamicPoliciesView({
         </div>
       )}
 
+      {cancelPolicyId && (
+        <CancelVesselPolicy
+          policyId={cancelPolicyId}
+          vesselName={vesselName}
+          onClose={() => setCancelPolicyId(null)}
+          onDone={() => {
+            setCancelPolicyId(null)
+            onReload()
+          }}
+        />
+      )}
+
       {/* Add/Edit Modal */}
       {showAddModal && (
         <Modal
@@ -5481,7 +5517,9 @@ function DynamicPoliciesView({
                 </button>
               )}
               <button onClick={() => void handleSavePolicy()} className="btn-primary">
-                {editingPolicyId ? 'Update' : 'Add'} Policy
+                {formCancels
+                  ? 'Save and cancel policy'
+                  : `${editingPolicyId ? 'Update' : 'Add'} Policy`}
               </button>
             </>
           }
@@ -5536,6 +5574,11 @@ function DynamicPoliciesView({
                   <option value="cancelled">Cancelled</option>
                   <option value="inactive">Inactive</option>
                 </select>
+                {formCancels && (
+                  <span className="field-hint">
+                    The cancellation window opens after this: date, reason and return premium.
+                  </span>
+                )}
               </Field>
               <Field label="Currency">
                 <select value={formCurrency} onChange={(e) => setFormCurrency(e.target.value)}>

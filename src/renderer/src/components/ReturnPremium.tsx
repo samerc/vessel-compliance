@@ -1,0 +1,174 @@
+import type { SalePolicy } from '../../../shared/types'
+import { StrMoneyInput } from './quotation-tabs/shared'
+import type { GivenDiscount } from '../utils/premiumCalc'
+import { RECLAIM_BASIS_LABEL, type CancellationResult } from '../utils/cancellationCalc'
+import { daysText, money, nrPartOf, type PolicyChoice } from '../utils/cancellationChoice'
+
+/**
+ * The return premium of one policy being cancelled: the figures, the broker's commission, the
+ * non-refundable part and the NCB / UPCC to reclaim. Used by Vessel sold and Cancel policy.
+ */
+export default function ReturnPremium({
+  policy: p,
+  choice: c,
+  result: res,
+  commissionOptional = false,
+  onChange
+}: {
+  policy: SalePolicy
+  choice: PolicyChoice
+  result: CancellationResult | null
+  /** No credit advice goes out: a missing commission is not an error */
+  commissionOptional?: boolean
+  onChange: (change: Partial<PolicyChoice>) => void
+}): React.JSX.Element {
+  const cur = p.currency || 'USD'
+  const label = p.policyNumber || 'No number'
+  const hasGiven = parseFloat(c.ncb.value) > 0 || parseFloat(c.upcc.value) > 0
+  return (
+    <>
+      {res ? (
+        <div>
+          {daysText(res.remainingDays)} of {daysText(res.totalDays)} days (to the hour): {cur}{' '}
+          {money(res.grossReturn)}
+          {res.given &&
+            ` less NCB/UPCC ${cur} ${money(res.reclaimed)}` +
+              (res.reclaimBasis === 'onRisk'
+                ? ` (${money(res.given.total)} x ${daysText(res.onRiskDays)}/${daysText(res.totalDays)} days on risk)`
+                : '')}{' '}
+          ={' '}
+          <strong style={{ color: res.returnPremium <= 0 ? 'var(--danger)' : undefined }}>
+            return premium {cur} {money(res.returnPremium)}
+          </strong>
+          {res.returnCommission > 0 && (
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {' '}
+              (commission {cur} {money(res.returnCommission)})
+            </span>
+          )}
+        </div>
+      ) : (
+        <div style={{ color: 'var(--danger)' }}>
+          The premium or the dates are missing: no return premium can be worked out
+          {c.action === 'quiet' ? ' (the policy is still set to cancelled)' : ''}
+        </div>
+      )}
+      {(p.viaBroker || Number(p.commissionPercent) > 0) && (
+        <div
+          style={{
+            display: 'flex',
+            gap: '6px',
+            alignItems: 'center',
+            marginTop: '6px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span>Commission{p.brokerName ? ` (${p.brokerName})` : ''}</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={c.commission}
+            onChange={(e) => onChange({ commission: e.target.value })}
+            aria-label={`Commission % for ${label}`}
+            style={{ width: '80px' }}
+          />
+          <span>%</span>
+          {!(parseFloat(c.commission) > 0) &&
+            p.commissionRates.map((r) => (
+              <button
+                key={r}
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => onChange({ commission: String(r) })}
+              >
+                {r}%
+              </button>
+            ))}
+          {p.viaBroker && !commissionOptional && !(parseFloat(c.commission) > 0) && (
+            <span style={{ color: 'var(--danger)' }}>
+              Through a broker: enter the commission for the credit advice
+            </span>
+          )}
+        </div>
+      )}
+      {nrPartOf(p, c) && (
+        <div style={{ marginTop: '6px' }}>
+          <div style={{ color: 'var(--text-secondary)' }}>
+            Non-refundable: {nrPartOf(p, c)!.label} ({cur} {money(nrPartOf(p, c)!.amount)})
+            {res && res.nonRefundableHeld > 0
+              ? `: ${cur} ${money(res.nonRefundableHeld)} is not returned`
+              : ''}
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+            <input
+              type="checkbox"
+              checked={c.refundNR}
+              onChange={(e) => onChange({ refundNR: e.target.checked })}
+            />
+            Refund the non-refundable part too (exception)
+          </label>
+        </div>
+      )}
+      {hasGiven && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
+          <input
+            type="checkbox"
+            checked={c.reclaim}
+            onChange={(e) => onChange({ reclaim: e.target.checked })}
+          />
+          Reclaim the NCB/UPCC given (taken off the return premium)
+        </label>
+      )}
+      {hasGiven && c.reclaim && (
+        <div className="segmented" style={{ marginTop: '6px' }}>
+          {(['onRisk', 'full'] as const).map((b) => (
+            <button
+              key={b}
+              type="button"
+              className={c.reclaimBasis === b ? 'active' : ''}
+              onClick={() => onChange({ reclaimBasis: b })}
+            >
+              {RECLAIM_BASIS_LABEL[b]}
+            </button>
+          ))}
+        </div>
+      )}
+      {hasGiven && c.reclaim && (
+        <div style={{ display: 'flex', gap: '16px', marginTop: '6px', flexWrap: 'wrap' }}>
+          {(['ncb', 'upcc'] as const).map((k) => (
+            <div key={k} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <span style={{ width: '40px' }}>{k.toUpperCase()}</span>
+              <select
+                value={c[k].type}
+                onChange={(e) =>
+                  onChange({ [k]: { ...c[k], type: e.target.value as GivenDiscount['type'] } })
+                }
+                aria-label={`${k.toUpperCase()} type`}
+                style={{ width: '90px' }}
+              >
+                <option value="pct">%</option>
+                <option value="amount">Amount</option>
+              </select>
+              {c[k].type === 'amount' ? (
+                <StrMoneyInput
+                  value={c[k].value}
+                  onChange={(v) => onChange({ [k]: { ...c[k], value: v } })}
+                  aria-label={`${k.toUpperCase()} given`}
+                />
+              ) : (
+                <input
+                  type="number"
+                  value={c[k].value}
+                  onChange={(e) => onChange({ [k]: { ...c[k], value: e.target.value } })}
+                  aria-label={`${k.toUpperCase()} given`}
+                  style={{ width: '90px' }}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}

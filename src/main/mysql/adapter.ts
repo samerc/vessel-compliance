@@ -9723,8 +9723,9 @@ export class MySQLAdapter {
    * The vessel's active policies for Vessel sold: each row of the vessel's policies with its
    * dates / premium / NCB / UPCC, or the policy made in the app for it (its own dates, times,
    * premium, commission and quotation). A policy made in the app with no row is listed too.
+   * With `recordId`: that row alone, with its own figures only (Cancel policy on the vessel).
    */
-  async getVesselSalePolicies(vesselId: string): Promise<SalePolicy[]> {
+  async getVesselSalePolicies(vesselId: string, recordId?: string): Promise<SalePolicy[]> {
     if (!this.pool) return []
     const [vdp] = (await this.pool.query(
       `SELECT vdp.id, vdp.policy_type_id AS typeId, pt.code AS typeCode, pt.name AS typeName,
@@ -9733,9 +9734,9 @@ export class MySQLAdapter {
          FROM vessel_dynamic_policies vdp LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
          LEFT JOIN entities b ON b.id = vdp.broker_entity_id
          LEFT JOIN entities c ON c.id = vdp.customer_entity_id
-        WHERE vdp.vessel_id = ? AND vdp.status = 'active'
+        WHERE ${recordId ? 'vdp.id = ?' : "vdp.vessel_id = ? AND vdp.status = 'active'"}
         ORDER BY pt.order_index, vdp.created_at`,
-      [vesselId]
+      [recordId || vesselId]
     )) as [RowDataPacket[], unknown]
     const [vals] = vdp.length
       ? ((await this.pool.query(
@@ -9761,9 +9762,9 @@ export class MySQLAdapter {
          LEFT JOIN quotations q ON q.id = pd.quotation_id
          LEFT JOIN policy_types pt ON pt.id = q.quotation_type_id
          LEFT JOIN entities ce ON ce.id = q.customer_entity_id
-        WHERE pd.vessel_id = ? AND pd.status = 'active'
+        WHERE pd.vessel_id = ? AND pd.status = 'active' AND ? IS NULL
         ORDER BY pd.created_at DESC`,
-      [vesselId]
+      [vesselId, recordId || null]
     )) as [RowDataPacket[], unknown]
     // The commission rates set for each cover (Policy Settings), offered when one is missing
     const [rates] = (await this.pool.query(
@@ -9846,6 +9847,36 @@ export class MySQLAdapter {
         commissionRates: ratesOf(d.typeId)
       })
     return out
+  }
+
+  /** A policy filled in by hand, set to cancelled with a line in its notes */
+  async cancelVesselPolicyRecord(
+    id: string,
+    note: string
+  ): Promise<{ vesselId: string; label: string }> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const [rows] = (await this.pool.query(
+      `SELECT vdp.vessel_id AS vesselId, vdp.status, vdp.policy_number AS number, pt.name AS typeName,
+              pd.status AS docStatus
+         FROM vessel_dynamic_policies vdp
+         LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
+         LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id
+        WHERE vdp.id = ?`,
+      [id]
+    )) as [RowDataPacket[], unknown]
+    const p = rows[0]
+    if (!p) throw new Error('The policy was not found')
+    // Its endorsement, advices and blue cards are made by the policy's own Cancel Policy
+    if (p.docStatus === 'active')
+      throw new Error('This policy was made in the app: open it and cancel it on its page')
+    const [res] = (await this.pool.execute(
+      `UPDATE vessel_dynamic_policies
+          SET status = 'cancelled', notes = CONCAT_WS('\n', NULLIF(notes, ''), ?)
+        WHERE id = ? AND status <> 'cancelled'`,
+      [note, id]
+    )) as [ResultSetHeader, unknown]
+    if (!res.affectedRows) throw new Error('This policy is already cancelled')
+    return { vesselId: p.vesselId, label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim() }
   }
 
   /** Cancels one policy for a sale: with its endorsement and DA / CA, or only its status */
