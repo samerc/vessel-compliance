@@ -12,6 +12,7 @@ import type {
 import { usePolicyStatus } from '../utils/usePolicyStatus'
 import { asArray, ok } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
+import { startTrail, type TrailItem } from '../utils/recordTrail'
 import { vesselDocIssues, type VesselDocIssues } from '../utils/vesselDocCompliance'
 import { LostQuotationModal } from './QuotationOutcome'
 import { SegmentedControl } from './ui'
@@ -326,11 +327,24 @@ export default function HomePage({
   const show = scope || (mine.length ? 'mine' : 'all')
   const waiting = show === 'mine' ? mine : groups.waiting
 
-  const open = (item: HomeTodoItem): void => {
+  const recordOf = (item: HomeTodoItem): TrailItem | null => {
     const list = item.quotations || []
-    if (list.length === 1) onOpenQuotation(list[0].id)
-    else if (item.vesselId)
-      onOpenVessel(item.vesselId, list.length ? 'quotations' : KIND[item.kind].section)
+    if (list.length === 1) return { type: 'quotation', id: list[0].id }
+    if (!item.vesselId) return null
+    const section = list.length ? 'quotations' : KIND[item.kind].section
+    return { type: 'vessel', id: item.vesselId, section }
+  }
+  const open = (item: HomeTodoItem): void => {
+    const record = recordOf(item)
+    if (!record) return
+    const list = [groups.late, groups.week, groups.later, waiting].find((g) => g.includes(item))
+    startTrail(
+      (list || []).flatMap((i) => recordOf(i) || []),
+      record,
+      { back: 'dashboard' }
+    )
+    if (record.type === 'quotation') onOpenQuotation(record.id)
+    else onOpenVessel(record.id, record.section as VesselSection)
   }
   const group = { today, onOpen: open }
   const lose = canLose

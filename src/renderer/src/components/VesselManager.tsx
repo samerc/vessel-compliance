@@ -37,6 +37,7 @@ import { PageHeader, SanctionsBadge, EmptyState, Badge, Spinner, Tabs, TableWrap
 import { vesselDocCounts, type VesselDocCounts } from '../utils/vesselDocCompliance'
 
 import { asArray, ok } from '../utils/ipc'
+import { startTrail, type VesselTab } from '../utils/recordTrail'
 import { confirmDialog } from './DialogHost'
 import { useRequestedSubTab, type SubTabProps } from '../utils/useRequestedSubTab'
 import AddVesselForm from './AddVesselForm'
@@ -78,8 +79,7 @@ export default function VesselManager({
   subTabNonce
 }: SubTabProps & {
   initialVesselId?: string | null
-  initialVesselSection?:
-    'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | 'quotations'
+  initialVesselSection?: VesselTab
   /** With initialVesselSection 'surveys': the survey to open */
   initialSurveyId?: string | null
   /** With initialVesselSection 'policies': the policy to show */
@@ -189,9 +189,7 @@ export default function VesselManager({
   const visibleSet = new Set(visibleColumns)
 
   // Section and back-navigation tracking for external navigation
-  const [appliedSection, setAppliedSection] = useState<
-    'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | 'quotations' | undefined
-  >(undefined)
+  const [appliedSection, setAppliedSection] = useState<VesselTab | undefined>(undefined)
   const [navigatedExternally, setNavigatedExternally] = useState(false)
 
   // Sanctions checking state
@@ -574,6 +572,17 @@ export default function VesselManager({
       onConfirmMatch={handleConfirmMatch}
     />
   )
+
+  // A row of the list: its page can go to the next one
+  const openFromList = (v: Vessel, section?: 'documents'): void => {
+    startTrail(
+      vessels.map((x) => ({ type: 'vessel', id: x.id })),
+      { type: 'vessel', id: v.id },
+      { partial: total > vessels.length }
+    )
+    if (section) setAppliedSection(section)
+    setSelectedVessel(v)
+  }
 
   if (selectedVessel) {
     const handleBack =
@@ -1275,7 +1284,7 @@ export default function VesselManager({
                           </div>
                           <span
                             onClick={() => {
-                              setSelectedVessel(v)
+                              openFromList(v)
                             }}
                             style={{
                               fontWeight: '600',
@@ -1338,8 +1347,7 @@ export default function VesselManager({
                               type="button"
                               title="Open the vessel's documents"
                               onClick={() => {
-                                setAppliedSection('documents')
-                                setSelectedVessel(v)
+                                openFromList(v, 'documents')
                               }}
                               style={{
                                 display: 'inline-flex',
@@ -1572,9 +1580,7 @@ export default function VesselManager({
                     {visibleSet.has('actions') && (
                       <td style={{ textAlign: 'right' }}>
                         <button
-                          onClick={() => {
-                            setSelectedVessel(v)
-                          }}
+                          onClick={() => openFromList(v)}
                           className="btn-secondary"
                           style={{
                             padding: '6px 8px',

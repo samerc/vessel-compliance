@@ -202,6 +202,32 @@ kbd,
   background: rgba(var(--accent-primary-rgb), 0.1);
 }
 
+/* Previous / next record of the list it was opened from (ui/RecordNav) */
+.record-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.record-nav button {
+  display: inline-flex;
+  padding: 6px;
+  border: 1px solid var(--glass-border-color);
+  border-radius: 8px;
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.record-nav button:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.record-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 /* A value that becomes a field when clicked (ui/InlineEdit) */
 .inline-edit {
   min-width: 3em;

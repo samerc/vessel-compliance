@@ -88,7 +88,7 @@ import { ok, asArray } from '../utils/ipc'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
-import { Modal, Field, Tabs, DateInput } from './ui'
+import { Modal, Field, Tabs, DateInput, RecordNav } from './ui'
 import RenewDialog from './RenewDialog'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
@@ -2061,6 +2061,7 @@ export default function PolicyDetail({
         >
           <ArrowLeft size={18} />
         </button>
+        <RecordNav type="policy" id={policyId} />
         <div style={{ flex: '1 1 360px', minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
             <h1

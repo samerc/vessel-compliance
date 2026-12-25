@@ -12,6 +12,7 @@ import {
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatDate } from '../utils/dateUtils'
+import { startTrail, type TrailItem } from '../utils/recordTrail'
 import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
@@ -102,6 +103,11 @@ function SortIcon({
     <ChevronDown size={12} style={{ marginLeft: '2px' }} />
   )
 }
+
+const trailItem = (p: PolicyListItem): TrailItem =>
+  p.app
+    ? { type: 'policy', id: p.id }
+    : { type: 'vessel', id: p.vesselId, recordId: p.id, section: 'policies' }
 
 // The list's search, filters, sort and page, kept while a policy is open (the list unmounts) so
 // Back returns to the same view; for this app session only
@@ -554,7 +560,11 @@ export default function PolicyList({
                     key={p.id}
                     className="clickable"
                     title={p.app ? undefined : 'Opens the Policies tab of the vessel'}
-                    onClick={() => (p.app ? onSelectPolicy(p.id) : onOpenVessel(p.vesselId, p.id))}
+                    onClick={() => {
+                      startTrail(sorted.map(trailItem), trailItem(p), { back: 'policies-list' })
+                      if (p.app) onSelectPolicy(p.id)
+                      else onOpenVessel(p.vesselId, p.id)
+                    }}
                   >
                     {visibleSet.has('policyNo') && (
                       <td

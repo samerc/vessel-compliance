@@ -56,6 +56,7 @@ import WhatsNewModal from './components/WhatsNewModal'
 import GlobalSearch from './components/GlobalSearch'
 import { PageHeader, Field } from './components/ui'
 import { ACCENT_PRESETS, DEFAULT_ACCENT } from './utils/accent'
+import { clearTrail, moveTrail, type VesselTab } from './utils/recordTrail'
 import { leaveThen } from './utils/useUnsavedGuard'
 import { PAGE_HELP_EVENT } from './utils/pageHelp'
 import { useToast } from './contexts/ToastContext'
@@ -105,9 +106,9 @@ function App(): React.JSX.Element {
   const { isAuthenticated, isAdmin, logout, user, hasPermission } = useAuth()
   const { isLight, setThemeTo, accent, setAccent } = useTheme()
   const [navigateToVesselId, setNavigateToVesselId] = useState<string | null>(null)
-  const [navigateToVesselSection, setNavigateToVesselSection] = useState<
-    'documents' | 'assureds' | 'surveys' | 'policies' | 'timeline' | 'quotations' | undefined
-  >(undefined)
+  const [navigateToVesselSection, setNavigateToVesselSection] = useState<VesselTab | undefined>(
+    undefined
+  )
   const [navigateBackTab, setNavigateBackTab] = useState<AppTab | undefined>(undefined)
   // A survey to open on the vessel's Surveys tab (from the survey list)
   const [navigateToSurveyId, setNavigateToSurveyId] = useState<string | null>(null)
@@ -291,6 +292,7 @@ function App(): React.JSX.Element {
 
   const handleSearchNavigate = useCallback((type: string, id: string) => {
     leaveThen(() => {
+      clearTrail()
       if (type === 'vessel') {
         setNavigateToVesselId(id)
         setNavigateToVesselSection(undefined)
@@ -438,6 +440,7 @@ function App(): React.JSX.Element {
   const openRecentItem = (item: RecentItem): void => leaveThen(() => openRecentNow(item))
 
   const openRecentNow = (item: RecentItem): void => {
+    clearTrail()
     if (item.itemType === 'vessel') {
       setNavigateToVesselId(item.itemId)
       setNavigateToVesselSection(undefined)
@@ -606,6 +609,7 @@ function App(): React.JSX.Element {
   const onOpenRecord = useEffectEvent((type: string, id: string): void => {
     if (type === 'vessel') {
       leaveThen(() => {
+        clearTrail()
         setNavigateToVesselId(id)
         setNavigateToVesselSection(undefined)
         setNavigateBackTab(activeTab !== 'vessels' ? activeTab : undefined)
@@ -628,10 +632,35 @@ function App(): React.JSX.Element {
       })
     }
   })
+  // Previous / Next on a record page: the entry of the list it was opened from
+  const onTrailStep = useEffectEvent((index: number, section?: VesselTab): void => {
+    leaveThen(() => {
+      const item = moveTrail(index)
+      if (!item) return
+      if (item.type === 'vessel') {
+        setNavigateToPolicyId(item.recordId || null)
+        setNavigateToSurveyId(null)
+        setNavigateToVesselSection(section || item.section)
+        setNavigateToVesselId(item.id)
+        setNavigateBackTab(item.back as AppTab | undefined)
+        setActiveTab('vessels')
+      } else if (item.type === 'quotation') {
+        setQuotationPolicyContext(null)
+        setInitialQuotationId(item.id)
+        setActiveTab('quotations')
+      } else {
+        setSelectedPolicyId(item.id)
+        setActiveTab('policy-detail')
+      }
+    })
+  })
   useEffect(() => {
     const handler = (e: Event): void => {
-      const d = (e as CustomEvent<{ type: string; id: string }>).detail
-      if (d?.id) onOpenRecord(d.type, d.id)
+      const d = (
+        e as CustomEvent<{ type: string; id: string; section?: VesselTab; trail?: number }>
+      ).detail
+      if (d?.trail !== undefined) onTrailStep(d.trail, d.section)
+      else if (d?.id) onOpenRecord(d.type, d.id)
     }
     window.addEventListener('app-open-record', handler)
     return () => window.removeEventListener('app-open-record', handler)

@@ -6,6 +6,7 @@ import { Badge, EmptyState, Spinner, TableWrap } from './ui'
 import { useAuth } from '../contexts/AuthContext'
 import { asArray } from '../utils/ipc'
 import { usePolicyStatus } from '../utils/usePolicyStatus'
+import { startTrail, type TrailItem } from '../utils/recordTrail'
 import { formatDateOrDash } from '../utils/dateUtils'
 
 const daysAgo = (d: string): number => {
@@ -186,7 +187,15 @@ export default function ExpiredPolicies({
                 </td>
                 <td>
                   <button
-                    onClick={() => onNavigateToVessel?.(r.vesselId)}
+                    onClick={() => {
+                      const item = (x: PolicyExpiryRow): TrailItem => ({
+                        type: 'vessel',
+                        id: x.vesselId,
+                        section: 'policies'
+                      })
+                      startTrail(rows.map(item), item(r), { back: 'renewals' })
+                      onNavigateToVessel?.(r.vesselId)
+                    }}
                     className="btn-secondary btn-sm"
                   >
                     <Eye size={13} /> View

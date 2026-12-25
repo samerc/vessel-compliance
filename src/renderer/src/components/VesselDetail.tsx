@@ -103,6 +103,7 @@ import {
   DateInput,
   TableWrap,
   CopyButton,
+  RecordNav,
   InlineEdit,
   type InlineValue
 } from './ui'
@@ -1434,13 +1435,16 @@ export default function VesselDetail({
 
   return (
     <div className="fade-in">
-      <button
-        onClick={() => leaveThen(onBack)}
-        className="btn-secondary"
-        style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}
-      >
-        <ArrowLeft size={18} /> {backLabel}
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '16px' }}>
+        <button
+          onClick={() => leaveThen(onBack)}
+          className="btn-secondary"
+          style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+        >
+          <ArrowLeft size={18} /> {backLabel}
+        </button>
+        <RecordNav type="vessel" id={vessel.id} section={detailView} />
+      </div>
 
       {/* Record header: name, key facts, actions, then one tile per related area */}
       <header

@@ -82,7 +82,7 @@ import {
   clearMasterDataCache,
   masterData
 } from './quotation-tabs/masterDataCache'
-import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox, DateInput } from './ui'
+import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox, DateInput, RecordNav } from './ui'
 import { ScreeningBadge } from './ScreeningPanel'
 import { ReadOnlyContext } from '../contexts/ReadOnlyContext'
 import { ok, asArray } from '../utils/ipc'
@@ -1485,6 +1485,7 @@ export default function QuotationEditor({
               fontWeight: 700
             }}
           />
+          <RecordNav type="quotation" id={q.id} />
           {/* Every save of the editor and its tabs: Saving... / Saved / Last change not saved */}
           {canEdit && !isLocked && <SaveStatus />}
           {/* Premium at a glance (quotation level; alternatives / vessels are on the Premium tab) */}

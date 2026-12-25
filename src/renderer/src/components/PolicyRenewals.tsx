@@ -20,6 +20,7 @@ import {
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
+import { startTrail, type TrailItem } from '../utils/recordTrail'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { confirmDialog } from './DialogHost'
@@ -544,6 +545,28 @@ export default function PolicyRenewals({
     return sorted
   }, [renewals, sortField, sortDir, search, policyTypeFilter, policyTypes])
 
+  // The vessels in the order shown: by month when several are, then by fleet when grouped
+  const openVessel = (vesselId: string): void => {
+    const months = [...new Set(sortedRenewals.map((r) => r._monthLabel || ''))]
+    const fleet = (r: RenewalRow): string => (groupByFleet && r.fleetName) || ''
+    const order = sortedRenewals
+      .map((r, i) => ({ r, i, m: months.indexOf(r._monthLabel || '') }))
+      .sort(
+        (a, b) =>
+          a.m - b.m ||
+          Number(!fleet(a.r)) - Number(!fleet(b.r)) ||
+          fleet(a.r).localeCompare(fleet(b.r)) ||
+          a.i - b.i
+      )
+    const item = (id: string): TrailItem => ({ type: 'vessel', id, section: 'policies' })
+    startTrail(
+      order.map((x) => item(x.r.vesselId)),
+      item(vesselId),
+      { back: 'renewals' }
+    )
+    onNavigateToVessel?.(vesselId)
+  }
+
   const groupedRenewals = useMemo(() => {
     if (!groupByFleet) return null
     const groups = new Map<string, RenewalRow[]>()
@@ -1026,7 +1049,7 @@ export default function PolicyRenewals({
             )}
             {/* View */}
             <button
-              onClick={() => onNavigateToVessel?.(r.vesselId)}
+              onClick={() => openVessel(r.vesselId)}
               style={{
                 padding: '6px 9px',
                 background: 'transparent',

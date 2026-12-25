@@ -45,6 +45,7 @@ import ConfirmationModal from './ConfirmationModal'
 import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { ok, isIpcError } from '../utils/ipc'
+import { startTrail } from '../utils/recordTrail'
 import { confirmDialog } from './DialogHost'
 import { Badge, EmptyState, Modal, TypeChip, TableWrap } from './ui'
 import type { BadgeTone } from './ui'
@@ -827,6 +828,15 @@ export default function QuotationList({
             showError(`This quotation is locked by ${q.lockedByName || 'another user'}`)
             return
           }
+          // In the order shown, grouped or not; those locked by someone else do not open
+          const shown = groupedRows ? groupedRows.flatMap(([, rows]) => rows) : data.rows
+          startTrail(
+            shown
+              .filter((r) => !r.lockedBy || r.lockedBy === user?.id)
+              .map((r) => ({ type: 'quotation', id: r.id })),
+            { type: 'quotation', id: q.id },
+            { partial: data.total > data.rows.length }
+          )
           onOpenQuotation(asQuotation(q))
         }}
       >
