@@ -133,6 +133,40 @@ function SentDate({
   )
 }
 
+/** Under the quotation's date once the policy is sent; the status fills it. A row without it
+ *  (before 2026-12-25, or cleared) gets a link instead of an empty field */
+function PolicySentDate({
+  row,
+  onSave
+}: {
+  row: RenewalRow
+  onSave: (date: string) => Promise<void>
+}): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  if (!row.policySentDate && !open)
+    return /^policy sent/i.test(row.renewalStatusName || '') ? (
+      <button
+        className="btn-link"
+        style={{ display: 'block', marginTop: '4px', fontSize: '0.75rem' }}
+        onClick={() => setOpen(true)}
+      >
+        Add policy date
+      </button>
+    ) : null
+  return (
+    <label style={{ display: 'block', marginTop: '6px' }}>
+      <span className="muted" style={{ fontSize: '0.75rem' }}>
+        Policy sent
+      </span>
+      <SentDate
+        label={`Policy sent, ${row.vesselName}`}
+        value={row.policySentDate}
+        onSave={onSave}
+      />
+    </label>
+  )
+}
+
 export default function PolicyRenewals({
   onNavigateToVessel,
   onCreateRenewalQuotation
@@ -923,19 +957,7 @@ export default function PolicyRenewals({
             value={r.quotationSentDate}
             onSave={(d) => handleSetSentDate(r.id, 'quotationSentDate', d)}
           />
-          {/* Filled by the status Policy sent */}
-          {r.policySentDate && (
-            <label style={{ display: 'block', marginTop: '6px' }}>
-              <span className="muted" style={{ fontSize: '0.75rem' }}>
-                Policy sent
-              </span>
-              <SentDate
-                label={`Policy sent, ${r.vesselName}`}
-                value={r.policySentDate}
-                onSave={(d) => handleSetSentDate(r.id, 'policySentDate', d)}
-              />
-            </label>
-          )}
+          <PolicySentDate row={r} onSave={(d) => handleSetSentDate(r.id, 'policySentDate', d)} />
           {/* The renewal already in progress (or the policy that renewed it) */}
           {(r.renewedByPolicyNumber || r.renewalQuotationRef) && (
             <button

@@ -9446,7 +9446,7 @@ app.whenReady().then(() => {
       const which = `Quotation${quotationRef ? ` ${quotationRef}` : ''}${subject ? ` (${subject})` : ''}`
       const movedTitle =
         toStepName.toLowerCase() === 'under review'
-          ? `${which}: ${who} asks for your approval`
+          ? `${which}: ${who} asks for approval`
           : `${which} moved to ${toStepName} by ${who}`
       // One notification per person: approvers, then the groups subscribed to workflow moves,
       // then (for a move that needs approval rights) the approval groups not told yet

@@ -175,6 +175,7 @@ export async function quotationsTodo(pool: Pool, userId: string): Promise<HomeTo
     )
   ])
   return rows
+    .filter((r) => !sent.get(r.id)?.policySent)
     .map((r): HomeTodoItem => ({
       key: `quotation:${r.id}`,
       kind: 'quotation',

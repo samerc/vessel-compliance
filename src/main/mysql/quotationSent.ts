@@ -30,7 +30,9 @@ export interface QuotationSent {
   markedOn: string | null
   /** yyyy-mm-dd: when it went out, as far as known (marked, first export, approval, its date) */
   outOn: string | null
-  /** yyyy-mm-dd: the last day it is open, once exported */
+  /** The office marked the renewal of every vessel as "Policy sent": the client has answered */
+  policySent: boolean
+  /** yyyy-mm-dd: the last day it is open, once exported and until the policy is sent */
   validUntil: string | null
 }
 
@@ -42,6 +44,8 @@ export async function quotationSent(
   if (!ids.length) return out
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT x.id, COUNT(vdp.id) AS renewals,
+            COUNT(DISTINCT qv.id) > 0 AND COUNT(DISTINCT qv.id) =
+              COUNT(DISTINCT IF(rst.name LIKE 'policy sent%', qv.id, NULL)) AS policySent,
             DATE_FORMAT(MAX(IF(rst.name LIKE '%sent%' AND vdp.quotation_sent_date >= x.since,
                                vdp.quotation_sent_date, NULL)), '%Y-%m-%d') AS markedOn,
             DATE_FORMAT(COALESCE(
@@ -63,7 +67,8 @@ export async function quotationSent(
       renewal: Number(r.renewals) > 0,
       markedOn: r.markedOn,
       outOn: r.outOn,
-      validUntil: r.validUntil
+      policySent: Boolean(Number(r.policySent)),
+      validUntil: Number(r.policySent) ? null : r.validUntil
     })
   return out
 }
