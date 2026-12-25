@@ -206,14 +206,17 @@ async function checkVesselEdit(
     const error = (message: string): void => {
       r.errors.push({ field, message })
     }
-    let from = text(c.from)
+    const from = text(c.from)
     let to = text(c.to)
     const now = current[name]
+    // Free text is compared exactly for the new value: correcting capitals only is a change
     let is: (v: string) => boolean = (v) => same(v, now)
+    let isNew: ((v: string) => boolean) | null = ['registryNumber', 'callSign'].includes(name)
+      ? (v) => v === text(now)
+      : null
     if (name === 'name') {
-      from = from.toUpperCase()
       to = to.toUpperCase()
-      is = (v) => v === now
+      isNew = (v) => v === now
     } else if (name === 'imoNumber') is = (v) => normalizeImo(v) === normalizeImo(now)
     else if (name === 'flag' || name === 'vesselType') {
       const id = (v: string): string | undefined => {
@@ -233,7 +236,7 @@ async function checkVesselEdit(
     } else if (name === 'builtYear' || name === 'grossTonnage')
       is = (v) => (v && now ? Number(v) === Number(now) : v === now)
 
-    if (!pendingChange(r, name, label, now, is(from), is(to))) continue
+    if (!pendingChange(r, name, label, now, is(from), (isNew || is)(to))) continue
     count++
     r.changes.push(line(label, now, to))
 
@@ -316,7 +319,21 @@ async function checkVesselEdit(
         message: 'A new vessel with this number is waiting for approval'
       })
   }
-  if (numberChanged && all.some((x) => x.status === 'pending' && x.id !== selfId))
+  const oldImo = normalizeImo(current.imoNumber)
+  const usesOld = (o: Obj): boolean => {
+    const imo = normalizeImo(String(o.imo ?? o.imoNumber ?? ''))
+    return (
+      (!!oldImo && imo === oldImo) ||
+      (!!current.registryNumber &&
+        (same(o.registryNumber, current.registryNumber) || same(o.imo, current.registryNumber)))
+    )
+  }
+  const stranded = all.some((x) => {
+    if (x.status !== 'pending' || !['survey', 'policy', 'file'].includes(x.kind)) return false
+    const p = JSON.parse(x.payload) as Obj
+    return x.kind === 'survey' ? ((p.surveys as Obj[]) || []).some(usesOld) : usesOld(p)
+  })
+  if (numberChanged && stranded)
     r.warnings.push('Requests still waiting under the old number will no longer find the vessel')
 
   if (['name', 'flagStateId', 'classificationSociety'].some((k) => k in updates)) {
@@ -406,7 +423,9 @@ async function checkSurveyEdit(
       surveyorId = known?.id || ''
       shown = known?.companyName || to
     }
-    const isTo = same(shown, now)
+    const isTo = ['place', 'line', 'reference'].includes(name)
+      ? shown === text(now)
+      : same(shown, now)
     if (!pendingChange(r, name, title, now, same(from, now), isTo)) continue
     count++
 

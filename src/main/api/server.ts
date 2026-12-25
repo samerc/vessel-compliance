@@ -265,22 +265,33 @@ async function withdraw(res: ServerResponse, key: string, dryRun: boolean): Prom
     const sent = await db.getApiRequestByKey(key)
     if (!sent) return fail(res, 404, 'Nothing was sent with this key')
     const answer = { id: sent.id, status: 'withdrawn' }
-    if (sent.status === 'withdrawn') return reply(res, 200, { ...answer, repeated: true })
-    const late = 'It can no longer be withdrawn: it was decided or is being approved'
-    if (sent.status !== 'pending') return fail(res, 409, late)
-    if (dryRun) return reply(res, 200, { dryRun: true, id: sent.id, summary: sent.summary })
-    if (!(await db.withdrawApiRequest(sent.id))) return fail(res, 409, late)
-    if (sent.kind === 'file') {
+    const removeHeld = (): void => {
+      if (sent.kind !== 'file') return
       try {
         const held = String((JSON.parse(sent.payload) as FilePayload).held)
         const { sharedFolder } = readConfig()
         // Only from the holding folder this server writes to
-        if (sharedFolder && dirname(resolve(held)) === resolve(sharedFolder, HOLDING_FOLDER))
+        if (
+          sharedFolder &&
+          dirname(resolve(held)) === resolve(sharedFolder, HOLDING_FOLDER) &&
+          existsSync(held)
+        )
           unlinkSync(held)
       } catch (err) {
         console.error('Held file not removed:', (err as NodeJS.ErrnoException).code)
       }
     }
+    if (sent.status === 'withdrawn') {
+      // Also one that became withdrawn after an approval of it failed
+      if (!dryRun) removeHeld()
+      return reply(res, 200, { ...answer, repeated: true })
+    }
+    const late =
+      'It can no longer be withdrawn: it was decided or is being approved (see GET /v1/requests/{key})'
+    if (sent.status !== 'pending') return fail(res, 409, late)
+    if (dryRun) return reply(res, 200, { dryRun: true, id: sent.id, summary: sent.summary })
+    if (!(await db.withdrawApiRequest(sent.id))) return fail(res, 409, late)
+    removeHeld()
     reply(res, 200, answer)
   })
 }
