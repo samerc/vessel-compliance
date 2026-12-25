@@ -26,6 +26,44 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'home-and-approvals',
+    date: '2026-12-25',
+    items: [
+      {
+        tag: 'New',
+        text: 'Home is now your to-do list: policies to renew, quotations without an answer, signed policies to file, documents to get and surveys that are due. A line leaves by itself when the work is done.',
+        featureId: 'dashboard'
+      },
+      {
+        tag: 'New',
+        text: 'Quotations are Accepted by themselves when the policy is scanned or added, or marked as Lost with a note. The list shows until when each one is valid, with a tab for those about to end.',
+        featureId: 'quotations'
+      },
+      {
+        tag: 'New',
+        text: 'Edit an approved quotation that was not sent yet: it keeps its number, no revision needed. Before approving again you see what changed. Whoever cannot approve has Send for approval.'
+      },
+      {
+        tag: 'New',
+        text: 'Renewals keeps the date the quotation was sent and the date the policy was sent. Choosing the status fills its date.',
+        featureId: 'renewals'
+      },
+      {
+        tag: 'New',
+        text: 'The vessel page shows covers, documents and surveys at a glance under the name. Click a premium, date or number of a policy to change it, and the copy button to copy it.'
+      },
+      {
+        tag: 'New',
+        text: 'Faster everywhere: Quick look opens a side panel without leaving the list, Previous and Next go through the list you came from, Undo appears after a delete or a status change, and a right click on a misspelled word suggests corrections.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Policies, scans and documents go to the folder of the year the policy starts. Near a renewal the app asks which year. Folders, on the vessel page, shows and changes the folders.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'report-builder',
     date: '2026-12-24',
     items: [
