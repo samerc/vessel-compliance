@@ -9906,7 +9906,8 @@ export class MySQLAdapter {
     if (!this.pool) throw new Error('DB Not connected')
     const same = (a: unknown, b: unknown): boolean => String(a ?? '') === String(b ?? '')
     const changed = 'Changed meanwhile: open the policy again to see its current value'
-    return this.inTransaction(async (conn) => {
+    let done = { vesselId: '', policy: '', label: 'Policy number' }
+    await this.inTransaction(async (conn) => {
       const [[p]] = await conn.query<RowDataPacket[]>(
         `SELECT vdp.vessel_id AS vesselId, vdp.policy_number AS number, pt.name AS typeName,
                 pd.id AS docId
@@ -9926,7 +9927,8 @@ export class MySQLAdapter {
           String(to ?? '').trim() || null,
           id
         ])
-        return { vesselId: p.vesselId, policy, label: 'Policy number' }
+        done = { vesselId: p.vesselId, policy, label: 'Policy number' }
+        return
       }
       const [values] = await conn.query<RowDataPacket[]>(
         `SELECT vpv.id, vpv.characteristic_id AS charId, vpv.value_text AS t, vpv.value_amount AS a,
@@ -9970,8 +9972,9 @@ export class MySQLAdapter {
           v.id
         ])
       } else throw new Error('Change this one with Edit')
-      return { vesselId: p.vesselId, policy, label: String(v.name) }
+      done = { vesselId: p.vesselId, policy, label: String(v.name) }
     })
+    return done
   }
 
   /** A policy filled in by hand, set to cancelled with a line in its notes */

@@ -182,6 +182,72 @@ kbd,
 .home-tick + .home-todo-open {
   padding-left: 6px;
 }
+.copy-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.copy-button:hover,
+.copy-button:focus-visible {
+  color: var(--accent-primary);
+  background: rgba(var(--accent-primary-rgb), 0.1);
+}
+
+/* A value that becomes a field when clicked (ui/InlineEdit) */
+.inline-edit {
+  min-width: 3em;
+  max-width: 100%;
+  min-height: 1.5em;
+  margin: 0 -5px;
+  padding: 1px 5px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.inline-edit:hover,
+.inline-edit:focus-visible {
+  background: rgba(var(--accent-primary-rgb), 0.08);
+  box-shadow: inset 0 0 0 1px var(--input-border);
+}
+.inline-edit-field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.inline-edit-field input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+}
+.inline-edit-field > button {
+  display: inline-flex;
+  flex: none;
+  padding: 5px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.inline-edit-field > button:hover {
+  color: var(--accent-primary);
+  background: rgba(var(--accent-primary-rgb), 0.1);
+}
+
 .bulk-bar {
   display: flex;
   align-items: center;

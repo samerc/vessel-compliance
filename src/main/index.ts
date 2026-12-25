@@ -103,6 +103,7 @@ import {
   stat as fsStat
 } from 'fs/promises'
 import { localTodayISO } from '../shared/renewal'
+import { displayDates } from '../shared/displayDates'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { db } from './mysql/adapter'

@@ -101,7 +101,10 @@ import {
   Combobox,
   MultiSelect,
   DateInput,
-  TableWrap
+  TableWrap,
+  CopyButton,
+  InlineEdit,
+  type InlineValue
 } from './ui'
 import { addRegistryVessel } from '../utils/addRegistryVessel'
 import ConditionSurveyManager from './ConditionSurveyManager'
@@ -1911,6 +1914,12 @@ export default function VesselDetail({
                         <span className="mono" style={{ color: 'var(--text-primary)' }}>
                           {vessel.imoNumber || vessel.registryNumber || '-'}
                         </span>
+                        {(vessel.imoNumber || vessel.registryNumber) && (
+                          <CopyButton
+                            text={vessel.imoNumber || vessel.registryNumber || ''}
+                            what={vessel.imoNumber ? 'IMO number' : 'registry number'}
+                          />
+                        )}
                       </span>
                       {vessel.imoNumber && vessel.registryNumber && (
                         <span>
@@ -4701,7 +4710,11 @@ function DynamicPoliciesView({
     setShowAddModal(true)
   }
 
-  const openEditModal = (p: VesselDynamicPolicy): void => {
+  /** `changed`: a value typed on the card that needs the rest of the form */
+  const openEditModal = (
+    p: VesselDynamicPolicy,
+    changed?: { field: string; value: InlineValue }
+  ): void => {
     setEditingPolicyId(p.id)
     setFormTypeId(p.policyTypeId)
     // Strip the warning suffix if present so it doesn't persist after edit
@@ -4724,11 +4737,82 @@ function DynamicPoliciesView({
         else vals[v.characteristicId] = v.valueText
       }
     }
+    if (changed) vals[changed.field] = changed.value ?? undefined
     setFormValues(vals)
     setFormAssureds(p.assureds || [])
     setFormAccepts(undefined)
 
     setShowAddModal(true)
+  }
+
+  const cleanNumber = (p: VesselDynamicPolicy): string =>
+    (
+      p.policyNumber ||
+      p.values?.find(
+        (v) => /policy\s*(no\.?|num(ber)?)/i.test(v.characteristicName || '') && v.valueText
+      )?.valueText ||
+      ''
+    ).replace(' (RENEWED - PLEASE VERIFY)', '')
+
+  /** The policy in one line, for an email or a message */
+  const policyLine = (p: VesselDynamicPolicy): string => {
+    const { inc, end } = periodOf(p)
+    const number = cleanNumber(p)
+    return [
+      `M/V ${vesselNameAt(inc, nameHistory, vesselName)}`,
+      imoNumber && `IMO ${imoNumber}`,
+      p.policyTypeName,
+      (inc || end) && `${formatDate(inc) || '?'} to ${formatDate(end) || '?'}`,
+      number && `Policy ${number}`
+    ]
+      .filter(Boolean)
+      .join(', ')
+  }
+
+  const { showUndo } = useToast()
+  /** One value changed on the card; true when the field can close */
+  const saveField = async (
+    p: VesselDynamicPolicy,
+    field: string,
+    label: string,
+    from: InlineValue,
+    to: InlineValue
+  ): Promise<boolean> => {
+    const v = p.values?.find((x) => x.characteristicId === field)
+    if (v) {
+      const name = v.characteristicName || ''
+      const isRate = /^\s*(ncb|upcc)\s*$/i.test(name) && v.fieldType !== 'amount'
+      const isDate = v.fieldType === 'date'
+      const { inc, end } = periodOf(p)
+      const short = shortPeriodDays(
+        String((/inception|start/i.test(name) && isDate ? to : inc) || ''),
+        String((/end|expir/i.test(name) && isDate ? to : end) || '')
+      )
+      const affects = isDate || isRate || /premium/i.test(name)
+      // The yearly premium and the one before the discount follow these: the form asks for them
+      if (
+        affects &&
+        (p.annualPremium ||
+          p.premiumBeforeDiscount ||
+          (isDate && short > 0) ||
+          (isRate && parseRecordRate(to ?? undefined).pct))
+      ) {
+        openEditModal(p, { field, value: to })
+        return true
+      }
+    }
+    try {
+      await window.api.setVesselPolicyField(p.id, field, from, to)
+      onReload()
+      showUndo(`${label} changed`, async () => {
+        await window.api.setVesselPolicyField(p.id, field, to, from, true)
+        onReload()
+      })
+      return true
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'Could not save the change')
+      return false
+    }
   }
 
   const openSignedScan = (id: string, number: string | undefined): void => {
@@ -5186,16 +5270,10 @@ function DynamicPoliciesView({
                     ) : null
                   })()}
                   {(() => {
-                    const headerNum =
-                      p.policyNumber ||
-                      p.values?.find(
-                        (v) =>
-                          /policy\s*(no\.?|num(ber)?)/i.test(v.characteristicName || '') &&
-                          v.valueText
-                      )?.valueText
+                    const headerNum = cleanNumber(p)
                     return headerNum ? (
                       <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        #{headerNum.replace(' (RENEWED - PLEASE VERIFY)', '')}
+                        #{headerNum} <CopyButton text={headerNum} what="policy number" />
                       </span>
                     ) : null
                   })()}
@@ -5307,25 +5385,89 @@ function DynamicPoliciesView({
                         paddingTop: '12px'
                       }}
                     >
+                      <div style={{ fontSize: '0.85rem' }}>
+                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                          Policy number
+                        </span>
+                        <div style={{ fontWeight: '500' }}>
+                          {hasPermission('policies:manage') && !linkedOf(p) ? (
+                            <InlineEdit
+                              kind="text"
+                              label="Policy number"
+                              value={(p.policyNumber || '').replace(
+                                ' (RENEWED - PLEASE VERIFY)',
+                                ''
+                              )}
+                              onSave={(to) =>
+                                saveField(
+                                  p,
+                                  'policyNumber',
+                                  'Policy number',
+                                  p.policyNumber || null,
+                                  to
+                                )
+                              }
+                            >
+                              {(p.policyNumber || '-').replace(' (RENEWED - PLEASE VERIFY)', '')}
+                            </InlineEdit>
+                          ) : (
+                            cleanNumber(p) || '-'
+                          )}
+                        </div>
+                      </div>
                       {p.values &&
-                        p.values.map((v) => (
-                          <div key={v.id} style={{ fontSize: '0.85rem' }}>
-                            <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
-                              {v.characteristicName}
-                            </span>
-                            <div style={{ fontWeight: '500' }}>
-                              {v.fieldType === 'amount'
-                                ? formatCurrency(v.valueAmount, p.currency)
-                                : v.fieldType === 'boolean'
-                                  ? v.valueBoolean
-                                    ? 'Yes'
-                                    : 'No'
-                                  : v.fieldType === 'date'
-                                    ? formatDate(v.valueDate) || '-'
-                                    : v.valueText || '-'}
+                        p.values.map((v) => {
+                          const name = v.characteristicName || ''
+                          const kind =
+                            v.fieldType === 'amount' ||
+                            v.fieldType === 'date' ||
+                            v.fieldType === 'text'
+                              ? v.fieldType
+                              : null
+                          const value: InlineValue =
+                            kind === 'amount'
+                              ? v.valueAmount == null
+                                ? null
+                                : Number(v.valueAmount)
+                              : kind === 'date'
+                                ? (v.valueDate || '').slice(0, 10)
+                                : v.valueText || ''
+                          const shown =
+                            v.fieldType === 'amount'
+                              ? formatCurrency(v.valueAmount, p.currency)
+                              : v.fieldType === 'boolean'
+                                ? v.valueBoolean
+                                  ? 'Yes'
+                                  : 'No'
+                                : v.fieldType === 'date'
+                                  ? formatDate(v.valueDate) || '-'
+                                  : v.valueText || '-'
+                          return (
+                            <div key={v.id} style={{ fontSize: '0.85rem' }}>
+                              <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                                {name}
+                              </span>
+                              <div style={{ fontWeight: '500' }}>
+                                {kind &&
+                                hasPermission('policies:manage') &&
+                                !(linkedOf(p) && isPeriodChar(name)) ? (
+                                  <InlineEdit
+                                    kind={kind}
+                                    label={name}
+                                    value={value}
+                                    onSave={(to) =>
+                                      saveField(p, v.characteristicId, name, value, to)
+                                    }
+                                  >
+                                    {shown}
+                                  </InlineEdit>
+                                ) : (
+                                  shown
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          )
+                        })}
                       {!!p.annualPremium && (
                         <div style={{ fontSize: '0.85rem' }}>
                           <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
@@ -5416,6 +5558,11 @@ function DynamicPoliciesView({
                           </button>
                         </>
                       )}
+                      <CopyButton
+                        text={policyLine(p)}
+                        what="vessel, cover, period and number in one line"
+                        label="Copy line"
+                      />
                       <button
                         onClick={() => openEditModal(p)}
                         className="btn-secondary"
