@@ -222,9 +222,9 @@ import {
   SurveyImportFile,
   SurveyImportResult,
   SalePolicy,
+  PolicyStatusChange,
   SaleCancellation,
   LossRecordLookup,
-  PolicyStatusChange,
   VesselAuditEntry,
   VesselClassification,
   VesselCustomDocType,
@@ -9850,8 +9850,6 @@ export class MySQLAdapter {
     return out
   }
 
-  /** A policy filled in by hand, set to cancelled with a line in its notes */
-  async cancelVesselPolicyRecord(
   /**
    * The status of several policy records at once, or the undo of such a change: all or none. One
    * that changed meanwhile is left alone (not in the answer).
@@ -9893,6 +9891,8 @@ export class MySQLAdapter {
     return done
   }
 
+  /** A policy filled in by hand, set to cancelled with a line in its notes */
+  async cancelVesselPolicyRecord(
     id: string,
     note: string
   ): Promise<{ vesselId: string; label: string; previousStatus: string }> {
@@ -17321,16 +17321,16 @@ export class MySQLAdapter {
         WHERE q.id = ? LIMIT 1`,
       [id]
     )
+    await this.pool.execute(
+      'UPDATE quotations SET deleted_at = NULL, deleted_by = NULL, is_locked = ? WHERE id = ?',
+      [newer.length ? 1 : 0, id]
+    )
   }
 
   // Delete a quotation and EVERY row that belongs to it. Several quotation_* tables have no
   // FK cascade, so deleting only the quotations row left orphans behind. Tables are discovered
   // from the schema (any quotation_id column) so new child tables are included automatically.
   // policy_documents are never touched here (callers refuse when policies exist).
-    await this.pool.execute(
-      'UPDATE quotations SET deleted_at = NULL, deleted_by = NULL, is_locked = ? WHERE id = ?',
-      [newer.length ? 1 : 0, id]
-    )
   async purgeQuotationRows(id: string): Promise<void> {
     if (!this.pool) return
     const [tables] = await this.pool.query(`

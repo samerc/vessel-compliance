@@ -6776,20 +6776,6 @@ app.whenReady().then(() => {
         entityName: label,
         details: `Cancelled effective ${data.effectiveDate}`
       }).catch(() => {})
-    }
-  )
-  safeHandle('vessels:deleteDynamicPolicy', async (event, id: string) => {
-    const user = await requirePermission(event, 'policies:manage')
-    const [polDelRows] = await db.pool!.query<RowDataPacket[]>(
-      'SELECT vdp.id, v.name AS vesselName FROM vessel_dynamic_policies vdp LEFT JOIN vessels v ON vdp.vessel_id = v.id WHERE vdp.id = ?',
-      [id]
-    )
-    const polVesselName = polDelRows[0]?.vesselName || id
-    const result = await db.deleteVesselDynamicPolicy(id)
-    db.logActivity({
-      userId: user.id,
-      username: user.username,
-      action: 'DELETE',
       return previousStatus
     }
   )
@@ -6822,6 +6808,20 @@ app.whenReady().then(() => {
         }).catch(() => {})
       }
       return done.map((d) => d.id)
+    }
+  )
+  safeHandle('vessels:deleteDynamicPolicy', async (event, id: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    const [polDelRows] = await db.pool!.query<RowDataPacket[]>(
+      'SELECT vdp.id, v.name AS vesselName FROM vessel_dynamic_policies vdp LEFT JOIN vessels v ON vdp.vessel_id = v.id WHERE vdp.id = ?',
+      [id]
+    )
+    const polVesselName = polDelRows[0]?.vesselName || id
+    const result = await db.deleteVesselDynamicPolicy(id)
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'DELETE',
       module: 'Policies',
       entityType: 'policy',
       entityId: id,
