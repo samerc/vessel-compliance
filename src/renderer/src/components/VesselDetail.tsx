@@ -5492,6 +5492,7 @@ function DynamicPoliciesView({
             setCancelPolicyId(null)
             onReload()
           }}
+          onUndone={onReload}
         />
       )}
 

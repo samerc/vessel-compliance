@@ -175,6 +175,22 @@ kbd,
   padding-right: 16px;
   border-top: 1px solid var(--glass-border-color);
 }
+.home-tick {
+  flex: none;
+  margin-left: 16px;
+}
+.home-tick + .home-todo-open {
+  padding-left: 6px;
+}
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 34px;
+  margin-bottom: 8px;
+  font-size: 0.85rem;
+}
 .home-todo-open {
   display: flex;
   flex: 1;

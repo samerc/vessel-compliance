@@ -2640,6 +2640,15 @@ export interface HomeTodo {
 
 export interface PolicyRenewalRow {
   id: string
+/** One policy record whose status changes. Skipped when it is no longer `from` */
+export interface PolicyStatusChange {
+  id: string
+  from: string
+  to: string
+  /** Undoing a cancellation: the line it added to the notes */
+  removeNote?: string
+}
+
   vesselId: string
   vesselName: string
   imoNumber: string
@@ -2654,6 +2663,8 @@ export interface PolicyRenewalRow {
   currency: string | null
   renewalStatusId: string | null
   renewalStatusName: string | null
+  /** The policy records of a renewal line */
+  policyIds?: string[]
   renewalStatusColor: string | null
   /** policies:getRenewalsByMonth: raw DECIMAL string; renewals:getPipeline: number */
   premium: string | number | null

@@ -8,30 +8,37 @@ import {
   type ReactNode
 } from 'react'
 import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react'
-import { ToastContext, type ToastType } from './ToastContext'
+import { ToastContext, type ToastAction, type ToastType } from './ToastContext'
 
 interface Toast {
   id: string
   message: string
   type: ToastType
+  action?: ToastAction
 }
 
 export function ToastProvider({ children }: { children: ReactNode }): ReactElement {
   const [toasts, setToasts] = useState<Toast[]>([])
   const idCounter = useRef(0)
 
-  const showToast = useCallback((message: string, type: ToastType = 'info') => {
-    // Unique id — Date.now() alone collides when several toasts fire in the same ms
-    // (e.g. exporting multiple blue cards), producing duplicate React keys that leave
-    // toasts stuck on screen.
-    const id = `toast-${Date.now()}-${idCounter.current++}`
-    setToasts((prev) => [...prev, { id, message, type }])
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'info', action?: ToastAction) => {
+      // Unique id — Date.now() alone collides when several toasts fire in the same ms
+      // (e.g. exporting multiple blue cards), producing duplicate React keys that leave
+      // toasts stuck on screen.
+      const id = `toast-${Date.now()}-${idCounter.current++}`
+      setToasts((prev) => [...prev, { id, message, type, action }])
 
-    // Auto-dismiss after 5 seconds
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 5000)
-  }, [])
+      // Auto-dismiss after 5 seconds, 10 with a button to press
+      setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id))
+        },
+        action ? 10000 : 5000
+      )
+    },
+    []
+  )
 
   const showError = useCallback(
     (message: string) => {
@@ -43,6 +50,23 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
   const showSuccess = useCallback(
     (message: string) => {
       showToast(message, 'success')
+    },
+    [showToast]
+  )
+
+  const showUndo = useCallback(
+    (message: string, undo: () => Promise<void>) => {
+      showToast(message, 'success', {
+        label: 'Undo',
+        onClick: async () => {
+          try {
+            await undo()
+            showToast('Undone', 'success')
+          } catch (e) {
+            showToast((e instanceof Error && e.message) || 'Could not undo this', 'error')
+          }
+        }
+      })
     },
     [showToast]
   )
@@ -121,7 +145,7 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
   }
 
   return (
-    <ToastContext.Provider value={{ showToast, showError, showSuccess }}>
+    <ToastContext.Provider value={{ showToast, showError, showSuccess, showUndo }}>
       {children}
       {/* Toast Container */}
       <div
@@ -160,8 +184,20 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
               <span style={{ flex: 1, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
                 {toast.message}
               </span>
+              {toast.action && (
+                <button
+                  className="btn-secondary btn-sm"
+                  onClick={() => {
+                    dismissToast(toast.id)
+                    void toast.action?.onClick()
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              )}
               <button
                 onClick={() => dismissToast(toast.id)}
+                aria-label="Close this message"
                 style={{
                   background: 'transparent',
                   border: 'none',

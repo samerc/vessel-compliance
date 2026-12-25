@@ -37,6 +37,7 @@ import {
   VesselSale,
   SurveyImportFile,
   SurveyImportResult,
+  PolicyStatusChange,
   SalePolicy,
   LossRecordLookup,
   EntityUBO,
@@ -1409,7 +1410,10 @@ export interface Api {
   updateVesselDynamicPolicy: (id: string, updates: Partial<VesselDynamicPolicy>) => Promise<void>
   /** One policy filled in on a vessel, with the figures its cancellation needs */
   getVesselPolicyForCancel: (id: string) => Promise<SalePolicy>
-  cancelVesselPolicy: (id: string, data: { effectiveDate: string; note: string }) => Promise<void>
+  /** Resolves the status it had */
+  cancelVesselPolicy: (id: string, data: { effectiveDate: string; note: string }) => Promise<string>
+  /** All or none; resolves the ids changed (one no longer `from` is left alone) */
+  changeVesselPolicyStatuses: (changes: PolicyStatusChange[], undo?: boolean) => Promise<string[]>
   deleteVesselDynamicPolicy: (id: string) => Promise<void>
   setVesselDynamicPolicyValues: (
     policyId: string,

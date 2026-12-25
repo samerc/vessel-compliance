@@ -44,6 +44,7 @@ import type {
   RemoveAssuredOptions,
   VesselNameChange,
   VesselSale,
+  PolicyStatusChange,
   SurveyImportFile,
   VesselClassification,
   VesselCustomDocType,
@@ -6757,7 +6758,7 @@ app.whenReady().then(() => {
       const user = await requirePermission(event, 'policies:manage')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.effectiveDate || ''))
         throw new Error('Enter the cancellation date')
-      const { vesselId, label } = await db.cancelVesselPolicyRecord(id, data.note)
+      const { vesselId, label, previousStatus } = await db.cancelVesselPolicyRecord(id, data.note)
       db.addVesselAuditEntry(
         vesselId,
         'Policy Cancelled',
@@ -6789,6 +6790,38 @@ app.whenReady().then(() => {
       userId: user.id,
       username: user.username,
       action: 'DELETE',
+      return previousStatus
+    }
+  )
+  safeHandle(
+    'vessels:changeDynamicPolicyStatuses',
+    async (event, changes: PolicyStatusChange[], undo?: boolean) => {
+      const user = await requirePermission(event, 'policies:manage')
+      const allowed = ['active', 'expired', 'cancelled', 'inactive']
+      if (!Array.isArray(changes) || changes.some((c) => !allowed.includes(c.to)))
+        throw new Error('Unknown policy status')
+      const done = await db.changeVesselPolicyStatuses(changes)
+      for (const d of done) {
+        const what = undo ? 'Policy Status (undone)' : 'Policy Status'
+        db.addVesselAuditEntry(
+          d.vesselId,
+          what,
+          `${d.label}: ${d.from}`,
+          `${d.label}: ${d.to}`,
+          user.username
+        ).catch(() => {})
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'UPDATE',
+          module: 'Policies',
+          entityType: 'policy',
+          entityId: d.id,
+          entityName: d.label,
+          details: `${what}: ${d.from} to ${d.to}`
+        }).catch(() => {})
+      }
+      return done.map((d) => d.id)
       module: 'Policies',
       entityType: 'policy',
       entityId: id,

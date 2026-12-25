@@ -1487,6 +1487,7 @@ export default function SignedScanModal({
     <>
       <Modal
         title={title}
+        guard={false}
         icon={<ScanLine size={18} />}
         onClose={() => void close()}
         width={splitting ? 'min(1100px, 95vw)' : 640}

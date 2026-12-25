@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { CheckCircle, Eye } from 'lucide-react'
-import type { PolicyExpiryRow, VesselDynamicPolicy } from '../../../shared/types'
+import type { PolicyExpiryRow } from '../../../shared/types'
 import CancelVesselPolicy from './CancelVesselPolicy'
 import { Badge, EmptyState, Spinner, TableWrap } from './ui'
 import { useAuth } from '../contexts/AuthContext'
-import { useToast } from '../contexts/ToastContext'
 import { asArray } from '../utils/ipc'
+import { usePolicyStatus } from '../utils/usePolicyStatus'
 import { formatDateOrDash } from '../utils/dateUtils'
 
 const daysAgo = (d: string): number => {
@@ -24,7 +24,6 @@ export default function ExpiredPolicies({
   onCount?: (n: number) => void
   onNavigateToVessel?: (vesselId: string) => void
 }): React.JSX.Element {
-  const { showSuccess, showError } = useToast()
   const { hasPermission } = useAuth()
   const canEdit = hasPermission('policies:manage')
   const [rows, setRows] = useState<PolicyExpiryRow[] | null>(null)
@@ -47,15 +46,14 @@ export default function ExpiredPolicies({
     }
   }, [reloadKey, onCount])
 
-  const changeStatus = async (id: string, status: string): Promise<void> => {
-    try {
-      await window.api.updateVesselDynamicPolicy(id, {
-        status: status as VesselDynamicPolicy['status']
-      })
-      showSuccess(`Policy status changed to ${status}`)
-      setReloadKey((k) => k + 1)
-    } catch (e) {
-      showError((e instanceof Error && e.message) || 'Failed to update the policy status')
+  const reload = (): void => setReloadKey((k) => k + 1)
+  const status = usePolicyStatus(reload)
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const chosen = (rows || []).filter((r) => ticked.has(r.id))
+  const setStatus = async (list: PolicyExpiryRow[], to: string): Promise<void> => {
+    if (await status.change(list.map((r) => ({ id: r.id, from: 'active', to })))) {
+      const gone = new Set(list.map((r) => r.id))
+      setTicked((t) => new Set([...t].filter((id) => !gone.has(id))))
     }
   }
 
@@ -80,15 +78,56 @@ export default function ExpiredPolicies({
           onClose={() => setCancelling(null)}
           onDone={() => {
             setCancelling(null)
-            setReloadKey((k) => k + 1)
+            reload()
           }}
+          onUndone={reload}
         />
+      )}
+      {canEdit && (
+        <div className="bulk-bar" role="group" aria-label="Change the ticked policies">
+          <span className={chosen.length ? undefined : 'muted'}>
+            {chosen.length
+              ? `${chosen.length} ticked`
+              : 'Tick the policies to change several at once.'}
+          </span>
+          {chosen.length > 0 && (
+            <>
+              <button
+                className="btn-primary btn-sm"
+                onClick={() => void setStatus(chosen, 'expired')}
+              >
+                Set to Expired
+              </button>
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() => void setStatus(chosen, 'inactive')}
+              >
+                Set to Inactive
+              </button>
+              <button className="btn-ghost btn-sm" onClick={() => setTicked(new Set())}>
+                Clear
+              </button>
+            </>
+          )}
+        </div>
       )}
       <TableWrap>
         <table className="data-table">
           <caption className="sr-only">Expired policies still marked active</caption>
           <thead>
             <tr>
+              {canEdit && (
+                <th scope="col" style={{ width: '36px' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Tick all"
+                    checked={chosen.length === rows.length}
+                    onChange={(e) =>
+                      setTicked(new Set(e.target.checked ? rows.map((r) => r.id) : []))
+                    }
+                  />
+                </th>
+              )}
               <th scope="col">Vessel</th>
               <th data-drop="1" scope="col">
                 Policy type
@@ -104,7 +143,22 @@ export default function ExpiredPolicies({
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id}>
+              <tr key={r.id} className={ticked.has(r.id) ? 'selected' : undefined}>
+                {canEdit && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`Tick ${r.policyNumber || r.vesselName}`}
+                      checked={ticked.has(r.id)}
+                      onChange={(e) => {
+                        const next = new Set(ticked)
+                        if (e.target.checked) next.add(r.id)
+                        else next.delete(r.id)
+                        setTicked(next)
+                      }}
+                    />
+                  </td>
+                )}
                 <td style={{ fontWeight: 600 }}>{r.vesselName}</td>
                 <td>{r.policyTypeName}</td>
                 <td className="muted">{r.policyNumber || '-'}</td>
@@ -120,7 +174,7 @@ export default function ExpiredPolicies({
                     onChange={(e) =>
                       e.target.value === 'cancelled'
                         ? setCancelling(r)
-                        : void changeStatus(r.id, e.target.value)
+                        : void setStatus([r], e.target.value)
                     }
                     style={{ padding: '4px 8px', fontSize: '0.78rem' }}
                   >

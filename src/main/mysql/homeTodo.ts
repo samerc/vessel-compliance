@@ -88,12 +88,14 @@ export async function renewalsTodo(pool: Pool, userId: string): Promise<HomeTodo
         note: { sent: 'Quotation sent', draft: 'Quotation in draft', none: 'No quotation yet' }[
           state
         ],
-        waiting: state === 'sent'
+        waiting: state === 'sent',
+        policyIds: []
       },
       types: [],
       quotes: new Set()
     }
     if (!line.types.includes(r.type)) line.types.push(r.type)
+    if (!line.item.policyIds?.includes(r.id)) line.item.policyIds?.push(r.id)
     if (r.quotationId && state !== 'none' && !line.quotes.has(r.quotationId)) {
       line.quotes.add(r.quotationId)
       line.item.quotations = [

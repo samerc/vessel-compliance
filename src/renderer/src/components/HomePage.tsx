@@ -9,6 +9,7 @@ import type {
   Vessel,
   VesselDocument
 } from '../../../shared/types'
+import { usePolicyStatus } from '../utils/usePolicyStatus'
 import { asArray, ok } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { vesselDocIssues, type VesselDocIssues } from '../utils/vesselDocCompliance'
@@ -84,7 +85,8 @@ function TodoGroup({
   action,
   empty,
   onOpen,
-  onLost
+  onLost,
+  ticking
 }: {
   title: string
   items: HomeTodoItem[]
@@ -94,6 +96,8 @@ function TodoGroup({
   empty?: string
   onOpen: (item: HomeTodoItem) => void
   onLost?: (item: HomeTodoItem) => void
+  /** Several lines at once; null = no boxes shown */
+  ticking?: { ticked: Set<string>; onTick: (item: HomeTodoItem, on: boolean) => void } | null
 }): React.JSX.Element | null {
   const [all, setAll] = useState(false)
   if (!items.length && !empty) return null
@@ -108,6 +112,17 @@ function TodoGroup({
       {!items.length && <div className="home-empty">{empty}</div>}
       {(all ? items : items.slice(0, SHOWN)).map((item) => (
         <div key={item.key} className="home-row home-todo">
+          {ticking && (
+            <input
+              type="checkbox"
+              className="home-tick"
+              // Only what can be changed from here
+              style={item.policyIds?.length ? undefined : { visibility: 'hidden' }}
+              aria-label={`Tick ${item.vesselName}: ${item.title}`}
+              checked={ticking.ticked.has(item.key)}
+              onChange={(e) => ticking.onTick(item, e.target.checked)}
+            />
+          )}
           <button className="home-todo-open" onClick={() => onOpen(item)}>
             <span className="home-todo-when">
               <span style={tone && !item.sent ? { color: tone } : undefined}>
@@ -165,6 +180,7 @@ export default function HomePage({
   const canCompliance = hasPermission('compliance:view')
   const canReviewApi = hasPermission('api:review')
   const canLose = hasPermission('quotations:edit')
+  const canPolicies = hasPermission('policies:manage')
 
   const [todo, setTodo] = useState<HomeTodo | null>(null)
   const [failed, setFailed] = useState(false)
@@ -178,6 +194,9 @@ export default function HomePage({
   })
   const [scope, setScope] = useState<'mine' | 'all' | null>(null)
   const [lost, setLost] = useState<{ id: string; reference: string } | null>(null)
+
+  /** Late renewals ticked to be set to Expired; null = not ticking */
+  const [ticked, setTicked] = useState<Set<string> | null>(null)
 
   const today = useMemo(() => new Date(new Date().setHours(0, 0, 0, 0)), [])
 
@@ -295,6 +314,14 @@ export default function HomePage({
     }
   }, [todo, issues, names, today])
 
+  const status = usePolicyStatus(() => void loadTodo())
+  const notRenewed = groups.late.filter((i) => ticked?.has(i.key) && i.policyIds?.length)
+  const setExpired = async (): Promise<void> => {
+    const ids = [...new Set(notRenewed.flatMap((i) => i.policyIds || []))]
+    if (await status.change(ids.map((id) => ({ id, from: 'active', to: 'expired' }))))
+      setTicked(null)
+  }
+
   const mine = groups.waiting.filter((i) => i.mine)
   const show = scope || (mine.length ? 'mine' : 'all')
   const waiting = show === 'mine' ? mine : groups.waiting
@@ -386,7 +413,50 @@ export default function HomePage({
         <div className="home-card home-empty">Nothing needs you right now.</div>
       )}
 
-      <TodoGroup {...group} title="Late" items={groups.late} tone="var(--danger)" onLost={lose} />
+      <TodoGroup
+        {...group}
+        title="Late"
+        items={groups.late}
+        tone="var(--danger)"
+        onLost={lose}
+        ticking={
+          ticked && {
+            ticked,
+            onTick: (item, on) => {
+              const next = new Set(ticked)
+              if (on) next.add(item.key)
+              else next.delete(item.key)
+              setTicked(next)
+            }
+          }
+        }
+        action={
+          canPolicies && groups.late.some((i) => i.policyIds?.length) ? (
+            ticked ? (
+              <span style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  className="btn-primary btn-sm"
+                  disabled={!notRenewed.length}
+                  onClick={() => void setExpired()}
+                >
+                  Not renewed: set {notRenewed.length || ''} to Expired
+                </button>
+                <button className="btn-ghost btn-sm" onClick={() => setTicked(null)}>
+                  Done
+                </button>
+              </span>
+            ) : (
+              <button
+                className="btn-ghost btn-sm"
+                title="Tick renewals that will not happen and set their policies to Expired"
+                onClick={() => setTicked(new Set())}
+              >
+                Bulk select
+              </button>
+            )
+          ) : undefined
+        }
+      />
       <TodoGroup {...group} title="This week" items={groups.week} onLost={lose} />
       <TodoGroup {...group} title="Next weeks" items={groups.later} />
       {groups.waiting.length > 0 && (

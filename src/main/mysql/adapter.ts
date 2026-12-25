@@ -224,6 +224,7 @@ import {
   SalePolicy,
   SaleCancellation,
   LossRecordLookup,
+  PolicyStatusChange,
   VesselAuditEntry,
   VesselClassification,
   VesselCustomDocType,
@@ -9851,9 +9852,50 @@ export class MySQLAdapter {
 
   /** A policy filled in by hand, set to cancelled with a line in its notes */
   async cancelVesselPolicyRecord(
+  /**
+   * The status of several policy records at once, or the undo of such a change: all or none. One
+   * that changed meanwhile is left alone (not in the answer).
+   */
+  async changeVesselPolicyStatuses(
+    changes: PolicyStatusChange[]
+  ): Promise<{ id: string; vesselId: string; label: string; from: string; to: string }[]> {
+    if (!this.pool) throw new Error('DB Not connected')
+    const done: { id: string; vesselId: string; label: string; from: string; to: string }[] = []
+    await this.inTransaction(async (conn) => {
+      for (const c of changes) {
+        const [rows] = await conn.query<RowDataPacket[]>(
+          `SELECT vdp.vessel_id AS vesselId, vdp.status, vdp.notes, vdp.policy_number AS number,
+                  pt.name AS typeName
+             FROM vessel_dynamic_policies vdp
+             LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
+            WHERE vdp.id = ? FOR UPDATE`,
+          [c.id]
+        )
+        const p = rows[0]
+        if (!p || p.status !== c.from) continue
+        let notes: string | null = p.notes
+        if (c.removeNote && notes === c.removeNote) notes = null
+        else if (c.removeNote && notes?.endsWith(`\n${c.removeNote}`))
+          notes = notes.slice(0, -c.removeNote.length - 1)
+        await conn.execute(
+          'UPDATE vessel_dynamic_policies SET status = ?, notes = ? WHERE id = ?',
+          [c.to, notes, c.id]
+        )
+        done.push({
+          id: c.id,
+          vesselId: p.vesselId,
+          label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim(),
+          from: c.from,
+          to: c.to
+        })
+      }
+    })
+    return done
+  }
+
     id: string,
     note: string
-  ): Promise<{ vesselId: string; label: string }> {
+  ): Promise<{ vesselId: string; label: string; previousStatus: string }> {
     if (!this.pool) throw new Error('DB Not connected')
     const [rows] = (await this.pool.query(
       `SELECT vdp.vessel_id AS vesselId, vdp.status, vdp.policy_number AS number, pt.name AS typeName,
@@ -9876,7 +9918,11 @@ export class MySQLAdapter {
       [note, id]
     )) as [ResultSetHeader, unknown]
     if (!res.affectedRows) throw new Error('This policy is already cancelled')
-    return { vesselId: p.vesselId, label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim() }
+    return {
+      vesselId: p.vesselId,
+      label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim(),
+      previousStatus: p.status
+    }
   }
 
   /** Cancels one policy for a sale: with its endorsement and DA / CA, or only its status */
@@ -17267,8 +17313,12 @@ export class MySQLAdapter {
 
   async restoreQuotation(id: string): Promise<void> {
     if (!this.pool) return
-    await this.pool.execute(
-      'UPDATE quotations SET deleted_at = NULL, deleted_by = NULL WHERE id = ?',
+    // Deleting takes the lock off: an earlier revision comes back read-only, as it was
+    const [newer] = await this.pool.query<RowDataPacket[]>(
+      `SELECT n.id FROM quotations q
+         JOIN quotations n ON n.revision_group_id = q.revision_group_id
+          AND n.revision_number > q.revision_number
+        WHERE q.id = ? LIMIT 1`,
       [id]
     )
   }
@@ -17277,6 +17327,10 @@ export class MySQLAdapter {
   // FK cascade, so deleting only the quotations row left orphans behind. Tables are discovered
   // from the schema (any quotation_id column) so new child tables are included automatically.
   // policy_documents are never touched here (callers refuse when policies exist).
+    await this.pool.execute(
+      'UPDATE quotations SET deleted_at = NULL, deleted_by = NULL, is_locked = ? WHERE id = ?',
+      [newer.length ? 1 : 0, id]
+    )
   async purgeQuotationRows(id: string): Promise<void> {
     if (!this.pool) return
     const [tables] = await this.pool.query(`

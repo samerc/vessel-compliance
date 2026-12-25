@@ -219,7 +219,7 @@ export default function QuotationList({
   useEffect(() => {
     if (openCreate) onCreateConsumedRef.current?.()
   }, [openCreate])
-  const { showSuccess, showError } = useToast()
+  const { showSuccess, showError, showUndo } = useToast()
   const { theme } = useTheme()
   const { hasPermission, user } = useAuth()
   const isLight = theme === 'light' || theme === 'aurora'
@@ -460,6 +460,15 @@ export default function QuotationList({
     }
   }
 
+  /** To the recycle bin at once, back with Undo */
+  const binQuotation = async (q: Quotation): Promise<void> => {
+    ok(await window.api.deleteQuotation(q.id))
+    showUndo(`${q.referenceNumber || 'Quotation'} deleted`, async () => {
+      await window.api.restoreQuotation(q.id)
+      loadData()
+    })
+  }
+
   const openDeleteModal = async (q: Quotation): Promise<void> => {
     const groupId = q.revisionGroupId || q.id
     let count = 1
@@ -467,6 +476,16 @@ export default function QuotationList({
       count = await window.api.getQuotationRevisionCount(groupId)
     } catch {
       /* fallback */
+    }
+    // One alone needs no question: the message has Undo
+    if (count <= 1) {
+      try {
+        await binQuotation(q)
+        loadData()
+      } catch (err) {
+        showError((err instanceof Error ? err.message : '') || 'Failed to delete quotation')
+      }
+      return
     }
     setDeleteModal({
       show: true,
@@ -484,8 +503,7 @@ export default function QuotationList({
         ok(await window.api.deleteQuotationGroup(groupId))
         showSuccess('All revisions deleted')
       } else {
-        ok(await window.api.deleteQuotation(deleteModal.quotation.id))
-        showSuccess('Quotation deleted')
+        await binQuotation(deleteModal.quotation)
       }
       setDeleteModal(null)
       loadData()
@@ -2370,149 +2388,138 @@ export default function QuotationList({
             />
           )}
 
-          {deleteModal?.show &&
-            deleteModal.quotation &&
-            (deleteModal.revisionCount <= 1 ? (
-              <ConfirmationModal
-                title="Delete Quotation?"
-                message={`Delete quotation ${deleteModal.quotation.referenceNumber || '(no ref)'}? This cannot be undone.`}
-                confirmLabel="Delete"
-                isDangerous
-                onConfirm={handleDelete}
-                onCancel={() => setDeleteModal(null)}
-              />
-            ) : (
-              <Modal
-                title={
-                  <>
-                    Delete Quotation {deleteModal.quotation.referenceNumber || '(no ref)'}
-                    {(deleteModal.quotation.revisionNumber || 0) > 0 && (
-                      <span
-                        style={{
-                          marginLeft: '6px',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          background: 'rgba(180, 100, 255, 0.15)',
-                          color: 'var(--violet)'
-                        }}
-                      >
-                        R{deleteModal.quotation.revisionNumber}
-                      </span>
-                    )}
-                  </>
-                }
-                icon={<Trash2 size={18} />}
-                onClose={() => setDeleteModal(null)}
-                width={480}
-                closeOnOverlay={false}
-                footer={
-                  <>
-                    <button onClick={() => setDeleteModal(null)} className="btn-secondary">
-                      Cancel
-                    </button>
-                    <button onClick={handleDelete} className="btn-danger">
-                      Delete
-                    </button>
-                  </>
+          {deleteModal?.show && deleteModal.quotation && (
+            <Modal
+              title={
+                <>
+                  Delete Quotation {deleteModal.quotation.referenceNumber || '(no ref)'}
+                  {(deleteModal.quotation.revisionNumber || 0) > 0 && (
+                    <span
+                      style={{
+                        marginLeft: '6px',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        background: 'rgba(180, 100, 255, 0.15)',
+                        color: 'var(--violet)'
+                      }}
+                    >
+                      R{deleteModal.quotation.revisionNumber}
+                    </span>
+                  )}
+                </>
+              }
+              icon={<Trash2 size={18} />}
+              onClose={() => setDeleteModal(null)}
+              width={480}
+              closeOnOverlay={false}
+              footer={
+                <>
+                  <button onClick={() => setDeleteModal(null)} className="btn-secondary">
+                    Cancel
+                  </button>
+                  <button onClick={handleDelete} className="btn-danger">
+                    Delete
+                  </button>
+                </>
+              }
+            >
+              <p
+                style={{
+                  margin: '0 0 16px',
+                  fontSize: '0.88rem',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                This quotation has {deleteModal.revisionCount} revision
+                {deleteModal.revisionCount > 1 ? 's' : ''}. Choose how to delete:
+              </p>
+
+              {/* Radio: Delete this revision only */}
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  marginBottom: '8px',
+                  border:
+                    deleteModal.deleteMode === 'single'
+                      ? '2px solid var(--accent-primary)'
+                      : '1px solid var(--table-border)',
+                  background:
+                    deleteModal.deleteMode === 'single' ? 'var(--row-selected)' : 'transparent'
+                }}
+                onClick={() =>
+                  setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'single' } : prev))
                 }
               >
-                <p
-                  style={{
-                    margin: '0 0 16px',
-                    fontSize: '0.88rem',
-                    color: 'var(--text-secondary)'
-                  }}
-                >
-                  This quotation has {deleteModal.revisionCount} revision
-                  {deleteModal.revisionCount > 1 ? 's' : ''}. Choose how to delete:
-                </p>
-
-                {/* Radio: Delete this revision only */}
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '10px',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    marginBottom: '8px',
-                    border:
-                      deleteModal.deleteMode === 'single'
-                        ? '2px solid var(--accent-primary)'
-                        : '1px solid var(--table-border)',
-                    background:
-                      deleteModal.deleteMode === 'single' ? 'var(--row-selected)' : 'transparent'
-                  }}
-                  onClick={() =>
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={deleteModal.deleteMode === 'single'}
+                  onChange={() =>
                     setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'single' } : prev))
                   }
-                >
-                  <input
-                    type="radio"
-                    name="deleteMode"
-                    checked={deleteModal.deleteMode === 'single'}
-                    onChange={() =>
-                      setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'single' } : prev))
-                    }
-                    style={{ marginTop: '2px', accentColor: 'var(--accent-primary)' }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginBottom: '2px' }}>
-                      Delete this revision only
-                      {(deleteModal.quotation.revisionNumber || 0) > 0 &&
-                        ` (R${deleteModal.quotation.revisionNumber})`}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                      {(deleteModal.quotation.revisionNumber || 0) === 0
-                        ? 'This is the original. The next revision will become the base.'
-                        : 'The previous revision will become the latest version.'}
-                    </div>
+                  style={{ marginTop: '2px', accentColor: 'var(--accent-primary)' }}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem', marginBottom: '2px' }}>
+                    Delete this revision only
+                    {(deleteModal.quotation.revisionNumber || 0) > 0 &&
+                      ` (R${deleteModal.quotation.revisionNumber})`}
                   </div>
-                </label>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    {(deleteModal.quotation.revisionNumber || 0) === 0
+                      ? 'This is the original. The next revision will become the base.'
+                      : 'The previous revision will become the latest version.'}
+                  </div>
+                </div>
+              </label>
 
-                {/* Radio: Delete all revisions */}
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '10px',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    border:
-                      deleteModal.deleteMode === 'all'
-                        ? '2px solid var(--danger)'
-                        : '1px solid var(--table-border)',
-                    background:
-                      deleteModal.deleteMode === 'all' ? 'rgba(255,77,77,0.06)' : 'transparent'
-                  }}
-                  onClick={() =>
+              {/* Radio: Delete all revisions */}
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  border:
+                    deleteModal.deleteMode === 'all'
+                      ? '2px solid var(--danger)'
+                      : '1px solid var(--table-border)',
+                  background:
+                    deleteModal.deleteMode === 'all' ? 'rgba(255,77,77,0.06)' : 'transparent'
+                }}
+                onClick={() =>
+                  setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'all' } : prev))
+                }
+              >
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={deleteModal.deleteMode === 'all'}
+                  onChange={() =>
                     setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'all' } : prev))
                   }
-                >
-                  <input
-                    type="radio"
-                    name="deleteMode"
-                    checked={deleteModal.deleteMode === 'all'}
-                    onChange={() =>
-                      setDeleteModal((prev) => (prev ? { ...prev, deleteMode: 'all' } : prev))
-                    }
-                    style={{ marginTop: '2px', accentColor: 'var(--danger)' }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginBottom: '2px' }}>
-                      Delete all revisions ({deleteModal.revisionCount})
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                      This will permanently remove the entire quotation history.
-                    </div>
+                  style={{ marginTop: '2px', accentColor: 'var(--danger)' }}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem', marginBottom: '2px' }}>
+                    Delete all revisions ({deleteModal.revisionCount})
                   </div>
-                </label>
-              </Modal>
-            ))}
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    This will permanently remove the entire quotation history.
+                  </div>
+                </div>
+              </label>
+            </Modal>
+          )}
 
           {/* Bulk delete confirmation modal */}
           {bulkDeleteModal && (

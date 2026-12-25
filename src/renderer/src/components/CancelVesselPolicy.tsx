@@ -4,6 +4,7 @@ import { DateInput, Field, Modal, Spinner } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
 import { ok } from '../utils/ipc'
+import { usePolicyStatus } from '../utils/usePolicyStatus'
 import { todayIso } from '../utils/policyAssureds'
 import { parseGivenText } from '../utils/cancellationCalc'
 import {
@@ -23,14 +24,18 @@ export default function CancelVesselPolicy({
   policyId,
   vesselName,
   onClose,
-  onDone
+  onDone,
+  onUndone
 }: {
   policyId: string
   vesselName: string
   onClose: () => void
   onDone: () => void
+  /** The cancellation was taken back from its message, after this window closed */
+  onUndone: () => void
 }): React.JSX.Element {
-  const { showSuccess, showError } = useToast()
+  const { showError } = useToast()
+  const { cancelled } = usePolicyStatus(onUndone)
   const [policy, setPolicy] = useState<SalePolicy | null>(null)
   const [choice, setChoice] = useState<PolicyChoice | null>(null)
   const [mode, setMode] = useState<'return' | 'only'>('return')
@@ -88,13 +93,11 @@ export default function CancelVesselPolicy({
     if (!policy || !choice || !date) return
     setSaving(true)
     try {
-      await window.api.cancelVesselPolicy(policyId, {
-        effectiveDate: date,
-        note:
-          `Cancelled ${formatDate(date)}${time ? ` ${time}` : ''}${reason.trim() ? `: ${reason.trim().replace(/\.$/, '')}` : ''}.` +
-          (mode === 'return' ? returnNote(result, choice, cur) : '')
-      })
-      showSuccess('Policy cancelled')
+      const note =
+        `Cancelled ${formatDate(date)}${time ? ` ${time}` : ''}${reason.trim() ? `: ${reason.trim().replace(/\.$/, '')}` : ''}.` +
+        (mode === 'return' ? returnNote(result, choice, cur) : '')
+      const was = await window.api.cancelVesselPolicy(policyId, { effectiveDate: date, note })
+      cancelled(policyId, was, note)
       onDone()
     } catch (e) {
       showError((e instanceof Error && e.message) || 'Could not cancel the policy')
