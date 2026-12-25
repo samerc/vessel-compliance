@@ -1,5 +1,6 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 import type { QuotationCandidates, QuotationOutcomeInfo } from '../../shared/types'
+import { quotationSent } from './quotationSent'
 
 // What became of a quotation. Accepted is never stored: it is read from the policies made from it
 // (converted) or linked to it (`vessel_dynamic_policies.accepted_quotation_id`), so deleting the
@@ -37,6 +38,38 @@ export const sameVessel = (qv: string, v: string): string => `(${qv}.vessel_id =
          OR ((TRIM(COALESCE(${qv}.imo_number, '')) = '' OR TRIM(COALESCE(${v}.imo_number, '')) = '')
              AND TRIM(COALESCE(${qv}.name, '')) <> ''
              AND UPPER(TRIM(${qv}.name)) = UPPER(TRIM(${v}.name))))))`
+
+const VESSELS_OF_Q = '(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)'
+
+/**
+ * Joins and WHERE of a quotation (q, its type qt) still without an answer, newest revision only.
+ * One whose vessels all have a policy of the cover starting around its date was answered before
+ * the app kept the link: left out.
+ */
+export const UNANSWERED_SQL = `
+       ${ACCEPTED_VESSELS_JOIN}
+      WHERE q.deleted_at IS NULL
+        AND ${outcomeSql(VESSELS_OF_Q)} = 'waiting'
+        AND NOT EXISTS (SELECT 1 FROM quotations z
+                         WHERE z.revision_group_id = q.revision_group_id AND z.deleted_at IS NULL
+                           AND z.revision_number > q.revision_number)
+        -- One of its vessels is still without a policy
+        AND (${VESSELS_OF_Q} = 0 OR EXISTS (
+          SELECT 1 FROM quotation_vessels qv
+           WHERE qv.quotation_id = q.id AND NOT EXISTS (
+             SELECT 1 FROM (
+               SELECT rv.id, rv.name, rv.imo_number, rt.code, rs.value_date AS start
+                 FROM vessel_policy_values rs
+                 JOIN policy_type_characteristics rc ON rc.id = rs.characteristic_id
+                  AND rc.field_type = 'date'
+                  AND (LOWER(rc.name) LIKE '%inception%' OR LOWER(rc.name) LIKE '%start%')
+                 JOIN vessel_dynamic_policies rp ON rp.id = rs.policy_id
+                 JOIN policy_types rt ON rt.id = rp.policy_type_id
+                 JOIN vessels rv ON rv.id = rp.vessel_id
+                WHERE rs.value_date >= CURDATE() - INTERVAL 195 DAY) v
+              WHERE v.code = qt.code AND ${sameVessel('qv', 'v')}
+                AND v.start BETWEEN q.quotation_date - INTERVAL 15 DAY
+                                AND q.quotation_date + INTERVAL 90 DAY)))`
 
 /** A policy starts around its quotation's date: a little before it, up to three months after */
 const DAYS_BEFORE = 15
@@ -174,7 +207,7 @@ export async function getQuotationOutcome(
   quotationId: string
 ): Promise<QuotationOutcomeInfo | null> {
   const vessels = '(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)'
-  const [[rows], [policies]] = await Promise.all([
+  const [[rows], [policies], sent] = await Promise.all([
     pool.query<RowDataPacket[]>(
       `SELECT ${outcomeSql(vessels)} AS outcome, COALESCE(acc.n, 0) AS accepted,
               ${vessels} AS vessels, q.lost_at AS lostAt, q.lost_notes AS lostNotes,
@@ -192,7 +225,8 @@ export async function getQuotationOutcome(
          JOIN vessels v ON v.id = p.vessel_id
         WHERE q.id = ? ORDER BY v.name`,
       [quotationId]
-    )
+    ),
+    quotationSent(pool, [quotationId])
   ])
   const r = rows[0]
   if (!r) return null
@@ -203,6 +237,8 @@ export async function getQuotationOutcome(
     lostAt: r.lostAt,
     lostBy: r.lostBy,
     lostNotes: r.lostNotes,
+    renewal: !!sent.get(quotationId)?.renewal,
+    sentOn: sent.get(quotationId)?.markedOn || null,
     policies: policies.map((p) => ({
       id: p.id,
       number: p.number,

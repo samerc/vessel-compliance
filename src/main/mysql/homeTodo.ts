@@ -1,6 +1,7 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 import type { HomeTodoItem } from '../../shared/types'
-import { ACCEPTED_VESSELS_JOIN, outcomeSql, sameVessel } from './quotationOutcome'
+import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
+import { quotationSent } from './quotationSent'
 
 // Home's to-do list, read from the records: a line leaves when its record changes. Only what is
 // near counts (the older backlog is a number with a link, not lines).
@@ -22,6 +23,13 @@ const ymd = (expr: string): string => `DATE_FORMAT(${expr}, '%Y-%m-%d')`
 
 const andList = (names: string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
+const FIRST_VESSEL = `(SELECT COALESCE(v1.name, qv1.name) FROM quotation_vessels qv1
+    LEFT JOIN vessels v1 ON v1.id = qv1.vessel_id
+   WHERE qv1.quotation_id = q.id ORDER BY qv1.order_index LIMIT 1)`
+/** "MV NAME and 2 more" */
+const andMore = (r: RowDataPacket): string =>
+  r.vesselName ? `${r.vesselName}${r.vessels > 1 ? ` and ${r.vessels - 1} more` : ''}` : ''
 
 /** Policies ending within 30 days, or ended in the last 30, that nothing has replaced */
 export async function renewalsTodo(pool: Pool, userId: string): Promise<HomeTodoItem[]> {
@@ -112,59 +120,73 @@ export async function renewalsTodo(pool: Pool, userId: string): Promise<HomeTodo
   }))
 }
 
-/**
- * Quotations that went out 7 to 60 days ago without an answer. One whose vessels
- * all have a policy of the cover starting around its date was answered before the app kept the
- * link: left out.
- */
-export async function quotationsTodo(pool: Pool, userId: string): Promise<HomeTodoItem[]> {
-  const vessels = '(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)'
+/** Quotations the user is asked to approve (at the step Under Review), their own requests aside */
+export async function approvalsTodo(pool: Pool, userId: string): Promise<HomeTodoItem[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
-    `WITH recent AS (
-       SELECT v.id, v.name, v.imo_number, pt.code, s.value_date AS start
-         FROM vessel_policy_values s
-         JOIN policy_type_characteristics sc ON sc.id = s.characteristic_id AND ${isStart('sc')}
-         JOIN vessel_dynamic_policies p ON p.id = s.policy_id
-         JOIN policy_types pt ON pt.id = p.policy_type_id
-         JOIN vessels v ON v.id = p.vessel_id
-        WHERE s.value_date >= CURDATE() - INTERVAL 75 DAY)
-     SELECT q.id, q.reference_number AS reference, q.revision_group_id AS grp,
-            ${ymd('q.quotation_date')} AS date, q.created_by AS createdBy, qt.name AS type,
-            ${vessels} AS vessels,
-            (SELECT COALESCE(v1.name, qv1.name) FROM quotation_vessels qv1
-               LEFT JOIN vessels v1 ON v1.id = qv1.vessel_id
-              WHERE qv1.quotation_id = q.id ORDER BY qv1.order_index LIMIT 1) AS vesselName
+    `SELECT q.id, q.reference_number AS reference, q.revision_group_id AS grp, qt.name AS type,
+            ${ymd('l.created_at')} AS date, l.comment,
+            COALESCE(NULLIF(u.full_name, ''), l.username) AS askedBy,
+            (SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id) AS vessels,
+            ${FIRST_VESSEL} AS vesselName
        FROM quotations q
-       JOIN policy_types qt ON qt.id = q.quotation_type_id
-       ${ACCEPTED_VESSELS_JOIN}
-      WHERE q.deleted_at IS NULL
-        AND q.quotation_date BETWEEN CURDATE() - INTERVAL 60 DAY AND CURDATE() - INTERVAL 7 DAY
-        AND ${outcomeSql(vessels)} = 'waiting'
-        AND NOT EXISTS (SELECT 1 FROM quotations z
-                         WHERE z.revision_group_id = q.revision_group_id AND z.deleted_at IS NULL
-                           AND z.revision_number > q.revision_number)
-        -- One of its vessels is still without a policy
-        AND (${vessels} = 0 OR EXISTS (
-          SELECT 1 FROM quotation_vessels qv
-           WHERE qv.quotation_id = q.id AND NOT EXISTS (
-             SELECT 1 FROM recent v
-              WHERE v.code = qt.code AND ${sameVessel('qv', 'v')}
-                AND v.start BETWEEN q.quotation_date - INTERVAL 15 DAY
-                                AND q.quotation_date + INTERVAL 90 DAY)))
-      ORDER BY q.quotation_date DESC`
+       JOIN quotation_workflow_steps s ON s.id = q.workflow_step_id AND LOWER(s.name) = 'under review'
+       JOIN quotation_workflow_log l ON l.id = (
+         SELECT l2.id FROM quotation_workflow_log l2
+          WHERE l2.quotation_id = q.id AND l2.to_step_id = s.id
+          ORDER BY l2.created_at DESC LIMIT 1)
+       LEFT JOIN policy_types qt ON qt.id = q.quotation_type_id
+       LEFT JOIN users u ON u.id = l.user_id
+      WHERE q.status = 'draft' AND q.deleted_at IS NULL AND q.lost_at IS NULL
+        AND q.is_locked = FALSE AND COALESCE(l.user_id, '') <> ?
+      ORDER BY l.created_at`,
+    [userId]
   )
   return rows.map((r) => ({
-    key: `quotation:${r.id}`,
+    key: `approval:${r.id}`,
     kind: 'quotation',
-    title: `Ask for an answer on the ${r.type} quotation`,
-    vesselName: r.vesselName
-      ? `${r.vesselName}${r.vessels > 1 ? ` and ${r.vessels - 1} more` : ''}`
-      : '',
+    title: `${r.type || ''} quotation to approve`.trim(),
+    vesselName: andMore(r),
     date: r.date,
-    sent: true,
-    quotations: [{ id: r.id, reference: r.reference || 'No reference', group: r.grp }],
-    mine: r.createdBy === userId
+    approval: true,
+    note: `${r.reference || 'No reference'}, asked by ${r.askedBy}${r.comment ? `: ${r.comment}` : ''}`,
+    quotations: [{ id: r.id, reference: r.reference || 'No reference', group: r.grp }]
   }))
+}
+
+/** Quotations that went out 7 to 60 days ago without an answer */
+export async function quotationsTodo(pool: Pool, userId: string): Promise<HomeTodoItem[]> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT q.id, q.reference_number AS reference, q.revision_group_id AS grp,
+            q.created_by AS createdBy, qt.name AS type,
+            (SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id) AS vessels,
+            ${FIRST_VESSEL} AS vesselName
+       FROM quotations q
+       JOIN policy_types qt ON qt.id = q.quotation_type_id
+       ${UNANSWERED_SQL}
+        AND q.quotation_date BETWEEN CURDATE() - INTERVAL 90 DAY AND CURDATE()`
+  )
+  const [sent, [[days]]] = await Promise.all([
+    quotationSent(
+      pool,
+      rows.map((r) => r.id)
+    ),
+    pool.query<RowDataPacket[]>(
+      `SELECT ${ymd('CURDATE() - INTERVAL 60 DAY')} AS first, ${ymd('CURDATE() - INTERVAL 7 DAY')} AS last`
+    )
+  ])
+  return rows
+    .map((r): HomeTodoItem => ({
+      key: `quotation:${r.id}`,
+      kind: 'quotation',
+      title: `Ask for an answer on the ${r.type} quotation`,
+      vesselName: andMore(r),
+      date: sent.get(r.id)?.outOn || '',
+      sent: true,
+      quotations: [{ id: r.id, reference: r.reference || 'No reference', group: r.grp }],
+      mine: r.createdBy === userId
+    }))
+    .filter((i) => i.date >= days.first && i.date <= days.last)
+    .sort((a, b) => b.date.localeCompare(a.date))
 }
 
 /** Policies added since the app keeps the signed files, a week after their start without one */

@@ -95,6 +95,21 @@ function asQuotation(row: ListRow): Quotation {
   return row as unknown as Quotation
 }
 
+/** Until when a quotation waiting for an answer is open; only near its end does it stand out */
+function ValidityNote({ until }: { until: string }): React.JSX.Element {
+  const now = new Date()
+  const [y, m, d] = until.split('-').map(Number)
+  const days = Math.round(
+    (Date.UTC(y, m - 1, d) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000
+  )
+  const tone = days < -14 || days > 3 ? undefined : days < 0 ? 'var(--danger)' : 'var(--warning)'
+  return (
+    <div className="muted" style={{ fontSize: '0.72rem', whiteSpace: 'nowrap', color: tone }}>
+      {days < 0 ? 'Validity ended' : 'Valid until'} {formatDate(until)}
+    </div>
+  )
+}
+
 /** Saved filters written by older versions may carry registryOnly instead of viewFilter */
 type SavedFilterValues = QuotationSavedFilterValues & { registryOnly?: boolean }
 
@@ -1042,6 +1057,7 @@ export default function QuotationList({
                 {q.status}
               </Badge>
             )}
+            {q.outcome === 'waiting' && q.validUntil && <ValidityNote until={q.validUntil} />}
             {q.acceptedVessels > 0 && q.acceptedVessels < q.vesselCount && (
               <div className="muted" style={{ fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
                 {q.acceptedVessels} of {q.vesselCount} accepted
@@ -1243,10 +1259,11 @@ export default function QuotationList({
       )}
       {/* ═══ View Tabs ═══ */}
       <div className="tabs" style={{ marginBottom: '14px' }}>
-        {(['active', 'waiting', 'accepted', 'lost', 'all'] as const).map((vf) => {
+        {(['active', 'waiting', 'ending', 'accepted', 'lost', 'all'] as const).map((vf) => {
           const labels: Record<string, string> = {
             active: 'Active',
             waiting: 'Waiting for answer',
+            ending: 'Validity ending',
             accepted: 'Accepted',
             lost: 'Lost',
             all: 'All'
@@ -1256,6 +1273,11 @@ export default function QuotationList({
             <button
               key={vf}
               className={`tab${active ? ' active' : ''}`}
+              title={
+                vf === 'ending'
+                  ? 'Waiting for an answer, validity ending in 3 days or ended in the last 14'
+                  : undefined
+              }
               onClick={() => {
                 setViewFilter(vf)
                 setActiveGroupId(null)

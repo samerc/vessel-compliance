@@ -983,6 +983,11 @@ function vesselName(data: QuotationData): string {
     .join(' / ')
 }
 
+/** Not approved, but with its real number already (opened again, or a new revision): nothing else
+ *  on the paper says it is a draft */
+const isUnapprovedNumber = (q: { status: string; referenceNumber: string | null }): boolean =>
+  q.status === 'draft' && !!q.referenceNumber && !q.referenceNumber.startsWith('DRAFT-')
+
 /**
  * The quotation number as printed: a revision's number already ends in its suffix
  * (Q/N/H/26/2085-R1) and keeps the original number; only one without it gets /RN added
@@ -5799,7 +5804,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
       spacing: { after: data.quotation.revisionNumber ? 0 : 200 },
       children: [
         new TextRun({
-          text: `Ref: ${quotationRefText(data.quotation.referenceNumber, data.quotation.revisionNumber)}`,
+          text: `Ref: ${quotationRefText(data.quotation.referenceNumber, data.quotation.revisionNumber)}${isUnapprovedNumber(data.quotation) ? ' - DRAFT' : ''}`,
           size: 22,
           font: 'Arial',
           color: '000000'

@@ -17,7 +17,6 @@ import {
   Filter,
   RefreshCw
 } from 'lucide-react'
-import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { startTrail, type TrailItem } from '../utils/recordTrail'
@@ -104,15 +103,43 @@ function formatPremium(value: string | number | null, currency: string | null): 
   return `${cur} ${Number(value).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 }
 
+/** The Quot. Sent and Policy Sent dates: saved on leaving the field */
+function SentDate({
+  label,
+  value,
+  onSave
+}: {
+  label: string
+  value: string | null | undefined
+  onSave: (date: string) => Promise<void>
+}): React.JSX.Element {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <DateInput
+      aria-label={label}
+      value={draft ?? value ?? ''}
+      onFocus={() => setDraft(value || '')}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={async (e) => {
+        const next = e.target.value
+        try {
+          if (next !== (value || '')) await onSave(next)
+        } finally {
+          setDraft(null)
+        }
+      }}
+      style={{ padding: '5px 8px', fontSize: '0.82rem', width: '100%', minWidth: '130px' }}
+    />
+  )
+}
+
 export default function PolicyRenewals({
   onNavigateToVessel,
   onCreateRenewalQuotation
 }: PolicyRenewalsProps): React.JSX.Element {
-  const { theme } = useTheme()
   const { user, hasPermission } = useAuth()
   const canManage = hasPermission('renewals:manage')
   const canNotes = hasPermission('renewals:notes') || canManage
-  const isLight = theme === 'light' || theme === 'aurora'
   const now = new Date()
   const [selectedYear, setSelectedYear] = useState(now.getFullYear())
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1) // 1-based
@@ -212,9 +239,6 @@ export default function PolicyRenewals({
       }
     }
   }, [])
-
-  // Quotation sent date editing
-  const [editingQuotDate, setEditingQuotDate] = useState<Record<string, string>>({})
 
   // Renew dialog (one or more vessels of the clicked row's cover)
   const [renewRow, setRenewRow] = useState<RenewalRow | null>(null)
@@ -427,16 +451,20 @@ export default function PolicyRenewals({
     )
   }
 
-  const handleSetQuotationDate = async (policyId: string, date: string): Promise<void> => {
+  const handleSetSentDate = async (
+    policyId: string,
+    key: 'quotationSentDate' | 'policySentDate',
+    date: string
+  ): Promise<void> => {
     const val = date || null
-    await window.api.setQuotationSentDate(policyId, val)
-    setRenewals((prev) =>
-      prev.map((r) => (r.id === policyId ? { ...r, quotationSentDate: val } : r))
-    )
+    if (key === 'policySentDate') await window.api.setPolicySentDate(policyId, val)
+    else await window.api.setQuotationSentDate(policyId, val)
+    setRenewals((prev) => prev.map((r) => (r.id === policyId ? { ...r, [key]: val } : r)))
   }
 
   const handleSetStatus = async (policyId: string, statusId: string | null): Promise<void> => {
-    await window.api.setRenewalStatusForPolicy(policyId, statusId)
+    // The status fills its own empty date: Quotation sent or Policy sent
+    const dates = await window.api.setRenewalStatusForPolicy(policyId, statusId)
     setRenewals((prev) =>
       prev.map((r) => {
         if (r.id !== policyId) return r
@@ -445,7 +473,8 @@ export default function PolicyRenewals({
           ...r,
           renewalStatusId: statusId,
           renewalStatusName: st?.name || null,
-          renewalStatusColor: st?.color || null
+          renewalStatusColor: st?.color || null,
+          ...dates
         }
       })
     )
@@ -651,6 +680,7 @@ export default function PolicyRenewals({
       'Days Until Expiry': r.endDate ? daysUntil(r.endDate) : '',
       'Renewal Status': r.renewalStatusName || '',
       'Quotation Sent': formatDate(r.quotationSentDate),
+      'Policy Sent': formatDate(r.policySentDate),
       Notes: notesByKey.get(`${r.id}::${r.policyNumber || ''}`) || ''
     }))
     const XLSX = (await import('xlsx-js-style')).default
@@ -888,33 +918,24 @@ export default function PolicyRenewals({
       )}
       {rnVisSet.has('quotSent') && (
         <td>
-          <DateInput
-            value={
-              editingQuotDate[r.id] !== undefined
-                ? editingQuotDate[r.id]
-                : r.quotationSentDate || ''
-            }
-            onFocus={() =>
-              setEditingQuotDate((prev) => ({ ...prev, [r.id]: r.quotationSentDate || '' }))
-            }
-            onChange={(e) => setEditingQuotDate((prev) => ({ ...prev, [r.id]: e.target.value }))}
-            onBlur={async (e) => {
-              const val = e.target.value
-              setEditingQuotDate((prev) => {
-                const n = { ...prev }
-                delete n[r.id]
-                return n
-              })
-              await handleSetQuotationDate(r.id, val)
-            }}
-            style={{
-              padding: '5px 8px',
-              fontSize: '0.82rem',
-              width: '100%',
-              minWidth: '130px',
-              colorScheme: isLight ? 'light' : 'dark'
-            }}
+          <SentDate
+            label={`Quotation sent, ${r.vesselName}`}
+            value={r.quotationSentDate}
+            onSave={(d) => handleSetSentDate(r.id, 'quotationSentDate', d)}
           />
+          {/* Filled by the status Policy sent */}
+          {r.policySentDate && (
+            <label style={{ display: 'block', marginTop: '6px' }}>
+              <span className="muted" style={{ fontSize: '0.75rem' }}>
+                Policy sent
+              </span>
+              <SentDate
+                label={`Policy sent, ${r.vesselName}`}
+                value={r.policySentDate}
+                onSave={(d) => handleSetSentDate(r.id, 'policySentDate', d)}
+              />
+            </label>
+          )}
           {/* The renewal already in progress (or the policy that renewed it) */}
           {(r.renewedByPolicyNumber || r.renewalQuotationRef) && (
             <button

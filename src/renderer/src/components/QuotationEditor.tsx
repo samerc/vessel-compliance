@@ -25,6 +25,7 @@ import {
   Loader2,
   Pencil
 } from 'lucide-react'
+import QuotationChanges from './QuotationChanges'
 import { LostQuotationModal, QuotationOutcomeBar } from './QuotationOutcome'
 import { useQuotationOutcome } from '../utils/useQuotationOutcome'
 import {
@@ -327,7 +328,7 @@ export default function QuotationEditor({
   const [moving, setMoving] = useState(false)
   const movingRef = useRef(false)
   const { theme } = useTheme()
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const isLight = theme === 'light' || theme === 'aurora'
   const currentStep = allWorkflowSteps.find((s) => s.id === q.workflowStepId)
   const stepCanEdit = currentStep ? currentStep.canEdit !== false : true
@@ -419,14 +420,38 @@ export default function QuotationEditor({
     q.status === 'draft' && (q.referenceNumber || '').startsWith('Q/')
       ? workflowLog.find((e) => e.fromStepName?.toLowerCase() === 'approved')
       : undefined
-  const approvedAgain = reopened && reachableSteps.find((s) => s.name.toLowerCase() === 'approved')
+  const approvedStep = reachableSteps.find((s) => s.name.toLowerCase() === 'approved')
+  const approvedAgain = reopened && approvedStep
+  // Approval asked by who cannot approve: the step Under Review, and back to Draft with a note
+  const reviewStep = reachableSteps.find((s) => s.name.toLowerCase() === 'under review')
+  const underReview = q.status === 'draft' && q.workflowStepName?.toLowerCase() === 'under review'
+  const asked = underReview
+    ? workflowLog.find((e) => e.toStepName?.toLowerCase() === 'under review')
+    : undefined
+  const sentBack =
+    q.status === 'draft' &&
+    !underReview &&
+    workflowLog[0]?.fromStepName?.toLowerCase() === 'under review' &&
+    workflowLog[0].comment
+      ? workflowLog[0]
+      : undefined
+  const canAsk = q.status === 'draft' && !underReview && !!reviewStep && !approvedStep
   const [showEditApproved, setShowEditApproved] = useState(false)
   const draftStep = reachableSteps.find((s) => s.isInitial)
   /** Edit on an approved quotation: this one again, or a revision when it was sent */
   const editApproved = async (): Promise<void> => {
     const policies = asArray(await window.api.policyGetForQuotation(q.id).catch(() => []))
-    if (draftStep && !policies.length && outcome?.outcome !== 'accepted') setShowEditApproved(true)
-    else await handleCreateRevision()
+    if (!draftStep || policies.length || outcome?.outcome === 'accepted')
+      await handleCreateRevision()
+    // Never exported since its approval: the client cannot have it
+    else if (q.status === 'approved') await reopenApproved()
+    else {
+      reloadOutcome()
+      setShowEditApproved(true)
+    }
+  }
+  const reopenApproved = async (): Promise<void> => {
+    if (draftStep) await handleMoveToStep(draftStep.id, undefined, 'Open for editing, same number')
   }
 
   // The server fills a renewal's EMPTY previous premiums from the vessel's active policy when a
@@ -705,6 +730,28 @@ export default function QuotationEditor({
       setMoving(false)
     }
   }
+
+  /** The move being confirmed, in plain words */
+  const stepMove = ((): { title: string; confirm: string; done?: string; noteNeeded: boolean } => {
+    const step = reachableSteps.find((s) => s.id === showStepCommentModal)
+    if (step && step === approvedStep)
+      return {
+        title: `Approve ${q.referenceNumber || 'quotation'}`,
+        confirm: 'Approve',
+        done: 'Quotation approved',
+        noteNeeded: false
+      }
+    if (step && step === reviewStep)
+      return {
+        title: 'Send for approval',
+        confirm: 'Send',
+        done: 'Sent for approval',
+        noteNeeded: false
+      }
+    if (step?.isInitial && asked && asked.userId !== user?.id)
+      return { title: 'Send back', confirm: 'Send back', done: 'Sent back', noteNeeded: true }
+    return { title: `Move to ${step?.name ?? ''}`, confirm: 'Confirm', noteNeeded: false }
+  })()
 
   const handleReloadFromSettings = async (): Promise<void> => {
     try {
@@ -1445,13 +1492,25 @@ export default function QuotationEditor({
                       icon: <Lock size={16} />,
                       text: `Editing is disabled at the "${currentStep?.name}" workflow step.`
                     }
-                  : reopened
+                  : asked
                     ? {
-                        tone: 'var(--info)',
-                        icon: <Pencil size={16} />,
-                        text: `Reopened by ${reopened.username} on ${formatDate(reopened.createdAt)}. It keeps its number and has to be approved again.`
+                        tone: 'var(--warning)',
+                        icon: <Shield size={16} />,
+                        text: `Waiting for approval, asked by ${asked.username} on ${formatDate(asked.createdAt)}${asked.comment ? `: ${asked.comment}` : '.'}`
                       }
-                    : null
+                    : sentBack
+                      ? {
+                          tone: 'var(--warning)',
+                          icon: <Pencil size={16} />,
+                          text: `Sent back by ${sentBack.username} on ${formatDate(sentBack.createdAt)}: ${sentBack.comment}`
+                        }
+                      : reopened
+                        ? {
+                            tone: 'var(--info)',
+                            icon: <Pencil size={16} />,
+                            text: `Reopened by ${reopened.username} on ${formatDate(reopened.createdAt)}. It keeps its number and has to be approved again.`
+                          }
+                        : null
         if (!banner) return null
         return (
           <div
@@ -1488,12 +1547,28 @@ export default function QuotationEditor({
                   <Pencil size={14} /> Edit
                 </button>
               )}
-            {approvedAgain && canEdit && !isLocked && (
+            {(approvedAgain || (asked && approvedStep)) && !isLocked && !isLockedByOther && (
               <button
                 className="btn-secondary btn-sm"
-                onClick={() => setShowStepCommentModal(approvedAgain.id)}
+                onClick={() => approvedStep && setShowStepCommentModal(approvedStep.id)}
               >
-                Approve again
+                {asked ? 'Approve' : 'Approve again'}
+              </button>
+            )}
+            {asked && draftStep && !isLocked && !isLockedByOther && (
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() =>
+                  asked.userId === user?.id
+                    ? void handleMoveToStep(
+                        draftStep.id,
+                        undefined,
+                        'No longer waiting for approval'
+                      )
+                    : setShowStepCommentModal(draftStep.id)
+                }
+              >
+                {asked.userId === user?.id ? 'Take back' : 'Send back'}
               </button>
             )}
           </div>
@@ -1965,6 +2040,15 @@ export default function QuotationEditor({
               hasPermission('quotations:edit')
             return (
               <>
+                {!policyContext && canAsk && canEdit && !isLocked && (
+                  <button
+                    onClick={() => reviewStep && setShowStepCommentModal(reviewStep.id)}
+                    className="btn-secondary btn-sm"
+                    title="Ask someone who can approve quotations"
+                  >
+                    <Shield size={15} /> Send for approval
+                  </button>
+                )}
                 {!policyContext && canExport && (
                   <button
                     onClick={() => handleExportWithDraftCheck('word')}
@@ -2198,10 +2282,10 @@ export default function QuotationEditor({
         </div>
       </div>
 
-      {/* Step comment modal */}
+      {/* Step comment modal. stepMove above says what the move is */}
       {showStepCommentModal && (
         <Modal
-          title={`Move to ${reachableSteps.find((s) => s.id === showStepCommentModal)?.name ?? ''}`}
+          title={stepMove.title}
           icon={<GitBranch size={18} />}
           onClose={() => {
             if (moving) return
@@ -2224,22 +2308,26 @@ export default function QuotationEditor({
               </button>
               <button
                 className="btn-primary"
-                disabled={moving}
+                disabled={moving || (stepMove.noteNeeded && !stepComment.trim())}
                 aria-busy={moving}
-                onClick={() => handleMoveToStep(showStepCommentModal, stepComment || undefined)}
+                onClick={() =>
+                  handleMoveToStep(showStepCommentModal, stepComment || undefined, stepMove.done)
+                }
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 {moving && <Loader2 size={14} className="spin" />}
-                {moving ? 'Working…' : 'Confirm'}
+                {moving ? 'Working…' : stepMove.confirm}
               </button>
             </>
           }
         >
-          <Field label="Comment">
+          {(showStepCommentModal === approvedStep?.id ||
+            showStepCommentModal === reviewStep?.id) && <QuotationChanges quotationId={q.id} />}
+          <Field label={stepMove.noteNeeded ? 'What has to be changed' : 'Comment'}>
             <textarea
               value={stepComment}
               onChange={(e) => setStepComment(e.target.value)}
-              placeholder="Add a comment (optional)..."
+              placeholder={stepMove.noteNeeded ? undefined : 'Add a comment (optional)...'}
               rows={3}
               style={{ resize: 'vertical' }}
             />
@@ -2251,9 +2339,10 @@ export default function QuotationEditor({
         <EditApprovedQuotation
           reference={q.referenceNumber || ''}
           nextRevision={Math.max(0, ...revisions.map((r) => r.revisionNumber || 0)) + 1}
-          exported={q.status === 'exported'}
+          sentOn={outcome?.sentOn || null}
+          renewal={!!outcome?.renewal}
           onReopen={async () => {
-            await handleMoveToStep(draftStep.id, undefined, 'Open for editing, same number')
+            await reopenApproved()
             setShowEditApproved(false)
           }}
           onRevise={async () => {
@@ -2315,6 +2404,7 @@ export default function QuotationEditor({
               ? 'This quotation is a draft: it has to be approved before it goes to the client. It keeps its number.'
               : 'This quotation still has a draft reference number. Would you like to approve it first to assign an official number?'}
           </p>
+          {hasPermission('quotations:approve') && <QuotationChanges quotationId={q.id} />}
         </Modal>
       )}
 

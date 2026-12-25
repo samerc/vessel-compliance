@@ -71,6 +71,7 @@ const documentsText = (i: VesselDocIssues | undefined): string => {
 
 function whenText(item: HomeTodoItem, today: Date): string {
   const days = Math.round((dayOf(item.date).getTime() - today.getTime()) / DAY)
+  if (item.approval) return days === 0 ? 'Today' : days === -1 ? 'Yesterday' : `${-days} days ago`
   if (item.sent) return `${-days} days ago`
   if (days === 0) return 'Today'
   if (days === 1) return 'Tomorrow'
@@ -296,9 +297,10 @@ export default function HomePage({
       items.filter((i) => i.kind === 'renewal').flatMap((i) => i.quotations?.map((q) => q.group))
     )
     const waits = (i: HomeTodoItem): boolean => !!i.sent || (!!i.waiting && i.date > week)
-    const due = items.filter((i) => !waits(i))
+    const due = items.filter((i) => !waits(i) && !i.approval)
     const soonest = (a: HomeTodoItem, b: HomeTodoItem): number => a.date.localeCompare(b.date)
     return {
+      approve: items.filter((i) => i.approval).sort(soonest),
       // Renewals first, and the newest first: what just became late can still be saved
       late: due
         .filter((i) => i.date < t)
@@ -337,7 +339,9 @@ export default function HomePage({
   const open = (item: HomeTodoItem): void => {
     const record = recordOf(item)
     if (!record) return
-    const list = [groups.late, groups.week, groups.later, waiting].find((g) => g.includes(item))
+    const list = [groups.approve, groups.late, groups.week, groups.later, waiting].find((g) =>
+      g.includes(item)
+    )
     startTrail(
       (list || []).flatMap((i) => recordOf(i) || []),
       record,
@@ -386,7 +390,12 @@ export default function HomePage({
   ].filter((l) => l.n) as { label: string; n: number; extra?: string; target: NavTarget }[]
 
   const nothing =
-    !!todo && !groups.late.length && !groups.week.length && !groups.later.length && !waiting.length
+    !!todo &&
+    !groups.approve.length &&
+    !groups.late.length &&
+    !groups.week.length &&
+    !groups.later.length &&
+    !waiting.length
   const firstName = (user?.fullName || user?.username || '').trim().split(/\s+/)[0]
 
   return (
@@ -427,6 +436,7 @@ export default function HomePage({
         <div className="home-card home-empty">Nothing needs you right now.</div>
       )}
 
+      <TodoGroup {...group} title="To approve" items={groups.approve} />
       <TodoGroup
         {...group}
         title="Late"

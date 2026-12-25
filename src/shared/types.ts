@@ -2661,6 +2661,8 @@ export interface HomeTodoItem {
   sent?: boolean
   /** The next step is not ours: the client has the quotation */
   waiting?: boolean
+  /** Somebody asked this user to approve it, on `date` */
+  approval?: boolean
   /** The user's own quotation */
   mine?: boolean
   /** The policy records of a renewal line */
@@ -2699,6 +2701,8 @@ export interface PolicyRenewalRow {
   premium: string | number | null
   /** policies:getRenewalsByMonth only */
   quotationSentDate?: string | null
+  /** policies:getRenewalsByMonth only */
+  policySentDate?: string | null
   /** policies:getRenewalsByMonth only */
   noteCount?: number
   /** policies:getRenewalsByMonth only: the renewal quotation already made for this vessel and
@@ -2778,13 +2782,30 @@ export interface QuotationListRow {
   /** Vessels of the quotation that have their policy */
   acceptedVessels: number
   lostNotes: string | null
+  /** yyyy-mm-dd: the last day it is open; only while it waits for an answer */
+  validUntil: string | null
 }
 
 /** What became of a quotation that went out */
 export type QuotationOutcome = 'waiting' | 'accepted' | 'lost'
 
 export type QuotationViewFilter =
-  'all' | 'registry' | 'drafts' | 'active' | 'converted' | QuotationOutcome
+  'all' | 'registry' | 'drafts' | 'active' | 'converted' | 'ending' | QuotationOutcome
+
+/** One difference between a quotation and its last approved version, or the revision before */
+export interface QuotationChange {
+  section: string
+  name: string
+  kind: 'added' | 'removed' | 'changed' | 'wording'
+  from?: string
+  to?: string
+}
+
+export interface QuotationChanges {
+  /** "it was approved", "revision R1" */
+  since: string
+  changes: QuotationChange[]
+}
 
 export interface QuotationOutcomeInfo {
   outcome: QuotationOutcome | null
@@ -2793,6 +2814,10 @@ export interface QuotationOutcomeInfo {
   lostAt: string | null
   lostBy: string | null
   lostNotes: string | null
+  /** It renews a policy: the Renewals page says if it was sent */
+  renewal: boolean
+  /** yyyy-mm-dd: marked as sent on the Renewals page, for this revision */
+  sentOn: string | null
   /** Policies linked to it (a scan, or typed on the vessel); converted ones are not here */
   policies: { id: string; number: string | null; vesselId: string; vesselName: string }[]
 }

@@ -114,7 +114,10 @@ import {
   setAcceptedQuotation,
   setQuotationLost
 } from './mysql/quotationOutcome'
+import { keepApprovedContent, quotationChanges } from './mysql/quotationChanges'
+import { clearUnsentDate } from './mysql/quotationSent'
 import {
+  approvalsTodo,
   draftCounts,
   lateWarranties,
   quotationsTodo,
@@ -7738,6 +7741,10 @@ app.whenReady().then(() => {
       return db.setQuotationSentDate(policyId, date)
     }
   )
+  safeHandle('policies:setPolicySentDate', async (event, policyId: string, date: string | null) => {
+    await requirePermission(event, 'policies:manage')
+    return db.setPolicySentDate(policyId, date)
+  })
   // Home's to-do list: each part needs its own permission, and one that fails is only named
   safeHandle('home:todo', async (event): Promise<HomeTodo> => {
     const user = requireSession(event)
@@ -7776,6 +7783,9 @@ app.whenReady().then(() => {
       }),
       part('quotations', 'quotations:view', async () => {
         add(await quotationsTodo(pool, user.id))
+        // Only who can move it to Approved (the admin role alone does not)
+        if ((await db.resolveUserPermissions(user.id)).includes('quotations:approve'))
+          add(await approvalsTodo(pool, user.id))
         out.drafts = await draftCounts(pool, user.id)
       }),
       part('signed policies', 'policies:manage', async () => add(await unsignedTodo(pool))),
@@ -8023,6 +8033,11 @@ app.whenReady().then(() => {
   safeHandle('quotation:getOutcome', async (event, id: string) => {
     await requirePermission(event, 'quotations:view')
     return getQuotationOutcome(db.pool!, String(id))
+  })
+  // For the approver: what changed since the last approval, or since the revision before
+  safeHandle('quotation:getChanges', async (event, id: string) => {
+    await requirePermission(event, 'quotations:view')
+    return quotationChanges(db.pool!, String(id))
   })
   safeHandle('quotation:setLost', async (event, id: string, notes: string | null) => {
     const user = await requirePermission(event, 'quotations:edit')
@@ -9347,6 +9362,18 @@ app.whenReady().then(() => {
       if (Number(qRows[0]?.policies))
         throw new Error('This quotation has policies: create a revision to change it')
     }
+    // Out of Under Review: approved, or sent back with the reason. Who asked is told
+    let askedBy: string | null = null
+    if (fromStep?.name.toLowerCase() === 'under review') {
+      const [asked] = await db.pool!.query<RowDataPacket[]>(
+        `SELECT user_id FROM quotation_workflow_log WHERE quotation_id = ? AND to_step_id = ?
+          ORDER BY created_at DESC LIMIT 1`,
+        [quotationId, currentStepId]
+      )
+      if (asked[0]?.user_id !== user.id) askedBy = asked[0]?.user_id || null
+      if (askedBy && toStep?.isInitial && !comment?.trim())
+        throw new Error('Write what has to be changed before sending it back')
+    }
 
     // Moving TO "Approved": assign the real quotation number FIRST. If the registry write fails
     // (e.g. the Excel file is open) the quotation must stay where it is, not sit in Approved
@@ -9360,6 +9387,11 @@ app.whenReady().then(() => {
       }
     }
     try {
+      if (reopened) {
+        // Before the move: what was approved, to show the approver what changed
+        await keepApprovedContent(db.pool!, quotationId)
+        await clearUnsentDate(db.pool!, quotationId)
+      }
       await db.moveQuotationToStep(quotationId, toStepId, user.id, user.username, comment)
       if (toApproved) await db.updateQuotation(quotationId, { status: 'approved' })
       if (reopened) {
@@ -9411,15 +9443,28 @@ app.whenReady().then(() => {
       // which vessel / fleet, and who moved it
       const subject = await db.quotationSubjectLabel(quotationId).catch(() => '')
       const who = user.fullName?.trim() || user.username
+      const which = `Quotation${quotationRef ? ` ${quotationRef}` : ''}${subject ? ` (${subject})` : ''}`
       const movedTitle =
-        `Quotation${quotationRef ? ` ${quotationRef}` : ''}${subject ? ` (${subject})` : ''}` +
-        ` moved to ${toStepName} by ${who}`
+        toStepName.toLowerCase() === 'under review'
+          ? `${which}: ${who} asks for your approval`
+          : `${which} moved to ${toStepName} by ${who}`
       // One notification per person: approvers, then the groups subscribed to workflow moves,
       // then (for a move that needs approval rights) the approval groups not told yet
       const notified = new Set<string>()
       const transitionsToStep = transitions.filter((t) => t.toStepId === toStepId)
       const needsApproval = transitionsToStep.some((t) => t.permissionKey === 'quotations:approve')
       void (async () => {
+        if (askedBy && (toApproved || toStep?.isInitial)) {
+          notified.add(askedBy)
+          await db.notifyUser(
+            askedBy,
+            'workflow_action_needed',
+            `${which} was ${toApproved ? 'approved' : 'sent back'} by ${who}`,
+            comment || undefined,
+            'quotation',
+            quotationId
+          )
+        }
         await db.notifyUsersWithPermission(
           'quotations:approve',
           'workflow_action_needed',

@@ -257,7 +257,8 @@ import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
-import { ACCEPTED_VESSELS_JOIN, outcomeSql } from './quotationOutcome'
+import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
+import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -2064,6 +2065,14 @@ export class MySQLAdapter {
           'ALTER TABLE vessel_dynamic_policies ADD COLUMN quotation_sent_date DATE NULL'
         )
       }
+      // Migration: the policy has its own date (it was typed over the quotation's, 2026-12-25)
+      const [psdCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'policy_sent_date'"
+      )
+      if (psdCols.length === 0)
+        await this.pool.query(
+          'ALTER TABLE vessel_dynamic_policies ADD COLUMN policy_sent_date DATE NULL'
+        )
 
       // Migration: what became of a quotation. The link holds a quotation id: same collation as
       // that column, whatever the tables were created with
@@ -2089,6 +2098,12 @@ export class MySQLAdapter {
           `ALTER TABLE quotations ADD COLUMN lost_at DATETIME NULL,
              ADD COLUMN lost_by VARCHAR(36) NULL, ADD COLUMN lost_notes TEXT NULL`
         )
+      // Migration: what a quotation said when it was approved, kept when it is opened again
+      const [approvedContentCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM quotations LIKE 'approved_content'"
+      )
+      if (approvedContentCols.length === 0)
+        await this.pool.query('ALTER TABLE quotations ADD COLUMN approved_content MEDIUMTEXT NULL')
 
       // Migration: list entries a reviewer cleared for an entity / vessel, so the weekly check
       // flags only new hits instead of the same ones every week
@@ -16219,6 +16234,10 @@ export class MySQLAdapter {
     ) {
       conditions.push(`${outcome} = ?`)
       values.push(params.viewFilter)
+    } else if (params.viewFilter === 'ending') {
+      const ids = await validityEnding(this.pool, UNANSWERED_SQL)
+      conditions.push(ids.length ? `q.id IN (${ids.map(() => '?').join(',')})` : 'FALSE')
+      values.push(...ids)
     } else if (params.viewFilter === 'converted') {
       conditions.push("q.status = 'converted'")
     } else if (params.registryOnly) {
@@ -16308,9 +16327,14 @@ export class MySQLAdapter {
       typeStatsRows as RowDataPacket[]
     ).map((r) => ({ code: r.code, name: r.name, count: r.cnt }))
 
+    const sent = await quotationSent(
+      this.pool,
+      (rows as Row<QuotationListRow>[]).filter((r) => r.outcome === 'waiting').map((r) => r.id)
+    )
     return {
       rows: (rows as Row<QuotationListRow>[]).map((r) => ({
         ...r,
+        validUntil: sent.get(r.id)?.validUntil || null,
         isRenewal: Boolean(r.isRenewal),
         isLocked: Boolean(r.isLocked),
         premiumAmount: r.premiumAmount != null ? Number(r.premiumAmount) : null,
@@ -16891,31 +16915,6 @@ export class MySQLAdapter {
     await this.setQuotationWarranties(quotationId, ids)
   }
 
-  /**
-   * The first export of a quotation fills the Renewals "quotation sent" date of the vessel
-   * policies it renews (same vessel and type, ending from 1 month before to 6 months after the
-   * quotation date) when that date is still empty.
-   */
-  private async markRenewalQuotationSent(quotationId: string): Promise<void> {
-    if (!this.pool) return
-    await this.pool.query(
-      `UPDATE vessel_dynamic_policies vdp
-         JOIN quotations q ON q.id = ? AND q.quotation_type_id = vdp.policy_type_id
-         JOIN quotation_vessels qv ON qv.quotation_id = q.id AND qv.vessel_id = vdp.vessel_id
-          SET vdp.quotation_sent_date = CURDATE()
-        WHERE vdp.quotation_sent_date IS NULL
-          AND COALESCE(vdp.status, '') <> 'cancelled'
-          AND EXISTS (
-            SELECT 1 FROM vessel_policy_values vpv
-            JOIN policy_type_characteristics ptc ON ptc.id = vpv.characteristic_id
-            WHERE vpv.policy_id = vdp.id AND ptc.field_type = 'date'
-              AND LOWER(ptc.name) LIKE '%end%' AND vpv.value_date IS NOT NULL
-              AND vpv.value_date BETWEEN DATE_SUB(COALESCE(q.quotation_date, CURDATE()), INTERVAL 1 MONTH)
-                                     AND DATE_ADD(COALESCE(q.quotation_date, CURDATE()), INTERVAL 6 MONTH))`,
-      [quotationId]
-    )
-  }
-
   // Every currency a quotation holds besides its premium currency (table, column, key column)
   private static readonly QUOTATION_CURRENCY_COLUMNS: [string, string, string][] = [
     ['quotations', 'limit_of_liability_currency', 'id'],
@@ -17007,7 +17006,7 @@ export class MySQLAdapter {
   private async updateQuotationFields(id: string, updates: Partial<Quotation>): Promise<void> {
     if (!this.pool) return
     if (updates.status === 'exported') {
-      await this.markRenewalQuotationSent(id).catch((e) =>
+      await markRenewalQuotationSent(this.pool, id).catch((e) =>
         console.error('[updateQuotation] quotation sent date:', e)
       )
     }
@@ -18263,7 +18262,7 @@ export class MySQLAdapter {
       },
       {
         table: 'quotation_exclusions',
-        cols: 'quotation_id, pi_exclusion_id, custom_text, vessel_scope, alternative_id'
+        cols: 'quotation_id, pi_exclusion_id, custom_text, order_index, vessel_scope, alternative_id'
       },
       {
         table: 'quotation_custom_exclusions',
@@ -18347,7 +18346,7 @@ export class MySQLAdapter {
       { table: 'quotation_notes', cols: 'quotation_id, title, content, order_index' },
       {
         table: 'quotation_cargo_clauses',
-        cols: 'quotation_id, cargo_clause_id, text_override, order_index, section'
+        cols: 'quotation_id, cargo_clause_id, text_override, order_index, section, amount'
       },
       { table: 'quotation_cargo_custom_clauses', cols: 'quotation_id, text, section, order_index' },
       {
@@ -24107,6 +24106,14 @@ export class MySQLAdapter {
     )
   }
 
+  async setPolicySentDate(policyId: string, date: string | null): Promise<void> {
+    if (!this.pool) return
+    await this.pool.execute(
+      'UPDATE vessel_dynamic_policies SET policy_sent_date = ? WHERE id = ?',
+      [date || null, policyId]
+    )
+  }
+
   async deleteVesselDynamicPolicy(id: string): Promise<void> {
     if (!this.pool) return
     // Its field values first: there is no cascading foreign key in most databases
@@ -24366,6 +24373,7 @@ export class MySQLAdapter {
                     vdp.renewal_status_id as renewalStatusId,
                     rst.name as renewalStatusName, rst.color as renewalStatusColor,
                     vdp.quotation_sent_date as quotationSentDate,
+                    vdp.policy_sent_date as policySentDate,
                     COALESCE(rn.cnt, 0) as noteCount,
                     rq.id as renewalQuotationId, rq.reference_number as renewalQuotationRef,
                     rws.name as renewalQuotationStep,
@@ -24578,12 +24586,37 @@ export class MySQLAdapter {
     await this.pool.execute('DELETE FROM renewal_status_types WHERE id = ?', [id])
   }
 
-  async setRenewalStatusForPolicy(policyId: string, statusId: string | null): Promise<void> {
-    if (!this.pool) return
+  /** Sets the renewal status. "Quotation sent" and "Policy sent" fill their own date when it is
+   *  empty; a policy date filled today by mistake goes with the status */
+  async setRenewalStatusForPolicy(
+    policyId: string,
+    statusId: string | null
+  ): Promise<{ quotationSentDate: string | null; policySentDate: string | null }> {
+    if (!this.pool) throw new Error('DB not connected')
     await this.pool.execute(
-      'UPDATE vessel_dynamic_policies SET renewal_status_id = ? WHERE id = ?',
-      [statusId || null, policyId]
+      `UPDATE vessel_dynamic_policies p
+         LEFT JOIN renewal_status_types was ON was.id = p.renewal_status_id
+         LEFT JOIN renewal_status_types st ON st.id = ?
+          SET p.quotation_sent_date = IF(st.name LIKE 'quotation sent%',
+                COALESCE(p.quotation_sent_date, CURDATE()), p.quotation_sent_date),
+              p.policy_sent_date = CASE
+                WHEN st.name LIKE 'policy sent%' THEN COALESCE(p.policy_sent_date, CURDATE())
+                WHEN was.name LIKE 'policy sent%' AND p.policy_sent_date = CURDATE() THEN NULL
+                ELSE p.policy_sent_date END,
+              p.renewal_status_id = ?
+        WHERE p.id = ?`,
+      [statusId || null, statusId || null, policyId]
     )
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DATE_FORMAT(quotation_sent_date, '%Y-%m-%d') AS quotationSentDate,
+              DATE_FORMAT(policy_sent_date, '%Y-%m-%d') AS policySentDate
+         FROM vessel_dynamic_policies WHERE id = ?`,
+      [policyId]
+    )
+    return {
+      quotationSentDate: rows[0]?.quotationSentDate || null,
+      policySentDate: rows[0]?.policySentDate || null
+    }
   }
 
   // --- File Path Remap ---

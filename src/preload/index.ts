@@ -1033,6 +1033,8 @@ const api: Api = {
     ipcRenderer.invoke('policies:getRenewalsByMonth', year, month),
   setQuotationSentDate: (policyId: string, date: string | null) =>
     ipcRenderer.invoke('policies:setQuotationSentDate', policyId, date),
+  setPolicySentDate: (policyId: string, date: string | null) =>
+    ipcRenderer.invoke('policies:setPolicySentDate', policyId, date),
   getHomeTodo: () => ipcRenderer.invoke('home:todo'),
   getRenewalPipeline: (dateFrom: string, dateTo: string) =>
     ipcRenderer.invoke('renewals:getPipeline', dateFrom, dateTo),
@@ -1072,6 +1074,7 @@ const api: Api = {
   getQuotations: () => ipcRenderer.invoke('db:getQuotations'),
   quotationGetPaginated: (params) => ipcRenderer.invoke('quotation:getPaginated', params),
   quotationGetOutcome: (id: string) => ipcRenderer.invoke('quotation:getOutcome', id),
+  quotationGetChanges: (id: string) => ipcRenderer.invoke('quotation:getChanges', id),
   quotationSetLost: (id: string, notes: string | null) =>
     ipcRenderer.invoke('quotation:setLost', id, notes),
   policyQuotationCandidates: (of) => ipcRenderer.invoke('policy:quotationCandidates', of),

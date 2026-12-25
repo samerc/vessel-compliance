@@ -182,6 +182,7 @@ import {
   QuotationSavedFilterValues,
   QuotationViewFilter,
   QuotationCandidates,
+  QuotationChanges,
   QuotationOutcomeInfo,
   VesselQuotationRow,
   DeletedQuotationRow,
@@ -1445,6 +1446,7 @@ export interface Api {
   getVesselCustomers: () => Promise<VesselCustomerMap>
   getPolicyRenewalsByMonth: (year: number, month: number) => Promise<PolicyRenewalRow[]>
   setQuotationSentDate: (policyId: string, date: string | null) => Promise<void>
+  setPolicySentDate: (policyId: string, date: string | null) => Promise<void>
   getHomeTodo: () => Promise<HomeTodo>
   getRenewalPipeline: (dateFrom: string, dateTo: string) => Promise<PolicyRenewalRow[]>
 
@@ -1453,7 +1455,11 @@ export interface Api {
   addRenewalStatusType: (name: string, color: string) => Promise<RenewalStatusType>
   updateRenewalStatusType: (id: string, name: string, color: string) => Promise<void>
   deleteRenewalStatusType: (id: string) => Promise<void>
-  setRenewalStatusForPolicy: (policyId: string, statusId: string | null) => Promise<void>
+  /** Returns the two sent dates: the status fills its own when it is empty */
+  setRenewalStatusForPolicy: (
+    policyId: string,
+    statusId: string | null
+  ) => Promise<{ quotationSentDate: string | null; policySentDate: string | null }>
 
   // Policy Renewal Notes
   getPolicyRenewalNotes: (policyId: string, policyNumber: string) => Promise<PolicyRenewalNote[]>
@@ -1505,6 +1511,8 @@ export interface Api {
   }>
   /** What became of a quotation: accepted by policies, or lost */
   quotationGetOutcome: (id: string) => Promise<QuotationOutcomeInfo | null>
+  /** What changed since the last approval, or since the revision before; null = nothing to compare */
+  quotationGetChanges: (id: string) => Promise<QuotationChanges | null>
   /** Marks as lost with a note; null takes it back */
   quotationSetLost: (id: string, notes: string | null) => Promise<void>
   /** The quotations a policy may come from (same vessel and cover, around its start date) */

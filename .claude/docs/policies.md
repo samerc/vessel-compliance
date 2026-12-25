@@ -107,6 +107,8 @@ Insurance policy document management:
 
 ### Renewing a Policy (renewal quotation)
 
+**Sent dates** on the Renewals page (user 2026-12-25): the policy date was typed over the quotation date, so each has its own: `quotation_sent_date` and `policy_sent_date` on `vessel_dynamic_policies`. Setting the status "Quotation sent" / "Policy sent" fills its own date when empty (`setRenewalStatusForPolicy`, by the status name); leaving "Policy sent" the same day takes the date back. The policy date shows under the quotation date once it is set. Older rows were not repaired: their Quot. Sent is often the policy's date.
+
 One engine for every Renew button: `src/main/mysql/renewal.ts` (`RenewalEngine`, IPC `renewal:preview` / `renewal:create`, a new engine per call). Opened from the Renewals page Renew (a row with a renewal already opens it) and Policy Detail > Actions > Renew, through `RenewDialog.tsx`. Agreed with the user 2026-12-22.
 
 - **Dialog**: the clicked vessel ticked; its fleet's active vessels and the other vessels of its last quotation can be ticked too (part of a fleet is fine). Per vessel: where it comes from, the end date, last year's premium as "technical − NCB x% − UPCC y% = payable"; under a ticked vessel: the alternative taken (required when the quotation had 2+), the payable-detection switch, record-vs-quotation differences, an existing renewal (Open it). Warnings (another quotation's validity / instalments / sanctions clause / trading / war rate differ: the base's are kept; a vessel keeps its own hull clause; one quotation's vessels took different hull alternatives: both stay). Blocker: different currencies, an alternative not chosen
