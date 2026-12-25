@@ -64,6 +64,16 @@ The first page (tab id still `dashboard`, menu label "Home"; `components/HomePag
 - **Settings hub** (AdminPanel = the Settings page): one place for every setting. The left list is grouped (`SETTINGS_GROUPS`: Quotations & policies, Vessels & documents, Compliance, Users & access, Files, System) with a search box (section names + `SECTION_KEYWORDS`). Quotation Settings, Policy Settings & Banks, User Management, Activity Log and Claude Requests open INSIDE it (`HUB_PAGES`, outside the read-only fieldset, each with its own permission); a dot marks sections shared with regular users. The sidebar shows Settings when the user has admin:settings, fileManager:view, quotations:settings, admin:users, admin:activityLog or api:review. Quotation and policy settings open only here (no Settings toggle on their pages since 2026-12-24). Banks are managed only in Policy Settings
 - **First-run tip**: one-time Home banner about Ctrl+K and Features (`localStorage tip_discover_u{userId}`)
 
+### Moving through records (2026-12-25)
+- **Previous / Next**: a vessel, quotation or policy opened from a list shows "3 of 52" with arrows (`ui/RecordNav`, store `utils/recordTrail.ts`). Lists that start it: Vessels, Quotations, Policies, Renewals, Expired, Home's groups. The order is the one shown; Vessels and Quotations are paged by the server, so there it covers the page ("on this page"). Steps go through `app-open-record` with `trail` (App `onTrailStep`, `leaveThen`), keep the vessel tab and the Back target. Search, Recent and links clear it. Quotations locked by someone else are left out.
+- **Quick look**: the panel button in the rows of Vessels, Quotations, Policies, Renewals and Expired (event `app-quick-look`). Reading only: never mounts the quotation editor (it would lock). Documents are counted from the database without checking the disk, so a file deleted on disk still counts there. Escape or a click outside closes it.
+- `app-open-record` also takes `section` and `recordId` (a policy record) for a vessel.
+
+### Undo and lost typing (2026-12-25)
+- Dialogs with fields ask on Escape / X when something typed would be lost (`ui/Modal` `guard`).
+- `showUndo` (ToastContext): policy status (one or several), cancelling a hand-filled policy, a value changed on the policy card, deleting a quotation (to the recycle bin). `utils/usePolicyStatus.ts` holds the policy status part.
+- Several at once: Home "Late" > Bulk select > Not renewed (sets them Expired), and tick boxes on Renewals > Expired.
+
 ### Right-click Menu
 Spelling suggestions for a word underlined in red (Chromium's checker, `dictionarySuggestions`), "Add to the dictionary" (kept per PC), then Cut / Copy / Paste / Select All (`context-menu` in main/index.ts)
 

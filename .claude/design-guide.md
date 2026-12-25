@@ -20,6 +20,12 @@ React components in `src/renderer/src/components/ui/` (import from `./ui`) and m
 | Empty list / no results | `<EmptyState icon title text action />` |
 | Loading | `<Spinner size label? />` |
 | Modal | `<Modal title icon onClose footer width closeOnOverlay>` (Escape closes the top one; `closeOnOverlay={false}` for forms). Every dialog uses it, never a hand-built overlay |
+| Dialog with fields | The same `<Modal closeOnOverlay={false}>`: Escape and X ask before typed text is lost (`guard`, on by default there; `guard={false}` for a dialog that asks itself). Search and filter fields do not count; the footer's Cancel closes at once |
+| Undo | `const { showUndo } = useToast()`; `showUndo('Policy cancelled', async () => {...})`: 10 seconds in the message. For what can really be put back; hard deletes, approvals and signing still ask first |
+| Copy a number | `<CopyButton text what label? />` |
+| Change one value in place | `<InlineEdit kind="text\|amount\|date" label value onSave>shown text</InlineEdit>`: Enter or the tick saves, Escape or the cross leaves it, leaving the field does nothing |
+| Previous / next record | The list calls `startTrail(items, opened, { back, partial })` (`utils/recordTrail`) when a row is opened, the record's header holds `<RecordNav type id section? />` |
+| Quick look | `<QuickLookButton type id vesselId? />` in a row's last cell; the panel is `components/QuickLook.tsx`, mounted once in App |
 | Form | `.form-section` (+ `.form-section-title`) > `.form-grid` (auto columns, or `.cols-2`/`.cols-3`) > `<Field label hint error required span>` wrapping the control; buttons in `.form-actions` (or the Modal footer) |
 | Buttons | `.btn-primary` / `.btn-secondary` / `.btn-danger` / `.btn-ghost` + size `.btn-sm`, icon-only `.btn-icon` (all inline-flex with 8px gap) |
 | List table | `<TableWrap>` > `table.data-table`, `data-drop="1"`, `"2"`... on the `<th>` of the columns that can go first in a small window (never the name, amount, status or buttons), `data-label` when the header text is not the column name. No `minWidth` or px width on the table, no `maxHeight` or scrolling div around it; with `tableLayout: 'fixed'` give every column a px width |
