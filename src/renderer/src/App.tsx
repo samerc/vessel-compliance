@@ -68,6 +68,7 @@ import {
   OPEN_FILING_EVENT,
   UNHANDLED_DROP_EVENT
 } from './components/DocumentFiling'
+import GlobalScan, { OPEN_SCAN_EVENT } from './components/GlobalScan'
 import type { RecentItem } from '../../shared/types'
 import { useMediaQuery } from './utils/useMediaQuery'
 
@@ -365,6 +366,8 @@ function App(): React.JSX.Element {
           return startCreate('entity')
         case 'file-documents':
           return void window.dispatchEvent(new Event(OPEN_FILING_EVENT))
+        case 'open-scan':
+          return void window.dispatchEvent(new Event(OPEN_SCAN_EVENT))
         case 'whats-new':
           return setShowWhatsNew(true)
         case 'release-history':
@@ -1678,6 +1681,7 @@ function App(): React.JSX.Element {
             </div>
           )}
           <GlobalDocumentFiling />
+          <GlobalScan />
           <QuickLook />
           <ErrorBoundary key={activeTab} variant="page">
             {activeTab === 'dashboard' && (

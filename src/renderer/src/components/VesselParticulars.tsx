@@ -211,7 +211,8 @@ export function VesselParticularsFields({
   onChange,
   lists,
   hints = {},
-  listOnly
+  listOnly,
+  only
 }: {
   value: VesselParticulars
   onChange: (patch: Partial<VesselParticulars>) => void
@@ -219,10 +220,13 @@ export function VesselParticularsFields({
   hints?: Partial<Record<keyof VesselParticulars, string>>
   /** Type and class have to be in the lists (a vessel record); else a typed text is kept */
   listOnly?: boolean
+  /** Only these fields */
+  only?: (keyof VesselParticulars)[]
 }): React.JSX.Element {
+  const shown = (f: keyof VesselParticulars): boolean => !only || only.includes(f)
   return (
     <>
-      {TEXT_FIELDS.map(([field, label, type, upper]) => (
+      {TEXT_FIELDS.filter(([field]) => shown(field)).map(([field, label, type, upper]) => (
         <Field
           key={field}
           label={label}
@@ -241,51 +245,57 @@ export function VesselParticularsFields({
           />
         </Field>
       ))}
-      <Field label="Flag" hint={hints.flag}>
-        <Combobox
-          aria-label="Flag"
-          value={value.flag}
-          onInputChange={(t) => onChange({ flag: t })}
-          options={lists.flags}
-          filter={filterFlags}
-          getKey={(f) => f.id}
-          getLabel={(f) => f.name}
-          getDetail={(f) => (f.iso3Code ? `(${f.iso3Code})` : null)}
-          onSelect={(f) => onChange({ flag: f.name })}
-          // A typed name or code that is a flag becomes that flag's name
-          onBlur={(text) => {
-            const hit = flagByText(lists.flags, text)
-            if (hit && hit.name !== text) onChange({ flag: hit.name })
-          }}
-          placeholder="Search flag states..."
-          emptyText="No flag matches. Check the spelling or type the 3-letter code."
-        />
-      </Field>
-      <Field label="Vessel type" hint={hints.vesselType}>
-        <Combobox
-          aria-label="Vessel type"
-          value={value.vesselType}
-          onInputChange={(t) => onChange({ vesselType: t })}
-          options={lists.types}
-          filter={filterTypes}
-          getDetail={(t) => t.description || null}
-          maxResults={10}
-          getKey={(t) => t.id}
-          getLabel={(t) => t.name || ''}
-          onSelect={(t) => onChange({ vesselType: t.name })}
-          autoHighlight={false}
-          emptyText={`No type matches${listOnly ? '' : ': the text is kept as typed'}`}
-          placeholder="Search vessel types..."
-        />
-      </Field>
-      <Field label="Classification" hint={hints.classification}>
-        <ClassSocietyInput
-          value={value.classification}
-          onChange={(v) => onChange({ classification: v })}
-          societies={lists.societies}
-          listOnly={listOnly}
-        />
-      </Field>
+      {shown('flag') && (
+        <Field label="Flag" hint={hints.flag}>
+          <Combobox
+            aria-label="Flag"
+            value={value.flag}
+            onInputChange={(t) => onChange({ flag: t })}
+            options={lists.flags}
+            filter={filterFlags}
+            getKey={(f) => f.id}
+            getLabel={(f) => f.name}
+            getDetail={(f) => (f.iso3Code ? `(${f.iso3Code})` : null)}
+            onSelect={(f) => onChange({ flag: f.name })}
+            // A typed name or code that is a flag becomes that flag's name
+            onBlur={(text) => {
+              const hit = flagByText(lists.flags, text)
+              if (hit && hit.name !== text) onChange({ flag: hit.name })
+            }}
+            placeholder="Search flag states..."
+            emptyText="No flag matches. Check the spelling or type the 3-letter code."
+          />
+        </Field>
+      )}
+      {shown('vesselType') && (
+        <Field label="Vessel type" hint={hints.vesselType}>
+          <Combobox
+            aria-label="Vessel type"
+            value={value.vesselType}
+            onInputChange={(t) => onChange({ vesselType: t })}
+            options={lists.types}
+            filter={filterTypes}
+            getDetail={(t) => t.description || null}
+            maxResults={10}
+            getKey={(t) => t.id}
+            getLabel={(t) => t.name || ''}
+            onSelect={(t) => onChange({ vesselType: t.name })}
+            autoHighlight={false}
+            emptyText={`No type matches${listOnly ? '' : ': the text is kept as typed'}`}
+            placeholder="Search vessel types..."
+          />
+        </Field>
+      )}
+      {shown('classification') && (
+        <Field label="Classification" hint={hints.classification}>
+          <ClassSocietyInput
+            value={value.classification}
+            onChange={(v) => onChange({ classification: v })}
+            societies={lists.societies}
+            listOnly={listOnly}
+          />
+        </Field>
+      )}
     </>
   )
 }

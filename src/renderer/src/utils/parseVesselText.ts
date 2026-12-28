@@ -130,7 +130,7 @@ function fieldOfLabel(label: string): LabelField {
   return null
 }
 
-const norm = (s: string): string =>
+export const norm = (s: string): string =>
   s
     .toLowerCase()
     .replace(/&/g, ' and ')
@@ -209,7 +209,7 @@ const FLAG_WORDS: Record<string, string> = {
   sl: 'sierra leone'
 }
 
-function matchFlag(v: string, flags: FlagState[]): FlagState | undefined {
+export function matchFlag(v: string, flags: FlagState[]): FlagState | undefined {
   const t = norm(v)
   if (!t) return undefined
   const code = v.trim().toUpperCase()
@@ -279,7 +279,7 @@ const TYPE_WORDS: Record<string, string> = {
   tugboat: 'tug'
 }
 
-function matchType(v: string, types: VesselType[]): VesselType | undefined {
+export function matchType(v: string, types: VesselType[]): VesselType | undefined {
   const t = norm(v)
   if (!t) return undefined
   const exact = types.find((x) => norm(x.name) === t)

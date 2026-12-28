@@ -4,6 +4,7 @@
 
 import type { ScanGroup, ScanPageReading } from './scanReading'
 import { agreed, nearNumber } from './scanReading'
+import { validImo } from './scanVessel'
 
 export interface ScanPolicy {
   number: string
@@ -253,11 +254,6 @@ export function readPolicyDetails(pages: ScanPageReading[]): ScanPolicyDetails {
     ourShare: share && Number(share) > 0 && Number(share) <= 100 ? `${share}%` : null,
     customer: customer ? customer.replace(/[\s,;.]+$/, '') : null
   }
-}
-
-function validImo(n: string): boolean {
-  const sum = [...n.slice(0, 6)].reduce((s, d, i) => s + Number(d) * (7 - i), 0)
-  return sum % 10 === Number(n[6])
 }
 
 /**

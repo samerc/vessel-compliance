@@ -3,7 +3,7 @@ import { Loader2, Plus, Ship, X } from 'lucide-react'
 import type { Fleet, SanctionsMatch, Vessel } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { OfacService } from '../services/OfacService'
-import { asArray, ok } from '../utils/ipc'
+import { ok } from '../utils/ipc'
 import {
   EMPTY_VESSEL_PARTICULARS,
   filterFlags,
@@ -12,20 +12,20 @@ import {
   resolveParticulars,
   newVesselProblem,
   fleetByName,
-  type ParticularsLists
+  type ParticularsLists,
+  type VesselParticulars
 } from '../../../shared/vesselParticulars'
 import { PasteVesselButton, VesselParticularsFields } from './VesselParticulars'
 import { Combobox, Field } from './ui'
-import AssuredFields from './AssuredFields'
+import AssuredCards from './AssuredCards'
+import { loadParticularsLists } from '../utils/scanVessel'
 import { useAuth } from '../contexts/AuthContext'
 import { askVesselFolder } from '../utils/vesselFolder'
 import {
-  assuredProblem,
+  assuredsProblem,
   loadAssuredLists,
   newAssuredDraft,
-  removeAssured,
   saveAssureds,
-  updateAssureds,
   type AssuredDraft,
   type AssuredLists
 } from '../utils/assuredDraft'
@@ -35,38 +35,42 @@ export default function AddVesselForm({
   fleets,
   onFleetCreated,
   onClose,
-  onAdded
+  onAdded,
+  initial
 }: {
   fleets: Fleet[]
   onFleetCreated: (f: Fleet) => void
   onClose: () => void
   /** The saved vessel, with the possible sanctions matches of its name */
   onAdded: (vessel: Vessel, matches: SanctionsMatch[]) => void
+  /** Read from a scan: the form is filled with it and stands in a window of its own */
+  initial?: {
+    data: Partial<VesselParticulars>
+    assureds: AssuredDraft[]
+    assuredLists: AssuredLists
+  }
 }): React.JSX.Element {
   const { showError, showSuccess, showToast } = useToast()
   const { hasPermission } = useAuth()
-  const [assureds, setAssureds] = useState<AssuredDraft[]>([])
-  const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(null)
+  const [assureds, setAssureds] = useState<AssuredDraft[]>(initial?.assureds || [])
+  const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(
+    initial?.assuredLists || null
+  )
   // The vessel is saved, but not all its assureds: only those are saved again
   const [added, setAdded] = useState<{
     vessel: Vessel
     matches: SanctionsMatch[]
     folder: string | null
   } | null>(null)
-  const [data, setData] = useState(EMPTY_VESSEL_PARTICULARS)
+  const [data, setData] = useState({ ...EMPTY_VESSEL_PARTICULARS, ...initial?.data })
   const [fleetText, setFleetText] = useState('')
   const [saving, setSaving] = useState(false)
   const [lists, setLists] = useState<ParticularsLists>({ flags: [], types: [], societies: [] })
 
   useEffect(() => {
     let alive = true
-    void Promise.all([
-      window.api.getFlagStates(),
-      window.api.getVesselTypes(),
-      window.api.getClassificationSocieties()
-    ]).then(([flags, types, societies]) => {
-      if (alive)
-        setLists({ flags: asArray(flags), types: asArray(types), societies: asArray(societies) })
+    void loadParticularsLists().then((l) => {
+      if (alive) setLists(l)
     })
     return () => {
       alive = false
@@ -157,20 +161,7 @@ export default function AddVesselForm({
       createCompany: hasPermission('entities:create'),
       addRole: hasPermission('admin:settings')
     }
-    const assuredIssue =
-      assuredLists &&
-      assureds
-        .map((d, i) => {
-          const issue = assuredProblem(
-            d,
-            assuredLists,
-            assureds.filter((x) => x.key !== d.key),
-            [],
-            rights
-          )
-          return issue && `Assured ${i + 1}: ${issue}`
-        })
-        .find(Boolean)
+    const assuredIssue = assuredsProblem(assureds, assuredLists, rights)
     if (added) {
       if (assuredIssue) showError(assuredIssue)
       else await saveRest(added)
@@ -231,20 +222,28 @@ export default function AddVesselForm({
 
   return (
     <section
-      className="glass-card fade-in"
-      style={{ padding: '24px', marginBottom: '32px', border: '1px solid var(--accent-border)' }}
+      className={initial ? undefined : 'glass-card fade-in'}
+      style={
+        initial
+          ? undefined
+          : { padding: '24px', marginBottom: '32px', border: '1px solid var(--accent-border)' }
+      }
     >
-      <h3 style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <Ship size={20} /> New vessel
-      </h3>
-      <PasteVesselButton
-        lists={lists}
-        onFill={(found) => {
-          setData((p) => ({ ...p, ...found }))
-          const n = Object.keys(found).length
-          showSuccess(`${n} field${n === 1 ? '' : 's'} filled: check them, then Add vessel`)
-        }}
-      />
+      {!initial && (
+        <>
+          <h3 style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Ship size={20} /> New vessel
+          </h3>
+          <PasteVesselButton
+            lists={lists}
+            onFill={(found) => {
+              setData((p) => ({ ...p, ...found }))
+              const n = Object.keys(found).length
+              showSuccess(`${n} field${n === 1 ? '' : 's'} filled: check them, then Add vessel`)
+            }}
+          />
+        </>
+      )}
       <form onSubmit={save} noValidate>
         <fieldset disabled={!!added || saving} className="plain-fieldset">
           <div className="form-grid">
@@ -286,34 +285,15 @@ export default function AddVesselForm({
             </Field>
           </div>
         </fieldset>
-        {assuredLists &&
-          assureds.map((d, i) =>
-            added && d.saved.linkId && !d.error ? null : (
-              <div key={d.key} className="assured-card">
-                <div className="assured-card-head">
-                  <strong>Assured {i + 1}</strong>
-                  {!d.saved.linkId && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      aria-label={`Remove assured ${i + 1}`}
-                      disabled={saving || d.reading}
-                      onClick={() => setAssureds((list) => removeAssured(list, d.key))}
-                    >
-                      <X size={14} /> Remove
-                    </button>
-                  )}
-                </div>
-                <AssuredFields
-                  draft={d}
-                  all={assureds}
-                  lists={assuredLists}
-                  disabled={saving}
-                  onChange={(update) => setAssureds((list) => updateAssureds(list, d.key, update))}
-                />
-              </div>
-            )
-          )}
+        {assuredLists && (
+          <AssuredCards
+            assureds={assureds}
+            lists={assuredLists}
+            saving={saving}
+            hideSaved={!!added}
+            onChange={setAssureds}
+          />
+        )}
         {hasPermission('assureds:manage') && !added && (
           <button
             type="button"
@@ -331,7 +311,8 @@ export default function AddVesselForm({
             className="btn-secondary"
             onClick={() => (added ? onAdded(added.vessel, added.matches) : onClose())}
           >
-            <X size={16} /> {added ? 'Go to the vessel' : 'Cancel'}
+            <X size={16} />{' '}
+            {added ? (initial ? 'Go on without them' : 'Go to the vessel') : 'Cancel'}
           </button>
           <button type="submit" className="btn-primary" disabled={saving}>
             {saving && <Loader2 size={16} className="spinner" />}

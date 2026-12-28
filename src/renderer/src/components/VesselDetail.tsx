@@ -979,6 +979,33 @@ export default function VesselDetail({
     })
   }
 
+  // Empty details were filled from a scan. An open edit keeps what the user typed and takes the rest
+  const refreshParticulars = async (): Promise<void> => {
+    const [all, links] = await Promise.all([
+      window.api.getVessels([vessel.id]),
+      window.api.getVesselClassifications(vessel.id)
+    ])
+    const fresh = asArray<Vessel>(all).find((v) => v.id === vessel.id)
+    setAssuredKey((k) => k + 1)
+    if (!fresh) return
+    setVessel(fresh)
+    const or =
+      (value: unknown) =>
+      (typed: string): string =>
+        typed || String(value || '')
+    setEditImo(or(fresh.imoNumber))
+    setEditRegistry(or(fresh.registryNumber))
+    setEditBuiltYear(or(fresh.builtYear))
+    setEditRebuiltYear(or(fresh.rebuiltYear))
+    setEditGrossTonnage(or(fresh.grossTonnage))
+    setEditVesselType(or(fresh.vesselTypeId))
+    setEditCallSign(or(fresh.callSign))
+    setSelectedFlagStateId(or(fresh.flagStateId))
+    setVesselClassificationIds((ids) =>
+      ids.size ? ids : new Set(asArray(links).map((l) => l.classificationSocietyId))
+    )
+  }
+
   // Cancel editing the particulars: back to the stored values
   const cancelEdit = async (): Promise<void> => {
     setIsEditing(false)
@@ -3792,6 +3819,7 @@ export default function VesselDetail({
                 dynamicPolicies={dynamicPolicies}
                 isLight={isLight}
                 onReload={loadDynamicPolicies}
+                onVesselChanged={() => void refreshParticulars()}
                 showSuccess={showSuccess}
                 showError={showError}
               />
@@ -4525,6 +4553,7 @@ function DynamicPoliciesView({
   nameHistory,
   dynamicPolicies,
   onReload,
+  onVesselChanged,
   showSuccess,
   showError
 }: {
@@ -4537,6 +4566,8 @@ function DynamicPoliciesView({
   dynamicPolicies: VesselDynamicPolicy[]
   isLight: boolean
   onReload: () => void
+  /** Details were added to the vessel from a scan */
+  onVesselChanged: () => void
   showSuccess: (msg: string) => void
   showError: (msg: string) => void
 }): React.JSX.Element {
@@ -6039,6 +6070,7 @@ function DynamicPoliciesView({
             onCreateCustomer={createBroker}
             onClose={() => setScanPolicyId(null)}
             onSaved={onReload}
+            onVesselChanged={onVesselChanged}
           />
         </Suspense>
       )}

@@ -26,6 +26,18 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'vessel-from-scan',
+    date: '2026-12-28',
+    items: [
+      {
+        tag: 'New',
+        text: 'Add a vessel from a signed policy: choose From scan on the Vessels page and the app fills the vessel, its class and its assureds from the scan, then files the policy. On a vessel already in the app, it offers to add the details that are missing.',
+        featureId: 'signed-scan'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'home-and-approvals',
     date: '2026-12-25',
     items: [

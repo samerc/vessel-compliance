@@ -4,7 +4,6 @@ import {
   FolderOpen,
   Loader2,
   Mail,
-  RefreshCw,
   Plus,
   ScanLine,
   Scissors,
@@ -58,10 +57,25 @@ import SignedScanEmail from './SignedScanEmail'
 import YearFolderChoice from './YearFolderChoice'
 import AcceptQuotation, { type AcceptedQuotation } from './AcceptQuotation'
 import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
-import { formatDate, formatDateTime } from '../utils/dateUtils'
+import { formatDate } from '../utils/dateUtils'
 import { formDate, formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
 import type { PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
 import { readScan } from '../utils/scanReader'
+import { readScannedVessel } from '../../../shared/scanVessel'
+import {
+  PARTICULAR_LABELS,
+  assuredDraftsOf,
+  compareWithScan,
+  lacksDetails,
+  loadVesselRecord,
+  vesselPageOf,
+  type VesselRecord
+} from '../utils/scanVessel'
+import { loadAssuredLists, type AssuredLists } from '../utils/assuredDraft'
+import { useAuth } from '../contexts/AuthContext'
+import { ScanPicker } from './ScanPicker'
+import ScanVesselDetails from './ScanVesselDetails'
+import { useScanFolder } from './useScanFolder'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -87,98 +101,6 @@ interface PartInfo {
   subject: string
 }
 const NEW_PART: PartInfo = { slot: '', typeId: '', number: '', subject: '' }
-
-/** Which scan to open, when the folder holds several (or none) */
-function ScanPicker({
-  folder,
-  files,
-  error,
-  loading,
-  onRefresh,
-  onChooseFolder,
-  onOpen
-}: {
-  folder: string | null
-  files: ScanFile[]
-  error: string
-  loading: boolean
-  onRefresh: () => void
-  onChooseFolder: () => void
-  onOpen: (f: ScanFile) => void
-}): React.JSX.Element {
-  if (!folder)
-    return (
-      <EmptyState
-        icon={<FolderOpen size={40} />}
-        title="Choose your scan folder"
-        text="The folder your scanner saves to. The app remembers it for you; you can change it in My profile."
-        action={
-          <button className="btn-primary" onClick={onChooseFolder}>
-            <FolderOpen size={16} /> Choose folder
-          </button>
-        }
-      />
-    )
-  return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-        <span className="muted" style={{ flex: 1, fontSize: '0.82rem', wordBreak: 'break-all' }}>
-          {folder}
-        </span>
-        <button className="btn-ghost btn-sm" onClick={onChooseFolder}>
-          <FolderOpen size={14} /> Change
-        </button>
-        <button className="btn-secondary btn-sm" onClick={onRefresh} disabled={loading}>
-          <RefreshCw size={14} className={loading ? 'spin' : undefined} /> Refresh
-        </button>
-      </div>
-      {error ? (
-        <p className="field-error">{error}</p>
-      ) : files.length === 0 ? (
-        !loading && (
-          <EmptyState
-            icon={<ScanLine size={40} />}
-            title="No scan in the folder"
-            text="Scan the signed documents to PDF, then press Refresh."
-          />
-        )
-      ) : (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Scan</th>
-                <th>Scanned</th>
-                <th className="num">Size</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {files.map((f) => (
-                <tr key={f.name} className="clickable" onClick={() => onOpen(f)}>
-                  <td>{f.name}</td>
-                  <td>{formatDateTime(new Date(f.modified))}</td>
-                  <td className="num">{(f.size / 1024 / 1024).toFixed(1)} MB</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button
-                      className="btn-secondary btn-sm"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onOpen(f)
-                      }}
-                    >
-                      Open
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  )
-}
 
 /** A policy of the scan */
 interface Slot {
@@ -220,8 +142,12 @@ export default function SignedScanModal({
   conditions,
   entities,
   onCreateCustomer,
+  opened,
+  detailsAsked,
+  onOtherScan,
   onClose,
-  onSaved
+  onSaved,
+  onVesselChanged
 }: {
   vessel: ScanVessel
   /** The vessel's policy record the scan is for; without one the policies come from the scan */
@@ -233,11 +159,20 @@ export default function SignedScanModal({
   conditions: PolicyTypeCondition[]
   entities: Entity[]
   onCreateCustomer: (name: string) => Promise<string | null>
+  /** A scan that is read already, its vessel found from it (ScanStart) */
+  opened?: { file: ScanFile; pages: ScanPageReading[] }
+  /** The vessel's missing details were just shown: they do not open by themselves */
+  detailsAsked?: boolean
+  /** Another scan may be of another vessel: the vessel is looked for again */
+  onOtherScan?: () => void
   onClose: () => void
   /** Files were saved: the records have their folder and perhaps new values */
   onSaved?: () => void
+  /** Details the vessel lacked were added to it from the scan */
+  onVesselChanged?: () => void
 }): React.JSX.Element {
   const { showError, showToast } = useToast()
+  const { hasPermission } = useAuth()
   // As they were when the window opened: a save adds to them
   const [records] = useState(currentRecords)
   /** Where the vessel's policies are kept, known before the scan is read */
@@ -249,10 +184,7 @@ export default function SignedScanModal({
   const [folderYears, setFolderYears] = useState<Record<number, number>>({})
   const [tcCounts, setTcCounts] = useState<Record<string, number>>({})
 
-  const [scanFolder, setScanFolder] = useState<string | null>(null)
-  const [files, setFiles] = useState<ScanFile[]>([])
-  const [listError, setListError] = useState('')
-  const [busy, setBusy] = useState('Looking in your scan folder...')
+  const [working, setBusy] = useState('')
 
   const firstSlot = useCallback(
     (): Slot => ({ key: FIRST, number: '', typeId: '', unsure: false, recordId: vesselPolicyId }),
@@ -295,7 +227,13 @@ export default function SignedScanModal({
     | null
   >(null)
   const [emailing, setEmailing] = useState(false)
+  /** The vessel as the app has it: what it lacks is offered from the scan */
+  const [vesselRecord, setVesselRecord] = useState<VesselRecord | null>(null)
+  const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const alive = useRef(true)
+  const wantDetails = useRef(false)
+  const savedDetails = useRef(false)
 
   const openScan = useCallback(
     async (f: ScanFile): Promise<void> => {
@@ -332,28 +270,15 @@ export default function SignedScanModal({
     [showError, firstSlot]
   )
 
-  /** The scans waiting; a single one opens by itself */
-  const loadScans = useCallback(
-    async (autoOpen: boolean): Promise<void> => {
-      setBusy('Looking in your scan folder...')
-      setListError('')
-      try {
-        const folder = ok(await window.api.scanGetFolder())
-        setScanFolder(folder)
-        const list = folder ? ok(await window.api.scanList()) : []
-        setFiles(list)
-        if (autoOpen && list.length === 1) {
-          await openScan(list[0])
-          return
-        }
-      } catch (e) {
-        setFiles([])
-        setListError(errText(e, 'Could not read the scan folder'))
-      }
-      setBusy('')
-    },
-    [openScan]
-  )
+  const {
+    folder: scanFolder,
+    files,
+    error: listError,
+    looking,
+    load: loadScans,
+    choose: chooseScanFolder
+  } = useScanFolder(openScan)
+  const busy = working || (looking && !opened ? 'Looking in your scan folder...' : '')
 
   const vesselId = vessel.id
   const anyType = policyTypes[0]?.id || ''
@@ -374,14 +299,19 @@ export default function SignedScanModal({
     alive.current = true
     void (async () => {
       try {
-        const [t, raw] = await Promise.all([
+        const [t, raw, rec] = await Promise.all([
           loadBase(),
-          window.api.getSetting(SIGNED_SCAN_SETTINGS_KEY)
+          window.api.getSetting(SIGNED_SCAN_SETTINGS_KEY),
+          // Without it the scan is filed all the same
+          loadVesselRecord(vesselId).catch(() => null)
         ])
         if (!alive.current) return
         setBase(t)
         setSettings(parseSignedScanSettings(typeof raw === 'string' ? raw : null))
-        await loadScans(true)
+        setVesselRecord(rec)
+        wantDetails.current = !!rec && (lacksDetails(rec) || !rec.hasAssureds)
+        if (opened) await openScan(opened.file)
+        else await loadScans(true)
       } catch (e) {
         if (alive.current) setLoadError(errText(e, 'Could not load the policy'))
       }
@@ -389,7 +319,7 @@ export default function SignedScanModal({
     return () => {
       alive.current = false
     }
-  }, [loadBase, loadScans])
+  }, [loadBase, loadScans, openScan, opened, vesselId])
 
   useEffect(
     () => () => {
@@ -528,17 +458,6 @@ export default function SignedScanModal({
     }
   }, [toCount])
 
-  const chooseScanFolder = async (): Promise<void> => {
-    const dir = await window.api.dialogOpenFolder(scanFolder || undefined)
-    if (!dir || typeof dir !== 'string') return
-    try {
-      await window.api.scanSetFolder(dir)
-      await loadScans(true)
-    } catch (e) {
-      showError(errText(e, 'Could not save the scan folder'))
-    }
-  }
-
   const choosePolicyFolder = async (): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(
       chosenFolder || base?.folder || base?.suggestedFolder || undefined
@@ -652,7 +571,11 @@ export default function SignedScanModal({
     let live = true
     void (async () => {
       setReading(0)
-      const r = await readScan(doc, knownNumbers, () => live, setReading).catch(() => null)
+      const r = opened
+        ? { pages: opened.pages, failed: 0 }
+        : await readScan(doc, knownNumbers, wantDetails.current, () => live, setReading).catch(
+            () => null
+          )
       if (!live) return
       setReading(null)
       if (!r || r.failed === r.pages.length) {
@@ -666,7 +589,63 @@ export default function SignedScanModal({
     return () => {
       live = false
     }
-  }, [doc, knownNumbers])
+  }, [doc, knownNumbers, opened])
+
+  // What the scan says of the vessel, against its record
+  const scanned = useMemo(() => (readings ? readScannedVessel(readings) : null), [readings])
+  /** Pages of another vessel say nothing of this one */
+  const ofThisVessel =
+    !!readings &&
+    !!scanned &&
+    (scanned.imo && vesselRecord?.now.imoNumber
+      ? scanned.imo === vesselRecord.now.imoNumber.trim()
+      : !vesselProblem(readings, vessel))
+  const compared = useMemo(
+    () =>
+      vesselRecord && scanned && ofThisVessel
+        ? compareWithScan(vesselRecord, scanned)
+        : { fill: {}, different: [] },
+    [vesselRecord, scanned, ofThisVessel]
+  )
+  const canAddAssureds =
+    ofThisVessel &&
+    !!scanned?.assureds.length &&
+    !!vesselRecord &&
+    !vesselRecord.hasAssureds &&
+    hasPermission('assureds:manage')
+  const toAdd = [
+    ...(hasPermission('vessels:edit')
+      ? Object.keys(compared.fill).map((k) =>
+          PARTICULAR_LABELS[k as keyof typeof PARTICULAR_LABELS].toLowerCase()
+        )
+      : []),
+    ...(canAddAssureds ? ['assureds'] : [])
+  ].join(', ')
+  // They open by themselves once per scan
+  useEffect(() => {
+    if (!canAddAssureds || assuredLists) return
+    let live = true
+    void loadAssuredLists()
+      .then((l) => live && setAssuredLists(l))
+      .catch((e) => showError(errText(e, 'The companies could not be loaded')))
+    return () => {
+      live = false
+    }
+  }, [canAddAssureds, assuredLists, showError])
+  const detailsReady = !!toAdd && (!canAddAssureds || !!assuredLists)
+  const [offeredFor, setOfferedFor] = useState<ScanPageReading[] | null>(
+    (detailsAsked && opened?.pages) || null
+  )
+  if (detailsReady && offeredFor !== readings && base?.folder) {
+    setOfferedFor(readings)
+    setDetailsOpen(true)
+  }
+  const reloadVessel = (): void => {
+    onVesselChanged?.()
+    void loadVesselRecord(vesselId)
+      .then((r) => r && alive.current && setVesselRecord(r))
+      .catch(() => {})
+  }
 
   const setPart = (start: number, patch: Partial<PartInfo>): void => {
     touched.current = true
@@ -1336,6 +1315,20 @@ export default function SignedScanModal({
             </button>
           </p>
         )}
+        {detailsReady && !detailsOpen && (
+          <p className="scan-note" role="status">
+            Missing on the vessel, and on the scan: {toAdd}.{' '}
+            <button className="btn-secondary btn-sm" onClick={() => setDetailsOpen(true)}>
+              Add to the vessel
+            </button>
+          </p>
+        )}
+        {compared.different.map((d) => (
+          <p key={d.label} className="scan-differs">
+            <TriangleAlert size={14} /> {d.label}: the scan says {d.scan}, the vessel&apos;s record
+            says {d.now}. The record is not changed.
+          </p>
+        ))}
         {views.map((v) => {
           // One known policy: only its documents, as before
           const plain = slots.length === 1 && !!v.slot.recordId
@@ -1522,6 +1515,10 @@ export default function SignedScanModal({
                 className="btn-secondary"
                 disabled={!!busy}
                 onClick={() => {
+                  if (onOtherScan) {
+                    onOtherScan()
+                    return
+                  }
                   setDoc(null)
                   setScan(null)
                   void loadScans(false)
@@ -1551,6 +1548,25 @@ export default function SignedScanModal({
           instalments={saved[0].instalments}
           together={saved.slice(1).map((p) => p.id)}
           onClose={() => setEmailing(false)}
+        />
+      )}
+      {detailsOpen && detailsReady && vesselRecord && (
+        <ScanVesselDetails
+          record={vesselRecord}
+          fill={hasPermission('vessels:edit') ? compared.fill : {}}
+          assureds={
+            canAddAssureds && scanned && assuredLists
+              ? assuredDraftsOf(scanned.assureds, assuredLists, vesselRecord.lists.flags)
+              : []
+          }
+          assuredLists={canAddAssureds ? assuredLists : null}
+          onSeePage={() => setZoomed(vesselPageOf(readings || []))}
+          onSaved={() => (savedDetails.current = true)}
+          onClose={() => {
+            setDetailsOpen(false)
+            if (savedDetails.current) reloadVessel()
+            savedDetails.current = false
+          }}
         />
       )}
       {zoomed !== null && doc && (

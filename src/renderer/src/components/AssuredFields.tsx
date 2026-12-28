@@ -14,6 +14,7 @@ import {
   type AssuredDraft,
   type AssuredLists
 } from '../utils/assuredDraft'
+import { sameCompany } from '../../../shared/scanPolicies'
 import { filePaths } from '../utils/filePaths'
 import { sameTypeUndecided } from '../utils/sameType'
 import SameTypeFiles from './SameTypeFiles'
@@ -59,6 +60,11 @@ export default function AssuredFields({
   const isNew = !d.entityId && !source
   const locked = !!d.saved.entityId
   const twins = isNew ? sameNameEntities(lists.entities, d.name) : []
+  // The same but for the dots or the legal form: offered, never taken by itself
+  const alike =
+    isNew && !locked && !d.separate && twins.length === 0 && d.name.trim().length > 3
+      ? lists.entities.filter((e) => sameCompany(e.name, d.name)).slice(0, 3)
+      : []
 
   const options: CompanyOption[] = [
     ...others
@@ -139,6 +145,22 @@ export default function AssuredFields({
                 >
                   it is another one
                 </button>
+              </>
+            ) : alike.length > 0 ? (
+              <>
+                New. In the Directory already:{' '}
+                {alike.map((e, i) => (
+                  <span key={e.id}>
+                    {i > 0 && ', '}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => pickName(e.name, { entityId: e.id })}
+                    >
+                      use {e.name}
+                    </button>
+                  </span>
+                ))}
               </>
             ) : d.name.trim() && !locked ? (
               'New: it is added to the Directory after a sanctions check'

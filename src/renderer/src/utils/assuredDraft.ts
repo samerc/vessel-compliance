@@ -290,6 +290,26 @@ export function assuredProblem(
   return paperProblem(d, lists)
 }
 
+/** Why the assureds of a form cannot be saved yet ('' = they can) */
+export function assuredsProblem(
+  assureds: AssuredDraft[],
+  lists: AssuredLists | null,
+  rights: AssuredRights
+): string {
+  if (!lists) return ''
+  for (const [i, d] of assureds.entries()) {
+    const issue = assuredProblem(
+      d,
+      lists,
+      assureds.filter((x) => x.key !== d.key),
+      [],
+      rights
+    )
+    if (issue) return `Assured ${i + 1}: ${issue}`
+  }
+  return ''
+}
+
 function paperProblem(d: AssuredDraft, lists: AssuredLists): string {
   const { same, untyped } = papersOf(d, lists)
   if (untyped.length > 0) return `Choose the type of ${untyped[0].name}`

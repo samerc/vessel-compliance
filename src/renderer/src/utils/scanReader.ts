@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { hasPolicyValues, readScanPage } from '../../../shared/scanReading'
 import type { ScanPageReading } from '../../../shared/scanReading'
+import { BLUE_CARDS } from '../../../shared/scanVessel'
 
 // Reads the pages of an open scan: each is drawn here and its text read by the main process,
 // a few at a time.
@@ -59,7 +60,11 @@ const FIRST_WIDTH = 1654
 /** A second reading at another size: OCR rarely makes the same mistake twice */
 const SECOND_WIDTH = 2100
 
-async function readPage(doc: PDFDocumentProxy, page: number): Promise<ScanPageReading> {
+async function readPage(
+  doc: PDFDocumentProxy,
+  page: number,
+  vessel: boolean
+): Promise<ScanPageReading> {
   const drawn = await drawPage(doc, page, FIRST_WIDTH)
   if (drawn.ink < 0.0002) return readScanPage('', true)
   const text = await textOf(drawn.image)
@@ -85,7 +90,12 @@ async function readPage(doc: PDFDocumentProxy, page: number): Promise<ScanPageRe
     return large.kind === 'endorsement' ? large : { ...r, endorsementNumber: '' }
   }
   // Their amounts and dates are used
-  if (r.kind === 'debit' || (r.kind === 'policy' && hasPolicyValues(text)))
+  if (
+    r.kind === 'debit' ||
+    (r.kind === 'policy' && hasPolicyValues(text)) ||
+    // The call sign and the tonnage, and the line of the vessel
+    (vessel && ((r.kind && BLUE_CARDS.includes(r.kind)) || /\bINSURED\s+VESSEL\b/.test(text)))
+  )
     return readScanPage(text, false, await textOf((await drawPage(doc, page, SECOND_WIDTH)).image))
   return r
 }
@@ -94,6 +104,8 @@ async function readPage(doc: PDFDocumentProxy, page: number): Promise<ScanPageRe
 export async function readScan(
   doc: PDFDocumentProxy,
   known: string[],
+  /** The vessel's own details are wanted too */
+  vessel: boolean,
   isAlive: () => boolean,
   onProgress: (done: number) => void
 ): Promise<{ pages: ScanPageReading[]; failed: number } | null> {
@@ -106,7 +118,7 @@ export async function readScan(
       while (next < pages.length && isAlive()) {
         const i = next++
         try {
-          pages[i] = await readPage(doc, i)
+          pages[i] = await readPage(doc, i, vessel)
         } catch (e) {
           failed++
           console.error('[scan] page not read', i + 1, e)

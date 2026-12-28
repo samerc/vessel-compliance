@@ -30,6 +30,7 @@ export type AppAction =
   | 'new-quotation'
   | 'new-entity'
   | 'file-documents'
+  | 'open-scan'
   | 'whats-new'
   | 'release-history'
   | 'profile'
@@ -150,12 +151,13 @@ export const FEATURES: Feature[] = [
     id: 'signed-scan',
     title: 'Signed scan',
     area: 'Fleet',
-    kind: 'view',
+    kind: 'action',
     permission: 'policies:manage',
-    target: { tab: 'vessels' },
+    target: { action: 'open-scan' },
     description:
-      'On a vessel, Policies tab, Add from scan: the app reads the signed scan of one or several policies made outside the app, fills the policy records, splits the scan into its documents, names them, adds the T&C and saves them in the policy folder.',
-    keywords: 'scanner scan split pdf rename signed policy debit advice blue card endorsement terms'
+      'From the Vessels page or here, or on a vessel, Policies tab, Add from scan: the app reads the signed scan of one or several policies made outside the app, finds the vessel (or adds it, filled from the scan), offers the details the vessel lacks, fills the policy records, splits the scan into its documents, names them, adds the T&C and saves them in the policy folder.',
+    keywords:
+      'scanner scan new vessel call sign split pdf rename signed policy debit advice blue card endorsement terms'
   },
   {
     id: 'document-history',

@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import {
+  ScanLine,
   Ship,
   ChevronRight,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   Briefcase
 } from 'lucide-react'
 import { OPEN_FILING_EVENT } from './DocumentFiling'
+import { OPEN_SCAN_EVENT } from './GlobalScan'
 import { Vessel, Fleet, SanctionsMatch, VesselQueryParams, FlagState } from '../../../shared/types'
 import { getFlagClass } from '../utils/countryCodeMap'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
@@ -736,6 +738,16 @@ export default function VesselManager({
               >
                 <Inbox size={18} />
                 File documents
+              </button>
+            )}
+            {hasPermission('policies:manage') && (
+              <button
+                onClick={() => window.dispatchEvent(new Event(OPEN_SCAN_EVENT))}
+                className="btn-secondary"
+                title="Open a signed scan: the app finds its vessel, or adds it, then files the policies"
+              >
+                <ScanLine size={18} />
+                From scan
               </button>
             )}
             {hasPermission('vessels:create') && !showQuickAdd && (
