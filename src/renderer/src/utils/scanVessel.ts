@@ -78,7 +78,9 @@ const letters = (s: string): string => norm(s).replace(/ /g, '')
 export function assuredDraftsOf(
   found: ScannedAssured[],
   lists: AssuredLists,
-  flags: FlagState[]
+  flags: FlagState[],
+  /** The user may add addresses: without it the field is hidden, and saving would be refused */
+  canAddress: boolean
 ): AssuredDraft[] {
   const out: AssuredDraft[] = []
   for (const a of found) {
@@ -91,7 +93,7 @@ export function assuredDraftsOf(
     const draft: AssuredDraft = {
       ...newAssuredDraft(),
       role: lists.roles.find((r) => sameRole(r.name, a.role))?.name || a.role,
-      addressText: a.address || place
+      addressText: canAddress ? a.address || place : ''
     }
     const d = withCompany(
       draft,

@@ -1556,7 +1556,12 @@ export default function SignedScanModal({
           fill={hasPermission('vessels:edit') ? compared.fill : {}}
           assureds={
             canAddAssureds && scanned && assuredLists
-              ? assuredDraftsOf(scanned.assureds, assuredLists, vesselRecord.lists.flags)
+              ? assuredDraftsOf(
+                  scanned.assureds,
+                  assuredLists,
+                  vesselRecord.lists.flags,
+                  hasPermission('entities:addresses')
+                )
               : []
           }
           assuredLists={canAddAssureds ? assuredLists : null}

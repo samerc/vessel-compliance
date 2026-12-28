@@ -3,7 +3,8 @@ import { Sparkles, Loader2 } from 'lucide-react'
 import { Modal, Badge, type BadgeTone } from './ui'
 import { WHATS_NEW, WhatsNewTag, currentWhatsNew } from '../whatsNew'
 import { changelogService } from '../services/ChangelogService'
-import { FEATURES } from '../features'
+import { visibleFeatures } from '../features'
+import { useAuth } from '../contexts/AuthContext'
 
 interface WhatsNewModalProps {
   onClose: () => void
@@ -84,6 +85,7 @@ export default function WhatsNewModal({
   appVersion,
   onTry
 }: WhatsNewModalProps): React.JSX.Element {
+  const { hasPermission, isAdmin } = useAuth()
   // Remote data from GitHub
   const [version, setVersion] = useState('')
   const [date, setDate] = useState('')
@@ -145,9 +147,10 @@ export default function WhatsNewModal({
       .finally(() => setLoading(false))
   }, [appVersion])
 
-  // Only for features that exist (an old note may name a removed one)
+  // Only for features that exist (an old note may name a removed one) and that the user may open
+  const mine = visibleFeatures(hasPermission, isAdmin)
   const tryButton = (featureId?: string): React.JSX.Element | null =>
-    featureId && onTry && FEATURES.some((f) => f.id === featureId) ? (
+    featureId && onTry && mine.some((f) => f.id === featureId) ? (
       <button
         className="btn-ghost btn-sm"
         style={{ color: 'var(--accent-primary)', flexShrink: 0, padding: '2px 8px' }}

@@ -147,7 +147,12 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
         setAdding({
           data: particularsOf(found, lists),
           assureds: hasPermission('assureds:manage')
-            ? assuredDraftsOf(found.assureds, assuredLists, lists.flags)
+            ? assuredDraftsOf(
+                found.assureds,
+                assuredLists,
+                lists.flags,
+                hasPermission('entities:addresses')
+              )
             : [],
           assuredLists
         })
