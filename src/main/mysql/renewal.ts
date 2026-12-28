@@ -13,6 +13,7 @@
 import { randomUUID as uuidv4 } from 'crypto'
 import type { RowDataPacket } from 'mysql2/promise'
 import { QUOTATION_CONTENT_COLS } from './adapter'
+import { policyCoverId } from '../../shared/policyCover'
 import type { MySQLAdapter } from './adapter'
 import type { QuotationLolOption } from './rowTypes'
 
@@ -683,7 +684,7 @@ export class RenewalEngine {
     const choice = choices?.[vesselId] || {}
 
     if (policy && policy.quotationId) {
-      const src = await this.loadSource(policy.quotationId)
+      const src = await this.loadSource(policyCoverId(policy))
       if (src) {
         w.src = src
         w.srcQv = this.matchQv(src, vesselId, plan.imo, plan.name)
@@ -889,7 +890,8 @@ export class RenewalEngine {
     }
 
     if (w.src) {
-      plan.sourceQuotationId = w.src.q.id
+      // The quotation the client received, also when the policy has its own cover
+      plan.sourceQuotationId = w.src.q.policyCover && policy ? policy.quotationId : w.src.q.id
       plan.sourceQuotationRef = w.src.q.referenceNumber || null
     }
     if (plan.source === 'blank' && !record)

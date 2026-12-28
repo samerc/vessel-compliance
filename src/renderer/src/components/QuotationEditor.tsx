@@ -34,7 +34,8 @@ import {
   QuotationVessel,
   PISectionTexts,
   PISanctionsVersion,
-  QuotationPIAlternative
+  QuotationPIAlternative,
+  PolicyContext
 } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
@@ -217,9 +218,14 @@ const warningTab = (w: string): EditorTab | null => {
 // The section last open per quotation (this app session)
 const lastTabByQuotation = new Map<string, EditorTab>()
 
-function getTabsForType(typeCode?: string): TabDef[] {
+// The cover of a policy: these are the policy's own, or belong to the quotation alone
+const NOT_IN_COVER: EditorTab[] = ['vessel', 'insured', 'period', 'information', 'notes']
+
+function getTabsForType(typeCode?: string, policyCover = false): TabDef[] {
   const code = typeCode || 'P'
-  return allTabs.filter((t) => !t.types || t.types.includes(code))
+  return allTabs.filter(
+    (t) => (!t.types || t.types.includes(code)) && !(policyCover && NOT_IN_COVER.includes(t.key))
+  )
 }
 
 interface QuotationEditorProps {
@@ -228,7 +234,7 @@ interface QuotationEditorProps {
   onOpenQuotation?: (quotation: Quotation) => void
   onNavigateToPolicy?: (policyId: string) => void
   onNavigateToPolicySetup?: (quotationId: string) => void
-  policyContext?: { policyId: string; policyNumber: string } | null
+  policyContext?: PolicyContext | null
   onReturnToPolicy?: (policyId: string) => void
 }
 
@@ -260,10 +266,11 @@ export default function QuotationEditor({
   const stickyBar = useStickyBar()
   const [activeTab, setActiveTab] = useState<EditorTab>(() => {
     const last = lastTabByQuotation.get(quotation.id)
-    return last && getTabsForType(quotation.quotationTypeCode).some((t) => t.key === last)
-      ? last
-      : 'vessel'
+    const tabs = getTabsForType(quotation.quotationTypeCode, !!quotation.policyCover)
+    return last && tabs.some((t) => t.key === last) ? last : tabs[0].key
   })
+  // The cover of one policy, not the quotation the client received (main/mysql/policyCover.ts)
+  const isCover = !!quotation.policyCover
   const switchTab = (k: EditorTab): void => {
     setActiveTab(k)
     lastTabByQuotation.set(quotation.id, k)
@@ -492,6 +499,7 @@ export default function QuotationEditor({
 
   // Track recent item view (once per quotation; label from the props at that time)
   const addRecentItem = useEffectEvent((): void => {
+    if (isCover) return
     const label = quotation.referenceNumber || 'Quotation'
     const sublabel = quotation.quotationTypeName || undefined
     window.api
@@ -559,7 +567,10 @@ export default function QuotationEditor({
         const piAlts = await window.api.piGetQuotationAlternatives(fullQ.id)
         const safeAlts = Array.isArray(piAlts) ? piAlts : []
         setPiAlternatives(safeAlts)
-        if (safeAlts.length >= 2 && !selectedPIAltId) setSelectedPIAltId(safeAlts[0].id)
+        if (safeAlts.length >= 2 && !selectedPIAltId)
+          setSelectedPIAltId(
+            (safeAlts.find((a) => a.id === policyContext?.alternativeId) || safeAlts[0]).id
+          )
       }
     }
     // policyTypes removed
@@ -655,7 +666,8 @@ export default function QuotationEditor({
       const policies = asArray(await window.api.policyGetForQuotation(q.id))
       const label = (p: (typeof policies)[number]): string =>
         `${p.policyNumber}${p.vesselName ? ` (${p.vesselName})` : ''}`
-      const unsigned = policies.filter((p) => !p.signedAt)
+      const own = policies.filter((p) => !p.signedAt && p.ownCover)
+      const unsigned = policies.filter((p) => !p.signedAt && !p.ownCover)
       const signed = policies.filter((p) => p.signedAt)
       if (policies.length > 0) {
         const parts: string[] = []
@@ -667,6 +679,10 @@ export default function QuotationEditor({
           parts.push(
             `Signed, ${signed.length === 1 ? 'stays' : 'stay'} on this quotation (change ${signed.length === 1 ? 'it' : 'them'} with a policy revision or an endorsement): ${signed.map(label).join(', ')}.`
           )
+        if (own.length)
+          parts.push(
+            `The cover was changed on the policy, so the changes you make in the revision do not reach ${own.length === 1 ? 'it' : 'them'}: ${own.map(label).join(', ')}.`
+          )
         const go = await confirmDialog(parts.join('\n\n'), {
           title: 'This quotation has policies',
           confirmLabel: 'Create revision',
@@ -675,7 +691,7 @@ export default function QuotationEditor({
         if (!go) return
       }
       const newRev = await window.api.createQuotationRevision(q.id, {
-        movePolicies: unsigned.length > 0
+        movePolicies: unsigned.length + own.length > 0
       })
       if (hasIpcError(newRev)) {
         showError(ipcMessage(newRev) || 'Failed to create revision')
@@ -1222,7 +1238,8 @@ export default function QuotationEditor({
   const piAltColors = ['#00aac8', '#6464ff', '#ff64c8', '#ffb020', '#44cc88']
   const isPIType = isPiLike(q.quotationTypeCode)
   const piAltTabs: EditorTab[] = ['conditions', 'warranties', 'deductibles', 'exclusions']
-  const showPIAltBar = isPIType && piAltTabs.includes(activeTab)
+  const showPIAltBar =
+    isPIType && piAltTabs.includes(activeTab) && (!isCover || piAlternatives.length > 0)
 
   const handleAddPIAlternatives = async (): Promise<void> => {
     if (isLocked || !canEdit) return
@@ -1349,7 +1366,9 @@ export default function QuotationEditor({
         )}
         {q.quotationTypeName && (
           <h2 style={{ fontSize: '1.2rem', color: 'var(--accent-primary)', margin: 0 }}>
-            {q.quotationTypeName} Quotation
+            {isCover
+              ? `${q.quotationTypeName} cover of the policy`
+              : `${q.quotationTypeName} Quotation`}
           </h2>
         )}
       </div>
@@ -1371,8 +1390,10 @@ export default function QuotationEditor({
             fontWeight: 600
           }}
         >
-          <FileText size={16} /> Editing coverage for Policy{' '}
-          {policyContext.policyNumber || policyContext.policyId}
+          <FileText size={16} />
+          {isCover
+            ? `Changing the cover of policy ${policyContext.policyNumber}${policyContext.vesselName ? `, ${policyContext.vesselName}` : ''}. The quotation stays as the client received it.`
+            : `Editing coverage for Policy ${policyContext.policyNumber || policyContext.policyId}`}
           <button
             onClick={() => (onReturnToPolicy ? onReturnToPolicy(policyContext.policyId) : onBack())}
             className="btn-primary"
@@ -1385,13 +1406,14 @@ export default function QuotationEditor({
               gap: '6px'
             }}
           >
-            Done — Return to Policy <ArrowLeft size={14} style={{ transform: 'rotate(180deg)' }} />
+            {isCover ? 'Done' : 'Done, back to the policy'}{' '}
+            <ArrowLeft size={14} style={{ transform: 'rotate(180deg)' }} />
           </button>
         </div>
       )}
 
       {/* Renewal indicator banner */}
-      {q.renewedFromPolicyId && (
+      {q.renewedFromPolicyId && !isCover && (
         <div
           style={{
             display: 'flex',
@@ -1591,22 +1613,24 @@ export default function QuotationEditor({
           }}
         >
           {/* Reference number */}
-          <input
-            type="text"
-            value={q.referenceNumber || ''}
-            onChange={(e) => setQ((prev) => ({ ...prev, referenceNumber: e.target.value }))}
-            onBlur={(e) => updateField('referenceNumber', e.target.value)}
-            placeholder="Reference"
-            disabled={isLocked || !canEdit || !!reopened}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '6px',
-              width: '150px',
-              fontSize: '1rem',
-              fontWeight: 700
-            }}
-          />
-          <RecordNav type="quotation" id={q.id} />
+          {!isCover && (
+            <input
+              type="text"
+              value={q.referenceNumber || ''}
+              onChange={(e) => setQ((prev) => ({ ...prev, referenceNumber: e.target.value }))}
+              onBlur={(e) => updateField('referenceNumber', e.target.value)}
+              placeholder="Reference"
+              disabled={isLocked || !canEdit || !!reopened}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '6px',
+                width: '150px',
+                fontSize: '1rem',
+                fontWeight: 700
+              }}
+            />
+          )}
+          {!isCover && <RecordNav type="quotation" id={q.id} />}
           {/* Every save of the editor and its tabs: Saving... / Saved / Last change not saved */}
           {canEdit && !isLocked && <SaveStatus />}
           {/* Premium at a glance (quotation level; alternatives / vessels are on the Premium tab) */}
@@ -1629,7 +1653,7 @@ export default function QuotationEditor({
             <TypeChip code={q.quotationTypeCode} name={q.quotationTypeName} />
           )}
           {/* Quotation name (e.g. the fleet name); empty = the vessel names */}
-          {(qVessels.length > 0 || q.title) && (
+          {!isCover && (qVessels.length > 0 || q.title) && (
             <input
               type="text"
               className="inline-combo"
@@ -1655,7 +1679,13 @@ export default function QuotationEditor({
             />
           )}
           {/* Sanctions status of the vessels, assureds and customer */}
-          <ScreeningBadge contextType="quotation" contextId={q.id} refreshKey={screeningVersion} />
+          {!isCover && (
+            <ScreeningBadge
+              contextType="quotation"
+              contextId={q.id}
+              refreshKey={screeningVersion}
+            />
+          )}
           {/* Workflow step badge */}
           {q.workflowStepName && (
             <div style={{ position: 'relative' }}>
@@ -1959,76 +1989,82 @@ export default function QuotationEditor({
               )}
             </div>
           )}
-          {/* New business or renewal: renewals show the previous premiums and get R in the
+          {!isCover && (
+            <>
+              {/* New business or renewal: renewals show the previous premiums and get R in the
               registry number. Set by the Renewals page; can be changed until approval */}
-          <select
-            value={q.isRenewal ? 'renewal' : 'new'}
-            onChange={(e) => {
-              const v = e.target.value === 'renewal'
-              setQ((p) => ({ ...p, isRenewal: v }))
-              void updateField('isRenewal', v).then(() => {
-                if (v) void refreshPreviousPremiums()
-              })
-              setSettingsNonce((n) => n + 1)
-            }}
-            disabled={isLocked || !canEdit || !!reopened}
-            title={
-              reopened
-                ? 'Part of the number, which stays'
-                : 'New business or renewal (renewals show the previous premium fields)'
-            }
-            aria-label="New business or renewal"
-            style={{
-              marginLeft: '8px',
-              padding: '4px 6px',
-              borderRadius: '6px',
-              fontSize: '0.8rem'
-            }}
-          >
-            <option value="new">New business</option>
-            <option value="renewal">Renewal</option>
-          </select>
-          {/* Date + Currency inline */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: '8px' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Date:</span>
-            <DateInput
-              value={q.quotationDate || ''}
-              onChange={(e) => {
-                setQ((prev) => ({ ...prev, quotationDate: e.target.value }))
-                updateField('quotationDate', e.target.value)
-              }}
-              disabled={isLocked || !canEdit}
-              style={{
-                padding: '4px 6px',
-                borderRadius: '6px',
-                fontSize: '0.8rem',
-                background: 'var(--bg-card)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--input-border)'
-              }}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Currency:</span>
-            <input
-              type="text"
-              value={q.premiumCurrency || 'USD'}
-              onChange={(e) => setQ((p) => ({ ...p, premiumCurrency: e.target.value }))}
-              onBlur={(e) => void changeCurrency(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              }}
-              title="The quotation currency: amounts still in the old currency follow it"
-              style={{
-                width: '50px',
-                padding: '4px 6px',
-                borderRadius: '6px',
-                fontSize: '0.8rem',
-                textTransform: 'uppercase'
-              }}
-              disabled={isLocked || !canEdit}
-            />
-          </div>
+              <select
+                value={q.isRenewal ? 'renewal' : 'new'}
+                onChange={(e) => {
+                  const v = e.target.value === 'renewal'
+                  setQ((p) => ({ ...p, isRenewal: v }))
+                  void updateField('isRenewal', v).then(() => {
+                    if (v) void refreshPreviousPremiums()
+                  })
+                  setSettingsNonce((n) => n + 1)
+                }}
+                disabled={isLocked || !canEdit || !!reopened}
+                title={
+                  reopened
+                    ? 'Part of the number, which stays'
+                    : 'New business or renewal (renewals show the previous premium fields)'
+                }
+                aria-label="New business or renewal"
+                style={{
+                  marginLeft: '8px',
+                  padding: '4px 6px',
+                  borderRadius: '6px',
+                  fontSize: '0.8rem'
+                }}
+              >
+                <option value="new">New business</option>
+                <option value="renewal">Renewal</option>
+              </select>
+              {/* Date + Currency inline */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: '8px' }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Date:</span>
+                <DateInput
+                  value={q.quotationDate || ''}
+                  onChange={(e) => {
+                    setQ((prev) => ({ ...prev, quotationDate: e.target.value }))
+                    updateField('quotationDate', e.target.value)
+                  }}
+                  disabled={isLocked || !canEdit}
+                  style={{
+                    padding: '4px 6px',
+                    borderRadius: '6px',
+                    fontSize: '0.8rem',
+                    background: 'var(--bg-card)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--input-border)'
+                  }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  Currency:
+                </span>
+                <input
+                  type="text"
+                  value={q.premiumCurrency || 'USD'}
+                  onChange={(e) => setQ((p) => ({ ...p, premiumCurrency: e.target.value }))}
+                  onBlur={(e) => void changeCurrency(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                  title="The quotation currency: amounts still in the old currency follow it"
+                  style={{
+                    width: '50px',
+                    padding: '4px 6px',
+                    borderRadius: '6px',
+                    fontSize: '0.8rem',
+                    textTransform: 'uppercase'
+                  }}
+                  disabled={isLocked || !canEdit}
+                />
+              </div>
+            </>
+          )}
           {/* Spacer */}
           <div style={{ flex: 1 }} />
           {/* Main actions, visible; the rest stay in the Actions menu */}
@@ -2073,65 +2109,42 @@ export default function QuotationEditor({
             )
           })()}
           {/* Actions dropdown */}
-          <div style={{ position: 'relative' }} ref={actionsRef}>
-            <button
-              onClick={() => {
-                setActionsRect(actionsRef.current?.getBoundingClientRect() ?? null)
-                setShowActionsMenu(!showActionsMenu)
-              }}
-              className="btn-secondary btn-sm"
-            >
-              <MoreHorizontal size={16} /> Actions
-            </button>
-            {showActionsMenu &&
-              createPortal(
-                <>
-                  <div
-                    style={{ position: 'fixed', inset: 0, zIndex: 9998 }}
-                    onClick={() => setShowActionsMenu(false)}
-                  />
-                  <div
-                    style={{
-                      position: 'fixed',
-                      top: (actionsRect?.bottom || 0) + 4,
-                      right: window.innerWidth - (actionsRect?.right || 0),
-                      zIndex: 9999,
-                      background: 'var(--bg-primary)',
-                      border: '1px solid var(--glass-border-color)',
-                      borderRadius: '10px',
-                      padding: '6px',
-                      minWidth: '200px',
-                      boxShadow: '0 8px 24px rgba(0,0,0,0.3)'
-                    }}
-                  >
-                    <button
-                      onClick={() => {
-                        setShowActionsMenu(false)
-                        setShowSectionOrder(true)
-                      }}
+          {!isCover && (
+            <div style={{ position: 'relative' }} ref={actionsRef}>
+              <button
+                onClick={() => {
+                  setActionsRect(actionsRef.current?.getBoundingClientRect() ?? null)
+                  setShowActionsMenu(!showActionsMenu)
+                }}
+                className="btn-secondary btn-sm"
+              >
+                <MoreHorizontal size={16} /> Actions
+              </button>
+              {showActionsMenu &&
+                createPortal(
+                  <>
+                    <div
+                      style={{ position: 'fixed', inset: 0, zIndex: 9998 }}
+                      onClick={() => setShowActionsMenu(false)}
+                    />
+                    <div
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        width: '100%',
-                        padding: '8px 12px',
-                        border: 'none',
-                        borderRadius: '6px',
-                        background: 'transparent',
-                        color: 'var(--text-primary)',
-                        cursor: 'pointer',
-                        fontSize: '0.85rem',
-                        textAlign: 'left'
+                        position: 'fixed',
+                        top: (actionsRect?.bottom || 0) + 4,
+                        right: window.innerWidth - (actionsRect?.right || 0),
+                        zIndex: 9999,
+                        background: 'var(--bg-primary)',
+                        border: '1px solid var(--glass-border-color)',
+                        borderRadius: '10px',
+                        padding: '6px',
+                        minWidth: '200px',
+                        boxShadow: '0 8px 24px rgba(0,0,0,0.3)'
                       }}
-                      className="hover-effect"
                     >
-                      <LayoutList size={15} /> Section Order
-                    </button>
-                    {!isLocked && canEdit && (
                       <button
                         onClick={() => {
                           setShowActionsMenu(false)
-                          setShowCopyFromQuotation(true)
+                          setShowSectionOrder(true)
                         }}
                         style={{
                           display: 'flex',
@@ -2149,76 +2162,13 @@ export default function QuotationEditor({
                         }}
                         className="hover-effect"
                       >
-                        <Copy size={15} /> Copy from Quotation
+                        <LayoutList size={15} /> Section Order
                       </button>
-                    )}
-                    {!isLocked && canEdit && (
-                      <button
-                        onClick={async () => {
-                          setShowActionsMenu(false)
-                          await handleReloadFromSettings()
-                        }}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          width: '100%',
-                          padding: '8px 12px',
-                          border: 'none',
-                          borderRadius: '6px',
-                          background: 'transparent',
-                          color: 'var(--text-primary)',
-                          cursor: 'pointer',
-                          fontSize: '0.85rem',
-                          textAlign: 'left'
-                        }}
-                        className="hover-effect"
-                      >
-                        <RefreshCw size={15} /> Reload from Settings
-                      </button>
-                    )}
-                    {!policyContext && !isLocked && hasPermission('quotations:edit') && (
-                      <>
-                        <div
-                          style={{
-                            height: '1px',
-                            background: 'var(--glass-border-color)',
-                            margin: '4px 0'
-                          }}
-                        />
+                      {!isLocked && canEdit && (
                         <button
                           onClick={() => {
                             setShowActionsMenu(false)
-                            handleCreateRevision()
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px',
-                            width: '100%',
-                            padding: '8px 12px',
-                            border: 'none',
-                            borderRadius: '6px',
-                            background: 'transparent',
-                            color: isLight ? '#7a3db8' : '#b464ff',
-                            cursor: 'pointer',
-                            fontSize: '0.85rem',
-                            textAlign: 'left'
-                          }}
-                          className="hover-effect"
-                        >
-                          <GitBranch size={15} /> Create Revision
-                        </button>
-                      </>
-                    )}
-                    {!policyContext &&
-                      hasPermission('quotations:edit') &&
-                      outcome &&
-                      outcome.outcome !== 'accepted' && (
-                        <button
-                          onClick={() => {
-                            setShowActionsMenu(false)
-                            setShowLost(true)
+                            setShowCopyFromQuotation(true)
                           }}
                           style={{
                             display: 'flex',
@@ -2236,23 +2186,14 @@ export default function QuotationEditor({
                           }}
                           className="hover-effect"
                         >
-                          <ThumbsDown size={15} />{' '}
-                          {outcome.lostAt ? 'Lost: notes or undo' : 'Mark as lost'}
+                          <Copy size={15} /> Copy from Quotation
                         </button>
                       )}
-                    {!policyContext && hasPermission('quotations:delete') && (
-                      <>
-                        <div
-                          style={{
-                            height: '1px',
-                            background: 'var(--glass-border-color)',
-                            margin: '4px 0'
-                          }}
-                        />
+                      {!isLocked && canEdit && (
                         <button
-                          onClick={() => {
+                          onClick={async () => {
                             setShowActionsMenu(false)
-                            openDeleteModal()
+                            await handleReloadFromSettings()
                           }}
                           style={{
                             display: 'flex',
@@ -2263,22 +2204,119 @@ export default function QuotationEditor({
                             border: 'none',
                             borderRadius: '6px',
                             background: 'transparent',
-                            color: 'var(--danger)',
+                            color: 'var(--text-primary)',
                             cursor: 'pointer',
                             fontSize: '0.85rem',
                             textAlign: 'left'
                           }}
                           className="hover-effect"
                         >
-                          <Trash2 size={15} /> Delete Quotation
+                          <RefreshCw size={15} /> Reload from Settings
                         </button>
-                      </>
-                    )}
-                  </div>
-                </>,
-                document.body
-              )}
-          </div>
+                      )}
+                      {!policyContext && !isLocked && hasPermission('quotations:edit') && (
+                        <>
+                          <div
+                            style={{
+                              height: '1px',
+                              background: 'var(--glass-border-color)',
+                              margin: '4px 0'
+                            }}
+                          />
+                          <button
+                            onClick={() => {
+                              setShowActionsMenu(false)
+                              handleCreateRevision()
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              width: '100%',
+                              padding: '8px 12px',
+                              border: 'none',
+                              borderRadius: '6px',
+                              background: 'transparent',
+                              color: isLight ? '#7a3db8' : '#b464ff',
+                              cursor: 'pointer',
+                              fontSize: '0.85rem',
+                              textAlign: 'left'
+                            }}
+                            className="hover-effect"
+                          >
+                            <GitBranch size={15} /> Create Revision
+                          </button>
+                        </>
+                      )}
+                      {!policyContext &&
+                        hasPermission('quotations:edit') &&
+                        outcome &&
+                        outcome.outcome !== 'accepted' && (
+                          <button
+                            onClick={() => {
+                              setShowActionsMenu(false)
+                              setShowLost(true)
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              width: '100%',
+                              padding: '8px 12px',
+                              border: 'none',
+                              borderRadius: '6px',
+                              background: 'transparent',
+                              color: 'var(--text-primary)',
+                              cursor: 'pointer',
+                              fontSize: '0.85rem',
+                              textAlign: 'left'
+                            }}
+                            className="hover-effect"
+                          >
+                            <ThumbsDown size={15} />{' '}
+                            {outcome.lostAt ? 'Lost: notes or undo' : 'Mark as lost'}
+                          </button>
+                        )}
+                      {!policyContext && hasPermission('quotations:delete') && (
+                        <>
+                          <div
+                            style={{
+                              height: '1px',
+                              background: 'var(--glass-border-color)',
+                              margin: '4px 0'
+                            }}
+                          />
+                          <button
+                            onClick={() => {
+                              setShowActionsMenu(false)
+                              openDeleteModal()
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              width: '100%',
+                              padding: '8px 12px',
+                              border: 'none',
+                              borderRadius: '6px',
+                              background: 'transparent',
+                              color: 'var(--danger)',
+                              cursor: 'pointer',
+                              fontSize: '0.85rem',
+                              textAlign: 'left'
+                            }}
+                            className="hover-effect"
+                          >
+                            <Trash2 size={15} /> Delete Quotation
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>,
+                  document.body
+                )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -2631,7 +2669,7 @@ export default function QuotationEditor({
           }}
         >
           {TAB_GROUPS.map((group) => {
-            const items = getTabsForType(q.quotationTypeCode).filter(
+            const items = getTabsForType(q.quotationTypeCode, isCover).filter(
               (t) => tabGroupOf(t.key) === group
             )
             if (items.length === 0) return null
@@ -2770,10 +2808,11 @@ export default function QuotationEditor({
                           }}
                         />
                         {alt.label || `Alt ${idx + 1}`}
+                        {isCover && alt.id === policyContext?.alternativeId && ' (this policy)'}
                       </button>
                     )
                   })}
-                  {!isLocked && (
+                  {!isLocked && !isCover && (
                     <>
                       <button
                         onClick={handleAddPIAlternative}

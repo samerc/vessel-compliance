@@ -185,6 +185,8 @@ import {
   QuotationViewFilter,
   QuotationCandidates,
   QuotationChanges,
+  PolicyCoverInfo,
+  PolicyReview,
   QuotationOutcomeInfo,
   VesselQuotationRow,
   DeletedQuotationRow,
@@ -2249,6 +2251,13 @@ export interface Api {
   /** camelCase policy fields to write (the adapter maps each known key to its column) */
   policyUpdate: (id: string, fields: Record<string, unknown>) => Promise<void>
   policyAssignNumber: (id: string) => Promise<{ success: true; policyNumber: string }>
+  policyGetCover: (id: string) => Promise<PolicyCoverInfo>
+  /** Opens the policy's own cover for changes (made the first time) and returns its id */
+  policyChangeCover: (id: string, withIds: string[]) => Promise<string>
+  /** Back to the quotation's cover; the changes are dropped */
+  policyResetCover: (id: string) => Promise<{ success: true }>
+  policyGetReview: (id: string) => Promise<PolicyReview>
+  policyApproveReview: (id: string, token: string) => Promise<{ success: true }>
   policySignByHand: (id: string) => Promise<{ success: true; policyNumber: string }>
   /** Admin only: a signed policy back to unsigned (reason logged) */
   policyUnlockSigned: (id: string, reason: string) => Promise<{ success: true }>

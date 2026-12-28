@@ -117,6 +117,14 @@ import {
   setQuotationLost
 } from './mysql/quotationOutcome'
 import { keepApprovedContent, quotationChanges } from './mysql/quotationChanges'
+import {
+  assertPolicyReviewed,
+  dropPolicyCover,
+  getPolicyCover,
+  getPolicyReview,
+  markPolicyReviewed,
+  openPolicyCover
+} from './mysql/policyCover'
 import { clearUnsentDate } from './mysql/quotationSent'
 import {
   approvalsTodo,
@@ -7386,6 +7394,67 @@ app.whenReady().then(() => {
       return db.setPolicyAddresses(policyId, addresses)
     }
   )
+  // The policy's own cover: changed on the policy, the quotation stays as the client received it
+  safeHandle('policy:getCover', async (event, policyId: string) => {
+    requireSession(event)
+    return getPolicyCover(db, String(policyId))
+  })
+  safeHandle('policy:editCover', async (event, policyId: string, withIds: string[]) => {
+    const user = await requirePermission(event, 'policies:manage', 'quotations:edit')
+    const others = Array.isArray(withIds) ? withIds.map(String) : []
+    const r = await openPolicyCover(db, String(policyId), others, user.id)
+    if (r.created)
+      for (const id of r.policies) {
+        const p = await db.getPolicyDocumentById(id)
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'UPDATE',
+          module: 'Policies',
+          entityType: 'policy_document',
+          entityId: id,
+          entityName: p?.policyNumber || id,
+          details: 'Cover opened for changes on the policy (the quotation stays as it was sent)'
+        }).catch(() => {})
+      }
+    return r.coverId
+  })
+  safeHandle('policy:resetCover', async (event, policyId: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    await dropPolicyCover(db, String(policyId))
+    const p = await db.getPolicyDocumentById(String(policyId))
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UPDATE',
+      module: 'Policies',
+      entityType: 'policy_document',
+      entityId: String(policyId),
+      entityName: p?.policyNumber || String(policyId),
+      details: 'Cover changes dropped: the policy reads its quotation again'
+    }).catch(() => {})
+    return { success: true }
+  })
+  safeHandle('policy:getReview', async (event, policyId: string) => {
+    requireSession(event)
+    return getPolicyReview(db, String(policyId))
+  })
+  safeHandle('policy:approveReview', async (event, policyId: string, token: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    await markPolicyReviewed(db, String(policyId), user.id, String(token))
+    const p = await db.getPolicyDocumentById(String(policyId))
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'REVIEW',
+      module: 'Policies',
+      entityType: 'policy_document',
+      entityId: String(policyId),
+      entityName: p?.policyNumber || String(policyId),
+      details: `Read policy ${p?.policyNumber || ''} again: ready to be printed`
+    }).catch(() => {})
+    return { success: true }
+  })
   safeHandle('policy:createRevision', async (event, policyId: string) => {
     const session = requireSession(event)
     await requirePermission(event, 'policies:manage')
@@ -7676,6 +7745,7 @@ app.whenReady().then(() => {
     // Verify user has a signature uploaded
     const sig = await db.getUserSignature(user.id)
     if (!sig) throw new Error('No signature uploaded. Please upload your signature first.')
+    await assertPolicyReviewed(db, String(policyId))
     await db.signPolicy(policyId, user.id)
     // Assign real policy number if still a draft number
     let policyNumber = policyId
@@ -7725,6 +7795,7 @@ app.whenReady().then(() => {
     if (before.signedAt) throw new Error('This policy is already signed')
     if (String(before.policyNumber || '').startsWith('POL-DRAFT-'))
       throw new Error('Assign the policy number before signing')
+    await assertPolicyReviewed(db, String(policyId))
     await db.signPolicy(policyId, user.id, 'hand')
     db.logActivity({
       userId: user.id,

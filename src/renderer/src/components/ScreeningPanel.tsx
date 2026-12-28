@@ -37,16 +37,20 @@ const TONES: Record<PartyScreeningStatus, BadgeTone> = {
 
 export function ScreeningStatusPill({
   status,
-  overridden
+  overridden,
+  named
 }: {
   status: PartyScreeningStatus
   overridden?: boolean
+  /** On its own among other badges: say what is to review */
+  named?: boolean
 }): React.JSX.Element {
   const Icon =
     status === 'CLEAR' ? ShieldCheck : status === 'NOT_SCREENED' ? ShieldQuestion : ShieldAlert
   return (
     <Badge tone={overridden ? 'violet' : TONES[status]}>
-      <Icon size={11} /> {SCREENING_STATUS_LABELS[status]}
+      <Icon size={11} /> {named && 'Sanctions: '}
+      {named ? SCREENING_STATUS_LABELS[status].toLowerCase() : SCREENING_STATUS_LABELS[status]}
       {overridden ? ' - overridden' : ''}
     </Badge>
   )
@@ -350,7 +354,7 @@ export function ScreeningBadge({
         aria-label={`Sanctions: ${SCREENING_STATUS_LABELS[status.outcome]}`}
         style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
       >
-        <ScreeningStatusPill status={status.outcome} />
+        <ScreeningStatusPill status={status.outcome} named />
       </button>
       {open && (
         <Modal

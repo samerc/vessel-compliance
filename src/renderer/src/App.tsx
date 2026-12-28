@@ -69,7 +69,7 @@ import {
   UNHANDLED_DROP_EVENT
 } from './components/DocumentFiling'
 import GlobalScan, { OPEN_SCAN_EVENT } from './components/GlobalScan'
-import type { RecentItem } from '../../shared/types'
+import type { PolicyContext, RecentItem } from '../../shared/types'
 import { useMediaQuery } from './utils/useMediaQuery'
 
 // Heavy components — lazy loaded to reduce initial bundle size
@@ -124,10 +124,7 @@ function App(): React.JSX.Element {
   const [initialEntityId, setInitialEntityId] = useState<string | null>(null)
   // Set by Dashboard Quick Actions: the target page opens its create form once
   const [createIntent, setCreateIntent] = useState<'vessel' | 'quotation' | 'entity' | null>(null)
-  const [quotationPolicyContext, setQuotationPolicyContext] = useState<{
-    policyId: string
-    policyNumber: string
-  } | null>(null)
+  const [quotationPolicyContext, setQuotationPolicyContext] = useState<PolicyContext | null>(null)
   const [policySetupQuotationId, setPolicySetupQuotationId] = useState<string | null>(null)
   // Sub-tab asked for by the palette / Features page; `n` makes a repeat request re-apply
   const [pageRequest, setPageRequest] = useState<{ tab: AppTab; sub: string; n: number } | null>(
@@ -1959,10 +1956,7 @@ function App(): React.JSX.Element {
                       setActiveTab('vessels')
                     })
                   }
-                  onNavigateToQuotation={(
-                    quotationId: string,
-                    policyCtx?: { policyId: string; policyNumber: string }
-                  ) =>
+                  onNavigateToQuotation={(quotationId: string, policyCtx?: PolicyContext) =>
                     leaveThen(() => {
                       setInitialQuotationId(quotationId)
                       if (policyCtx) setQuotationPolicyContext(policyCtx)

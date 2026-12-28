@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
 import { FileText } from 'lucide-react'
-import { Quotation } from '../../../shared/types'
+import type { PolicyContext, Quotation } from '../../../shared/types'
 import QuotationList from './QuotationList'
 import QuotationEditor from './QuotationEditor'
 import { PageHeader } from './ui'
@@ -13,7 +13,7 @@ interface QuotationManagerProps extends SubTabProps {
   onNavigateToPolicySetup?: (quotationId: string) => void
   initialQuotationId?: string | null
   onClearInitialQuotation?: () => void
-  policyContext?: { policyId: string; policyNumber: string } | null
+  policyContext?: PolicyContext | null
   onClearPolicyContext?: () => void
   onReturnToPolicy?: (policyId: string) => void
   openCreate?: boolean
@@ -39,10 +39,7 @@ export default function QuotationManager({
     setEditingQuotation(null)
     setView(v)
   })
-  const [activePolicyContext, setActivePolicyContext] = useState<{
-    policyId: string
-    policyNumber: string
-  } | null>(null)
+  const [activePolicyContext, setActivePolicyContext] = useState<PolicyContext | null>(null)
   const [listKey, setListKey] = useState(0)
   const [listSearch, setListSearch] = useState('')
   // The quotation id last opened from outside (Recent, a policy...); cleared with the request

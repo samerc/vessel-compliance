@@ -1423,7 +1423,8 @@ export interface QuotationType {
   createdAt?: string
 }
 
-export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'exported' | 'rejected' | 'converted'
+export type QuotationStatus =
+  'cover' | 'draft' | 'sent' | 'approved' | 'exported' | 'rejected' | 'converted'
 
 export interface WorkflowStep {
   id: string
@@ -1475,6 +1476,8 @@ export interface Quotation {
   vesselNames?: string[]
   isRenewal: boolean
   status: QuotationStatus
+  /** The own cover of a policy, not a quotation (main/mysql/policyCover.ts) */
+  policyCover?: boolean
   periodText?: string
   limitOfLiabilityAmount?: number
   limitOfLiabilityCurrency?: string
@@ -3016,9 +3019,44 @@ export interface PolicyListRow {
 }
 
 /** A full policy document with its vessel, quotation and bank details (policy:getById) */
+/** The policy a quotation (or its own cover) was opened from: the editor goes back to it */
+export interface PolicyContext {
+  policyId: string
+  policyNumber: string
+  vesselName?: string | null
+  /** The alternative the policy took */
+  alternativeId?: string | null
+}
+
+/** Who prepared and who read a policy again, and what differs (main/mysql/policyCover.ts) */
+export interface PolicyReview {
+  preparedBy: string | null
+  preparedAt: string | null
+  reviewedBy: string | null
+  reviewedAt: string | null
+  /** Reviewed, and nothing of the policy changed since */
+  valid: boolean
+  changedSince: QuotationChange[]
+  /** The policy's own cover against the quotation the client received */
+  coverChanges: QuotationChange[]
+  /** The options the policy took, as the quotation's own items */
+  chosenOnQuotation: { alternativeId: string | null; lolOptionId: string | null }
+  /** What the policy says now; handed back when it is marked as reviewed */
+  token: string
+}
+
+/** Whether a policy has its own cover, and which other policies read the same one */
+export interface PolicyCoverInfo {
+  own: boolean
+  peers: { id: string; policyNumber: string; vesselName: string | null }[]
+}
+
 export interface PolicyDocument {
   id: string
+  /** The quotation the client received. Its content is read with policyCoverId (policyCover.ts) */
   quotationId: string
+  /** The policy's own cover, once it was changed on the policy */
+  coverQuotationId?: string | null
   /** The cover (quotation type) of its quotation */
   quotationTypeId?: string
   vesselId: string
@@ -3115,6 +3153,8 @@ export interface QuotationPolicySummary {
   vesselName: string | null
   status: string
   signedAt: string | null
+  /** 1 when its cover was changed on the policy: the quotation's changes do not reach it */
+  ownCover?: number | boolean
 }
 
 /** One instalment of a policy (policy:getInstalments) */

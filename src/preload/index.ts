@@ -1494,6 +1494,13 @@ const api: Api = {
   policySupersedeBlueCard: (id: string) => ipcRenderer.invoke('policy:supersedeBlueCard', id),
   policyUpdate: (id: string, fields) => ipcRenderer.invoke('policy:update', id, fields),
   policyAssignNumber: (id: string) => ipcRenderer.invoke('policy:assignNumber', id),
+  policyGetCover: (id: string) => ipcRenderer.invoke('policy:getCover', id),
+  policyChangeCover: (id: string, withIds: string[]) =>
+    ipcRenderer.invoke('policy:editCover', id, withIds),
+  policyResetCover: (id: string) => ipcRenderer.invoke('policy:resetCover', id),
+  policyGetReview: (id: string) => ipcRenderer.invoke('policy:getReview', id),
+  policyApproveReview: (id: string, token: string) =>
+    ipcRenderer.invoke('policy:approveReview', id, token),
   policySignByHand: (id: string) => ipcRenderer.invoke('policy:signByHand', id),
   policyUnlockSigned: (id: string, reason: string) =>
     ipcRenderer.invoke('policy:unlockSigned', id, reason),

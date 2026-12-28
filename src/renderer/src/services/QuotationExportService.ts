@@ -1,4 +1,5 @@
 import { vesselNumber } from '../../../shared/vesselNumbers'
+import { policyCoverId } from '../../../shared/policyCover'
 import { addressForRole } from '../../../shared/assuredAddress'
 import { saveFile } from '../utils/saveFile'
 import { latestIdResolver } from '../utils/settingsItems'
@@ -1207,7 +1208,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
     try {
       const policy = await window.api.policyGetById(quotation.renewedFromPolicyId)
       if (policy?.quotationId) {
-        const origQuotation = await window.api.getQuotation(policy.quotationId)
+        const origQuotation = await window.api.getQuotation(policyCoverId(policy))
         if (origQuotation) {
           origData = await gatherData(origQuotation)
         }

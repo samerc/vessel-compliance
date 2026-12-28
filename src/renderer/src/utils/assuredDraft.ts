@@ -330,7 +330,9 @@ export async function saveAssured(
   source: AssuredDraft | undefined,
   onWarning: (text: string) => void,
   /** Since when it is on the vessel (yyyy-mm-dd) */
-  fromDate?: string
+  fromDate?: string,
+  /** False: in the Directory only (it goes on a policy, or is on the vessel already) */
+  onVessel = true
 ): Promise<AssuredDraft> {
   const d: AssuredDraft = { ...draft, saved: { ...draft.saved }, error: undefined }
   const name = d.name.trim()
@@ -378,8 +380,10 @@ export async function saveAssured(
             })
           ).id
       }
-      const link = ok(await window.api.addVesselAssured({ vesselId, entityId, role, fromDate }))
-      d.saved.linkId = link.id
+      if (onVessel) {
+        const link = ok(await window.api.addVesselAssured({ vesselId, entityId, role, fromDate }))
+        d.saved.linkId = link.id
+      }
     }
     if (d.saved.linkId && d.saved.addressId && !d.saved.addressSet) {
       await window.api.updateVesselAssuredAddress(d.saved.linkId, d.saved.addressId)

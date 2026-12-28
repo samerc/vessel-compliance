@@ -26,6 +26,25 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'policy-cover-review',
+    date: '2026-12-29',
+    items: [
+      {
+        tag: 'New',
+        text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
+      },
+      {
+        tag: 'New',
+        text: 'Review tab on a policy: read it as it will be printed, next to what is missing and what differs from the quotation. A policy is reviewed before it is exported for signing or signed. The person who prepared it can review it too.'
+      },
+      {
+        tag: 'New',
+        text: 'Add assured on a policy: add a missing company, even a new one, in one step. It can go on the vessel at the same time.'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'document-design',
     date: '2026-12-28',
     items: [

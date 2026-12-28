@@ -262,6 +262,36 @@ kbd,
   overflow-wrap: anywhere;
 }
 
+/* Policy review: the document beside what to check (components/PolicyReviewTab) */
+.policy-review {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  gap: 16px;
+  align-items: start;
+  font-size: 0.85rem;
+}
+.policy-review ul {
+  margin: 2px 0 8px;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.policy-review p {
+  margin: 0 0 8px;
+}
+.policy-review-page {
+  display: block;
+  margin: 0 auto 12px;
+  padding: 0;
+  border: 1px solid var(--glass-border-color);
+  background: none;
+  cursor: zoom-in;
+}
+@media (max-width: 1000px) {
+  .policy-review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* The panel of the Quick look buttons (components/QuickLook) */
 .quick-look {
   position: fixed;

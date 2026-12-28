@@ -7,7 +7,7 @@ import type { QuotationChange, QuotationChanges } from '../../shared/types'
 // a new one must be added, or the approver is not told about it.
 
 /** One item of a quotation */
-interface Fact {
+export interface Fact {
   section: string
   name: string
   /** Short values, shown as before -> after */

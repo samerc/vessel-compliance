@@ -13,6 +13,29 @@ const text = (c: QuotationChange): React.ReactNode => {
   )
 }
 
+/** Changes in lists, one per section */
+export function ChangesBySection({ changes }: { changes: QuotationChange[] }): React.JSX.Element {
+  const sections = [...new Set(changes.map((c) => c.section))]
+  return (
+    <>
+      {sections.map((s) => (
+        <div key={s}>
+          <div className="muted">{s}</div>
+          <ul>
+            {changes
+              .filter((c) => c.section === s)
+              .map((c, i) => (
+                <li key={i}>
+                  {c.name}: {text(c)}
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** For who approves: what changed since the last approval, or since the revision before.
  *  Nothing on a quotation that was never approved and has no earlier revision */
 export default function QuotationChanges({
@@ -41,25 +64,11 @@ export default function QuotationChanges({
       </p>
     )
   if (!state.changes.length) return <p className="muted">Nothing changed since {state.since}.</p>
-  const sections = [...new Set(state.changes.map((c) => c.section))]
   return (
     <section className="quotation-changes" aria-label="What changed">
       <h4>Changed since {state.since}</h4>
       <div className="quotation-changes-list" tabIndex={0}>
-        {sections.map((s) => (
-          <div key={s}>
-            <div className="muted">{s}</div>
-            <ul>
-              {state.changes
-                .filter((c) => c.section === s)
-                .map((c, i) => (
-                  <li key={i}>
-                    {c.name}: {text(c)}
-                  </li>
-                ))}
-            </ul>
-          </div>
-        ))}
+        <ChangesBySection changes={state.changes} />
       </div>
     </section>
   )

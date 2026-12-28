@@ -1,5 +1,6 @@
 import XLSX from 'xlsx-js-style'
 import { computePayablePremium, vesselTechnical } from '../../../shared/premium'
+import { policyCoverId } from '../../../shared/policyCover'
 import { isIpcError } from '../utils/ipc'
 import { savePolicyFile } from '../utils/saveFile'
 import type {
@@ -241,17 +242,18 @@ export async function exportPolicyToQuickBooks(policyId: string): Promise<void> 
   let qDiscounts: QuotationDiscount[] = []
 
   if (policy.quotationId) {
+    const qid = policyCoverId(policy)
     try {
       const [q, deds, wars, subs, cls, dedDefs, selectedCls, hullAlts, hullCls] = await Promise.all(
         [
-          window.api.getQuotation(policy.quotationId),
-          window.api.getQuotationDeductibles(policy.quotationId),
-          window.api.getQuotationWarranties(policy.quotationId),
-          window.api.getQuotationSubjectivities(policy.quotationId),
+          window.api.getQuotation(qid),
+          window.api.getQuotationDeductibles(qid),
+          window.api.getQuotationWarranties(qid),
+          window.api.getQuotationSubjectivities(qid),
           window.api.piGetClauses(),
           window.api.piGetDeductibles(),
-          window.api.getQuotationClauses(policy.quotationId),
-          window.api.hullGetQuotationAlternatives(policy.quotationId),
+          window.api.getQuotationClauses(qid),
+          window.api.hullGetQuotationAlternatives(qid),
           window.api.hullGetClauses()
         ]
       )
@@ -278,22 +280,18 @@ export async function exportPolicyToQuickBooks(policyId: string): Promise<void> 
       if (q && !(q as { error?: unknown }).error) {
         const isHull = q.quotationTypeCode === 'H'
         const [qvs, piAlts, hullAlts, lols, avp, disc, warSet] = await Promise.all([
-          window.api.getQuotationVessels(policy.quotationId),
+          window.api.getQuotationVessels(qid),
           isPiLike(q.quotationTypeCode)
-            ? window.api.piGetQuotationAlternatives(policy.quotationId)
+            ? window.api.piGetQuotationAlternatives(qid)
             : Promise.resolve([]),
+          isHull ? window.api.hullGetQuotationAlternatives(qid) : Promise.resolve([]),
+          isPiLike(q.quotationTypeCode) ? window.api.lolGetOptions(qid) : Promise.resolve([]),
           isHull
-            ? window.api.hullGetQuotationAlternatives(policy.quotationId)
-            : Promise.resolve([]),
-          isPiLike(q.quotationTypeCode)
-            ? window.api.lolGetOptions(policy.quotationId)
-            : Promise.resolve([]),
-          isHull
-            ? window.api.hullGetAltVesselPremiums(policy.quotationId)
+            ? window.api.hullGetAltVesselPremiums(qid)
             : isPiLike(q.quotationTypeCode)
-              ? window.api.piGetAltVesselPremiums(policy.quotationId)
+              ? window.api.piGetAltVesselPremiums(qid)
               : Promise.resolve([]),
-          window.api.quotationDiscountGetByQuotation(policy.quotationId),
+          window.api.quotationDiscountGetByQuotation(qid),
           q.quotationTypeCode === 'W' ? window.api.warGetSettings() : Promise.resolve(null)
         ])
         const vessels = Array.isArray(qvs) ? qvs : []

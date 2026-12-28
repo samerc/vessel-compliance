@@ -18,6 +18,7 @@ import {
   PremiumContext
 } from '../../../shared/premium'
 import { isPiLike } from '../../../shared/quotationTypes'
+import { policyCoverId } from '../../../shared/policyCover'
 import { addressForRole } from '../../../shared/assuredAddress'
 import { resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
@@ -54,8 +55,10 @@ export interface QuotationChanges {
   view: QuotationView
 }
 
-async function loadQuotationView(policy: PolicyDocument): Promise<QuotationView | null> {
-  const qid = policy.quotationId
+async function loadQuotationView(
+  policy: PolicyDocument,
+  qid = policyCoverId(policy)
+): Promise<QuotationView | null> {
   const q = await window.api.getQuotation(qid)
   if (!q || isIpcError(q)) return null
   const code = q.quotationTypeCode || ''
@@ -212,6 +215,7 @@ export async function captureQuotationBaseline(policyId: string): Promise<void> 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 const money = (n: number, ccy?: string): string =>
   `${ccy || 'USD'} ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const shortDate = (iso: string): string => (iso || '').slice(0, 10).split('-').reverse().join('/')
 const days = (d: number[]): string =>
   `${d.length} instalment${d.length === 1 ? '' : 's'}${d.length ? ` (day ${d.join(', ')})` : ''}`
 const list = (items: string[]): string => (items.length ? items.join('; ') : 'none')
@@ -285,6 +289,79 @@ export async function findQuotationChanges(
     })
   if (changes.length === 0 && !same(now, base)) await storeBaseline(policy.id, now)
   return { changes, view }
+}
+
+export interface PolicyDifference {
+  label: string
+  /** Empty: only on the other side */
+  quotation: string
+  policy: string
+}
+
+/** For the review: what the policy itself says differently from the quotation the client received
+ *  (its own cover is compared in main/mysql/policyCover.ts) */
+export async function compareWithQuotation(
+  policy: PolicyDocument,
+  instalments: PolicyDocInstalment[],
+  addresses: PolicyDocAddress[],
+  chosen: { alternativeId: string | null; lolOptionId: string | null }
+): Promise<PolicyDifference[]> {
+  const [view, cover] = await Promise.all([
+    loadQuotationView(
+      {
+        ...policy,
+        selectedAlternativeId: chosen.alternativeId,
+        selectedLolOptionId: chosen.lolOptionId
+      },
+      policy.quotationId
+    ),
+    loadQuotationView(policy)
+  ])
+  if (!view || !cover) throw new Error('The vessel is not on the quotation')
+  const out: PolicyDifference[] = []
+  const add = (label: string, quotation: string, now: string): void => {
+    if (quotation !== now) out.push({ label, quotation, policy: now })
+  }
+  const ccy = policy.premiumCurrency
+  const annual =
+    policy.proRata && policy.perAnnumPremium ? policy.perAnnumPremium : policy.premiumAmount
+  add(
+    policy.proRata ? 'Premium for the year' : 'Premium',
+    money(view.baseline.premium, ccy),
+    money(Number(annual) || 0, ccy)
+  )
+  const due = (d: number): string =>
+    shortDate(addMonthsISO((policy.inceptionDate || '').slice(0, 10), Math.round(d / 30)))
+  // A policy without instalments is one of the checks already
+  if (view.baseline.instalmentDays.length > 0 && instalments.length > 0)
+    add(
+      'Instalments due',
+      view.baseline.instalmentDays.map(due).join(', '),
+      instalments
+        .slice()
+        .sort((a, b) => a.instalmentNumber - b.instalmentNumber)
+        .map((i) => shortDate(i.dueDate))
+        .join(', ')
+    )
+  const who = (name: string | null | undefined, role: string | null | undefined): string =>
+    `${name || 'No name'} (${role || 'no role'})`
+  const quoted = view.insuredRows.map((r) => who(r.entityName, r.role))
+  const named = addresses.map((a) => who(a.entityName, a.role))
+  const gone = quoted.filter((n) => !named.includes(n))
+  const added = named.filter((n) => !quoted.includes(n))
+  if (gone.length + added.length > 0)
+    out.push({ label: 'Insured', quotation: gone.join('; '), policy: added.join('; ') })
+  if (policy.selectedSubjectivityIds) {
+    const left = cover.subjectivities.filter((s) => !policy.selectedSubjectivityIds!.includes(s.id))
+    if (left.length) add('Subjectivities left out', list(left.map((s) => s.text)), 'left out')
+  }
+  if (policy.surveyWarrantyTexts)
+    add(
+      'Survey warranties',
+      list(view.baseline.surveyWarranties),
+      list(policy.surveyWarrantyTexts.map((w) => w.text).filter((t) => t.trim()))
+    )
+  return out
 }
 
 /** Applies the chosen changes; the rest are dismissed (the baseline moves to the quotation) */

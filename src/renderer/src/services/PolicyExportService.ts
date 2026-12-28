@@ -93,6 +93,7 @@ import {
   resolvePolicyDesign,
   type PolicyDesign
 } from '../../../shared/policyDesign'
+import { policyCoverId } from '../../../shared/policyCover'
 // formatDate not needed — blue cards use bcFormatDate, policies use polFormatDateUS
 
 // ==================== Blue Card Types ====================
@@ -1320,12 +1321,13 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
     }
   }
 
-  const quotationOrNull = await window.api.getQuotation(policy.quotationId)
+  // The policy's own cover once it was changed on the policy, else its quotation
+  const qid = policyCoverId(policy)
+  const quotationOrNull = await window.api.getQuotation(qid)
   if (!quotationOrNull) throw new Error('Quotation not found')
   const quotation: Quotation = quotationOrNull
 
   // Reads that do not depend on the big batch below start now and run alongside it
-  const qid = policy.quotationId
   const typeCode = quotation.quotationTypeCode
   const qvRead = window.api.getQuotationVessels(qid)
   // Only the vessels this export prints (the policy's and the quotation's), not every vessel
@@ -1404,44 +1406,44 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
     window.api.policyGetBlueCards(policyId),
     qvRead,
     vesselsRead,
-    window.api.getQuotationAssureds(policy.quotationId),
-    window.api.getQuotationSubLimits(policy.quotationId),
-    window.api.getQuotationClauses(policy.quotationId),
+    window.api.getQuotationAssureds(qid),
+    window.api.getQuotationSubLimits(qid),
+    window.api.getQuotationClauses(qid),
     window.api.piGetClauses(),
-    window.api.getQuotationAdditionalClauses(policy.quotationId),
+    window.api.getQuotationAdditionalClauses(qid),
     window.api.piGetAdditionalClauses(),
-    window.api.getQuotationWarranties(policy.quotationId),
+    window.api.getQuotationWarranties(qid),
     window.api.piGetWarranties(),
-    window.api.getQuotationCustomWarranties(policy.quotationId),
-    window.api.getQuotationDeductibles(policy.quotationId),
-    window.api.getQuotationTextDeductibles(policy.quotationId),
-    window.api.getQuotationExclusions(policy.quotationId),
+    window.api.getQuotationCustomWarranties(qid),
+    window.api.getQuotationDeductibles(qid),
+    window.api.getQuotationTextDeductibles(qid),
+    window.api.getQuotationExclusions(qid),
     window.api.piGetExclusions(),
-    window.api.getQuotationCustomExclusions(policy.quotationId),
-    window.api.getQuotationExcludedCountries(policy.quotationId),
-    window.api.getQuotationSubjectivities(policy.quotationId),
+    window.api.getQuotationCustomExclusions(qid),
+    window.api.getQuotationExcludedCountries(qid),
+    window.api.getQuotationSubjectivities(qid),
     window.api.piGetSectionTexts(),
     window.api.piGetSanctionsVersions(),
-    window.api.getQuotationClauseOverrides(policy.quotationId),
-    window.api.hullGetQuotationAgreedValueItems(policy.quotationId),
+    window.api.getQuotationClauseOverrides(qid),
+    window.api.hullGetQuotationAgreedValueItems(qid),
     window.api.hullGetClauses(),
-    window.api.hullGetQuotationHullConditions(policy.quotationId),
+    window.api.hullGetQuotationHullConditions(qid),
     window.api.hullGetClauseConditions(),
-    window.api.hullGetQuotationHullAdditionalConditions(policy.quotationId),
+    window.api.hullGetQuotationHullAdditionalConditions(qid),
     window.api.hullGetAdditionalConditions(),
-    window.api.hullGetQuotationAlternatives(policy.quotationId),
-    window.api.hullGetQuotationCustomConditions(policy.quotationId),
-    window.api.warGetQuotationWarConditions(policy.quotationId),
+    window.api.hullGetQuotationAlternatives(qid),
+    window.api.hullGetQuotationCustomConditions(qid),
+    window.api.warGetQuotationWarConditions(qid),
     window.api.warGetConditions(),
     window.api.warGetSettings(),
     window.api.getFlagStates(),
-    window.api.quotationSurveyWarrantyGetAll(policy.quotationId),
+    window.api.quotationSurveyWarrantyGetAll(qid),
     window.api.bankGetAll(),
-    window.api.getQuotationAssuredGroups(policy.quotationId),
-    window.api.getQuotationCustomSections(policy.quotationId),
-    window.api.hullGetAgreedValueOptions(policy.quotationId),
+    window.api.getQuotationAssuredGroups(qid),
+    window.api.getQuotationCustomSections(qid),
+    window.api.hullGetAgreedValueOptions(qid),
     window.api.getFleets(),
-    window.api.tradingGetIntros(policy.quotationId),
+    window.api.tradingGetIntros(qid),
     window.api.getAssuredRoles()
   ])
 
@@ -7472,12 +7474,12 @@ async function buildCreditAdviceBlobFresh(
 /** A policy document with a design that is not saved yet, as a PDF (Policy Settings) */
 export function previewPolicyDesign(
   policyId: string,
-  design: PolicyDesign,
+  design: PolicyDesign | null,
   kind: 'policy' | 'da' | 'ca'
 ): Promise<Uint8Array> {
   return polInTurn(async () => {
     const data = await loadPolicyExportData(policyId)
-    if (data.frozen)
+    if (data.frozen && design)
       data.frozen = {
         ...data.frozen,
         exportSettings: { ...data.frozen.exportSettings, design }
@@ -7504,6 +7506,12 @@ export function previewPolicyDesign(
     }
   })
 }
+
+/** A policy document as it prints now, as a PDF (the review before printing) */
+export const previewPolicyDocument = (
+  policyId: string,
+  kind: 'policy' | 'da' | 'ca'
+): Promise<Uint8Array> => previewPolicyDesign(policyId, null, kind)
 
 // ==================== Policy Bundle (ZIP) Export ====================
 

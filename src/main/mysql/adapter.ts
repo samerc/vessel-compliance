@@ -261,6 +261,7 @@ import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
 import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
+import { purgeUnusedCover, remapCovers, remapSectionOrder } from './policyCover'
 import type { PremiumBreakdown } from '../../shared/premium'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
@@ -2106,6 +2107,30 @@ export class MySQLAdapter {
       )
       if (approvedContentCols.length === 0)
         await this.pool.query('ALTER TABLE quotations ADD COLUMN approved_content MEDIUMTEXT NULL')
+      // Migration: a policy's own cover (a hidden copy of its quotation) and its review
+      const [coverCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM quotations LIKE 'policy_cover'"
+      )
+      if (coverCols.length === 0)
+        await this.pool.query(
+          `ALTER TABLE quotations ADD COLUMN policy_cover TINYINT(1) NOT NULL DEFAULT 0,
+             ADD COLUMN policy_cover_map MEDIUMTEXT NULL`
+        )
+      const [reviewCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM policy_documents LIKE 'cover_quotation_id'"
+      )
+      if (reviewCols.length === 0) {
+        const [[pdId]] = await this.pool.query<RowDataPacket[]>(
+          "SHOW FULL COLUMNS FROM policy_documents LIKE 'id'"
+        )
+        await this.pool.query(
+          `ALTER TABLE policy_documents
+             ADD COLUMN cover_quotation_id VARCHAR(36) COLLATE ${pdId?.Collation || 'utf8mb4_unicode_ci'} NULL,
+             ADD COLUMN reviewed_by VARCHAR(36) NULL, ADD COLUMN reviewed_at TIMESTAMP NULL DEFAULT NULL,
+             ADD COLUMN review_content MEDIUMTEXT NULL,
+             ADD INDEX idx_pd_cover_quotation (cover_quotation_id)`
+        )
+      }
 
       // Migration: list entries a reviewer cleared for an entity / vessel, so the weekly check
       // flags only new hits instead of the same ones every week
@@ -16101,7 +16126,7 @@ export class MySQLAdapter {
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN quotation_workflow_steps qws ON q.workflow_step_id = qws.id
             INNER JOIN quotation_vessels qv ON qv.quotation_id = q.id
-            WHERE qv.vessel_id = ?
+            WHERE qv.vessel_id = ? AND q.policy_cover = 0
             ORDER BY q.created_at DESC
         `,
       [vesselId]
@@ -16651,7 +16676,8 @@ export class MySQLAdapter {
                 q.auto_exclusions_offered as autoExclusionsOffered,
                 q.subjectivity_days as subjectivityDays,
                 q.subjectivities_filled as subjectivitiesFilled,
-                q.created_at as createdAt, q.updated_at as updatedAt, q.created_by as createdBy
+                q.created_at as createdAt, q.updated_at as updatedAt, q.created_by as createdBy,
+                q.policy_cover as policyCover
             FROM quotations q
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN policy_types pt ON q.policy_type_id = pt.id
@@ -17599,7 +17625,7 @@ export class MySQLAdapter {
             FROM quotations q
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN users u ON q.deleted_by = u.id
-            WHERE q.deleted_at IS NOT NULL
+            WHERE q.deleted_at IS NOT NULL AND q.policy_cover = 0
             ORDER BY q.deleted_at DESC
         `)
     return rows as Row<DeletedQuotationRow>[]
@@ -18443,7 +18469,11 @@ export class MySQLAdapter {
       ])
       for (const row of srcRows as RowDataPacket[]) {
         const newRowId = uuidv4()
-        if (table === 'quotation_lol_options' || table === 'quotation_agreed_value_options')
+        if (
+          table === 'quotation_lol_options' ||
+          table === 'quotation_agreed_value_options' ||
+          table === 'quotation_custom_sections'
+        )
           itemIdMap[row.id] = newRowId
         const values = colArr.map((c) => (c === 'quotation_id' ? newId : row[c]))
         await this.pool.execute(
@@ -18453,6 +18483,22 @@ export class MySQLAdapter {
       }
     }
     for (const [oldId, newAltId] of Object.entries(combinedAltMap)) itemIdMap[oldId] = newAltId
+    // The copy's section order names its own sections (custom:<id>), not the source's
+    const [[orderRow]] = await this.pool.query<RowDataPacket[]>(
+      'SELECT section_order AS o FROM quotations WHERE id = ?',
+      [newId]
+    )
+    if (String(orderRow?.o || '').includes('custom:')) {
+      try {
+        const order = remapSectionOrder(JSON.parse(orderRow.o), (id) => itemIdMap[id] || id)
+        await this.pool.execute('UPDATE quotations SET section_order = ? WHERE id = ?', [
+          JSON.stringify(order),
+          newId
+        ])
+      } catch {
+        /* not a list: left as it is */
+      }
+    }
     await this.refreshPremiumIncrease(newId)
     return itemIdMap
   }
@@ -18562,7 +18608,7 @@ export class MySQLAdapter {
   ): Promise<number> {
     const [rows] = await this.pool!.query<RowDataPacket[]>(
       `SELECT id, selected_alternative_id, selected_lol_option_id, selected_agreed_value_option_id,
-              selected_subjectivity_ids
+              selected_subjectivity_ids, section_order
          FROM policy_documents
         WHERE quotation_id = ? AND status = 'active' AND signed_at IS NULL`,
       [sourceId]
@@ -18578,10 +18624,18 @@ export class MySQLAdapter {
           /* keep as stored */
         }
       }
+      let order: string | null = r.section_order ?? null
+      if (order && order.includes('custom:')) {
+        try {
+          order = JSON.stringify(remapSectionOrder(JSON.parse(order), remap))
+        } catch {
+          /* keep as stored */
+        }
+      }
       await this.pool!.execute(
         `UPDATE policy_documents SET quotation_id = ?, selected_alternative_id = ?,
                 selected_lol_option_id = ?, selected_agreed_value_option_id = ?,
-                selected_subjectivity_ids = ?, export_snapshot = NULL
+                selected_subjectivity_ids = ?, section_order = ?, export_snapshot = NULL
           WHERE id = ?`,
         [
           newId,
@@ -18589,10 +18643,12 @@ export class MySQLAdapter {
           remap(r.selected_lol_option_id),
           remap(r.selected_agreed_value_option_id),
           subjIds,
+          order,
           r.id
         ]
       )
     }
+    await remapCovers(this, newId, itemIdMap)
     return rows.length
   }
 
@@ -21924,7 +21980,8 @@ export class MySQLAdapter {
     const [rows] = await this.pool.query(
       `
             SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName, qt.id as quotationTypeId,
-                   q.reference_number as quotationReference, q.premium_currency as premiumCurrency,
+                   q.reference_number as quotationReference,
+                   COALESCE(cq.premium_currency, q.premium_currency) as premiumCurrency,
                    v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, v.vessel_type as vesselType,
                    v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage,
                    v.classification_society as classificationSociety, v.fleet_id as fleetId, v.call_sign as callSign,
@@ -21936,6 +21993,7 @@ export class MySQLAdapter {
                    signer.username as signedByName
             FROM policy_documents pd
             LEFT JOIN quotations q ON pd.quotation_id = q.id
+            LEFT JOIN quotations cq ON cq.id = pd.cover_quotation_id
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN vessels v ON pd.vessel_id = v.id
             LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
@@ -21973,6 +22031,7 @@ export class MySQLAdapter {
       selectedAlternativeId: r.selected_alternative_id || null,
       revisionNumber: Number(r.revision_number || 0),
       quotationId: r.quotation_id,
+      coverQuotationId: r.cover_quotation_id || null,
       quotationReference: r.quotationReference || null,
       premiumCurrency: r.premiumCurrency || 'USD',
       vesselId: r.vessel_id,
@@ -22566,6 +22625,7 @@ export class MySQLAdapter {
     await this.pool.execute(
       `UPDATE policy_documents n JOIN policy_documents o ON o.id = ?
           SET n.section_order = o.section_order,
+              n.cover_quotation_id = o.cover_quotation_id,
               n.selected_lol_option_id = o.selected_lol_option_id,
               n.selected_agreed_value_option_id = o.selected_agreed_value_option_id,
               n.selected_subjectivity_ids = o.selected_subjectivity_ids,
@@ -22671,7 +22731,7 @@ export class MySQLAdapter {
     if (!this.pool) return
     // Capture the source quotation before deleting so we can revert its workflow step.
     const [polRows] = await this.pool.query(
-      'SELECT quotation_id, policy_number, revision_number, status FROM policy_documents WHERE id = ?',
+      'SELECT quotation_id, cover_quotation_id, policy_number, revision_number, status FROM policy_documents WHERE id = ?',
       [id]
     )
     const deleted = (polRows as RowDataPacket[])[0]
@@ -22702,6 +22762,9 @@ export class MySQLAdapter {
     // Delete the policy and all its own rows (instalments, addresses, blue cards, endorsements,
     // ...); receipt lines keep their text but lose the link
     await this.purgePolicyRows([id])
+    await purgeUnusedCover(this, deleted?.cover_quotation_id || null).catch((e) =>
+      console.error('[deletePolicyDocument] cover copy not removed:', e)
+    )
 
     // Deleting the current revision makes the newest earlier revision the policy again
     // (creating the revision had superseded it)
@@ -24051,7 +24114,7 @@ export class MySQLAdapter {
     if (!this.pool) return []
     const [rows] = await this.pool.query<RowDataPacket[]>(
       `SELECT pd.id, pd.policy_number AS policyNumber, v.name AS vesselName, pd.status,
-              pd.signed_at AS signedAt
+              pd.signed_at AS signedAt, pd.cover_quotation_id IS NOT NULL AS ownCover
          FROM policy_documents pd LEFT JOIN vessels v ON v.id = pd.vessel_id
         WHERE pd.quotation_id = ? AND pd.status = 'active'
         ORDER BY v.name`,

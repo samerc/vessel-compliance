@@ -597,7 +597,7 @@ export default function LiabilityTab({
                 e.target.value = ''
               }
             }}
-            style={{ flex: 1, maxWidth: '420px', fontSize: '0.83rem' }}
+            style={{ flex: 1, minWidth: 0, maxWidth: '420px', fontSize: '0.83rem' }}
           >
             <option value="">Pick a template…</option>
             {templates.map((t) => (

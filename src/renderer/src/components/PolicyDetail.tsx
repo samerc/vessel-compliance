@@ -68,6 +68,9 @@ import type {
   PolicyDocAddress,
   PolicyDocInstalment,
   PolicyDocument,
+  PolicyContext,
+  PolicyCoverInfo,
+  PolicyReview,
   Quotation,
   QuotationCustomSection,
   QuotationCustomWarranty,
@@ -90,6 +93,9 @@ import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { Modal, Field, Tabs, DateInput, RecordNav } from './ui'
 import RenewDialog from './RenewDialog'
+import AddPolicyAssured from './AddPolicyAssured'
+import ChangeCover from './ChangeCover'
+import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
@@ -101,6 +107,7 @@ import {
   type QuotationChanges,
   type QuotationChangeKey
 } from '../utils/policyQuotationSync'
+import { policyCoverId } from '../../../shared/policyCover'
 import { useStickyBar } from '../utils/useStickyBar'
 
 const DEFAULT_TIMEZONE_OPTIONS = [
@@ -116,10 +123,7 @@ interface PolicyDetailProps {
   policyId: string
   onBack: () => void
   onNavigateToVessel?: (vesselId: string) => void
-  onNavigateToQuotation?: (
-    quotationId: string,
-    policyContext?: { policyId: string; policyNumber: string }
-  ) => void
+  onNavigateToQuotation?: (quotationId: string, policyContext?: PolicyContext) => void
   onNavigateToPolicy?: (policyId: string) => void
 }
 
@@ -261,9 +265,31 @@ export default function PolicyDetail({
   const [policy, setPolicy] = useState<PolicyRecord | null>(null)
   // Read view tabs, their counts, and "Add Endorsement" from the header (remounts the manager in
   // add mode)
-  const [readTab, setReadTab] = useState<'overview' | 'blueCards' | 'endorsements' | 'revisions'>(
-    'overview'
-  )
+  const [readTab, setReadTab] = useState<
+    'overview' | 'review' | 'blueCards' | 'endorsements' | 'revisions'
+  >('overview')
+  // Prepared / reviewed by, and the policies sharing its cover (loaded with the policy)
+  const [reviewOf, setReviewOf] = useState<{ id: string; review: PolicyReview } | null>(null)
+  const [coverOf, setCoverOf] = useState<{ id: string; cover: PolicyCoverInfo } | null>(null)
+  const review = reviewOf?.id === policyId ? reviewOf.review : null
+  const cover = coverOf?.id === policyId ? coverOf.cover : null
+  const [askCover, setAskCover] = useState(false)
+  const [addAssured, setAddAssured] = useState(false)
+  // Bumped after a save anywhere: the last field of the cover editor is saved as it closes, after
+  // this page has loaded
+  const [savedNonce, setSavedNonce] = useState(0)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const onSaved = (): void => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => setSavedNonce((n) => n + 1), 400)
+    }
+    window.addEventListener('vc-save-end', onSaved)
+    return () => {
+      window.removeEventListener('vc-save-end', onSaved)
+      if (timer) clearTimeout(timer)
+    }
+  }, [])
   const [endorsementCount, setEndorsementCount] = useState<number | null>(null)
   const [revisionCount, setRevisionCount] = useState<number | null>(null)
   const [addEndorsementNonce, setAddEndorsementNonce] = useState(0)
@@ -368,7 +394,7 @@ export default function PolicyDetail({
     value: ''
   })
   // Cancel dialog: the NCB/UPCC this vessel was given, from the quotation
-  const cancelQuotationId = showCancelModal ? policy?.quotationId : undefined
+  const cancelQuotationId = showCancelModal && policy ? policyCoverId(policy) : undefined
   const cancelVesselId = policy?.vesselId
   // What the policy stored at conversion wins over the quotation (premium edited since)
   const cancelBreakdown = showCancelModal ? policy?.premiumBreakdown || null : null
@@ -626,7 +652,94 @@ export default function PolicyDetail({
     return () => {
       alive = false
     }
-  }, [policy, instalments, addresses, isEditing])
+  }, [policy, instalments, addresses, isEditing, savedNonce])
+
+  // Who prepared and reviewed it, what differs from the quotation, who shares its cover
+  useEffect(() => {
+    if (!policy || policy.id !== policyId || isEditing) return
+    let alive = true
+    window.api
+      .policyGetReview(policy.id)
+      .then((r) => {
+        const got = ok(r)
+        if (alive && got) setReviewOf({ id: policy.id, review: got })
+      })
+      .catch((err) => {
+        if (alive) showError(errMessage(err, 'The review of the policy could not be read'))
+      })
+    window.api
+      .policyGetCover(policy.id)
+      .then((c) => {
+        const got = ok(c)
+        if (alive && got) setCoverOf({ id: policy.id, cover: got })
+      })
+      .catch(() => {
+        if (alive) setCoverOf(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [policy, policyId, instalments, addresses, blueCards, isEditing, savedNonce, showError])
+
+  const openCover = async (withIds: string[]): Promise<void> => {
+    if (!policy || !onNavigateToQuotation) return
+    try {
+      const coverId = await window.api.policyChangeCover(policy.id, withIds)
+      // The items of the copy have their own ids
+      const fresh = ok(await window.api.policyGetById(policy.id))
+      setAskCover(false)
+      onNavigateToQuotation(coverId, {
+        policyId: policy.id,
+        policyNumber: policy.policyNumber,
+        vesselName: policy.vesselName,
+        alternativeId: fresh?.selectedAlternativeId || null
+      })
+    } catch (err) {
+      showError(errMessage(err, 'The cover could not be opened'))
+    }
+  }
+  const handleChangeCover = (): void => {
+    if (!cover) return
+    if (cover.peers.length > 0) setAskCover(true)
+    else void openCover([])
+  }
+  const handleResetCover = async (): Promise<void> => {
+    const go = await confirmDialog(
+      'The cover changes made on this policy are dropped, and it says again what the quotation says. This cannot be undone.',
+      { title: "Use the quotation's cover again", confirmLabel: 'Drop the changes' }
+    )
+    if (!go) return
+    try {
+      await window.api.policyResetCover(policyId)
+      showSuccess("The policy has the quotation's cover again")
+      await loadData()
+    } catch (err) {
+      showError(errMessage(err, 'The changes were not dropped'))
+    }
+  }
+  /** Printed for signing or signed only once read again: read fresh, someone may have changed it */
+  const isReviewed = async (what: string): Promise<boolean> => {
+    if (policy?.signedAt) return true
+    let now: PolicyReview | null | undefined
+    try {
+      now = ok(await window.api.policyGetReview(policyId))
+    } catch (err) {
+      showError(errMessage(err, 'The review of the policy could not be read'))
+      return false
+    }
+    if (!now) return false
+    setReviewOf({ id: policyId, review: now })
+    if (now.valid) return true
+    setShowSignModal(false)
+    setIsEditing(false)
+    setReadTab('review')
+    showError(
+      now.reviewedAt
+        ? `The policy was changed after its review. Review it again before ${what}`
+        : `Review the policy before ${what}`
+    )
+    return false
+  }
 
   const handleApplyQuotationChanges = async (keys: QuotationChangeKey[]): Promise<void> => {
     if (!policy || !quotationChanges || applyingChanges) return
@@ -634,7 +747,11 @@ export default function PolicyDetail({
     try {
       await applyQuotationChanges(policy, instalments, quotationChanges, keys)
       setShowQuotationChanges(false)
-      showSuccess(keys.length ? 'Policy updated from the quotation' : 'Quotation changes dismissed')
+      showSuccess(
+        keys.length
+          ? `Policy updated from the ${policy.coverQuotationId ? 'cover' : 'quotation'}`
+          : 'Changes dismissed'
+      )
       await loadData()
     } catch (err) {
       showError(errMessage(err, 'Failed to update the policy from the quotation'))
@@ -907,24 +1024,24 @@ export default function PolicyDetail({
         hullAlternatives,
         customExclusions
       ] = await Promise.all([
-        window.api.getQuotation(policy.quotationId),
-        window.api.getQuotationWarranties(policy.quotationId),
-        window.api.getQuotationCustomWarranties(policy.quotationId),
-        window.api.getQuotationDeductibles(policy.quotationId),
-        window.api.getQuotationExclusions(policy.quotationId),
-        window.api.getQuotationClauses(policy.quotationId),
-        window.api.getQuotationSubjectivities(policy.quotationId),
+        window.api.getQuotation(policyCoverId(policy)),
+        window.api.getQuotationWarranties(policyCoverId(policy)),
+        window.api.getQuotationCustomWarranties(policyCoverId(policy)),
+        window.api.getQuotationDeductibles(policyCoverId(policy)),
+        window.api.getQuotationExclusions(policyCoverId(policy)),
+        window.api.getQuotationClauses(policyCoverId(policy)),
+        window.api.getQuotationSubjectivities(policyCoverId(policy)),
         window.api.piGetWarranties(),
         window.api.piGetDeductibles(),
         window.api.piGetExclusions(),
         window.api.piGetClauses(),
         window.api.getPISubjectivities(),
-        window.api.hullGetQuotationHullConditions(policy.quotationId),
-        window.api.hullGetQuotationHullAdditionalConditions(policy.quotationId),
+        window.api.hullGetQuotationHullConditions(policyCoverId(policy)),
+        window.api.hullGetQuotationHullAdditionalConditions(policyCoverId(policy)),
         window.api.hullGetClauses(),
         window.api.hullGetClauseConditions(),
-        window.api.hullGetQuotationAlternatives(policy.quotationId),
-        window.api.getQuotationCustomExclusions(policy.quotationId)
+        window.api.hullGetQuotationAlternatives(policyCoverId(policy)),
+        window.api.getQuotationCustomExclusions(policyCoverId(policy))
       ])
       setQuotationData(q)
       // Resolve warranty names from master list
@@ -1060,9 +1177,9 @@ export default function PolicyDetail({
       // Load custom sections and LOL options
       try {
         const [cs, lol] = await Promise.all([
-          window.api.getQuotationCustomSections(policy.quotationId),
+          window.api.getQuotationCustomSections(policyCoverId(policy)),
           isPiLike(policy.quotationTypeCode) || isPiLike(q?.quotationTypeCode)
-            ? window.api.lolGetOptions(policy.quotationId)
+            ? window.api.lolGetOptions(policyCoverId(policy))
             : Promise.resolve([])
         ])
         setCoverageCustomSections(Array.isArray(cs) ? cs : [])
@@ -1684,17 +1801,53 @@ export default function PolicyDetail({
       ? Math.round((policy.premiumAmount - commissionAmount) * 100) / 100
       : null
 
+  const canAddAssured = !isSigned && policy.status === 'active' && hasPermission('policies:manage')
+  const canChangeCover =
+    !isSigned &&
+    policy.status === 'active' &&
+    !!cover &&
+    !!onNavigateToQuotation &&
+    hasPermission('policies:manage') &&
+    hasPermission('quotations:edit')
+  const openQuotationChanges = (): void => {
+    if (!quotationChanges) return
+    setPickedChanges(quotationChanges.changes.map((c) => c.key))
+    setShowQuotationChanges(true)
+  }
+
   // What an export of this policy would get wrong (an unsigned, current policy: a signed one
   // exports its frozen copy). 'info' items are shown but never stop an export.
-  const exportChecks: {
-    text: string
-    level: 'problem' | 'info'
-    action?: { label: string; run: () => void }
-  }[] = (() => {
+  const exportChecks: PolicyCheck[] = (() => {
     if (isSigned || policy.status !== 'active') return []
     const canEdit = hasPermission('policies:manage')
     const edit = canEdit ? { label: 'Edit policy', run: () => enterEditMode() } : undefined
-    const list: typeof exportChecks = []
+    const list: PolicyCheck[] = []
+    const changed = quotationChanges?.view.policyId === policy.id ? quotationChanges.changes : []
+    if (changed.length > 0)
+      list.push({
+        text: `The ${policy.coverQuotationId ? 'cover' : 'quotation'} has changed, the policy not yet: ${changed.map((c) => c.label.toLowerCase()).join(', ')}`,
+        level: 'problem',
+        action: canEdit
+          ? { label: 'Update the policy', run: () => openQuotationChanges() }
+          : undefined
+      })
+    // Read from the vessel each time, so they cannot differ: only be missing
+    const blank = [
+      !policy.vesselType && 'type',
+      !policy.flagStateName && 'flag',
+      !policy.builtYear && 'year built',
+      !Number(policy.grossTonnage) && 'gross tonnage',
+      !(policy.classificationSociety || '').trim() && 'class',
+      !(policy.callSign || '').trim() && 'call sign'
+    ].filter(Boolean)
+    if (blank.length > 0)
+      list.push({
+        text: `Not filled on the vessel: ${blank.join(', ')}`,
+        level: 'problem',
+        action: onNavigateToVessel
+          ? { label: 'Open the vessel', run: () => onNavigateToVessel(policy.vesselId) }
+          : undefined
+      })
     const period = {
       inceptionDate: policy.inceptionDate || '',
       inceptionTime: policy.inceptionTime,
@@ -1754,8 +1907,9 @@ export default function PolicyDetail({
       !(quotationData.sanctionsTextOverride || '').trim()
     )
       list.push({
-        text: 'No Sanction Limitation clause on the quotation: the policy goes out without it',
-        level: 'problem'
+        text: 'No Sanction Limitation clause: the policy goes out without it',
+        level: 'problem',
+        action: canChangeCover ? { label: 'Change cover', run: handleChangeCover } : undefined
       })
     if (isPIType)
       for (const bc of blueCards.filter((b) => b.status === 'active')) {
@@ -1770,6 +1924,15 @@ export default function PolicyDetail({
             action: { label: 'Blue cards', run: () => setReadTab('blueCards') }
           })
       }
+    if (review && !review.valid)
+      list.push({
+        text: review.reviewedAt
+          ? 'Changed after its review: it has to be reviewed again before it is signed'
+          : 'Not reviewed yet: someone reads it again before it is signed',
+        level: 'info',
+        action: { label: 'Review', run: () => setReadTab('review') },
+        review: true
+      })
     if (isDraftNumber)
       list.push({
         text: 'The policy number is still a draft: assign it before the policy goes out',
@@ -1851,6 +2014,7 @@ export default function PolicyDetail({
       )
       return
     }
+    if (!(await isReviewed('it is signed'))) return
     setPdfBusy('Adding the T&C to the signed policy. Please wait...')
     setSigning(true)
     try {
@@ -1886,6 +2050,7 @@ export default function PolicyDetail({
 
   const handleSignPolicy = async (): Promise<void> => {
     setShowSignModal(false)
+    if (!(await isReviewed('it is signed'))) return
     setSigning(true)
     try {
       const result: {
@@ -1961,6 +2126,7 @@ export default function PolicyDetail({
       )
       return
     }
+    if (!(await isReviewed('it is printed for signing'))) return
     if (!(await confirmExport('policy for signing'))) return
     setPdfBusy('Preparing the policy for signing. Please wait...')
     try {
@@ -2177,6 +2343,16 @@ export default function PolicyDetail({
                 <Edit3 size={16} /> Edit Policy
               </button>
             )}
+          {!isEditing && canChangeCover && (
+            <button
+              className="btn-secondary"
+              style={{ ...headerBtnStyle }}
+              onClick={handleChangeCover}
+              title="Warranties, deductibles, conditions, premium... for this policy only. The quotation stays as the client received it"
+            >
+              <Shield size={16} /> Change cover
+            </button>
+          )}
           {/* Signed: Edit stays visible but explains the way forward */}
           {!isEditing &&
             hasPermission('policies:manage') &&
@@ -2629,7 +2805,7 @@ export default function PolicyDetail({
       </div>
 
       {/* Before an export: what would go out wrong */}
-      {!isEditing && exportChecks.length > 0 && (
+      {!isEditing && readTab !== 'review' && exportChecks.length > 0 && (
         <div
           role="status"
           style={{
@@ -2959,7 +3135,7 @@ export default function PolicyDetail({
                     type="button"
                     className="btn-secondary"
                     onClick={() => setShowSectionOrder(true)}
-                    disabled={!policy.quotationId}
+                    disabled={!policyCoverId(policy)}
                   >
                     <LayoutList size={14} />{' '}
                     {editSectionOrder ? 'Edit Section Order' : 'Reorder Sections'}
@@ -2992,11 +3168,11 @@ export default function PolicyDetail({
                   )}
                 </div>
               </div>
-              {showSectionOrder && policy.quotationId && (
+              {showSectionOrder && policyCoverId(policy) && (
                 <SectionOrderModal
                   quotation={
                     {
-                      id: policy.quotationId,
+                      id: policyCoverId(policy),
                       quotationTypeCode: policy.quotationTypeCode || 'P',
                       sectionOrder: editSectionOrder ?? undefined
                     } as Quotation
@@ -3381,20 +3557,26 @@ export default function PolicyDetail({
                     marginLeft: '8px'
                   }}
                 >
-                  Read-only — sourced from linked quotation
+                  {policy.coverQuotationId ? 'Changed on this policy' : 'As in the quotation'}
                 </span>
-                {onNavigateToQuotation && policy.quotationId && !isSigned && (
+                {canChangeCover && (
                   <button
-                    className="btn-secondary"
-                    style={{
-                      marginLeft: 'auto',
-                      padding: '5px 14px',
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px'
-                    }}
+                    className="btn-secondary btn-sm"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={handleChangeCover}
+                  >
+                    <Shield size={14} /> Change cover
+                  </button>
+                )}
+                {canChangeCover && policy.coverQuotationId && (
+                  <button className="btn-ghost btn-sm" onClick={() => void handleResetCover()}>
+                    Use the quotation&apos;s cover again
+                  </button>
+                )}
+                {canChangeCover && onNavigateToQuotation && !policy.coverQuotationId && (
+                  <button
+                    className="btn-ghost btn-sm"
+                    title="When the client has to receive a new quotation"
                     onClick={async () => {
                       try {
                         // Already on a draft revision: open it, no new revision
@@ -3428,7 +3610,7 @@ export default function PolicyDetail({
                       }
                     }}
                   >
-                    Edit Coverage in Quotation <ChevronRight size={14} />
+                    Revise the quotation instead <ChevronRight size={14} />
                   </button>
                 )}
               </div>
@@ -4133,46 +4315,21 @@ export default function PolicyDetail({
       {/* ─── READ-ONLY VIEW ─── */}
       {!isEditing && (
         <>
-          {quotationChanges &&
-            quotationChanges.view.policyId === policy.id &&
-            !isSigned &&
-            hasPermission('policies:manage') && (
-              <div
-                role="status"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  flexWrap: 'wrap',
-                  padding: '10px 14px',
-                  marginBottom: '16px',
-                  borderRadius: '10px',
-                  background: 'rgba(255, 176, 32, 0.10)',
-                  border: '1px solid rgba(255, 176, 32, 0.35)'
-                }}
-              >
-                <RefreshCw size={16} style={{ color: 'var(--warning)' }} />
-                <span style={{ flex: '1 1 240px', fontSize: '0.85rem' }}>
-                  <strong>The quotation has changed:</strong>{' '}
-                  {quotationChanges.changes.map((c) => c.label.toLowerCase()).join(', ')}
-                </span>
-                <button
-                  className="btn-secondary"
-                  onClick={() => {
-                    setPickedChanges(quotationChanges.changes.map((c) => c.key))
-                    setShowQuotationChanges(true)
-                  }}
-                >
-                  Update from quotation
-                </button>
-              </div>
-            )}
           <Tabs
             style={{ marginBottom: '16px' }}
             value={readTab}
             onChange={setReadTab}
             items={[
               { key: 'overview', label: 'Overview', icon: <Ship size={15} /> },
+              {
+                key: 'review',
+                label: 'Review',
+                icon: review?.valid ? (
+                  <Check size={15} style={{ color: 'var(--success)' }} />
+                ) : (
+                  <FileCheck size={15} />
+                )
+              },
               {
                 key: 'blueCards',
                 label: 'Blue Cards',
@@ -4194,6 +4351,20 @@ export default function PolicyDetail({
               }
             ]}
           />
+          {readTab === 'review' && (
+            <PolicyReviewTab
+              key={policyId}
+              policy={policy}
+              instalments={instalments as PolicyDocInstalment[]}
+              addresses={addresses as PolicyDocAddress[]}
+              review={review}
+              checks={exportChecks.filter((c) => !c.review)}
+              canReview={hasPermission('policies:manage')}
+              hasCommission={commissionAmount != null && commissionAmount > 0}
+              onChangeCover={canChangeCover ? handleChangeCover : undefined}
+              onReviewed={loadData}
+            />
+          )}
           {readTab === 'overview' && (
             <>
               {/* Two-column layout */}
@@ -4581,7 +4752,7 @@ export default function PolicyDetail({
               </div>
 
               {/* Addresses Card */}
-              {addresses.length > 0 && (
+              {(addresses.length > 0 || canAddAssured) && (
                 <div style={cardStyle}>
                   <div style={cardHeaderStyle}>
                     <Users size={18} style={{ color: '#6464ff' }} />
@@ -4599,6 +4770,11 @@ export default function PolicyDetail({
                     >
                       {addresses.length}
                     </span>
+                    {canAddAssured && (
+                      <button className="btn-secondary btn-sm" onClick={() => setAddAssured(true)}>
+                        <Plus size={14} /> Add assured
+                      </button>
+                    )}
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {addresses.map((addr, idx) => (
@@ -5567,9 +5743,25 @@ export default function PolicyDetail({
         </>
       )}
 
+      {askCover && cover && (
+        <ChangeCover cover={cover} onOpen={openCover} onClose={() => setAskCover(false)} />
+      )}
+      {addAssured && (
+        <AddPolicyAssured
+          policy={policy}
+          addresses={addresses as PolicyDocAddress[]}
+          onAdded={(name) => {
+            setAddAssured(false)
+            showSuccess(`${name} added to the policy`)
+            void loadData()
+          }}
+          onClose={() => setAddAssured(false)}
+        />
+      )}
+
       {showQuotationChanges && quotationChanges && (
         <Modal
-          title="Update from quotation"
+          title="Update the policy"
           icon={<RefreshCw size={18} />}
           onClose={() => setShowQuotationChanges(false)}
           width={640}
@@ -5596,8 +5788,9 @@ export default function PolicyDetail({
           }
         >
           <p className="muted" style={{ marginTop: 0, fontSize: '0.85rem' }}>
-            These changed in the quotation after the policy was made. Tick the ones the policy
-            should take; a new premium is split again over the instalments.
+            These changed in the {policy.coverQuotationId ? 'cover' : 'quotation'} after the policy
+            was made. Tick the ones the policy should take; a new premium is split again over the
+            instalments.
           </p>
           <div className="table-wrap">
             <table className="data-table">
@@ -5606,7 +5799,7 @@ export default function PolicyDetail({
                   <th style={{ width: 32 }} />
                   <th>Item</th>
                   <th>On the policy</th>
-                  <th>In the quotation</th>
+                  <th>In the {policy.coverQuotationId ? 'cover' : 'quotation'}</th>
                 </tr>
               </thead>
               <tbody>
