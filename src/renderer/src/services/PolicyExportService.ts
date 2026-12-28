@@ -5292,7 +5292,7 @@ async function buildPolicyDocx(
       : '') ||
     (typeNoticeKey[typeCode] ? polSt(data, typeNoticeKey[typeCode]) : '') ||
     polSt(data, 'importantNotice')
-  if (importantNotice) {
+  if (importantNotice && (typeCode !== 'W' || DESIGN.warNotice)) {
     // Replace type-specific references if not P&I
     if (typeCode === 'H') {
       importantNotice = importantNotice

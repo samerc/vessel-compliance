@@ -46,6 +46,7 @@ const POLICY_TICKS: [BoolKey, string][] = [
   ['raisedOrdinals', 'Raised letters in 1st, 4/4ths'],
   ['italicTerms', 'Name of the Terms and Conditions in italics'],
   ['boldNotice', 'Important Notice in bold'],
+  ['warNotice', 'Important Notice on War policies'],
   ['boldSums', 'Agreed value (Hull) and sum insured (War) in bold']
 ]
 

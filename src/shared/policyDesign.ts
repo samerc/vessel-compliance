@@ -45,6 +45,8 @@ export interface PolicyDesign {
   italicTerms: boolean
   /** The Important Notice in bold */
   boldNotice: boolean
+  /** The Important Notice on War policies too (the office prints none there) */
+  warNotice: boolean
   /** Agreed value (Hull) and sum insured (War) in bold */
   boldSums: boolean
   /** Note under the subjectivities; empty = the quotation's note */
@@ -86,6 +88,7 @@ export const OFFICE_DESIGN: PolicyDesign = {
   raisedOrdinals: true,
   italicTerms: true,
   boldNotice: true,
+  warNotice: false,
   boldSums: false,
   subjectivitiesNote:
     'Failure to supply satisfactory information on any subjectivity may result in cover being cancelled and/or claims being excluded.',
@@ -123,6 +126,7 @@ export const FIRST_DESIGN: PolicyDesign = {
   raisedOrdinals: false,
   italicTerms: false,
   boldNotice: false,
+  warNotice: true,
   boldSums: true,
   subjectivitiesNote: '',
   adviceCompany: '',
