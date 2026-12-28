@@ -1746,6 +1746,17 @@ export default function PolicyDetail({
           action: edit
         })
     }
+    // War keeps its clause within the conditions
+    if (
+      quotationData &&
+      ['P', 'H'].includes(quotationData.quotationTypeCode || '') &&
+      !quotationData.sanctionsClauseVersion &&
+      !(quotationData.sanctionsTextOverride || '').trim()
+    )
+      list.push({
+        text: 'No Sanction Limitation clause on the quotation: the policy goes out without it',
+        level: 'problem'
+      })
     if (isPIType)
       for (const bc of blueCards.filter((b) => b.status === 'active')) {
         const missing: string[] = []
