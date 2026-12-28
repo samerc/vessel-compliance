@@ -1,5 +1,6 @@
 import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
+import type { SignedEndorsement } from './signedScan'
 export interface FileNode {
   name: string
   path: string
@@ -174,7 +175,7 @@ export interface VesselAssured {
   entityId: string
   role: string
   addressId?: string | null
-  /** Since when (YYYY-MM-DD): the date given, else when it was entered (read only) */
+  /** Since when (YYYY-MM-DD): the date given, else when it was entered */
   fromDate?: string | null
   /** From the linked entity (read only) */
   entityName?: string
@@ -1943,6 +1944,8 @@ export interface VesselDynamicPolicy {
   renewedByPolicyNumber?: string | null
   /** Folder of the signed files filed from a scan */
   signedFolder?: string | null
+  /** Signed endorsements filed from scans */
+  endorsements?: SignedEndorsement[]
 }
 
 /** An inactive policy of a vessel being set active again (the user ticks those that come back) */

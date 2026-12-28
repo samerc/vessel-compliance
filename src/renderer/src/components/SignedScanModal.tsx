@@ -62,6 +62,7 @@ import { formatDate } from '../utils/dateUtils'
 import { formDate, formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
 import type { PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
 import { readScan } from '../utils/scanReader'
+import { readEndorsement, type EndorsementReading } from '../../../shared/scanEndorsement'
 import { readScannedVessel } from '../../../shared/scanVessel'
 import {
   PARTICULAR_LABELS,
@@ -74,7 +75,13 @@ import {
   type VesselRecord
 } from '../utils/scanVessel'
 import { loadAssuredLists, type AssuredLists } from '../utils/assuredDraft'
+import {
+  planEndorsements,
+  type EndorsementPlan,
+  type FiledEndorsement
+} from '../utils/endorsementChanges'
 import { useAuth } from '../contexts/AuthContext'
+import EndorsementChanges from './EndorsementChanges'
 import { ScanPicker } from './ScanPicker'
 import ScanVesselDetails from './ScanVesselDetails'
 import { useScanFolder } from './useScanFolder'
@@ -101,8 +108,10 @@ interface PartInfo {
   typeId: string
   number: string
   subject: string
+  /** Effective date of an endorsement */
+  date: string
 }
-const NEW_PART: PartInfo = { slot: '', typeId: '', number: '', subject: '' }
+const NEW_PART: PartInfo = { slot: '', typeId: '', number: '', subject: '', date: '' }
 
 /** A policy of the scan */
 interface Slot {
@@ -125,6 +134,10 @@ export interface ScanVessel {
   name: string
   imo: string | null
 }
+
+/** An endorsement's pages as one text, once per reading */
+const endorsementOf = (pages: ScanPageReading[]): EndorsementReading =>
+  readEndorsement([0, 1].map((k) => pages.map((p) => p.texts[k] ?? p.texts[0] ?? '').join('\n')))
 
 const fieldText = (v: string | number): string =>
   typeof v === 'number' ? v.toLocaleString('en-US') : formatDate(v)
@@ -234,6 +247,10 @@ export default function SignedScanModal({
   const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const alive = useRef(true)
+  /** The endorsements just filed, and what they change of the vessel */
+  const [filed, setFiled] = useState<FiledEndorsement[]>([])
+  const [plan, setPlan] = useState<EndorsementPlan | null>(null)
+  const [changesOpen, setChangesOpen] = useState(false)
   const wantDetails = useRef(false)
   const savedDetails = useRef(false)
 
@@ -545,11 +562,18 @@ export default function SignedScanModal({
         const i = found.findIndex((f) => f.starts.includes(g.start))
         if (i >= 0) slot = newSlots[i]
         const type = g.kind === 'blank' ? null : typeForKind(typesOf(slot), g.kind)
+        const end =
+          g.kind === 'endorsement'
+            ? endorsementOf(
+                pages.slice(g.start, groups[groups.indexOf(g) + 1]?.start ?? pages.length)
+              )
+            : null
         next[g.start] = {
           slot: slot.key,
           typeId: g.kind === 'blank' ? LEFT_OUT : type?.id || '',
           number: g.endorsementNumber,
-          subject: g.subject
+          subject: end?.subject || '',
+          date: end?.date || ''
         }
       }
       setSlots(newSlots)
@@ -594,7 +618,18 @@ export default function SignedScanModal({
   }, [doc, knownNumbers, opened])
 
   // What the scan says of the vessel, against its record
-  const scanned = useMemo(() => (readings ? readScannedVessel(readings) : null), [readings])
+  // (an endorsement says what changes: offered after saving)
+  const scanned = useMemo(() => {
+    if (!readings) return null
+    const groups = groupScanPages(readings)
+    return readScannedVessel(
+      groups.flatMap((g, i) =>
+        g.kind === 'endorsement'
+          ? []
+          : readings.slice(g.start, groups[i + 1]?.start ?? readings.length)
+      )
+    )
+  }, [readings])
   /** Pages of another vessel say nothing of this one */
   const ofThisVessel =
     !!readings &&
@@ -873,6 +908,22 @@ export default function SignedScanModal({
   type View = (typeof views)[number]
   const problem = settings && doc ? views.find((v) => v.problem)?.problem || '' : ''
 
+  const canAddress = hasPermission('entities:addresses')
+  const planChanges = async (list: FiledEndorsement[], offer: boolean): Promise<void> => {
+    try {
+      const p = await planEndorsements(vesselId, list, {
+        particulars: hasPermission('vessels:edit'),
+        companies: hasPermission('assureds:manage'),
+        addresses: canAddress
+      })
+      setPlan(p)
+      // An old endorsement may have been overtaken: only offered
+      setChangesOpen(offer && !!p && !p.caution)
+    } catch (e) {
+      showError(errText(e, 'What the endorsement changes could not be compared with the vessel'))
+    }
+  }
+
   const save = async (): Promise<void> => {
     if (!scan || problem) return
     const warnings = views
@@ -924,8 +975,11 @@ export default function SignedScanModal({
             parts: v.docs.map((d) => ({
               typeId: d[0].typeId,
               pages: d.flatMap(pagesOf),
-              endorsementNumber: d[0].number,
-              subject: d[0].subject
+              ...(d[0].type?.kind === 'endorsement' && {
+                endorsementNumber: d[0].number.trim(),
+                subject: d[0].subject.trim(),
+                effectiveDate: d[0].date
+              })
             })),
             tcId: v.tc?.id,
             fill: v.toFill.flatMap((f): SignedScanFill[] => {
@@ -953,6 +1007,29 @@ export default function SignedScanModal({
         }))
       )
       onSaved?.()
+      const endorsements = views.flatMap((v, i) =>
+        v.docs
+          .filter((d) => d[0].type?.kind === 'endorsement' && readings)
+          .map((d): FiledEndorsement => {
+            const own = records.find((x) => x.id === v.recordId)
+            return {
+              policyId: r.policies[i].vesselPolicyId,
+              policyNumber: v.number,
+              active: !own || own.status === 'active',
+              number: d[0].number.trim(),
+              subject: d[0].subject.trim(),
+              date: d[0].date,
+              page: d[0].start,
+              reading: endorsementOf(
+                d.flatMap(pagesOf).map((n) => (readings as ScanPageReading[])[n])
+              )
+            }
+          })
+      )
+      if (endorsements.length) {
+        setFiled(endorsements)
+        await planChanges(endorsements, true)
+      }
       for (const p of r.policies)
         if (p.result.fillError)
           showToast(
@@ -1095,7 +1172,19 @@ export default function SignedScanModal({
             <select
               aria-label={`Type of document ${i + 1}`}
               value={p.typeId}
-              onChange={(e) => setPart(p.start, { typeId: e.target.value })}
+              onChange={(e) => {
+                const typeId = e.target.value
+                const end =
+                  !p.subject &&
+                  readings &&
+                  v.types.find((t) => t.id === typeId)?.kind === 'endorsement'
+                    ? endorsementOf(pagesOf(p).map((n) => readings[n]))
+                    : null
+                setPart(p.start, {
+                  typeId,
+                  ...(end && { subject: end.subject, date: p.date || end.date })
+                })
+              }}
             >
               <option value="">Choose type...</option>
               {v.types.map((t) => (
@@ -1131,10 +1220,16 @@ export default function SignedScanModal({
                 <input
                   type="text"
                   aria-label="Endorsement subject"
-                  placeholder="Subject, e.g. Change of flag"
+                  placeholder="Subject, e.g. Flag"
                   value={p.subject}
                   onChange={(e) => setPart(p.start, { subject: e.target.value })}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 140 }}
+                />
+                <DateInput
+                  aria-label="Effective date"
+                  title="Effective date"
+                  value={p.date}
+                  onChange={(e) => setPart(p.start, { date: e.target.value })}
                 />
               </div>
             )}
@@ -1260,6 +1355,14 @@ export default function SignedScanModal({
             )}
           </div>
         ))}
+        {plan && !changesOpen && (
+          <p className="scan-note" role="status">
+            {plan.caution || 'The endorsement changes details of the vessel.'}{' '}
+            <button className="btn-secondary btn-sm" onClick={() => setChangesOpen(true)}>
+              See the changes
+            </button>
+          </p>
+        )}
       </div>
     )
   else if (base && !base.folder)
@@ -1551,7 +1654,7 @@ export default function SignedScanModal({
                   scanned.assureds,
                   assuredLists,
                   vesselRecord.lists.flags,
-                  hasPermission('entities:addresses')
+                  canAddress
                 )
               : []
           }
@@ -1563,6 +1666,22 @@ export default function SignedScanModal({
             setDetailsOpen(false)
             if (savedDetails.current) reloadVessel()
             savedDetails.current = false
+          }}
+        />
+      )}
+      {changesOpen && plan && (
+        <EndorsementChanges
+          plan={plan}
+          onSeePage={() => setZoomed(plan.endorsements[0].page)}
+          onSaved={() => {
+            onSaved?.()
+            reloadVessel()
+          }}
+          onClose={(done) => {
+            setChangesOpen(false)
+            if (done) setPlan(null)
+            // Part of it may be saved: compared again
+            else void planChanges(filed, false)
           }}
         />
       )}

@@ -2738,6 +2738,10 @@ export interface Api {
     html: string
     policies: { id: string; files: string[] }[]
   }) => Promise<void>
+  /** Opens a filed document; false = it is no longer in the policy's folder */
+  scanOpenFile: (vesselPolicyId: string, name: string) => Promise<boolean>
+  /** Takes a document that is gone from the folder off the policy's list */
+  scanRemoveFile: (vesselPolicyId: string, name: string) => Promise<void>
   scanOpenFolder: (vesselPolicyId: string) => Promise<void>
 }
 

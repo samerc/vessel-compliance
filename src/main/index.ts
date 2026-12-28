@@ -185,6 +185,7 @@ import {
   typesForCover
 } from '../shared/signedScan'
 import type {
+  SignedScanInfo,
   ScanFile,
   SignedScanFill,
   SignedScanNewPolicy,
@@ -10823,7 +10824,7 @@ app.whenReady().then(() => {
     record: ScanRecord
     place: ScanPlace
     create: SignedScanNewPolicy | null
-    parts: Parameters<typeof buildParts>[1]
+    parts: (Parameters<typeof buildParts>[1][number] & { endorsement: boolean })[]
   }> => {
     const create = req.vesselPolicyId ? null : req.create || null
     if (!req.vesselPolicyId && !create) throw new Error('No policy was given for the documents')
@@ -10888,6 +10889,7 @@ app.whenReady().then(() => {
           throw new Error('Enter the number and the subject of the endorsement')
         return {
           fileName: signedScanFileName(settings, type, { ...record, tc: tc ? 'docx' : 'none' }, p),
+          endorsement: type.kind === 'endorsement',
           pages: p.pages,
           tc: type.kind === 'policy' ? tc : null
         }
@@ -10987,12 +10989,21 @@ app.whenReady().then(() => {
         await db.setSignedScanInfo(id, {
           files: [
             ...info.files.filter((f) => !names.includes(f.name)),
-            ...names.map((name, k) => ({
-              name,
-              typeId: req.policies[i].parts[k].typeId,
-              endorsementNumber: req.policies[i].parts[k].endorsementNumber,
-              batch
-            }))
+            ...names.map((name, k) => {
+              const part = req.policies[i].parts[k]
+              return {
+                name,
+                typeId: part.typeId,
+                ...(prepared[i].parts[k].endorsement && {
+                  endorsementNumber: String(part.endorsementNumber || '').trim(),
+                  subject: String(part.subject || '').trim(),
+                  effectiveDate: /^\d{4}-\d\d-\d\d$/.test(part.effectiveDate || '')
+                    ? part.effectiveDate
+                    : ''
+                }),
+                batch
+              }
+            })
           ],
           instalments: dates.length ? dates : info.instalments
         })
@@ -11058,6 +11069,19 @@ app.whenReady().then(() => {
         entityName: record.policyNumber,
         details: `${create ? 'Added' : 'Filed the signed scan of'} ${record.policyNumber} (${record.vesselName})${create ? ' from its signed scan' : ''}: ${paths.map((p) => basename(p)).join('; ')}`
       }).catch(() => {})
+      for (const [k, part] of parts.entries())
+        if (prepared[i].parts[k].endorsement)
+          db.addVesselAuditEntry(
+            record.vesselId,
+            'Endorsement',
+            null,
+            `${record.policyNumber}: No. ${part.endorsementNumber} ${part.subject}${
+              /^\d{4}-\d\d-\d\d$/.test(part.effectiveDate || '')
+                ? ` from ${(part.effectiveDate as string).split('-').reverse().join('/')}`
+                : ''
+            }`,
+            user.username
+          ).catch(() => {})
       policies.push({
         vesselPolicyId: id,
         result: {
@@ -11138,6 +11162,58 @@ app.whenReady().then(() => {
         }).catch(() => {})
     }
   )
+  /** A file kept from a scan of the policy: only what the record lists, in its own folder */
+  const signedScanFile = async (
+    vesselPolicyId: string,
+    name: string
+  ): Promise<{ record: ScanRecord; info: SignedScanInfo; folder: string; path: string }> => {
+    const record = await db.getSignedScanRecord(String(vesselPolicyId))
+    if (!record?.signedFolder) throw new Error('No signed files were saved for this policy yet')
+    const info = parseSignedScanInfo(record.signedInfo)
+    if (
+      typeof name !== 'string' ||
+      basename(name) !== name ||
+      !/\.pdf$/i.test(name) ||
+      !info.files.some((f) => f.name === name)
+    )
+      throw new Error('This file is not one of the policy')
+    const folder = normalize(resolveFilePath(record.signedFolder))
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} was not found: it was moved, renamed or is offline`)
+    return { record, info, folder, path: join(folder, name) }
+  }
+  // false = the file is no longer in the folder
+  safeHandle(
+    'scan:openFile',
+    async (event, vesselPolicyId: string, name: string): Promise<boolean> => {
+      requireSession(event)
+      const { path } = await signedScanFile(vesselPolicyId, name)
+      if (!existsSync(path)) return false
+      const err = await shell.openPath(path)
+      if (err) throw new Error(err)
+      return true
+    }
+  )
+  // Takes a file that was deleted or renamed in the folder off the policy's list
+  safeHandle('scan:removeFile', async (event, vesselPolicyId: string, name: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    const { record, info, path } = await signedScanFile(vesselPolicyId, name)
+    if (existsSync(path)) throw new Error('The file is still in the folder')
+    await db.setSignedScanInfo(String(vesselPolicyId), {
+      ...info,
+      files: info.files.filter((f) => f.name !== name)
+    })
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'DELETE',
+      module: 'Policies',
+      entityType: 'policy',
+      entityId: String(vesselPolicyId),
+      entityName: record.policyNumber,
+      details: `Took ${name} off the list of ${record.policyNumber} (${record.vesselName}): the file is no longer in its folder`
+    }).catch(() => {})
+  })
   safeHandle('scan:openFolder', async (event, vesselPolicyId: string) => {
     requireSession(event)
     const record = await db.getSignedScanRecord(String(vesselPolicyId))

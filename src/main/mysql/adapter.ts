@@ -256,6 +256,7 @@ import type { ReportAccess, ReportData, ReportPolicy, ReportSpec } from '../../s
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
+import { endorsementsOf, parseSignedScanInfo } from '../../shared/signedScan'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
@@ -9544,8 +9545,14 @@ export class MySQLAdapter {
     await this.assertRoleFree(assured.vesselId, assured.entityId, assured.role)
     const id = uuidv4()
     await this.pool.execute(
-      'INSERT INTO vessel_assureds (id, vessel_id, entity_id, role) VALUES (?, ?, ?, ?)',
-      [id, assured.vesselId, assured.entityId, assured.role]
+      'INSERT INTO vessel_assureds (id, vessel_id, entity_id, role, from_date) VALUES (?, ?, ?, ?, ?)',
+      [
+        id,
+        assured.vesselId,
+        assured.entityId,
+        assured.role,
+        /^\d{4}-\d\d-\d\d$/.exec(assured.fromDate || '')?.[0] || null
+      ]
     )
     return { ...assured, id }
   }
@@ -21209,6 +21216,7 @@ export class MySQLAdapter {
                     vdp.premium_before_discount as premiumBeforeDiscount,
                     vdp.created_at as createdAt, vdp.updated_at as updatedAt,
                     vdp.policy_document_id as policyDocumentId, vdp.signed_folder as signedFolder,
+                    vdp.signed_info as signedInfo,
                     pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
                     (pdoc.signed_at IS NOT NULL) as linkedPolicySigned,
                     vdp.expired_by_policy_document_id as renewedByPolicyId,
@@ -21224,7 +21232,12 @@ export class MySQLAdapter {
              ORDER BY pt.order_index ASC, vdp.created_at DESC`,
       [vesselId]
     )
-    const policies = rows as VesselDynamicPolicy[]
+    const policies = (rows as (VesselDynamicPolicy & { signedInfo?: string | null })[]).map(
+      ({ signedInfo, ...p }): VesselDynamicPolicy => ({
+        ...p,
+        endorsements: endorsementsOf(parseSignedScanInfo(signedInfo))
+      })
+    )
     if (policies.length === 0) return policies
 
     // Values for all of this vessel's policies in ONE query (was one query per policy)

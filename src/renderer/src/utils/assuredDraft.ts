@@ -328,7 +328,9 @@ export async function saveAssured(
   folder: string | null,
   lists: AssuredLists,
   source: AssuredDraft | undefined,
-  onWarning: (text: string) => void
+  onWarning: (text: string) => void,
+  /** Since when it is on the vessel (yyyy-mm-dd) */
+  fromDate?: string
 ): Promise<AssuredDraft> {
   const d: AssuredDraft = { ...draft, saved: { ...draft.saved }, error: undefined }
   const name = d.name.trim()
@@ -376,7 +378,7 @@ export async function saveAssured(
             })
           ).id
       }
-      const link = ok(await window.api.addVesselAssured({ vesselId, entityId, role }))
+      const link = ok(await window.api.addVesselAssured({ vesselId, entityId, role, fromDate }))
       d.saved.linkId = link.id
     }
     if (d.saved.linkId && d.saved.addressId && !d.saved.addressSet) {
@@ -421,10 +423,14 @@ export async function saveAssureds(
   vesselId: string,
   folder: string | null,
   lists: AssuredLists,
-  onWarning: (text: string) => void
+  onWarning: (text: string) => void,
+  fromDate?: string
 ): Promise<AssuredDraft[]> {
   const done = new Map(drafts.map((d) => [d.key, d]))
   for (const d of [...drafts.filter((x) => !x.fromKey), ...drafts.filter((x) => x.fromKey)])
-    done.set(d.key, await saveAssured(d, vesselId, folder, lists, done.get(d.fromKey), onWarning))
+    done.set(
+      d.key,
+      await saveAssured(d, vesselId, folder, lists, done.get(d.fromKey), onWarning, fromDate)
+    )
   return drafts.map((d) => done.get(d.key) as AssuredDraft)
 }

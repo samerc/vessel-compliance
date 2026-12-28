@@ -114,22 +114,29 @@ const isAddress = (s: string): boolean => /\d/.test(s) && s.includes(',') && !LE
 function assuredsOf(text: string): ScannedAssured[] {
   const at = /^\W{0,3}(?:ORIGINAL\s+)?INSURED\b[ :]*(?!\s*(?:VESSEL|VALUE)\b)/m.exec(text)
   if (!at) return []
-  const lines = text
-    .slice(at.index + at[0].length)
-    .split('\n')
-    .slice(0, 40)
-    .map(flat)
-    .filter(Boolean)
+  return assuredLines(
+    text
+      .slice(at.index + at[0].length)
+      .split('\n')
+      .slice(0, 40)
+      .map(flat)
+      .filter(Boolean),
+    true
+  )
+}
+
+/** `closed` = the block must have its end ("For their respective rights...") */
+export function assuredLines(lines: string[], closed = false): ScannedAssured[] {
   const end = lines.findIndex((l) =>
     /^\W{0,3}(?:for\s+(?:their|its|his|the)\b|c\/o\b|(?:AGREED|INSURED|INCREASED|LIMIT|PREMIUM|CREDIT|CONDITIONS|PERIOD|TYPE|DETAILS|REINSURED|SUM)\b)/i.test(
       l
     )
   )
   // No end found: it is not the block of the insured
-  if (end < 1) return []
+  if (closed && end < 1) return []
   const out: ScannedAssured[] = []
   const address: string[][] = []
-  for (const l of lines.slice(0, end)) {
+  for (const l of end < 0 ? lines : lines.slice(0, end)) {
     const m =
       /^(.*?)[\s,]*["“”„'‘’«*]{1,2}\s*as\s+(.{4,60}?)["“”'‘’»*.,;\s]*$/i.exec(l) ||
       /^(.*?)[\s,]+as\s+((?:\S+\s+){0,5}(?:Owners?|Managers?|Operators?|Co-?Assured|Assured|Charterers?|Mortgagees?))\W*$/i.exec(

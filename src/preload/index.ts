@@ -1741,6 +1741,10 @@ const api: Api = {
   scanSaved: (vesselPolicyId: string) => ipcRenderer.invoke('scan:saved', vesselPolicyId),
   scanSave: (req) => ipcRenderer.invoke('scan:save', req),
   scanCreateEmail: (mail) => ipcRenderer.invoke('scan:createEmail', mail),
+  scanOpenFile: (vesselPolicyId: string, name: string) =>
+    ipcRenderer.invoke('scan:openFile', vesselPolicyId, name),
+  scanRemoveFile: (vesselPolicyId: string, name: string) =>
+    ipcRenderer.invoke('scan:removeFile', vesselPolicyId, name),
   scanOpenFolder: (vesselPolicyId: string) => ipcRenderer.invoke('scan:openFolder', vesselPolicyId)
 }
 

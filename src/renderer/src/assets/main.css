@@ -2453,6 +2453,32 @@ fieldset {
   cursor: pointer;
 }
 
+.link-btn svg {
+  vertical-align: -2px;
+}
+.policy-endorsements {
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+.policy-endorsements > .muted {
+  font-size: 0.75rem;
+}
+.policy-endorsements ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  line-height: 1.7;
+}
+.end-companies {
+  margin: 14px 0;
+}
+.end-companies label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
 /* Filing: several files of one document type */
 .same-type {
   border: 1px solid var(--table-border);

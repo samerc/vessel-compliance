@@ -84,6 +84,7 @@ import DocumentHistoryModal from './DocumentHistoryModal'
 import AssuredManager from './AssuredManager'
 import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
+import PolicyEndorsements from './PolicyEndorsements'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import CancelVesselPolicy from './CancelVesselPolicy'
@@ -979,31 +980,41 @@ export default function VesselDetail({
     })
   }
 
-  // Empty details were filled from a scan. An open edit keeps what the user typed and takes the rest
+  // Details were filled or changed from a scan. An open edit keeps what the user typed and takes
+  // the rest
   const refreshParticulars = async (): Promise<void> => {
-    const [all, links] = await Promise.all([
+    const [all, links, history] = await Promise.all([
       window.api.getVessels([vessel.id]),
-      window.api.getVesselClassifications(vessel.id)
+      window.api.getVesselClassifications(vessel.id),
+      window.api.getVesselNameHistory(vessel.id)
     ])
     const fresh = asArray<Vessel>(all).find((v) => v.id === vessel.id)
     setAssuredKey((k) => k + 1)
     if (!fresh) return
     setVessel(fresh)
     const or =
-      (value: unknown) =>
+      (key: keyof Vessel) =>
       (typed: string): string =>
-        typed || String(value || '')
-    setEditImo(or(fresh.imoNumber))
-    setEditRegistry(or(fresh.registryNumber))
-    setEditBuiltYear(or(fresh.builtYear))
-    setEditRebuiltYear(or(fresh.rebuiltYear))
-    setEditGrossTonnage(or(fresh.grossTonnage))
-    setEditVesselType(or(fresh.vesselTypeId))
-    setEditCallSign(or(fresh.callSign))
-    setSelectedFlagStateId(or(fresh.flagStateId))
-    setVesselClassificationIds((ids) =>
-      ids.size ? ids : new Set(asArray(links).map((l) => l.classificationSocietyId))
-    )
+        isEditing && typed && typed !== String(vessel[key] || '') ? typed : String(fresh[key] || '')
+    setEditName(or('name'))
+    setEditImo(or('imoNumber'))
+    setEditRegistry(or('registryNumber'))
+    setEditBuiltYear(or('builtYear'))
+    setEditRebuiltYear(or('rebuiltYear'))
+    setEditGrossTonnage(or('grossTonnage'))
+    setEditVesselType(or('vesselTypeId'))
+    setEditCallSign(or('callSign'))
+    setSelectedFlagStateId(or('flagStateId'))
+    const before = (vessel.classificationSociety || '').split(' / ').sort().join()
+    setVesselClassificationIds((ids) => {
+      const typed = classSocieties
+        .filter((cs) => ids.has(cs.id))
+        .map((cs) => cs.abbreviation || cs.name)
+      return isEditing && typed.length && typed.sort().join() !== before
+        ? ids
+        : new Set(asArray(links).map((l) => l.classificationSocietyId))
+    })
+    setNameHistory(asArray(history))
   }
 
   // Cancel editing the particulars: back to the stored values
@@ -5546,6 +5557,7 @@ function DynamicPoliciesView({
                       </p>
                     )}
                     <PolicyAssuredList assureds={p.assureds} onAdd={() => openEditModal(p)} />
+                    <PolicyEndorsements policy={p} onChanged={onReload} />
                     <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
                       {linkedOf(p) && (
                         <button

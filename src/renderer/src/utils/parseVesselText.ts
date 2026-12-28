@@ -132,6 +132,8 @@ function fieldOfLabel(label: string): LabelField {
 
 export const norm = (s: string): string =>
   s
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .replace(/\bst\.?(?=\s)/g, 'saint')

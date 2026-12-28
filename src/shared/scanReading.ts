@@ -14,7 +14,6 @@ export interface ScanPageReading {
   policyNumber: string | null
   /** Of an endorsement; '' = not read, or two readings differ */
   endorsementNumber: string
-  subject: string
   /** A debit advice that belongs to an endorsement */
   forEndorsement: boolean
   /** "Page 2 of 31" */
@@ -32,15 +31,6 @@ const CARGO_TITLE = /^\W{0,3}(?:MARINE\s+)?CARGO\s+(?:POLICY|CERTIFICATE|COVER)\
 const POLICY_NO = /\bPOLICY\s+N[O°º]?\s?[.:]*\s*([A-Z])[^\w\n]?\s?(\d{4,12})(?!\d)/i
 /** Lines of a page looked at for its title (the letterhead takes the first six or so) */
 const TITLE_LINES = 30
-
-const SUBJECTS: [RegExp, string][] = [
-  [/change\s+of\s+flag/i, 'Change of flag'],
-  [/change\s+of\s+(?:the\s+)?(?:vessel'?s?\s+)?name/i, 'Change of name'],
-  [/change\s+of\s+class/i, 'Change of class'],
-  [/change\s+of\s+(?:registered\s+)?owner(?:s|ship)?/i, 'Change of ownership'],
-  [/change\s+of\s+manage(?:r|rs|ment)/i, 'Change of managers'],
-  [/condition\s+survey/i, 'Condition Survey']
-]
 
 function titleOf(lines: string[]): { kind: ScanPageKind; endorsementNumber?: string } | null {
   for (let i = 0; i < Math.min(lines.length, TITLE_LINES); i++) {
@@ -102,7 +92,6 @@ export function readScanPage(text: string, blank = false, second?: string): Scan
     kind: title?.kind || null,
     policyNumber: policyNumberOf(text, lines),
     endorsementNumber,
-    subject: title?.kind === 'endorsement' ? SUBJECTS.find(([re]) => re.test(text))?.[1] || '' : '',
     forEndorsement:
       title?.kind === 'debit' && /integral\s+part\s+of\s+(?:the\s+)?endorsement/i.test(text),
     pageOf: page ? { n: Number(page[1]), total: Number(page[2]) } : null,
@@ -116,7 +105,6 @@ export interface ScanGroup {
   start: number
   kind: ScanPageKind | 'blank' | null
   endorsementNumber: string
-  subject: string
 }
 
 /** The same policy number but for one misread digit, or for one that is cut short */
@@ -173,8 +161,7 @@ export function groupScanPages(pages: ScanPageReading[]): ScanGroup[] {
     groups.push({
       start: i,
       kind,
-      endorsementNumber: p.endorsementNumber,
-      subject: p.subject
+      endorsementNumber: p.endorsementNumber
     })
     number = p.policyNumber
   })

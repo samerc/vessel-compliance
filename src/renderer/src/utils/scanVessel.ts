@@ -73,7 +73,7 @@ function splitPlace(name: string, flags: FlagState[]): { name: string; place: st
     : { name, place: '' }
 }
 
-const letters = (s: string): string => norm(s).replace(/ /g, '')
+export const letters = (s: string): string => norm(s).replace(/ /g, '')
 
 /** The assureds as cards of the form: a company that is in the Directory is that company */
 export function assuredDraftsOf(

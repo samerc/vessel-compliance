@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, Loader2, Plus, ScanLine, Ship } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
+import { plainNumber } from '../../../shared/scanPolicies'
 import type { ScanPageReading } from '../../../shared/scanReading'
 import { readScannedVessel, type ScannedVessel } from '../../../shared/scanVessel'
 import type { ScanFile } from '../../../shared/signedScan'
@@ -193,7 +194,24 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
         setRead({ file, pages: r.pages, found })
         const byImo = found.imo ? all.filter((v) => digits(v.imoNumber) === found.imo) : []
         const alike = all.some((v) => plainName(v.name) === plainName(found.name))
-        if (byImo.length === 1) await openVessel(byImo[0])
+        // An endorsement or an advice alone has no IMO number: the vessel of its policy
+        const numbers = r.pages.flatMap((p) => (p.policyNumber ? [p.policyNumber] : []))
+        const ofPolicy =
+          !found.imo && numbers.length
+            ? new Set(
+                ok(await window.api.getAllVesselDynamicPolicies())
+                  .filter((p) => numbers.includes(plainNumber(p.policyNumber)))
+                  .map((p) => p.vesselId)
+              )
+            : new Set<string>()
+        const known =
+          byImo.length === 1
+            ? byImo[0]
+            : ofPolicy.size === 1
+              ? all.find((v) => ofPolicy.has(v.id))
+              : undefined
+        if (!live()) return
+        if (known) await openVessel(known)
         // Nothing in the app looks like it: its form opens at once
         else if (found.imo && found.name && !alike && canAdd) await openForm(found)
       } catch (e) {

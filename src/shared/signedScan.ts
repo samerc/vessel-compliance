@@ -38,6 +38,8 @@ export interface SignedScanPart {
   pages: number[]
   endorsementNumber?: string
   subject?: string
+  /** Of an endorsement: yyyy-mm-dd */
+  effectiveDate?: string
 }
 
 /** A scan with the documents of one policy of the vessel, or of several signed together */
@@ -115,7 +117,15 @@ export interface SignedScanField {
 
 /** What was filed for a policy record, kept on it for the email and for a later endorsement */
 export interface SignedScanInfo {
-  files: { name: string; typeId: string; endorsementNumber?: string; batch: number }[]
+  files: {
+    name: string
+    typeId: string
+    /** Of an endorsement only, like the two below */
+    endorsementNumber?: string
+    subject?: string
+    effectiveDate?: string
+    batch: number
+  }[]
   instalments: string[]
 }
 
@@ -377,6 +387,28 @@ export function signedScanFields(
   add('premium', 'amount', /premium/i)
   return out
 }
+
+/** A signed endorsement filed for a policy */
+export interface SignedEndorsement {
+  /** Its file in the policy's folder */
+  name: string
+  number: string
+  subject: string
+  /** Effective date (yyyy-mm-dd), '' = not known */
+  date: string
+}
+
+/** The endorsements filed for a policy, by number. Older entries have their subject in the name */
+export const endorsementsOf = (info: SignedScanInfo): SignedEndorsement[] =>
+  info.files
+    .filter((f) => f.endorsementNumber?.trim())
+    .map((f) => ({
+      name: f.name,
+      number: (f.endorsementNumber || '').trim(),
+      subject: f.subject?.trim() || /\bEnd\.?\s*\S+\s+(.+)\.pdf$/i.exec(f.name)?.[1]?.trim() || '',
+      date: f.effectiveDate || ''
+    }))
+    .sort((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }))
 
 export function parseSignedScanInfo(raw: string | null | undefined): SignedScanInfo {
   try {

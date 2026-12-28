@@ -37,6 +37,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       {
         tag: 'New',
         text: 'A vessel without a folder: the app finds the folder with its name, or offers to create one next to the other vessels of the same assureds or fleet.'
+      },
+      {
+        tag: 'New',
+        text: 'Signed endorsements are listed under their policy on the vessel page: a click opens the PDF. When one changes the flag, name, class, owners or managers, the app offers to update the vessel, and you check each change first.'
       }
     ]
   },
