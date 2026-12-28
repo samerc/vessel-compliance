@@ -39,7 +39,15 @@ $Tables = @(
   'vessel_policy_assureds', 'policy_documents', 'condition_surveys', 'condition_survey_types',
   'survey_defects', 'survey_attachments', 'surveyors',
   # Survey files: where the vessel's folder is, and what is already attached
-  'vessel_documents', 'defect_attachments'
+  'vessel_documents', 'defect_attachments',
+  # Draft quotations: the settings they are filled from (none holds a password)
+  'app_settings', 'vessel_classifications', 'assured_roles', 'trading_excluded_countries',
+  'pi_warranties', 'pi_warranty_tag_assignments', 'pi_warranty_sets', 'pi_warranty_set_items',
+  'pi_clauses', 'pi_additional_clauses', 'pi_additional_clause_sets',
+  'pi_additional_clause_set_items', 'pi_text_deductibles', 'pi_deductibles', 'pi_exclusions',
+  'pi_exclusion_vessel_type_map', 'hull_clauses', 'hull_clause_conditions',
+  'hull_additional_conditions', 'hull_additional_condition_clauses', 'hull_agreed_value_texts',
+  'premium_text_templates'
 )
 
 function Find-Client {

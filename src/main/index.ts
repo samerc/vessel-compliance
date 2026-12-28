@@ -3624,7 +3624,14 @@ app.whenReady().then(() => {
       request.id,
       apiDisk
     )
-    const shown = [check.errors, check.fields, check.additions, check.changes, check.warnings]
+    const shown = [
+      check.errors,
+      check.fields,
+      check.additions,
+      check.changes,
+      check.warnings,
+      check.fromSettings
+    ]
     return {
       check,
       checkHash: createHash('sha1')
@@ -3646,14 +3653,14 @@ app.whenReady().then(() => {
         continue
       }
       const { check, checkHash } = await checkStored(request)
-      const { errors, fields, additions, changes, warnings } = check
+      const { errors, fields, additions, changes, warnings, fromSettings } = check
       const { waitsForVessel, waitsForSurvey, needsFolder } = check
       const waits = { waitsForVessel, waitsForSurvey, needsFolder }
       const newName =
         check.resolved?.kind === 'vesselEdit' ? check.resolved.newName || undefined : undefined
       items.push({
         ...request,
-        check: { errors, fields, additions, changes, warnings, ...waits, newName },
+        check: { errors, fields, additions, changes, warnings, fromSettings, ...waits, newName },
         checkHash
       })
     }
@@ -3672,6 +3679,8 @@ app.whenReady().then(() => {
       const user = await requirePermission(event, 'api:review')
       const request = await db.getApiRequest(id)
       if (!request || request.status !== 'pending') throw new Error('Already decided')
+      // Approving creates it in the approver's name
+      if (request.kind === 'quotation') await requirePermission(event, 'quotations:create')
       const fresh = await checkStored(request)
       if (fresh.checkHash !== checkHash)
         throw new Error('The data has changed since you opened this: look at it again')
@@ -3694,7 +3703,8 @@ app.whenReady().then(() => {
           nameChange && {
             kind: nameChange.kind === 'typo' ? 'typo' : 'rename',
             date: /^\d{4}-\d{2}-\d{2}$/.test(nameChange.date || '') ? nameChange.date : undefined
-          }
+          },
+          user.id
         )
       } catch (err) {
         await db.setApiRequestStatus(
@@ -3713,10 +3723,11 @@ app.whenReady().then(() => {
         action: done.action,
         module: done.module,
         entityType: done.entityType,
+        entityId: done.quotation?.id,
         entityName: done.name,
         details: `${request.summary} (sent by ${API_ACTOR}, approved by ${user.username})`
       }).catch(() => {})
-      return true
+      return { quotation: done.quotation, reference: done.quotation && done.name }
     }
   )
   safeHandle('apiRequests:reject', async (event, id: string, note: string) => {

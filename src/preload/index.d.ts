@@ -732,7 +732,11 @@ export interface Api {
     sanctions?: Partial<import('../shared/types').Vessel>,
     folder?: string,
     nameChange?: import('../shared/types').VesselNameChange
-  ) => Promise<boolean>
+  ) => Promise<{
+    /** A quotation was created: its draft number, and what the app still has to fill */
+    quotation?: { id: string; typeCode: string }
+    reference?: string
+  }>
   openApiRequestFile: (id: string) => Promise<boolean | { error: true; message: string }>
   chooseApiRequestFolder: () => Promise<string | null | { error: true; message: string }>
   rejectApiRequest: (id: string, note: string) => Promise<boolean>

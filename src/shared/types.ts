@@ -720,7 +720,7 @@ export interface SurveyImportResult {
 }
 
 export type ApiRequestKind =
-  'vessel' | 'survey' | 'policy' | 'file' | 'vesselEdit' | 'surveyEdit' | 'defectEdit'
+  'vessel' | 'survey' | 'policy' | 'file' | 'vesselEdit' | 'surveyEdit' | 'defectEdit' | 'quotation'
 
 /** A survey and a defect as the API's edit checks read them */
 export interface SurveyForEdit {
@@ -782,6 +782,8 @@ export interface ApiCheck {
   additions: string[]
   changes: string[]
   warnings: string[]
+  /** A quotation: what the app's settings add to what was sent */
+  fromSettings?: string[]
   /** It is for a vessel that is itself still waiting for approval */
   waitsForVessel: boolean
   /** A survey file whose survey (or defect item) is itself still waiting */

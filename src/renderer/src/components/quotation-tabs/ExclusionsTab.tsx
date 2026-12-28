@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { Plus, Trash2, Pencil, Upload, AlertTriangle } from 'lucide-react'
+import { vesselTypeExclusions } from '../../../../shared/quotationDefaults'
 import {
   Quotation,
   PIClause,
@@ -115,17 +116,12 @@ export default function ExclusionsTab({
           if (vtype) vesselTypeNames.add(vtype.toLowerCase())
         }
         if (vesselTypeNames.size > 0) {
-          // Get vessel types to map names to IDs
           const vesselTypes = await masterData('getVesselTypes')
-          const vtIds = new Set(
-            (Array.isArray(vesselTypes) ? vesselTypes : [])
-              .filter((vt) => vesselTypeNames.has(vt.name.toLowerCase()))
-              .map((vt) => vt.id)
-          )
           // Exclusions hidden in settings are never auto-selected
-          const matching = safeAll.filter(
-            (ex) =>
-              isOffered(ex) && (ex.vesselTypeIds || []).some((vtId: string) => vtIds.has(vtId))
+          const matching = vesselTypeExclusions(
+            safeAll,
+            [...vesselTypeNames],
+            Array.isArray(vesselTypes) ? vesselTypes : []
           )
           // Each one is offered once per quotation: one the user removed stays removed. A
           // quotation from before this was recorded and already holding exclusions counts its

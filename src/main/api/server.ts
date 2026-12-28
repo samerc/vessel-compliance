@@ -89,6 +89,7 @@ const preview = (c: CheckResult): Record<string, unknown> => ({
   additions: c.additions,
   changes: c.changes,
   warnings: c.warnings,
+  fromSettings: c.fromSettings,
   waitsForVessel: c.waitsForVessel,
   waitsForSurvey: c.waitsForSurvey,
   needsFolder: c.needsFolder
@@ -100,7 +101,8 @@ const ROUTES: Record<string, ApiRequestKind> = {
   '/v1/policies': 'policy',
   '/v1/vessel-edits': 'vesselEdit',
   '/v1/survey-edits': 'surveyEdit',
-  '/v1/defect-edits': 'defectEdit'
+  '/v1/defect-edits': 'defectEdit',
+  '/v1/quotations': 'quotation'
 }
 
 /** Keys of this form are the app's own (a withdrawal row) */

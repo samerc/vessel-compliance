@@ -63,7 +63,8 @@ export async function loadSubjectivities(
   if (
     firstLoad &&
     !alreadyFilled &&
-    safeSubjs.length === 0 &&
+    // A draft sent by the local API holds its own wording only, and is not marked as filled
+    safeSubjs.every((s) => s.isCustom) &&
     filteredMasters.length > 0 &&
     quotationTypeCode !== 'W' &&
     quotationTypeCode !== 'C'

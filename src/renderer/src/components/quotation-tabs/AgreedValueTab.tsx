@@ -1,3 +1,4 @@
+import { defaultItems } from '../../../../shared/quotationDefaults'
 import { useTickQueue } from '../../utils/useTickQueue'
 import { useState, useEffect, useRef } from 'react'
 import { Plus, X, Trash2 } from 'lucide-react'
@@ -92,7 +93,7 @@ export default function AgreedValueTab({
         safeTexts.length > 0
       ) {
         defaultsApplied.current = true
-        const defaults = safeTexts.filter((t) => t.defaultSelected)
+        const defaults = defaultItems(safeTexts)
         if (defaults.length > 0) {
           const newItems = defaults.map((t) => ({
             hullTextId: t.id,

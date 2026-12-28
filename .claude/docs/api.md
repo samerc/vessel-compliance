@@ -1,7 +1,7 @@
 # API for Claude (PST Reader)
 
 Lets Claude, working in PST Reader, send **new vessels, condition surveys, survey files and vessel policies**, and **changes** to a
-vessel's details, a survey's details and a defect's text.
+vessel's details, a survey's details and a defect's text, and **draft quotations**.
 Nothing is saved until a user approves it in the app (Settings > Claude Requests; Home shows a card while one is waiting). Built 2026-12-23.
 
 ## How it is put together
@@ -12,6 +12,7 @@ Nothing is saved until a user approves it in the app (Settings > Claude Requests
 | Checks and saving, one copy for server and app | `src/main/api/requests.ts` |
 | Survey files: check and filing | `src/main/api/files.ts` |
 | Changes to existing records: check and saving | `src/main/api/edits.ts` |
+| Draft quotations: check and saving | `src/main/api/quotations.ts` |
 | Request table | `api_requests` (schema.sql) |
 | Approval screen | `components/ApiRequests.tsx`, permission `api:review` (every admin account has it) |
 | Database user | `scripts/api/create-db-user.ps1` |
@@ -30,7 +31,7 @@ Rules that must stay true:
   `pending`; an audit line failing after the save does not. A survey import is not one transaction,
   but approving it again matches what was already saved.
 - Changes (user, 2026-12-25) are three narrow endpoints with a field list each, never a general write.
-  No delete, quotation, policy-change or policy-document endpoint. A "policy" is a record on the
+  No delete, quotation-change, policy-change or policy-document endpoint. A "policy" is a record on the
   vessel's Policies tab, never a converted or issued policy. Vessels, surveys and vessel policies have
   no editing lock (only quotations do).
 - A change carries the old value of each field and is refused when the app has neither the old nor
@@ -58,6 +59,9 @@ Rules that must stay true:
 
 `npm run api -- revoke` stops the token; `new-token` replaces it. Only its SHA-256 is kept
 (`db/api-server.json`, git-ignored). Removing the database user revokes everything.
+
+**Draft quotations** (added 2026-12-28): after the app release, run `create-db-user.ps1 -GrantsOnly` on the
+server (read access to the quotation settings tables), then `npm run api:build`.
 
 **Survey files, once more** (added 2026-12-24):
 1. After deploying, run `create-db-user.ps1 -GrantsOnly` on the server (adds read access to
@@ -96,6 +100,7 @@ print(r.status_code, r.json())
 | `POST /v1/surveys` | Condition surveys and their defects (adds and updates) |
 | `POST /v1/survey-files` | One survey file (report, follow-up, evidence, endorsement) |
 | `POST /v1/policies` | New record on a vessel's Policies tab |
+| `POST /v1/quotations` | New draft quotation (P&I, Hull) |
 | `POST /v1/vessel-edits` | Change a vessel's details |
 | `POST /v1/survey-edits` | Change a survey's details |
 | `POST /v1/defect-edits` | Change a defect's text |
@@ -222,6 +227,49 @@ number on the same vessel and type is refused. An active policy copies the vesse
   "fields": [{ "label": "Vessel", "value": "SEA EXAMPLE" }, { "label": "Policy type", "value": "P&I" }],
   "additions": [], "changes": [], "warnings": ["SEA EXAMPLE has no assureds: the policy will have none"],
   "waitsForVessel": false } }
+```
+
+### POST /v1/quotations
+
+A **new-business draft** of a P&I or Hull quotation (user, 2026-12-28). Approving it (needs `api:review`
+and `quotations:create`) creates a `DRAFT-P-` / `DRAFT-H-` quotation in the approver's name; the registry
+number and row come only when the user approves the quotation itself. Never changes or deletes one.
+Code: `api/quotations.ts`; default rules shared with the editor tabs in `shared/quotationDefaults.ts`.
+
+Only `type` (`"P&I"` / `"Hull"`) and `vessels` are required. What is not given stays empty.
+
+| Field | |
+|---|---|
+| `vessels` | 1-50 of `{ imoNumber \| registryNumber \| name, premium, agreedValue, ivValue }`. A vessel in the app is linked and its own details are used. Otherwise give `name` (+ `flag`, `vesselType`, `classification`, `builtYear`, `rebuiltYear`, `grossTonnage`, `callSign`): typed on the quotation only |
+| `broker`, `customerType` | exact Directory name; `broker` (default) or `direct` |
+| `title`, `period`, `validityDays`, `currency` | currency default USD |
+| `premium` | one vessel only; a fleet gives it per vessel. Never calculated |
+| `instalments`, `instalmentDays`, `nonRefundable` | 1-12; days default from settings; `"first_instalment"` or a percentage |
+| `ncbPercent`, `upccPercent` | the default wording of the settings goes with it |
+| `assureds` | `[{ name, role, vessel }]` (`vessel` = place in the list). Left out: copied from the vessels |
+| `warranties`, `customWarranties` | settings items (id or exact text) beyond the defaults; own wording |
+| `subjectivities` | own wording; the standard ones are added at approval from the missing documents |
+| P&I: `limitOfLiability`, `limitOfLiabilityText` | |
+| P&I: `deductibles` | `{ name \| description, amount, secondaryAmount }` (`name` = settings title) |
+| P&I: `additionalClauses`, `exclusions`, `customExclusions` | settings items (id / title / code / text); own wording |
+| Hull: `hullClause`, `ivClause` | id, name or code. `ivClause` defaults to the first one when IV is given |
+| Hull: `conditions`, `additionalConditions` | `[{ condition, amount }]` (`condition` = id, number or text), need `hullClause`. The clause's default ones come by themselves |
+| Hull: `ivPremium` | one vessel only |
+
+Not taken: other types, renewals, alternatives, limit options, war excess, pro-rata, and any number,
+status or approval field. `preview.fromSettings` lists what the settings add; `preview.warnings` names a
+condition that still needs an amount (the export stops without it).
+
+**To read with the SELECT-only user**: `policy_types`, `vessels`, `entities`, `assured_roles`,
+`pi_warranties`, `pi_deductibles`, `pi_additional_clauses`, `pi_exclusions`, `hull_clauses`,
+`hull_clause_conditions`, `hull_additional_conditions` (skip rows with `is_hidden`; `type_scope` says
+which types an item is for).
+
+```json
+{ "type": "P&I", "broker": "Example Brokers", "period": "12 months",
+  "vessels": [{ "imoNumber": "9123456", "premium": 12000 }],
+  "instalments": 4, "limitOfLiability": 500000000,
+  "deductibles": [{ "name": "Crew Claims", "amount": 5000 }] }
 ```
 
 ### Changes: /v1/vessel-edits, /v1/survey-edits, /v1/defect-edits

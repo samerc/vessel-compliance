@@ -108,6 +108,7 @@ A new quotation (`addQuotation` -> `applyNewQuotationDefaults` in adapter.ts) st
 - **Subjectivities filled automatically**: a master subjectivity whose linked document types are missing / expiring on the vessels or assureds, every one with NO linked document, and all of them when no registry vessel is linked; never those marked "Only by hand" (`pi_subjectivities.manual_only`, one-click chip in Quotation Settings > Subjectivities), which Select All skips too
 - **Subjectivities** cannot be set at creation (they come from the vessels' / assureds' missing documents): `fillDefaultSubjectivities` (`quotation-tabs/subjectivityDefaults.ts`, shared with the tab) runs before the export checks of a DRAFT quotation that never had them; approved quotations are never changed
 - Each tab still fills an EMPTY older quotation on first open
+- A draft sent by the local API (`main/api/quotations.ts`, see api.md) goes through `addQuotation` too. The rules only a tab applied (hull and agreed value defaults, vessel-type exclusions, instalment days) are in `shared/quotationDefaults.ts`, used by both: change them there
 - Duplicates, revisions and renewals copy their source instead (they do not go through `addQuotation`, except a renewal with no earlier policy, which is a blank new quotation)
 
 ### Quotation Standard Texts

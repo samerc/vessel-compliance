@@ -1,27 +1,9 @@
 // Hull conditions whose wording needs an amount (Additional Machinery Deductible {amount}). With
 // no amount the placeholder would be printed as it is, so the quotation is not exported.
 
-interface AmountDefinition {
-  id: string
-  text: string
-  hasAmount?: boolean
-  amountPlaceholder?: string
-}
+import { amountIsMissing } from '../../../shared/quotationDefaults'
 
-interface SelectedAmount {
-  textOverride?: string
-  amount?: number | null
-  vesselAmounts?: Record<string, number> | null
-}
-
-/** True when the wording still holds the placeholder and no row has an amount for it. */
-export function amountIsMissing(def: AmountDefinition, rows: SelectedAmount[]): boolean {
-  if (!def.hasAmount || !def.amountPlaceholder || rows.length === 0) return false
-  if (!rows.some((r) => (r.textOverride || def.text).includes(def.amountPlaceholder!))) return false
-  return !rows.some(
-    (r) => r.amount != null || (r.vesselAmounts && Object.keys(r.vesselAmounts).length > 0)
-  )
-}
+export { amountIsMissing }
 
 /** The conditions of a hull quotation to fill in before it is exported, as named on the tab. */
 export async function hullConditionsMissingAmount(quotation: {

@@ -1,4 +1,5 @@
 import { useState, useEffect, useEffectEvent, useRef } from 'react'
+import { instalmentDay, nonRefundableAfter } from '../../../../shared/quotationDefaults'
 import {
   Quotation,
   QuotationInstalment,
@@ -275,20 +276,7 @@ export default function PremiumTab({
     updateField('premiumAmount', newTotal || null)
   }
 
-  const getDefaultDays = (count: number, index: number): number | undefined => {
-    // 1: [0]  2: [0,180]  3: [0,120,240]  4: [0,90,180,270]  12: [0,30,60,...]
-    const knownDefaults: Record<number, number[]> = {
-      1: [0],
-      2: [0, 180],
-      3: [0, 120, 240],
-      4: [0, 90, 180, 270],
-      12: [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330]
-    }
-    return knownDefaults[count]?.[index]
-  }
-
   const handleSaveInstalments = async (count: number): Promise<void> => {
-    const adminDays = instalmentDefaults[String(count)]
     const countChanged = count !== instalments.length
     const insts: { instalmentNumber: number; daysFromInception: number }[] = []
     for (let i = 0; i < count; i++) {
@@ -296,7 +284,7 @@ export default function PremiumTab({
         // Count changed — always use admin defaults or hardcoded defaults
         insts.push({
           instalmentNumber: i + 1,
-          daysFromInception: adminDays?.[i] ?? getDefaultDays(count, i) ?? 0
+          daysFromInception: instalmentDay(count, i, instalmentDefaults)
         })
       } else {
         // Count unchanged — preserve existing values
@@ -304,7 +292,7 @@ export default function PremiumTab({
         insts.push({
           instalmentNumber: i + 1,
           daysFromInception:
-            existing?.daysFromInception ?? adminDays?.[i] ?? getDefaultDays(count, i) ?? 0
+            existing?.daysFromInception ?? instalmentDay(count, i, instalmentDefaults)
         })
       }
     }
@@ -312,34 +300,15 @@ export default function PremiumTab({
     loadInstalments()
 
     // Auto-set non-refundable based on instalment count
-    if (!quotation.nonRefundableType) {
-      if (count > 1) {
-        setQ((p) => ({
-          ...p,
-          nonRefundableType: 'first_instalment',
-          nonRefundablePercent: undefined
-        }))
-        updateField('nonRefundableType', 'first_instalment')
-        updateField('nonRefundablePercent', null)
-      } else {
-        setQ((p) => ({ ...p, nonRefundableType: 'percentage', nonRefundablePercent: 25 }))
-        updateField('nonRefundableType', 'percentage')
-        updateField('nonRefundablePercent', 25)
-      }
-    } else if (quotation.nonRefundableType === 'percentage' && count > 1) {
-      // Switch to 1st instalment when user increases instalment count
+    const next = nonRefundableAfter(quotation.nonRefundableType, count)
+    if (next) {
       setQ((p) => ({
         ...p,
-        nonRefundableType: 'first_instalment',
-        nonRefundablePercent: undefined
+        nonRefundableType: next.type,
+        nonRefundablePercent: next.percent ?? undefined
       }))
-      updateField('nonRefundableType', 'first_instalment')
-      updateField('nonRefundablePercent', null)
-    } else if (quotation.nonRefundableType === 'first_instalment' && count <= 1) {
-      // Switch to percentage when user goes back to 1 instalment
-      setQ((p) => ({ ...p, nonRefundableType: 'percentage', nonRefundablePercent: 25 }))
-      updateField('nonRefundableType', 'percentage')
-      updateField('nonRefundablePercent', 25)
+      updateField('nonRefundableType', next.type)
+      updateField('nonRefundablePercent', next.percent)
     }
   }
 

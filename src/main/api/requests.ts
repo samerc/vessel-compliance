@@ -29,6 +29,7 @@ import {
   type ResolvedFile
 } from './files'
 import { applyEdit, checkEdit, type EditKind, type ResolvedEdit } from './edits'
+import { applyQuotation, checkQuotation, type ResolvedQuotation } from './quotations'
 
 export const API_ACTOR = 'Claude'
 
@@ -50,6 +51,7 @@ interface PolicyValue {
 type Resolved =
   | ResolvedFile
   | ResolvedEdit
+  | ResolvedQuotation
   | {
       kind: 'vessel'
       vessel: Partial<Vessel> & {
@@ -686,6 +688,11 @@ export async function checkRequest(
   if (kind === 'policy') return checkPolicy(db, body, selfId)
   if (kind === 'vesselEdit' || kind === 'surveyEdit' || kind === 'defectEdit')
     return checkEdit(db, emptyCheck(), kind as EditKind, body, selfId)
+  if (kind === 'quotation') {
+    const r = { ...emptyCheck(), fromSettings: [] as string[] }
+    await checkQuotation(db, r, body, selfId)
+    return r
+  }
   return {
     ...emptyCheck(),
     errors: [{ field: '', message: 'This request is of a newer version: update the app' }]
@@ -715,8 +722,16 @@ export async function applyRequest(
   approvedBy: string,
   extra: Partial<Vessel> = {},
   files?: { disk: FileDisk; folder?: string },
-  nameChange?: { kind: 'rename' | 'typo'; date?: string }
-): Promise<{ action: 'CREATE' | 'UPDATE'; module: string; entityType: string; name: string }> {
+  nameChange?: { kind: 'rename' | 'typo'; date?: string },
+  approverId = ''
+): Promise<{
+  action: 'CREATE' | 'UPDATE'
+  module: string
+  entityType: string
+  name: string
+  /** A quotation: the app then fills its standard subjectivities */
+  quotation?: { id: string; typeCode: string }
+}> {
   const resolved = check.resolved
   if (!resolved) throw new Error(check.errors[0]?.message || 'Approve the vessel first')
   const by = `${API_ACTOR} (approved by ${approvedBy})`
@@ -777,6 +792,17 @@ export async function applyRequest(
         resolved.kind === 'vesselEdit'
           ? resolved.newName || resolved.vesselName
           : `${resolved.vesselName} ${resolved.kind === 'defectEdit' ? resolved.item : resolved.label}`
+    }
+  }
+
+  if (resolved.kind === 'quotation') {
+    const made = await applyQuotation(db, resolved, approverId)
+    return {
+      action: 'CREATE',
+      module: 'Quotations',
+      entityType: 'quotation',
+      name: made.reference,
+      quotation: { id: made.id, typeCode: resolved.plan.typeCode }
     }
   }
 

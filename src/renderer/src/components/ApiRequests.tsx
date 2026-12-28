@@ -7,6 +7,7 @@ import { OfacService } from '../services/OfacService'
 import { formatDateTime } from '../utils/dateUtils'
 import { promptDialog } from './DialogHost'
 import { DateInput, EmptyState, PageHeader } from './ui'
+import { fillDefaultSubjectivities } from './quotation-tabs/subjectivityDefaults'
 
 const KIND = {
   vessel: 'Vessel',
@@ -15,7 +16,8 @@ const KIND = {
   file: 'File',
   vesselEdit: 'Vessel change',
   surveyEdit: 'Survey change',
-  defectEdit: 'Defect change'
+  defectEdit: 'Defect change',
+  quotation: 'Quotation'
 }
 // What a request may depend on comes first: a survey change may give the code a survey needs
 const ORDER = {
@@ -25,6 +27,7 @@ const ORDER = {
   survey: 2,
   policy: 2,
   defectEdit: 2,
+  quotation: 2,
   file: 3
 }
 const DECIDED = { approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' }
@@ -100,14 +103,20 @@ export default function ApiRequests(): React.JSX.Element {
           showError('Possible sanctions match: review it on the vessel page')
         sanctions = scan.fields
       }
-      await window.api.approveApiRequest(
+      const done = await window.api.approveApiRequest(
         item.id,
         item.checkHash || '',
         sanctions,
         folders[item.id],
         names[item.id]
       )
-      showSuccess('Approved and saved')
+      if (done.quotation) {
+        // As the Subjectivities tab does on its first open; if it fails here, the export does it
+        await fillDefaultSubjectivities(done.quotation.id, done.quotation.typeCode).catch(() =>
+          showError('The standard subjectivities are not filled yet: open the Subjectivities tab')
+        )
+        showSuccess(`Draft ${done.reference} created`)
+      } else showSuccess('Approved and saved')
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed to approve')
     } finally {
@@ -166,7 +175,7 @@ export default function ApiRequests(): React.JSX.Element {
         <EmptyState
           icon={<Inbox size={32} />}
           title="Nothing is waiting"
-          text="Vessels, surveys, survey files, policies and changes sent by Claude appear here."
+          text="Vessels, surveys, survey files, policies, draft quotations and changes sent by Claude appear here."
         />
       )}
 
@@ -325,6 +334,7 @@ export default function ApiRequests(): React.JSX.Element {
                   color="var(--warning)"
                   lines={check.changes}
                 />
+                <Lines title="From your settings" lines={check.fromSettings || []} />
                 <Lines title="To notice" lines={check.warnings} />
               </>
             )}

@@ -20,6 +20,7 @@ import { masterData } from './masterDataCache'
 import { HiddenInSettingsBadge } from './shared'
 import { Combobox, useDragSort, DragHandle, MoneyInput } from '../ui'
 import { isHiddenItem, isOffered, offeredItems } from '../../utils/settingsItems'
+import { defaultItems } from '../../../../shared/quotationDefaults'
 
 function HullClauseDropdown({
   clauses,
@@ -752,7 +753,7 @@ export default function HullConditionsTab({
     ) {
       condDefaultsApplied.current = true
       // Conditions hidden in settings are never auto-applied
-      const defaults = safeConds.filter((c) => c.defaultSelected && isOffered(c))
+      const defaults = defaultItems(safeConds)
       if (defaults.length > 0) {
         // Assign defaults to the first alternative instead of null scope
         const firstAlt = safeAlts[0]
@@ -780,7 +781,7 @@ export default function HullConditionsTab({
     // Auto-apply default additional conditions on first load
     if (!addDefaultsApplied.current && safeExistAdd.length === 0 && safeAdd.length > 0) {
       addDefaultsApplied.current = true
-      const defaults = safeAdd.filter((c) => c.defaultSelected && isOffered(c))
+      const defaults = defaultItems(safeAdd)
       if (defaults.length > 0) {
         try {
           ok(

@@ -16831,24 +16831,21 @@ export class MySQLAdapter {
     }
     // Types with a Warranties tab
     if (['P', 'H', 'W', 'F', 'L'].includes(typeCode))
-      await step('warranties', () => this.applyDefaultWarranties(quotationId, typeCode))
+      await step('warranties', async () => {
+        const ids = await this.defaultWarrantyIds(typeCode)
+        if (ids.length > 0) await this.setQuotationWarranties(quotationId, ids)
+      })
     // Types with a Trading tab: the excluded / DDQ countries
     if (['P', 'F', 'H'].includes(typeCode))
       await step('trading countries', async () => {
-        const [master, typeDefaultsRaw] = await Promise.all([
-          this.getTradingExcludedCountries(),
-          this.getSetting(`default_excluded_countries_${typeCode}`)
-        ])
-        const countries = defaultTradingCountries(master, typeCode, typeDefaultsRaw)
+        const countries = await this.defaultExcludedCountries(typeCode)
         if (countries.length > 0) await this.setQuotationExcludedCountries(quotationId, countries)
       })
     if (!isPiLike(typeCode)) return
     // Conditions: every clause offered for the type is ticked (FD&D starts with none)
     if (typeCode !== 'F')
       await step('conditions', async () => {
-        const clauses = (await this.getPIClauses()).filter((c) =>
-          inTypeScope(c.typeScope, typeCode)
-        )
+        const clauses = await this.defaultPIClauses(typeCode)
         if (clauses.length > 0)
           await this.setQuotationClauses(
             quotationId,
@@ -16858,19 +16855,7 @@ export class MySQLAdapter {
       })
     // Additional clauses: default sets first (in set order), then individually default ones
     await step('additional clauses', async () => {
-      const [all, sets] = await Promise.all([
-        this.getPIAdditionalClauses(),
-        this.piGetAdditionalClauseSets()
-      ])
-      const scoped = all.filter((c) => inTypeScope(c.typeScope, typeCode))
-      const ordered: string[] = []
-      for (const set of sets) {
-        if (!set.defaultSelected) continue
-        for (const cid of set.clauseIds || [])
-          if (!ordered.includes(cid) && scoped.some((c) => c.id === cid)) ordered.push(cid)
-      }
-      for (const c of scoped)
-        if (Boolean(c.defaultSelected) && !ordered.includes(c.id)) ordered.push(c.id)
+      const ordered = await this.defaultAdditionalClauseIds(typeCode)
       for (let i = 0; i < ordered.length; i++)
         await this.addQuotationAdditionalClause({
           quotationId,
@@ -16880,9 +16865,7 @@ export class MySQLAdapter {
     })
     // Text deductibles included by default (e.g. FD&D 25% / minimum / maximum), with their values
     await step('text deductibles', async () => {
-      const defaults = (await this.getPITextDeductibles()).filter(
-        (t) => t.defaultIncluded && inTypeScope(t.typeScope, typeCode)
-      )
+      const defaults = await this.defaultTextDeductibles(typeCode)
       for (let i = 0; i < defaults.length; i++)
         await this.addQuotationTextDeductible({
           quotationId,
@@ -16895,12 +16878,11 @@ export class MySQLAdapter {
     })
   }
 
-  /**
-   * A new quotation gets the warranties of the default-selected warranty sets that are offered for
-   * its type, in the settings order (the same choice the Warranties tab makes for an empty one)
-   */
-  private async applyDefaultWarranties(quotationId: string, typeCode?: string): Promise<void> {
-    if (!this.pool || !typeCode) return
+  // What a new quotation of a type starts with. Read only: the local API shows these before
+  // anything is created (main/api/quotations.ts)
+
+  /** Warranties of the default-selected warranty sets offered for the type, in settings order */
+  async defaultWarrantyIds(typeCode: string): Promise<string[]> {
     const [sets, all] = await Promise.all([this.getPIWarrantySets(), this.getPIWarranties()])
     const inScope = new Set(all.filter((w) => inTypeScope(w.typeScope, typeCode)).map((w) => w.id))
     const ids: string[] = []
@@ -16909,10 +16891,54 @@ export class MySQLAdapter {
       for (const wid of set.warrantyIds || [])
         if (inScope.has(wid) && !ids.includes(wid)) ids.push(wid)
     }
-    if (ids.length === 0) return
     const order = new Map(all.map((w, i) => [w.id, i]))
-    ids.sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999))
-    await this.setQuotationWarranties(quotationId, ids)
+    return ids.sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999))
+  }
+
+  async defaultExcludedCountries(
+    typeCode: string
+  ): Promise<ReturnType<typeof defaultTradingCountries>> {
+    const [master, typeDefaultsRaw] = await Promise.all([
+      this.getTradingExcludedCountries(),
+      this.getSetting(`default_excluded_countries_${typeCode}`)
+    ])
+    return defaultTradingCountries(master, typeCode, typeDefaultsRaw)
+  }
+
+  async defaultPIClauses(typeCode: string): Promise<PIClause[]> {
+    return (await this.getPIClauses()).filter((c) => inTypeScope(c.typeScope, typeCode))
+  }
+
+  async defaultAdditionalClauseIds(typeCode: string): Promise<string[]> {
+    const [all, sets] = await Promise.all([
+      this.getPIAdditionalClauses(),
+      this.piGetAdditionalClauseSets()
+    ])
+    const scoped = all.filter((c) => inTypeScope(c.typeScope, typeCode))
+    const ordered: string[] = []
+    for (const set of sets) {
+      if (!set.defaultSelected) continue
+      for (const cid of set.clauseIds || [])
+        if (!ordered.includes(cid) && scoped.some((c) => c.id === cid)) ordered.push(cid)
+    }
+    for (const c of scoped)
+      if (Boolean(c.defaultSelected) && !ordered.includes(c.id)) ordered.push(c.id)
+    return ordered
+  }
+
+  async defaultTextDeductibles(typeCode: string): Promise<PITextDeductible[]> {
+    return (await this.getPITextDeductibles()).filter(
+      (t) => t.defaultIncluded && inTypeScope(t.typeScope, typeCode)
+    )
+  }
+
+  /** A draft of the local API has its own subjectivities only: the standard ones still come */
+  async resetSubjectivitiesFilled(quotationId: string): Promise<void> {
+    if (!this.pool) return
+    await this.pool.execute(
+      'UPDATE quotations SET subjectivities_filled = 0, updated_at = updated_at WHERE id = ?',
+      [quotationId]
+    )
   }
 
   // Every currency a quotation holds besides its premium currency (table, column, key column)
