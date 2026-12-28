@@ -16884,7 +16884,10 @@ export class MySQLAdapter {
   /** Warranties of the default-selected warranty sets offered for the type, in settings order */
   async defaultWarrantyIds(typeCode: string): Promise<string[]> {
     const [sets, all] = await Promise.all([this.getPIWarrantySets(), this.getPIWarranties()])
-    const inScope = new Set(all.filter((w) => inTypeScope(w.typeScope, typeCode)).map((w) => w.id))
+    // Hidden in settings (or an older wording) = never added by itself, as in the editor tabs
+    const inScope = new Set(
+      all.filter((w) => inTypeScope(w.typeScope, typeCode) && !w.isHidden).map((w) => w.id)
+    )
     const ids: string[] = []
     for (const set of sets) {
       if (!set.defaultSelected) continue
@@ -16906,7 +16909,9 @@ export class MySQLAdapter {
   }
 
   async defaultPIClauses(typeCode: string): Promise<PIClause[]> {
-    return (await this.getPIClauses()).filter((c) => inTypeScope(c.typeScope, typeCode))
+    return (await this.getPIClauses()).filter(
+      (c) => inTypeScope(c.typeScope, typeCode) && !c.isHidden
+    )
   }
 
   async defaultAdditionalClauseIds(typeCode: string): Promise<string[]> {
@@ -16914,7 +16919,7 @@ export class MySQLAdapter {
       this.getPIAdditionalClauses(),
       this.piGetAdditionalClauseSets()
     ])
-    const scoped = all.filter((c) => inTypeScope(c.typeScope, typeCode))
+    const scoped = all.filter((c) => inTypeScope(c.typeScope, typeCode) && !c.isHidden)
     const ordered: string[] = []
     for (const set of sets) {
       if (!set.defaultSelected) continue
