@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, dirname, join, normalize } from 'path'
 import { PDFDocument } from 'pdf-lib'
-import { PDF_FOLDER, findYearFolder, writeIntoFolder } from '../policyFolder'
+import { PDF_FOLDER, writeIntoFolder } from '../policyFolder'
 import { appendTcToPdf, countPdfPages, removeTempFiles } from './DocxToPdfService'
 import { safeFileName } from '../../shared/signedScan'
 import type { ScanFile } from '../../shared/signedScan'
@@ -51,8 +51,8 @@ export function holdsPolicyNumber(dir: string, number: string): boolean {
 
 /**
  * The folder of a policy made outside the app, from the vessel's folder (`base`): the one that
- * already holds a file of this policy number (its Word file), else the year folder a policy
- * created in the app would get (`byYear`). A year folder chosen by the user is kept. The files go to its
+ * already holds a file of this policy number (its Word file), else the folder of its year
+ * (`byYear`), also when another policy is in it: the office keeps those of a year together. A year folder chosen by the user is kept. The files go to its
  * PDF folder, as the office does.
  */
 export function resolveSignedFolder(
@@ -82,7 +82,8 @@ export function resolveSignedFolder(
     )
     if (own) return inPdf(own, dir)
   }
-  return { ...inPdf(findYearFolder(dir, year).folder, dir), byYear: true }
+  if (!existsSync(dir)) throw new Error(`The folder ${dir} was not found`)
+  return { ...inPdf(join(dir, String(year)), dir), byYear: true }
 }
 
 export async function pdfPageCount(data: Buffer): Promise<number> {
