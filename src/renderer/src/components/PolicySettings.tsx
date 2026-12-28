@@ -26,11 +26,16 @@ import {
   ScanLine
 } from 'lucide-react'
 import SignedScanSettingsTab from './SignedScanSettings'
+import PolicyDesignSettings from './PolicyDesignSettings'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import RichTextEditor from './RichTextEditor'
-import { SECTION_LABELS, getDefaultSectionOrder } from './quotationSettingsConstants'
+import {
+  SECTION_LABELS,
+  addMissingSections,
+  getDefaultPolicySectionOrder
+} from './quotationSettingsConstants'
 import { BC_DEFAULTS } from '../services/policyExportDefaults'
 import { sanitizeHtml } from '../utils/sanitize'
 import { ok, isIpcError } from '../utils/ipc'
@@ -47,6 +52,7 @@ import {
   policyNumberCode,
   policyNumberCodeError
 } from '../../../shared/policyNumber'
+import { POLICY_INTRO_DEFAULTS, policyIntro } from '../../../shared/policyDesign'
 import { formatDate } from '../utils/dateUtils'
 
 // ── Loaders shared by a tab's mount effect and its reload-after-save handlers ──
@@ -148,7 +154,7 @@ async function savePolicyExportSettings(patch: Record<string, unknown>): Promise
 type PolicySettingsCategory = 'general' | 'documents' | 'signing' | 'pi' | 'fdd' | 'hull' | 'war'
 
 type PolicySettingsTab =
-  | 'fontSize'
+  | 'design'
   | 'timezones'
   | 'baseCurrency'
   | 'footerText'
@@ -199,7 +205,7 @@ const CATEGORY_TABS: Record<
   // General was 16 tabs: split into layout, the wordings printed on documents, and
   // signing / money
   general: [
-    { id: 'fontSize', label: 'Font Size', icon: <Type size={15} /> },
+    { id: 'design', label: 'Document Design', icon: <Type size={15} /> },
     { id: 'timezones', label: 'Timezones', icon: <Globe size={15} /> },
     { id: 'headerTitles', label: 'Header Titles', icon: <BookOpen size={15} /> },
     { id: 'footerText', label: 'Footer Text', icon: <FileText size={15} /> },
@@ -249,7 +255,7 @@ const CATEGORY_TABS: Record<
 
 export default function PolicySettings(): React.JSX.Element {
   const [activeCategory, setActiveCategory] = useState<PolicySettingsCategory>('general')
-  const [activeTab, setActiveTab] = useState<PolicySettingsTab>('fontSize')
+  const [activeTab, setActiveTab] = useState<PolicySettingsTab>('design')
   const { showSuccess, showError } = useToast()
   const { theme } = useTheme()
   const { hasPermission } = useAuth()
@@ -349,7 +355,13 @@ export default function PolicySettings(): React.JSX.Element {
         </div>
       )}
       <fieldset disabled={!canSettings} style={{ border: 'none', padding: 0, margin: 0 }}>
-        {activeTab === 'fontSize' && <FontSizeTab showSuccess={showSuccess} />}
+        {activeTab === 'design' && (
+          <PolicyDesignSettings
+            saveSettings={savePolicyExportSettings}
+            showSuccess={showSuccess}
+            showError={showError}
+          />
+        )}
         {activeTab === 'timezones' && <TimezonesTab showSuccess={showSuccess} />}
         {activeTab === 'baseCurrency' && <BaseCurrencyTab showSuccess={showSuccess} />}
         {activeTab === 'policyNumbers' && <PolicyNumbersTab showSuccess={showSuccess} />}
@@ -407,7 +419,7 @@ export default function PolicySettings(): React.JSX.Element {
           <RichTextSettingTab
             settingKey="policy_text_P_premiumIntro"
             label="P&I Premium Intro"
-            description="The premium introduction text for P&I policy documents. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
+            description="The premium text of P&I policies paid in 2 or more instalments, instead of the one in Document texts. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
             showSuccess={showSuccess}
           />
         )}
@@ -431,7 +443,7 @@ export default function PolicySettings(): React.JSX.Element {
           <RichTextSettingTab
             settingKey="policy_text_F_premiumIntro"
             label="FD&D Premium Intro"
-            description="The premium introduction text for FD&D policy documents. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
+            description="The premium text of FD&D policies paid in 2 or more instalments, instead of the one in Document texts. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
             showSuccess={showSuccess}
           />
         )}
@@ -463,7 +475,7 @@ export default function PolicySettings(): React.JSX.Element {
           <RichTextSettingTab
             settingKey="policy_text_H_premiumIntro"
             label="Hull Premium Intro"
-            description="The premium introduction text for Hull policy documents. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
+            description="The premium text of Hull policies paid in 2 or more instalments, instead of the one in Document texts. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
             showSuccess={showSuccess}
           />
         )}
@@ -495,70 +507,11 @@ export default function PolicySettings(): React.JSX.Element {
           <RichTextSettingTab
             settingKey="policy_text_W_premiumIntro"
             label="War Premium Intro"
-            description="The premium introduction text for War Risk policy documents. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
+            description="The premium text of War Risk policies paid in 2 or more instalments, instead of the one in Document texts. Use placeholders: {currency}, {amount}, {instalments}, {time}, {timezone}."
             showSuccess={showSuccess}
           />
         )}
       </fieldset>
-    </div>
-  )
-}
-
-// ==================== Font Size Tab ====================
-function FontSizeTab({ showSuccess }: { showSuccess: (msg: string) => void }): React.JSX.Element {
-  const [fontSize, setFontSize] = useState(10)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    ;(async () => {
-      try {
-        const raw = await window.api.getSetting('policy_font_size')
-        if (raw) setFontSize(parseInt(raw, 10) || 10)
-      } catch {
-        /* default */
-      } finally {
-        setLoading(false)
-      }
-    })()
-  }, [])
-
-  const handleChange = async (pt: number): Promise<void> => {
-    setFontSize(pt)
-    ok(await window.api.setSetting('policy_font_size', String(pt)))
-    showSuccess(`Font size set to ${pt}pt`)
-  }
-
-  if (loading) return <p style={{ color: 'var(--text-secondary)' }}>Loading...</p>
-
-  return (
-    <div>
-      <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '8px' }}>Export Font Size</h4>
-      <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
-        Font size for policy, debit advice, and credit advice documents (in points).
-      </p>
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {[8, 9, 10, 11, 12].map((pt) => (
-          <button
-            key={pt}
-            onClick={() => handleChange(pt)}
-            style={{
-              padding: '6px 16px',
-              borderRadius: '8px',
-              fontSize: '0.84rem',
-              fontWeight: 600,
-              border:
-                fontSize === pt
-                  ? '2px solid var(--accent-primary)'
-                  : '1px solid var(--input-border)',
-              background: fontSize === pt ? 'rgba(var(--accent-primary-rgb), 0.1)' : 'transparent',
-              color: fontSize === pt ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              cursor: 'pointer'
-            }}
-          >
-            {pt}pt
-          </button>
-        ))}
-      </div>
     </div>
   )
 }
@@ -1294,20 +1247,18 @@ function PremiumIntroTab({
 }: {
   showSuccess: (msg: string) => void
 }): React.JSX.Element {
-  const [premiumIntroText, setPremiumIntroText] = useState(
-    'Premium {currency} {amount} shall be payable in {instalments} Instalments on the following dates, at {time} {timezone}, time being of the essence:'
-  )
+  const [premiumIntroText, setPremiumIntroText] = useState(POLICY_INTRO_DEFAULTS.premiumIntroText)
   const [premiumIntroSingleText, setPremiumIntroSingleText] = useState(
-    'Premium of {currency} {amount} shall be payable on {date} as per attached debit advice, at {time} {timezone}, time being of the essence.'
+    POLICY_INTRO_DEFAULTS.premiumIntroSingleText
   )
-  const [daIntroText, setDaIntroText] = useState(
-    'Premium {currency} {amount} shall be payable in {instalments} Instalments on the following dates, at {time} {timezone}, time being of the essence:'
-  )
+  const [daIntroText, setDaIntroText] = useState(POLICY_INTRO_DEFAULTS.debitAdviceIntroText)
   const [daIntroSingleText, setDaIntroSingleText] = useState(
-    'Premium of {currency} {amount} shall be payable on {date} as per attached debit advice, at {time} {timezone}, time being of the essence.'
+    POLICY_INTRO_DEFAULTS.debitAdviceIntroSingleText
   )
-  const [caCommText, setCaCommText] = useState('Commission payable in {instalments} instalments:')
-  const [caCommSingleText, setCaCommSingleText] = useState('Commission payable on {date}.')
+  const [caCommText, setCaCommText] = useState(POLICY_INTRO_DEFAULTS.creditAdviceCommissionText)
+  const [caCommSingleText, setCaCommSingleText] = useState(
+    POLICY_INTRO_DEFAULTS.creditAdviceCommissionSingleText
+  )
   const [outstandingText, setOutstandingText] = useState(
     'All outstanding premium to be settled prior inception'
   )
@@ -1323,15 +1274,12 @@ function PremiumIntroTab({
         const raw = await window.api.getSetting('policyExportSettings')
         if (raw) {
           const parsed = JSON.parse(raw)
-          if (parsed.premiumIntroText) setPremiumIntroText(parsed.premiumIntroText)
-          if (parsed.premiumIntroSingleText)
-            setPremiumIntroSingleText(parsed.premiumIntroSingleText)
-          if (parsed.debitAdviceIntroText) setDaIntroText(parsed.debitAdviceIntroText)
-          if (parsed.debitAdviceIntroSingleText)
-            setDaIntroSingleText(parsed.debitAdviceIntroSingleText)
-          if (parsed.creditAdviceCommissionText) setCaCommText(parsed.creditAdviceCommissionText)
-          if (parsed.creditAdviceCommissionSingleText)
-            setCaCommSingleText(parsed.creditAdviceCommissionSingleText)
+          setPremiumIntroText(policyIntro(parsed, 'premiumIntroText'))
+          setPremiumIntroSingleText(policyIntro(parsed, 'premiumIntroSingleText'))
+          setDaIntroText(policyIntro(parsed, 'debitAdviceIntroText'))
+          setDaIntroSingleText(policyIntro(parsed, 'debitAdviceIntroSingleText'))
+          setCaCommText(policyIntro(parsed, 'creditAdviceCommissionText'))
+          setCaCommSingleText(policyIntro(parsed, 'creditAdviceCommissionSingleText'))
           if (parsed.outstandingPremiumDefaultText)
             setOutstandingText(parsed.outstandingPremiumDefaultText)
           if (parsed.fullPremiumLossDefaultText)
@@ -3591,14 +3539,13 @@ function PolicySectionOrderTab({
             saved = null
           }
         }
-        const def = getDefaultSectionOrder(tc)
-        // Start from saved (filtered to valid keys), then append any missing default keys
+        const def = getDefaultPolicySectionOrder(tc)
+        // Start from saved (filtered to valid keys), then add any missing default keys where they belong
         const base =
           Array.isArray(saved) && saved.length > 0 ? saved.filter((k) => def.includes(k)) : [...def]
-        for (const k of def) if (!base.includes(k)) base.push(k)
-        setOrder(base)
+        setOrder(addMissingSections(base, def))
       } catch {
-        if (alive) setOrder(getDefaultSectionOrder(tc))
+        if (alive) setOrder(getDefaultPolicySectionOrder(tc))
       } finally {
         if (alive) setLoading(false)
       }
@@ -3621,7 +3568,7 @@ function PolicySectionOrderTab({
     }
   }
 
-  const reset = (): void => setOrder(getDefaultSectionOrder(typeCode))
+  const reset = (): void => setOrder(getDefaultPolicySectionOrder(typeCode))
 
   return (
     <div>

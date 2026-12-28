@@ -26,6 +26,22 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
+    update: 'document-design',
+    date: '2026-12-28',
+    items: [
+      {
+        tag: 'New',
+        text: 'Policies, Debit Advices and Credit Advices made in the app now look like the ones we type in Word.'
+      },
+      {
+        tag: 'New',
+        text: 'Change how they look in Policy Settings, Document Design: text size, margins, spaces, footer, how the vessel is written and more. Preview it on a policy before you save.',
+        featureId: 'policy-settings'
+      }
+    ]
+  },
+  {
+    version: '8.1.0',
     update: 'vessel-from-scan',
     date: '2026-12-28',
     items: [

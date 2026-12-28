@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef } from 'react'
 import { ArrowUpDown } from 'lucide-react'
 import { Modal, useDragSort, DragHandle, moveInArray } from '../ui'
 import { Quotation, QuotationCustomSection } from '../../../../shared/types'
-import { SECTION_LABELS, getDefaultSectionOrder } from '../quotationSettingsConstants'
+import {
+  SECTION_LABELS,
+  addMissingSections,
+  getDefaultPolicySectionOrder,
+  getDefaultSectionOrder
+} from '../quotationSettingsConstants'
 
 export default function SectionOrderModal({
   quotation,
@@ -34,7 +39,10 @@ export default function SectionOrderModal({
   const [loading, setLoading] = useState(true)
 
   const typeCode = quotation.quotationTypeCode || 'P'
-  const typeDefaultOrder = getDefaultSectionOrder(typeCode)
+  const typeDefaultOrder =
+    docLabel === 'policy'
+      ? getDefaultPolicySectionOrder(typeCode)
+      : getDefaultSectionOrder(typeCode)
 
   // The order is loaded once when the modal opens, from the props it opened with
   const openedWith = useRef({ quotation, typeCode, typeDefaultOrder, loadTypeDefaults })
@@ -69,13 +77,11 @@ export default function SectionOrderModal({
       const filtered = baseOrder.filter((k) => !k.startsWith('custom:') || validCustomKeys.has(k))
 
       // Ensure all type-relevant default keys are present
-      for (const dk of typeDefaultOrder) {
-        if (!filtered.includes(dk)) filtered.push(dk)
-      }
+      const complete = addMissingSections(filtered, typeDefaultOrder)
 
       // Remove sections that don't belong to this type
       const typeKeys = new Set(typeDefaultOrder)
-      const finalOrder = filtered.filter((k) => k.startsWith('custom:') || typeKeys.has(k))
+      const finalOrder = complete.filter((k) => k.startsWith('custom:') || typeKeys.has(k))
 
       setOrder(finalOrder)
       setLoading(false)

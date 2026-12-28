@@ -114,6 +114,17 @@ export function getDefaultSectionOrder(typeCode?: string): string[] {
   return [...DEFAULT_SECTION_ORDER]
 }
 
+/** A policy's own default order (the office's): the class after the trading warranty, then the
+ *  period. Quotations keep theirs. */
+export function getDefaultPolicySectionOrder(typeCode?: string): string[] {
+  const order = getDefaultSectionOrder(typeCode)
+  if (typeCode === 'C') return order
+  const rest = order.filter((k) => k !== 'period')
+  const at = rest.indexOf(typeCode === 'W' ? 'warTrading' : 'trading') + 1
+  rest.splice(at, 0, ...(typeCode === 'W' ? ['period'] : ['classification', 'period']))
+  return rest
+}
+
 export const SECTION_LABELS: Record<string, string> = {
   insured: 'Insured',
   vessel: 'Insured Vessel',
@@ -127,6 +138,7 @@ export const SECTION_LABELS: Record<string, string> = {
   warConditions: 'Conditions (War)',
   warTrading: 'Trading Warranty (War)',
   trading: 'Trading Warranty',
+  classification: 'Classification',
   warranties: 'Warranties',
   deductibles: 'Deductibles',
   exclusions: 'Exclusions',

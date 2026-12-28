@@ -77,7 +77,7 @@ interface PolicySetupWizardProps {
   onCancel: () => void
 }
 
-const DEFAULT_TIMEZONE_OPTIONS = ['Lebanon Standard Time', 'GMT', 'UTC', 'CET', 'EST', 'PST']
+const DEFAULT_TIMEZONE_OPTIONS = ['Lebanon Local Standard Time', 'GMT', 'UTC', 'CET', 'EST', 'PST']
 
 // Step ids stay 0-7 (validation, review links and conversion use them), but 6 steps show:
 // Premium (2) renders inside Period (1), Survey Warranties (7) inside Subjectivities (6)
@@ -311,7 +311,7 @@ const INITIAL_DATA: WizardData = {
   inceptionTime: '12:00',
   expiryDate: '',
   expiryTime: '12:00',
-  timezone: 'Lebanon Standard Time',
+  timezone: DEFAULT_TIMEZONE_OPTIONS[0],
   totalPremium: 0,
   vesselPremiums: {},
   instalmentDates: [],

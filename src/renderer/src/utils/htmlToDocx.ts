@@ -65,6 +65,10 @@ export function parseHtmlToParagraphs(
     spacingAfter?: number
     indentOffset?: number
     collapseEmpty?: boolean
+    /** One size and font for the whole text, whatever was set on parts of it in the editor */
+    uniform?: boolean
+    /** Lets the paragraphs run past both margins by this much (twips) */
+    overhang?: number
   }
 ): Paragraph[] {
   if (!html || html.trim() === '') return []
@@ -134,12 +138,12 @@ export function parseHtmlToParagraphs(
 
         // Parse inline font-size from style attribute
         const elFontSize = el.style?.fontSize
-        if (elFontSize) {
+        if (elFontSize && !opts?.uniform) {
           style.fontSize = parseFontSize(elFontSize, inherited.fontSize || size)
         }
         // Parse inline font-family from style attribute
         const elFontFamily = el.style?.fontFamily
-        if (elFontFamily) {
+        if (elFontFamily && !opts?.uniform) {
           style.fontFamily = elFontFamily.replace(/['"]/g, '').split(',')[0].trim()
         }
 
@@ -191,7 +195,9 @@ export function parseHtmlToParagraphs(
         ? { indent: { left: 140 + indentOffset, hanging: 140 } }
         : indentOffset
           ? { indent: { left: indentOffset } }
-          : {}),
+          : opts?.overhang
+            ? { indent: { left: -opts.overhang, right: -opts.overhang } }
+            : {}),
       children
     })
   }
