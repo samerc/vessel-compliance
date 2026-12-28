@@ -2407,16 +2407,19 @@ async function polPack(
     )
   }
   let changed = !!look
+  // Where the document itself ends: a T&C of the wording editor follows it as a section of its own
+  const ownEnd = xml.indexOf('<w:sectPr')
   // The gap under a section is the design's: its last paragraph adds none
   if (look && !DESIGN.blankLines)
     paras.forEach((m, i) => {
+      if (m.index! >= ownEnd) return
       if (xml.startsWith('</w:tc>', m.index! + m[0].length)) out[i] = zero(out[i], 'after')
     })
   paras.forEach((m, i) => {
     if (!isBlankLine(m[0])) return
     changed = true
     out[i] = zero(out[i], 'after')
-    if (look && !DESIGN.blankLines) {
+    if (look && !DESIGN.blankLines && m.index! < ownEnd) {
       // A gap of the design's height instead of an empty line
       const pt = look === 'advice' ? DESIGN.adviceSectionGap : DESIGN.sectionGap
       const line = Math.max(20, Math.round((inTable(m.index!) ? DESIGN.paragraphGap : pt) * 20))
@@ -2741,6 +2744,9 @@ function polMpBullet(text: string): Paragraph[] {
         uniform: true
       })
     }
+    // One condition of several paragraphs is one item, as the office writes it
+    if (DESIGN.listDashes && !/<(b|strong|i|em|u)\b/i.test(decoded))
+      return polBulletLinesP(polHtmlToLines(decoded))
     const bulletHtml = decoded.replace(/<p\b/gi, '<li').replace(/<\/p>/gi, '</li>')
     return parseHtmlToParagraphs(`<ul>${bulletHtml}</ul>`, {
       size: POL_FONT_SIZE,
@@ -2754,8 +2760,9 @@ function polMpBullet(text: string): Paragraph[] {
   return [polBulletP(decoded)]
 }
 
-function polCenteredP(text: string, bold = false): Paragraph {
+function polCenteredP(text: string, bold = false, keepNext = false): Paragraph {
   return new Paragraph({
+    keepNext,
     alignment: AlignmentType.CENTER,
     spacing: { after: polParaAfter(), line: 240, lineRule: 'auto' as const },
     children: [new TextRun({ text, size: POL_FONT_SIZE, font: 'Arial', color: '000000', bold })]
@@ -5302,7 +5309,7 @@ async function buildPolicyDocx(
       )
     }
     // The heading is printed always; the per-type texts are the notice body only
-    children.push(polCenteredP('IMPORTANT NOTICE', true))
+    children.push(polCenteredP('IMPORTANT NOTICE', true, true))
     let notice = importantNotice.replace(/^(<p>)?IMPORTANT NOTICE(<\/p>)?\n*/i, '')
     if (DESIGN.boldNotice && !/<(b|strong)\b/i.test(notice))
       notice = polIsHtml(notice)
@@ -5318,10 +5325,12 @@ async function buildPolicyDocx(
         color: '000000',
         alignment: AlignmentType.JUSTIFIED,
         spacingAfter: polParaAfter(),
-        uniform: true
+        uniform: true,
+        // The signatures never go to a page of their own
+        keepNext: true
       })
     )
-    children.push(polEmptyP())
+    children.push(polEmptyP(true))
   }
 
   // Resolve cancel/replace text for both body and footer
@@ -5495,6 +5504,7 @@ async function buildPolicyDocx(
       columnWidths: [sigLabelW, sigGapW, sigLabelW],
       rows: [
         new TableRow({
+          cantSplit: true,
           children: [
             new TableCell({
               width: { size: sigLabelW, type: WidthType.DXA },
@@ -5743,6 +5753,19 @@ async function buildPolicyDocx(
     // No signature or footer text — just centered page number
     footerChildren.push(pageNumPara)
   }
+  // Room to sign or stamp above the footer; the signature of the app takes it by itself
+  if (DESIGN.signatureSpace > 0 && !signatureFooterRun)
+    footerChildren.unshift(
+      new Paragraph({
+        spacing: {
+          before: 0,
+          after: 0,
+          line: mmToDxa(DESIGN.signatureSpace),
+          lineRule: 'exact' as const
+        },
+        children: []
+      })
+    )
   const policyFooter = new Footer({ children: footerChildren })
 
   const docSections: ISectionOptions[] = [

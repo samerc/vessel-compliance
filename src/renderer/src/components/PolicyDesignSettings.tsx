@@ -36,7 +36,8 @@ const SPACE_NUMBERS: [NumberKey, string][] = [
   ['sectionGap', 'Between sections, policy (pt)'],
   ['adviceSectionGap', 'Between sections, advices (pt)'],
   ['paragraphGap', 'Between paragraphs (pt)'],
-  ['listGap', 'Between list items (pt)']
+  ['listGap', 'Between list items (pt)'],
+  ['signatureSpace', 'For the signature, bottom of each policy page (mm)']
 ]
 
 const POLICY_TICKS: [BoolKey, string][] = [

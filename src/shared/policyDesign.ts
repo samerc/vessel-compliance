@@ -22,6 +22,8 @@ export interface PolicyDesign {
   blankLines: boolean
   /** Space between two items of a list, in points */
   listGap: number
+  /** Empty space to sign or stamp, above the footer of every policy page, in millimetres */
+  signatureSpace: number
   /** Letterhead and footer */
   ink: 'black' | 'grey'
   /** centred: page number, then the footer text centred; left: footer text left, then the number */
@@ -71,6 +73,7 @@ export const OFFICE_DESIGN: PolicyDesign = {
   paragraphGap: 3,
   blankLines: false,
   listGap: 0,
+  signatureSpace: 6,
   ink: 'black',
   footerStyle: 'centred',
   vesselStyle: 'sentence',
@@ -109,6 +112,7 @@ export const FIRST_DESIGN: PolicyDesign = {
   paragraphGap: 4,
   blankLines: true,
   listGap: 2,
+  signatureSpace: 0,
   ink: 'grey',
   footerStyle: 'left',
   vesselStyle: 'list',
@@ -139,7 +143,8 @@ export const DESIGN_LIMITS = {
   sectionGap: [0, 30],
   adviceSectionGap: [0, 40],
   paragraphGap: [0, 20],
-  listGap: [0, 20]
+  listGap: [0, 20],
+  signatureSpace: [0, 40]
 } as const
 
 const CHOICES: Partial<Record<keyof PolicyDesign, readonly string[]>> = {

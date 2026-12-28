@@ -69,6 +69,8 @@ export function parseHtmlToParagraphs(
     uniform?: boolean
     /** Lets the paragraphs run past both margins by this much (twips) */
     overhang?: number
+    /** On the same page as what follows */
+    keepNext?: boolean
   }
 ): Paragraph[] {
   if (!html || html.trim() === '') return []
@@ -94,6 +96,8 @@ export function parseHtmlToParagraphs(
       .map((line) =>
         line.trim()
           ? new Paragraph({
+              keepNext: opts?.keepNext,
+              keepLines: opts?.keepNext,
               spacing: {
                 after: spacingAfter,
                 ...(defaultLineSpacing
@@ -103,7 +107,12 @@ export function parseHtmlToParagraphs(
               alignment: opts?.alignment,
               children: [new TextRun({ text: line, size, font, color })]
             })
-          : new Paragraph({ spacing: { after: 40 }, children: [] })
+          : new Paragraph({
+              keepNext: opts?.keepNext,
+              keepLines: opts?.keepNext,
+              spacing: { after: 40 },
+              children: []
+            })
       )
   }
 
@@ -185,6 +194,8 @@ export function parseHtmlToParagraphs(
 
     const effectiveLineSpacing = lineSpacingTwips || defaultLineSpacing
     return new Paragraph({
+      keepNext: opts?.keepNext,
+      keepLines: opts?.keepNext,
       spacing: {
         after: spacingAfter,
         ...(effectiveLineSpacing ? { line: effectiveLineSpacing, lineRule: 'auto' as const } : {})
@@ -218,6 +229,8 @@ export function parseHtmlToParagraphs(
           const effectiveLs = defaultLineSpacing
           paragraphs.push(
             new Paragraph({
+              keepNext: opts?.keepNext,
+              keepLines: opts?.keepNext,
               spacing: {
                 after: spacingAfter,
                 ...(effectiveLs ? { line: effectiveLs, lineRule: 'auto' as const } : {})
@@ -237,7 +250,14 @@ export function parseHtmlToParagraphs(
           const segments = extractSegments(el)
           if (segments.length === 0 || segments.every((s) => !s.text.trim())) {
             if (!collapseEmpty)
-              paragraphs.push(new Paragraph({ spacing: { after: 40 }, children: [] }))
+              paragraphs.push(
+                new Paragraph({
+                  keepNext: opts?.keepNext,
+                  keepLines: opts?.keepNext,
+                  spacing: { after: 40 },
+                  children: []
+                })
+              )
           } else {
             // Parse text-align and line-height from style
             const align = parseAlignment(el.style?.textAlign)
@@ -285,6 +305,8 @@ export function parseHtmlToParagraphs(
             )
             paragraphs.push(
               new Paragraph({
+                keepNext: opts?.keepNext,
+                keepLines: opts?.keepNext,
                 spacing: { before: 120, after: spacingAfter },
                 alignment: align || opts?.alignment,
                 ...(indentOffset ? { indent: { left: indentOffset } } : {}),
@@ -294,7 +316,14 @@ export function parseHtmlToParagraphs(
           }
         } else if (tag === 'br') {
           if (!collapseEmpty)
-            paragraphs.push(new Paragraph({ spacing: { after: 40 }, children: [] }))
+            paragraphs.push(
+              new Paragraph({
+                keepNext: opts?.keepNext,
+                keepLines: opts?.keepNext,
+                spacing: { after: 40 },
+                children: []
+              })
+            )
         } else {
           // Recurse for other wrapper elements
           processNode(el)
@@ -306,7 +335,14 @@ export function parseHtmlToParagraphs(
   processNode(doc.body)
   return paragraphs.length > 0
     ? paragraphs
-    : [new Paragraph({ spacing: { after: 40 }, children: [] })]
+    : [
+        new Paragraph({
+          keepNext: opts?.keepNext,
+          keepLines: opts?.keepNext,
+          spacing: { after: 40 },
+          children: []
+        })
+      ]
 }
 
 /**
