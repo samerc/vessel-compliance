@@ -19,6 +19,7 @@ import type { VesselRecord } from '../utils/scanVessel'
 import { askVesselFolder } from '../utils/vesselFolder'
 import AssuredCards from './AssuredCards'
 import { VesselParticularsFields } from './VesselParticulars'
+import ScanUnclear from './ScanUnclear'
 import { Modal } from './ui'
 
 /**
@@ -30,6 +31,7 @@ export default function ScanVesselDetails({
   fill,
   assureds: found,
   assuredLists,
+  unclear,
   onSeePage,
   onSaved,
   onClose
@@ -38,6 +40,8 @@ export default function ScanVesselDetails({
   fill: Partial<VesselParticulars>
   assureds: AssuredDraft[]
   assuredLists: AssuredLists | null
+  /** Of the assureds: printed, but not read clearly */
+  unclear: string[]
   onSeePage: () => void
   /** Something was saved (also when an assured is still to do) */
   onSaved: () => void
@@ -157,6 +161,7 @@ export default function ScanVesselDetails({
         The vessel has none of these in the app, and the scan shows them. Check them before you add
         them.
       </p>
+      <ScanUnclear notes={unclear} />
       {!added && only.length > 0 && (
         <fieldset disabled={saving} className="plain-fieldset">
           <div className="form-grid">

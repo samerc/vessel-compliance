@@ -7,6 +7,8 @@ import type {
   ApiRequestItem,
   ApiRequestRow,
   VesselFolderKind,
+  VesselFolderIdeas,
+  VesselFolderQuestion,
   VesselFolders,
   AnalyticsFilters,
   AssuredRole,
@@ -151,6 +153,14 @@ import {
   yearsToAsk
 } from './documentsFolder'
 import {
+  clientFolders,
+  commonRoot,
+  findVesselFolders,
+  isVesselFolderName,
+  relatedClientFolders,
+  vesselFolderAbove
+} from './vesselFolders'
+import {
   assertPagesCovered,
   buildParts,
   listScans,
@@ -169,6 +179,7 @@ import {
   signedScanFields,
   parseSignedScanSettings,
   signedScanFileName,
+  vesselFolderName,
   orderTcs,
   tcTypeTitle,
   typesForCover
@@ -641,9 +652,8 @@ async function documentsPlace(
 async function shareVesselFolder(vesselId: string, documentsFolder: string): Promise<void> {
   const base = vesselFolderOf(documentsFolder)
   if (!base) return
-  const plain = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
   const { name, policies } = await db.getVesselFolders(vesselId)
-  if (!policies && plain(basename(base)) === plain(name))
+  if (!policies && isVesselFolderName(basename(base), name))
     await db.setVesselPolicyFolder(vesselId, canonicalizeFilePath(base))
 }
 
@@ -7041,6 +7051,50 @@ app.whenReady().then(() => {
     const err = await shell.openPath(folder)
     if (err) throw new Error(err)
   })
+  // A vessel without a folder yet: the one with its name, else its client's folder to make it in
+  safeHandle(
+    'vessel:folderIdeas',
+    async (event, q: VesselFolderQuestion): Promise<VesselFolderIdeas> => {
+      requireSession(event)
+      const name = String(q?.name || '').trim()
+      const local = (p: string): string => normalize(resolveFilePath(p))
+      const [uses, related] = await Promise.all([
+        db.getVesselFolderUses(),
+        db.getRelatedVesselIds(
+          q?.vesselId || null,
+          Array.isArray(q?.entityIds) ? q.entityIds.map(String) : [],
+          q?.fleetId || null
+        )
+      ])
+      const clients = clientFolders(uses)
+      const all = [...new Set([...clients.values()].map(local))]
+      const root = commonRoot(all)
+      const matches = await findVesselFolders(name, all, root)
+      return {
+        matches: matches.slice(0, 5),
+        // One relation too many (a bank, a large manager) would list half the clients
+        createIn: relatedClientFolders(clients, related, local).slice(0, 2),
+        folderName: vesselFolderName(name)
+      }
+    }
+  )
+  safeHandle('vessel:createFolder', async (event, parent: string, name: string) => {
+    await requirePermission(event, 'policies:manage', 'documents:upload', 'vessels:create')
+    const folderName = vesselFolderName(String(name || ''))
+    if (!folderName) throw new Error('The vessel has no name yet')
+    if (typeof parent !== 'string' || !parent.trim()) throw new Error('Choose a folder')
+    const dir = normalize(resolveFilePath(parent.trim()))
+    if (!existsSync(dir)) throw new Error(`The folder ${dir} was not found`)
+    // The vessel's own folder was picked, or it is there already
+    if (isVesselFolderName(basename(dir), name)) return dir
+    const there = readdirSync(dir, { withFileTypes: true }).find(
+      (e) => e.isDirectory() && isVesselFolderName(e.name, name)
+    )
+    if (there) return join(dir, there.name)
+    const folder = join(dir, folderName)
+    mkdirSync(folder)
+    return folder
+  })
   const folderYear = (year: unknown): number =>
     Number.isInteger(year) && Number(year) >= 1950 && Number(year) <= 2100
       ? Number(year)
@@ -10720,14 +10774,9 @@ app.whenReady().then(() => {
   }
   // The vessel's own folder above its documents (...\\Vessel\\2026\\Documents)
   const vesselFolderFrom = (dirs: (string | null)[], vesselName: string): string | null => {
-    const plain = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
     for (const d of dirs) {
-      if (!d) continue
-      for (let dir = normalize(resolveFilePath(d)); dirname(dir) !== dir; dir = dirname(dir))
-        if (plain(basename(dir)) === plain(vesselName)) {
-          if (existsSync(dir)) return dir
-          break
-        }
+      const dir = d && vesselFolderAbove(resolveFilePath(d), vesselName)
+      if (dir && existsSync(dir)) return dir
     }
     return null
   }

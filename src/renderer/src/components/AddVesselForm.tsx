@@ -185,7 +185,11 @@ export default function AddVesselForm({
       const name = data.name.trim()
       let folder: string | null = null
       if (assureds.some((d) => d.papers.some((p) => !p.error))) {
-        folder = await askVesselFolder({ name })
+        folder = await askVesselFolder({
+          name,
+          entityIds: assureds.flatMap((d) => (d.entityId ? [d.entityId] : [])),
+          fleetId: fleet?.id
+        })
         if (!folder) return
       }
       const scan = await OfacService.checkNewRecord(name)

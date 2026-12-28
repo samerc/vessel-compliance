@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer as electronIpc, webUtils } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import { isSaveActivity, throwsOnError } from './ipcErrorPolicy'
 import type { Api } from './index.d'
+import type { VesselFolderQuestion } from '../shared/types'
 
 // Thin wrapper over Electron's ipcRenderer: a failed MUTATION ({ error: true, message } from
 // safeHandle) rejects instead of resolving, so callers never report a failed save as success.
@@ -77,6 +78,9 @@ const api: Api = {
     ipcRenderer.invoke('settingsItems:setHidden', kind, id, hidden),
   docFilingStage: (name: string, data: Uint8Array) =>
     ipcRenderer.invoke('docFiling:stage', name, data),
+  getVesselFolderIdeas: (q: VesselFolderQuestion) => ipcRenderer.invoke('vessel:folderIdeas', q),
+  createVesselFolder: (parent: string, name: string) =>
+    ipcRenderer.invoke('vessel:createFolder', parent, name),
   getVesselFolders: (vesselId: string) => ipcRenderer.invoke('vessel:getFolders', vesselId),
   setVesselFolder: (vesselId: string, kind: string, folder: string) =>
     ipcRenderer.invoke('vessel:setFolder', vesselId, kind, folder),

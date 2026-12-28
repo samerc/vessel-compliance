@@ -22,6 +22,8 @@ import {
   PaperCandidate,
   DocFilingResult,
   DocFilingPlace,
+  VesselFolderIdeas,
+  VesselFolderQuestion,
   DocFilingVesselInfo,
   VesselFolderKind,
   VesselFolders,
@@ -315,6 +317,9 @@ export interface Api {
   /** Guesses each file's document type (and its vessel when `vesselId` is null) */
   docFilingAnalyze: (vesselId: string | null, paths: string[]) => Promise<DocFilingAnalysis>
   /** The documents and policy folders remembered for a vessel */
+  getVesselFolderIdeas: (q: VesselFolderQuestion) => Promise<VesselFolderIdeas>
+  /** Makes the vessel's folder in its client's one (or finds it there); returns its path */
+  createVesselFolder: (parent: string, name: string) => Promise<string>
   getVesselFolders: (vesselId: string) => Promise<VesselFolders>
   setVesselFolder: (vesselId: string, kind: VesselFolderKind, folder: string) => Promise<void>
   openVesselFolder: (vesselId: string, kind: VesselFolderKind) => Promise<void>

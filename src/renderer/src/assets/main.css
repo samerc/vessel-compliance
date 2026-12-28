@@ -2627,6 +2627,12 @@ fieldset {
   align-items: center;
   gap: 8px;
 }
+.scan-folder-ask button {
+  overflow-wrap: anywhere;
+}
+.scan-folder-ask svg {
+  flex-shrink: 0;
+}
 .scan-end {
   display: flex;
   gap: 8px;

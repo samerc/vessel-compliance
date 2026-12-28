@@ -32,6 +32,7 @@ import AddVesselForm from './AddVesselForm'
 import { alertDialog } from './DialogHost'
 import { PageViewer } from './PdfPages'
 import { ScanPicker } from './ScanPicker'
+import ScanUnclear from './ScanUnclear'
 // It also sets the PDF reader's worker
 import SignedScanModal from './SignedScanModal'
 import { Combobox, Field, Modal } from './ui'
@@ -307,6 +308,7 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
             </span>
             {seePage}
           </div>
+          {hasPermission('assureds:manage') && <ScanUnclear notes={read.found.unclear} />}
           <AddVesselForm
             fleets={fleets}
             onFleetCreated={(f) => setFleets((l) => [...l, f])}

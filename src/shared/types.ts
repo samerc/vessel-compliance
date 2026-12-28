@@ -3385,6 +3385,24 @@ export interface DocFilingPlace {
   choice: { note: string; options: { label: string; folder: string }[] } | null
 }
 
+/** A vessel without a folder yet; without an id = one being added */
+export interface VesselFolderQuestion {
+  vesselId?: string
+  name: string
+  entityIds?: string[]
+  fleetId?: string
+}
+
+/** Where that folder may be, or be made */
+export interface VesselFolderIdeas {
+  /** Folders with the vessel's name */
+  matches: string[]
+  /** Folders of its client: other vessels of its assureds or fleet are there */
+  createIn: string[]
+  /** What a new folder is called */
+  folderName: string
+}
+
 /** What the filing window needs about a vessel */
 export interface DocFilingVesselInfo extends DocFilingPlace {
   /** No folder chosen yet: where its documents already are, else its policy folder */

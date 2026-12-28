@@ -3,6 +3,7 @@ import type { ScanPageReading } from '../../../shared/scanReading'
 import type { ScannedAssured, ScannedVessel } from '../../../shared/scanVessel'
 import type { ParticularsLists, VesselParticulars } from '../../../shared/vesselParticulars'
 import { sameRole } from '../../../shared/assuredAddress'
+import { sameCompany } from '../../../shared/scanPolicies'
 import { asArray } from './ipc'
 import { matchFlag, matchType, norm } from './parseVesselText'
 import {
@@ -122,6 +123,7 @@ export interface VesselRecord {
   vessel: Vessel
   now: VesselParticulars
   hasAssureds: boolean
+  assuredNames: string[]
   lists: ParticularsLists
 }
 
@@ -143,6 +145,7 @@ export async function loadVesselRecord(vesselId: string): Promise<VesselRecord |
     vessel,
     lists,
     hasAssureds: assureds.length > 0,
+    assuredNames: assureds.map((a) => a.entityName || ''),
     now: {
       name: vessel.name,
       imoNumber: vessel.imoNumber || '',
@@ -158,6 +161,18 @@ export async function loadVesselRecord(vesselId: string): Promise<VesselRecord |
     }
   }
 }
+
+/** Assureds on the scan that the vessel does not have: said only, an older policy may name a
+ *  former owner */
+export const assuredsNotOn = (record: VesselRecord, scan: ScannedVessel): ScannedAssured[] =>
+  record.hasAssureds
+    ? scan.assureds.filter((a) => {
+        const names = [a.name, splitPlace(a.name, record.lists.flags).name]
+        return !record.assuredNames.some((n) =>
+          names.some((x) => letters(x) === letters(n) || sameCompany(x, n))
+        )
+      })
+    : []
 
 export const PARTICULAR_LABELS: Record<keyof VesselParticulars, string> = {
   name: 'Name',

@@ -33,6 +33,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
         tag: 'New',
         text: 'Add a vessel from a signed policy: choose From scan on the Vessels page and the app fills the vessel, its class and its assureds from the scan, then files the policy. On a vessel already in the app, it offers to add the details that are missing.',
         featureId: 'signed-scan'
+      },
+      {
+        tag: 'New',
+        text: 'A vessel without a folder: the app finds the folder with its name, or offers to create one next to the other vessels of the same assureds or fleet.'
       }
     ]
   },

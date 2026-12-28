@@ -27,6 +27,8 @@ export interface ScannedVessel {
   /** "Bulgarian Register of Shipping (BRS)" */
   classText: string
   assureds: ScannedAssured[]
+  /** What is printed of the assureds but was not read twice the same, in words for the user */
+  unclear: string[]
 }
 
 const flat = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -211,6 +213,20 @@ export function readScannedVessel(pages: ScanPageReading[]): ScannedVessel {
     ]
   })
 
+  const printed = Math.max(0, ...blocks.map((b) => b.length))
+  const unclear = [
+    ...(printed > assureds.length
+      ? [
+          `The policy shows ${printed} ${printed === 1 ? 'assured' : 'assureds'}, ${assureds.length || 'none'} could be read clearly.`
+        ]
+      : []),
+    ...assureds
+      .filter(
+        (a) => !a.address && blocks.flat().some((x) => plain(x.name) === plain(a.name) && x.address)
+      )
+      .map((a) => `The address of ${a.name} could not be read clearly.`)
+  ]
+
   return {
     name: sameText([...lines.map(nameOnLine), ...onCard(/NAME\s+OF\s+SHIP/).map(upper)]) || '',
     imo,
@@ -249,6 +265,7 @@ export function readScannedVessel(pages: ScanPageReading[]): ScannedVessel {
       classes[0] ||
       onLine(/\bCLASS\s+([A-Z]{2,8})\b/).find((x): x is string => !!x) ||
       '',
-    assureds
+    assureds,
+    unclear
   }
 }

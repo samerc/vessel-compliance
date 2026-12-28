@@ -54,9 +54,10 @@ import { confirmDialog } from './DialogHost'
 import { PageViewer, PdfPage } from './PdfPages'
 import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
+import VesselFolderAsk from './VesselFolderAsk'
 import YearFolderChoice from './YearFolderChoice'
 import AcceptQuotation, { type AcceptedQuotation } from './AcceptQuotation'
-import { DateInput, EmptyState, Field, Modal, MoneyInput } from './ui'
+import { DateInput, Field, Modal, MoneyInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
 import { formDate, formProblem, newPolicyOf, suggestPolicy } from '../utils/scanPolicyForm'
 import type { PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
@@ -65,6 +66,7 @@ import { readScannedVessel } from '../../../shared/scanVessel'
 import {
   PARTICULAR_LABELS,
   assuredDraftsOf,
+  assuredsNotOn,
   compareWithScan,
   lacksDetails,
   loadVesselRecord,
@@ -613,6 +615,8 @@ export default function SignedScanModal({
     !!vesselRecord &&
     !vesselRecord.hasAssureds &&
     hasPermission('assureds:manage')
+  const notOnVessel =
+    ofThisVessel && vesselRecord && scanned ? assuredsNotOn(vesselRecord, scanned) : []
   const toAdd = [
     ...(hasPermission('vessels:edit')
       ? Object.keys(compared.fill).map((k) =>
@@ -1261,32 +1265,12 @@ export default function SignedScanModal({
   else if (base && !base.folder)
     // Asked once per vessel, before anything else; the scan is read meanwhile
     body = (
-      <EmptyState
-        icon={<FolderOpen size={40} />}
-        title={`Where are the policies of ${vessel.name} kept?`}
-        text={
-          base.folderError ||
-          'The app makes the year folder in it and puts the signed files there. It asks once per vessel.'
-        }
-        action={
-          <div className="scan-folder-ask">
-            {base.suggestedFolder && (
-              <button
-                className="btn-primary"
-                onClick={() => void setPolicyFolder(base.suggestedFolder as string)}
-              >
-                <FolderOpen size={16} /> Use {base.suggestedFolder}
-              </button>
-            )}
-            <button
-              className={base.suggestedFolder ? 'btn-secondary' : 'btn-primary'}
-              onClick={() => void choosePolicyFolder()}
-            >
-              <FolderOpen size={16} />{' '}
-              {base.suggestedFolder ? 'Choose another folder' : 'Choose folder'}
-            </button>
-          </div>
-        }
+      <VesselFolderAsk
+        vessel={{ id: vesselId, name: vessel.name }}
+        suggested={base.suggestedFolder}
+        error={base.folderError}
+        onChoose={() => void choosePolicyFolder()}
+        onUse={setPolicyFolder}
       />
     )
   else if (doc && base)
@@ -1327,6 +1311,13 @@ export default function SignedScanModal({
           <p key={d.label} className="scan-differs">
             <TriangleAlert size={14} /> {d.label}: the scan says {d.scan}, the vessel&apos;s record
             says {d.now}. The record is not changed.
+          </p>
+        ))}
+        {notOnVessel.map((a) => (
+          <p key={`${a.name}|${a.role}`} className="scan-differs">
+            <TriangleAlert size={14} /> {a.name}
+            {a.role && ` (${a.role})`} is an assured on the scan, not on the vessel. Add it on the
+            Assured tab if it is right.
           </p>
         ))}
         {views.map((v) => {
@@ -1565,6 +1556,7 @@ export default function SignedScanModal({
               : []
           }
           assuredLists={canAddAssureds ? assuredLists : null}
+          unclear={canAddAssureds ? scanned?.unclear || [] : []}
           onSeePage={() => setZoomed(vesselPageOf(readings || []))}
           onSaved={() => (savedDetails.current = true)}
           onClose={() => {

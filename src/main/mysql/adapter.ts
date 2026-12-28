@@ -1,4 +1,5 @@
 import type { Cover } from '../documentsFolder'
+import type { FolderUse } from '../vesselFolders'
 import {
   assertDocumentDate,
   isValidImo,
@@ -7942,6 +7943,44 @@ export class MySQLAdapter {
     const candidates = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([dir]) => dir)
     if (v?.policy_folder) candidates.push(String(v.policy_folder))
     return { folder: v?.documents_folder || null, candidates }
+  }
+
+  /** The folders the vessels' files are in, as stored (vesselFolders.ts) */
+  async getVesselFolderUses(): Promise<FolderUse[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT v.id, v.name, v.policy_folder, v.documents_folder, d.file_path
+         FROM vessels v
+         LEFT JOIN vessel_documents d ON d.vessel_id = v.id AND d.file_path <> ''`
+    )
+    const uses = new Map<string, FolderUse>()
+    for (const r of rows)
+      for (const dir of [
+        r.policy_folder,
+        r.documents_folder,
+        String(r.file_path || '').replace(/[\\/][^\\/]*$/, '')
+      ])
+        if (dir) uses.set(`${r.id}|${dir}`, { vesselId: r.id, vesselName: r.name, dir })
+    return [...uses.values()]
+  }
+
+  /** Vessels with the same assureds or in the same fleet, once per relation; the vessel is left out */
+  async getRelatedVesselIds(
+    vesselId: string | null,
+    entityIds: string[],
+    fleetId: string | null
+  ): Promise<string[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT va.vessel_id AS id FROM vessel_assureds va
+        WHERE va.entity_id IN (?)
+           OR va.entity_id IN (SELECT entity_id FROM vessel_assureds WHERE vessel_id = ?)
+       UNION ALL
+       SELECT v.id FROM vessels v
+        WHERE v.fleet_id = COALESCE(?, (SELECT fleet_id FROM vessels WHERE id = ?))`,
+      [entityIds.length ? entityIds : [''], vesselId || '', fleetId, vesselId || '']
+    )
+    return rows.map((r) => String(r.id)).filter((id) => id !== vesselId)
   }
 
   /** The vessel's active policies, for the year its documents go to (documentsFolder.ts) */

@@ -281,6 +281,12 @@ export function vesselFileName(name: string): string {
   })
 }
 
+/** What a new folder of the vessel is called (no dot at its end: Windows drops it) */
+export const vesselFolderName = (name: string): string =>
+  vesselFileName(name.replace(/[<>:"/\\|?*]/g, ' '))
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+
 /** The file name (with .pdf) of one part. A cover without T&C drops "+ T&C" from the policy's */
 export function signedScanFileName(
   settings: SignedScanSettings,
