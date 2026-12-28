@@ -9838,7 +9838,9 @@ export class MySQLAdapter {
         )) as [RowDataPacket[], unknown])
       : [[] as RowDataPacket[]]
     const [docs] = (await this.pool.query(
-      `SELECT pd.id, pd.policy_number AS policyNumber, pd.quotation_id AS quotationId,
+      // quotationId = where its NCB / UPCC are read from: its own cover when it has one
+      `SELECT pd.id, pd.policy_number AS policyNumber,
+              COALESCE(pd.cover_quotation_id, pd.quotation_id) AS quotationId,
               DATE_FORMAT(pd.inception_date, '%Y-%m-%d') AS inceptionDate, pd.inception_time AS inceptionTime,
               DATE_FORMAT(pd.expiry_date, '%Y-%m-%d') AS expiryDate, pd.expiry_time AS expiryTime,
               pd.premium_amount AS premium, pd.commission_percent AS commissionPercent,

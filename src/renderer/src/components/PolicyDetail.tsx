@@ -705,14 +705,23 @@ export default function PolicyDetail({
   }
   const handleResetCover = async (): Promise<void> => {
     const go = await confirmDialog(
-      'The cover changes made on this policy are dropped, and it says again what the quotation says. This cannot be undone.',
+      'The warranties, conditions and other cover changes made on this policy are dropped: they are again as in the quotation. If the premium differs, the app asks before it changes it. This cannot be undone.',
       { title: "Use the quotation's cover again", confirmLabel: 'Drop the changes' }
     )
     if (!go) return
     try {
       await window.api.policyResetCover(policyId)
       showSuccess("The policy has the quotation's cover again")
+      setIsEditing(false)
       await loadData()
+      // The premium and instalments are the policy's own: offered, not changed by themselves
+      const fresh = ok(await window.api.policyGetById(policyId))
+      const left = fresh ? await findQuotationChanges(fresh, instalments, addresses) : null
+      if (left && left.changes.length > 0) {
+        setQuotationChanges(left)
+        setPickedChanges(left.changes.map((c) => c.key))
+        setShowQuotationChanges(true)
+      }
     } catch (err) {
       showError(errMessage(err, 'The changes were not dropped'))
     }
@@ -3557,7 +3566,9 @@ export default function PolicyDetail({
                     marginLeft: '8px'
                   }}
                 >
-                  {policy.coverQuotationId ? 'Changed on this policy' : 'As in the quotation'}
+                  {policy.coverQuotationId
+                    ? 'Its own cover, not the quotation’s'
+                    : 'As in the quotation'}
                 </span>
                 {canChangeCover && (
                   <button

@@ -681,7 +681,7 @@ export default function QuotationEditor({
           )
         if (own.length)
           parts.push(
-            `The cover was changed on the policy, so the changes you make in the revision do not reach ${own.length === 1 ? 'it' : 'them'}: ${own.map(label).join(', ')}.`
+            `${own.length === 1 ? 'Has its' : 'Have their'} own cover (Change cover on the policy), so the changes you make in the revision do not reach ${own.length === 1 ? 'it' : 'them'}: ${own.map(label).join(', ')}.`
           )
         const go = await confirmDialog(parts.join('\n\n'), {
           title: 'This quotation has policies',
