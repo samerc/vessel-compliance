@@ -51,3 +51,20 @@ export function parsePeriodStart(text: string | null | undefined): string | null
   if (m) return iso(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
   return null
 }
+
+/** Parse periodText to extract number of months. Returns null if unparseable. */
+export function parsePeriodMonths(text: string | null | undefined): number | null {
+  if (!text) return null
+  const t = text.toLowerCase().trim()
+  // "12 months", "6 months from...", "3 months"
+  const monthsMatch = t.match(/(\d+)\s*months?/)
+  if (monthsMatch) return parseInt(monthsMatch[1])
+  // "1 year", "2 years", "1 year 3 months"
+  const yearMonthMatch = t.match(/(\d+)\s*years?\s*(?:(?:and\s*)?(\d+)\s*months?)?/)
+  if (yearMonthMatch) {
+    const years = parseInt(yearMonthMatch[1])
+    const months = yearMonthMatch[2] ? parseInt(yearMonthMatch[2]) : 0
+    return years * 12 + months
+  }
+  return null
+}

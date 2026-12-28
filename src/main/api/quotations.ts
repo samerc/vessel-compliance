@@ -16,6 +16,7 @@ import {
   type NonRefundable
 } from '../../shared/quotationDefaults'
 import { normalizeImo } from '../../shared/vesselNumbers'
+import { parsePeriodMonths } from '../../shared/periodText'
 
 export const QUOTATION_FIELDS = [
   'type',
@@ -274,6 +275,10 @@ export async function checkQuotation(
   show('Name', title)
   const period = text(body, 'period', 500)
   if (period) fields.periodText = period
+  // A shorter period is priced pro-rata, which is not taken here: it would print as per annum
+  const months = parsePeriodMonths(period)
+  if (months === null ? /\d\s*(day|week)s?\b/i.test(period) : months < 12)
+    error('period', 'A period under 12 months is priced pro-rata: enter that quotation in the app')
   show('Period', period)
   const validity = amount(body, 'validityDays')
   if (validity !== undefined) {
@@ -385,7 +390,11 @@ export async function checkQuotation(
     } else if (pendingVessel(imo, registry)) {
       r.waitsForVessel = true
       vessels.push({ ...given, name: name || imo || registry })
+    } else if (name && !imo && !registry && (await db.findVesselNamesakes(name)) > 0) {
+      error(`${at}name`, `${name} is in the app: give its imoNumber or registryNumber`)
     } else if (name) {
+      if ((await db.findVesselNamesakes(name)) > 0)
+        r.warnings.push(`A vessel named ${name} is in the app under another number`)
       const v: PlanVessel = { ...given, name }
       if (imo) v.imoNumber = imo
       if (registry) v.registryNumber = registry
@@ -393,7 +402,13 @@ export async function checkQuotation(
         const value = text(raw, key, 255, at)
         if (value) v[key] = value
       }
-      for (const key of VESSEL_NUMBERS) v[key] = amount(raw, key, at)
+      for (const key of VESSEL_NUMBERS) {
+        const n = amount(raw, key, at)
+        const year = key !== 'grossTonnage'
+        if (n !== undefined && (year ? !Number.isInteger(n) || n < 1800 || n > 2100 : n > 1e7))
+          error(`${at}${key}`, `${key} is not a ${year ? 'year' : 'tonnage'}`)
+        v[key] = n
+      }
       vessels.push(v)
       r.warnings.push(`${name} is not in the app: typed on the quotation only`)
     } else
@@ -692,9 +707,12 @@ export async function checkQuotation(
     }
 
     const exclusions = await db.getPIExclusions()
-    const offeredExclusions = exclusions.filter((e) => isOffered(e))
+    // Only those offered for this quotation type, as on the Exclusions tab
+    const offeredExclusions = exclusions.filter(
+      (e) => isOffered(e) && inTypeScope(e.typeScope, code)
+    )
     const byType = vesselTypeExclusions(
-      exclusions,
+      offeredExclusions,
       vessels.map((v) => v.vesselType || ''),
       vesselTypes
     )

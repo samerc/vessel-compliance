@@ -236,6 +236,7 @@ and `quotations:create`) creates a `DRAFT-P-` / `DRAFT-H-` quotation in the appr
 number and row come only when the user approves the quotation itself. Never changes or deletes one.
 Code: `api/quotations.ts`; default rules shared with the editor tabs in `shared/quotationDefaults.ts`.
 
+A vessel that is in the app must be sent with its IMO or registry number (a name alone is refused).
 Only `type` (`"P&I"` / `"Hull"`) and `vessels` are required. What is not given stays empty.
 
 | Field | |
@@ -256,7 +257,7 @@ Only `type` (`"P&I"` / `"Hull"`) and `vessels` are required. What is not given s
 | Hull: `conditions`, `additionalConditions` | `[{ condition, amount }]` (`condition` = id, number or text), need `hullClause`. The clause's default ones come by themselves |
 | Hull: `ivPremium` | one vessel only |
 
-Not taken: other types, renewals, alternatives, limit options, war excess, pro-rata, and any number,
+Not taken: other types, renewals, alternatives, limit options, war excess, pro-rata (a `period` under 12 months is refused), and any number,
 status or approval field. `preview.fromSettings` lists what the settings add; `preview.warnings` names a
 condition that still needs an amount (the export stops without it).
 
