@@ -23,8 +23,8 @@ export interface EndorsementReading {
   dates: { date: string; about: string }[]
   fields: Partial<Record<EndorsedField, string>>
   companies: EndorsedCompanies | null
-  /** "X is removed from the Insured" */
-  removed: string[]
+  /** "X is removed from the Insured", "To delete: X as Co-assured"; role '' = whatever it is */
+  removed: { name: string; role: string }[]
   /** In the office's words: "Flag & Class"; '' = not known */
   subject: string
   /** Two readings show different companies: nothing is ended without the user */
@@ -193,11 +193,36 @@ function companiesIn(section: Section): ScannedAssured[] {
 
 const ROLE_HEAD = /Owners$|Managers$|Operators$/
 
-function readOnce(
-  text: string
-): Omit<EndorsementReading, 'subject' | 'companiesUnsure' | 'unclear' | 'unclearFields'> {
-  const lines = bodyOf(text)
-  const starts = lines.findIndex((l) => /\b(?:hereby|noted\s+and\s+agreed)\b/i.test(l))
+const DELETE_HEAD =
+  /\bto\s+(?:be\s+)?(?:delete|remove)d?\b(?:\s+the\s+(?:below|following))?\s*:?\s*$/i
+/** A company is taken off in words that were not understood: the user is told */
+const REMOVES =
+  /\b(?:delet|remov|withdr)\w+[^.]{0,80}\b(?:insured(?!\s+(?:vessel|value))|(?:co-?)?assureds?|managers?|owners?|operators?|charterers?|mortgagees?)\b|(?<!sum\s)\b(?:insured(?!\s+(?:vessel|value))|(?:co-?)?assureds?|managers?|owners?|operators?|charterers?|mortgagees?)\b[^.]{0,80}\b(?:delet|remov|withdr)(?:e|ed|ing|awn)\b/i
+
+/** "1) To delete: ... 2) To include the below: ...": the first list apart from the rest */
+function takeDeleted(lines: string[], from: number): { lines: string[]; deleted: string[] } {
+  const at = lines.findIndex((l, i) => i >= from && DELETE_HEAD.test(l))
+  if (at < 0) return { lines, deleted: [] }
+  const next = lines.findIndex(
+    (l, i) =>
+      i > at && (/^\W*\d\s*[).]/.test(l) || /\bto\s+(?:include|add)\b/i.test(l) || END_RE.test(l))
+  )
+  const end = next < 0 ? lines.length : next
+  return {
+    lines: [...lines.slice(0, at), ...lines.slice(end)],
+    deleted: lines.slice(at + 1, end)
+  }
+}
+
+function readOnce(text: string): Omit<
+  EndorsementReading,
+  'subject' | 'companiesUnsure' | 'unclear' | 'unclearFields'
+> & {
+  removalMissed: boolean
+} {
+  const body = bodyOf(text)
+  const starts = body.findIndex((l) => /\b(?:hereby|noted\s+and\s+agreed)\b/i.test(l))
+  const { lines, deleted } = takeDeleted(body, Math.max(starts, 0))
   // The dates stand before the sentence, each with what it is of when there are several
   const top = (starts > 0 ? lines.slice(0, starts) : lines.slice(0, 4)).join(' ')
   const found = findDates(top)
@@ -287,12 +312,19 @@ function readOnce(
     /(?:time|date|agreed|that)\b\W+([^,"“”]{4,70}?)\s+(?:is|are|has\s+been)\s+(?:hereby\s+)?(?:removed|deleted)\s+from\s+the\s+insured\b/i.exec(
       joined
     )
+  const removed = gone
+    ? [{ name: flat(gone[1]), role: '' }]
+    : companiesIn({ head: 'insured', lines: deleted })
+        .filter((a) => a.name)
+        .map(({ name, role }) => ({ name, role }))
   return {
     date: dates[0]?.date || '',
     dates: dates.length > 1 ? dates : [],
     fields,
     companies,
-    removed: gone ? [flat(gone[1])] : []
+    removed,
+    removalMissed:
+      !removed.length && !swap && REMOVES.test(flat(body.slice(Math.max(starts, 0)).join(' ')))
   }
 }
 
@@ -355,8 +387,13 @@ export function readEndorsement(texts: string[]): EndorsementReading {
   }
   const keyOf = (c: EndorsedCompanies | null): string =>
     c ? [c.mode, ...c.list.map((x) => `${plain(x.name)}|${plain(x.role)}`).sort()].join() : ''
+  const removedOf = (r: typeof a): string =>
+    r.removed.map((x) => `${plain(x.name)}|${plain(x.role)}`).join()
   out.companiesUnsure =
-    keyOf(a.companies) !== keyOf(b.companies) || a.removed.join() !== b.removed.join()
+    keyOf(a.companies) !== keyOf(b.companies) ||
+    removedOf(a) !== removedOf(b) ||
+    a.removalMissed ||
+    b.removalMissed
   if (out.companiesUnsure) out.unclear.push('The companies were not read for certain.')
   // The reading with more companies missed none
   const [most, least] =
@@ -402,8 +439,15 @@ export function dateOfChange(r: EndorsementReading, about: RegExp): string {
 export const sameRoleName = (a: string, b: string): boolean =>
   plain(a).replace(/s$/, '') === plain(b).replace(/s$/, '')
 
-const sameCompanyName = (a: string, b: string): boolean =>
-  plain(a) === plain(b) || sameCompany(a, b)
+/** "EXAMPLE LTD - Abu Dhabi": the Directory may hold the place with the name */
+const PLACED = new RegExp(`^(.{3,}?\\b${FORM})\\s*[,–—-]\\s*[\\p{L} ]+$`, 'iu')
+const sameCompanyName = (a: string, b: string): boolean => {
+  const eq = (x: string, y: string): boolean => plain(x) === plain(y) || sameCompany(x, y)
+  if (eq(a, b)) return true
+  const [x, y] = [PLACED.exec(a.trim())?.[1], PLACED.exec(b.trim())?.[1]]
+  // Two places are two companies
+  return !!x !== !!y && eq(x || a, y || b)
+}
 export const sameAssured = (
   a: { name: string; role: string },
   b: { name: string; role: string }
@@ -419,7 +463,7 @@ export function companyChanges<T extends { name: string; role: string }>(
   const isThere = sameAssured
   const ends = now.filter((n) => {
     if (/^\W*c\W*o\W*$/i.test(n.role)) return false // the broker: not a party
-    if (r.removed.some((x) => same(x, n.name))) return true
+    if (r.removed.some((x) => (x.role ? isThere(x, n) : same(x.name, n.name)))) return true
     if (!c || c.mode === 'add' || c.list.some((a) => isThere(a, n))) return false
     return c.mode === 'all' || c.list.some((a) => sameRoleName(a.role, n.role))
   })

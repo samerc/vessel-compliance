@@ -14,6 +14,7 @@ import { OfacService } from '../services/OfacService'
 import { assuredsProblem, saveAssureds } from '../utils/assuredDraft'
 import { formatDate } from '../utils/dateUtils'
 import {
+  choiceFor,
   endDateProblem,
   policyAssuredsAfter,
   type CompanyRow,
@@ -124,18 +125,22 @@ export default function EndorsementChanges({
       date
     )
     setDrafts(saved)
-    const starts: CompanyRow[] = [
-      ...toPolicies,
+    const starts = [
+      ...toPolicies.map((row) => ({ row, printed: row })),
       ...saved
         .filter((d) => d.saved.linkId)
         .map((d) => ({
-          entityId: d.saved.entityId || null,
-          name: d.name.trim(),
-          role: d.role.trim()
+          row: {
+            entityId: d.saved.entityId || null,
+            name: d.name.trim(),
+            role: d.role.trim()
+          },
+          printed: plan.starts[plan.drafts.findIndex((x) => x.key === d.key)]
         }))
     ]
     for (const p of policies) {
-      const rows = policyAssuredsAfter(p, date, ends, starts)
+      const own = choiceFor(plan, p.id, ends, starts)
+      const rows = policyAssuredsAfter(p, date, own.ends, own.starts)
       if (rows) await window.api.setVesselPolicyAssureds(p.id, rows)
     }
     return saved.find((d) => d.error)?.error || ''
@@ -158,11 +163,18 @@ export default function EndorsementChanges({
     }
     setSaving(true)
     try {
-      const ids = new Set(plan.endorsements.map((e) => e.policyId))
       const policies = (
         ok(await window.api.getVesselDynamicPolicies(vessel.id)) as VesselDynamicPolicy[]
-      ).filter((p) => ids.has(p.id))
-      const early = companiesChange ? endDateProblem(date, ends, policies) : ''
+      ).filter((p) => plan.byPolicy[p.id])
+      const early = companiesChange
+        ? endDateProblem(
+            date,
+            policies.map((policy) => ({
+              policy,
+              ends: choiceFor(plan, policy.id, ends, []).ends
+            }))
+          )
+        : ''
       if (early) {
         showError(early)
         return

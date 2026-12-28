@@ -56,6 +56,10 @@ export interface EndorsementPlan {
   toPolicies: CompanyRow[]
   /** New on the vessel */
   drafts: AssuredDraft[]
+  /** The companies of `drafts` as printed */
+  starts: ScannedAssured[]
+  /** What each endorsed policy's own endorsements change of its assureds */
+  byPolicy: Record<string, { ends: CompanyRow[]; starts: ScannedAssured[] }>
   /** The endorsed policies with recorded assureds: they change with the vessel */
   policyNumbers: string[]
   /** Something changes the companies */
@@ -86,6 +90,8 @@ const unique = <T extends CompanyRow>(rows: T[]): T[] =>
   rows.filter((r, i) => rows.findIndex((x) => sameAssured(x, r)) === i)
 const openRows = (p: VesselDynamicPolicy): VesselPolicyAssured[] =>
   (p.assureds || []).filter((a) => !a.toDate)
+
+const isNew = (r: CompanyRow | ScannedAssured): r is ScannedAssured => 'address' in r
 
 /** What the endorsements, oldest first, make of a list of companies */
 function applied(now: CompanyRow[], list: FiledEndorsement[]): (CompanyRow | ScannedAssured)[] {
@@ -136,42 +142,70 @@ export async function planEndorsements(
       unclear.push(...reading.unclear.filter((u) => !/companies/.test(u)))
     }
 
-  const ids = new Set(endorsements.map((e) => e.policyId))
+  const changing = endorsements.filter(
+    (e) => e.reading.companies || e.reading.removed.length || e.reading.companiesUnsure
+  )
+  const ids = new Set(changing.map((e) => e.policyId))
   // A policy without recorded assureds stays so
   const policies = (allPolicies as VesselDynamicPolicy[]).filter(
     (p) => ids.has(p.id) && openRows(p).length > 0
   )
   const onVessel = links.filter((a) => !isCareOfRole(a.role)).map(rowOf)
   const current = unique([...onVessel, ...policies.flatMap((p) => openRows(p).map(rowOf))])
-  const changing = endorsements.filter((e) => e.reading.companies || e.reading.removed.length)
+  const unsure = changing.some((e) => e.reading.companiesUnsure)
+  const byPolicy: EndorsementPlan['byPolicy'] = {}
+  const toPolicies: CompanyRow[] = []
   let ends: CompanyRow[] = []
   let starts: ScannedAssured[] = []
   let lists: AssuredLists | null = null
-  const toPolicies: CompanyRow[] = []
   if (may.companies && changing.length) {
-    if (changing.some((e) => e.reading.companiesUnsure))
-      unclear.push('The companies were not read for certain.')
-    const after = applied(current, changing)
-    ends = current.filter((r) => !after.includes(r))
-    // Per place: the vessel may have a company that a policy lacks (its endorsement came earlier)
-    const lacking = (now: CompanyRow[]): ScannedAssured[] =>
-      applied(now, changing).filter((r): r is ScannedAssured => 'address' in r)
-    starts = lacking(onVessel)
-    for (const p of policies)
-      for (const s of lacking(openRows(p).map(rowOf))) {
+    if (unsure) unclear.push('The companies were not read for certain.')
+    // Per place: a policy follows its own endorsement only, and the vessel may have a company
+    // already that the policy lacks (another one's endorsement came earlier)
+    for (const p of policies) {
+      const now = openRows(p).map(rowOf)
+      const after = applied(
+        now,
+        changing.filter((e) => e.policyId === p.id)
+      )
+      byPolicy[p.id] = {
+        ends: unsure ? [] : now.filter((r) => !after.includes(r)),
+        starts: after.filter(isNew)
+      }
+      for (const s of byPolicy[p.id].starts) {
         const there = onVessel.find((r) => sameAssured(r, s))
         if (there && !toPolicies.some((r) => sameAssured(r, there))) toPolicies.push(there)
       }
-    if (changing.some((e) => e.reading.companiesUnsure)) ends = []
+    }
+    // On the vessel a list of insured replaces only the roles it names: it does not name a company
+    // of another cover (a mortgagee of the Hull). One that was on the endorsed policy ends too
+    const after = applied(
+      onVessel,
+      changing.map((e) =>
+        e.reading.companies?.mode === 'all'
+          ? {
+              ...e,
+              reading: { ...e.reading, companies: { ...e.reading.companies, mode: 'roles' } }
+            }
+          : e
+      )
+    )
+    const ofPolicies = Object.values(byPolicy)
+    starts = [...after.filter(isNew), ...ofPolicies.flatMap((c) => c.starts)].filter(
+      (s, n, all) =>
+        !onVessel.some((r) => sameAssured(r, s)) && all.findIndex((x) => sameAssured(x, s)) === n
+    )
+    const ended = [
+      ...onVessel.filter((r) => !after.includes(r)),
+      ...ofPolicies.flatMap((c) => c.ends)
+    ]
+    if (!unsure) ends = current.filter((r) => ended.some((x) => sameAssured(x, r)))
     lists = await loadAssuredLists()
   }
   const drafts =
     lists && starts.length ? assuredDraftsOf(starts, lists, record.lists.flags, may.addresses) : []
   const companies =
-    ends.length > 0 ||
-    drafts.length > 0 ||
-    toPolicies.length > 0 ||
-    (may.companies && changing.some((e) => e.reading.companiesUnsure))
+    ends.length > 0 || drafts.length > 0 || toPolicies.length > 0 || (may.companies && unsure)
   if (!Object.keys(fill).length && !companies) return null
 
   const lead =
@@ -199,6 +233,8 @@ export async function planEndorsements(
     ends,
     toPolicies,
     drafts,
+    starts,
+    byPolicy,
     policyNumbers: policies.map((p) => p.policyNumber || ''),
     companies,
     lists,
@@ -213,13 +249,36 @@ export async function planEndorsements(
   }
 }
 
+/**
+ * What the user's choice makes of one policy: only what its own endorsements change. A company
+ * ticked by hand (no endorsement of the scan ends it) ends on all of them.
+ */
+export function choiceFor(
+  plan: EndorsementPlan,
+  policyId: string,
+  ends: CompanyRow[],
+  /** Each with the company as printed, which the user may have corrected */
+  starts: { row: CompanyRow; printed: { name: string; role: string } }[]
+): { ends: CompanyRow[]; starts: CompanyRow[] } {
+  const own = plan.byPolicy[policyId]
+  if (!own) return { ends: [], starts: [] }
+  const all = Object.values(plan.byPolicy).flatMap((c) => c.ends)
+  const has = (
+    list: { name: string; role: string }[],
+    r: { name: string; role: string }
+  ): boolean => list.some((x) => sameAssured(x, r))
+  return {
+    ends: ends.filter((r) => has(own.ends, r) || !has(all, r)),
+    starts: starts.filter((s) => has(own.starts, s.printed)).map((s) => s.row)
+  }
+}
+
 /** Why the changes of companies cannot be saved on this date ('' = they can) */
 export function endDateProblem(
   date: string,
-  ends: CompanyRow[],
-  policies: VesselDynamicPolicy[]
+  policies: { policy: VesselDynamicPolicy; ends: CompanyRow[] }[]
 ): string {
-  for (const p of policies)
+  for (const { policy: p, ends } of policies)
     for (const a of openRows(p))
       if (a.fromDate && a.fromDate >= date && ends.some((e) => sameAssured(e, rowOf(a))))
         return `${a.entityName} starts on policy ${p.policyNumber} on ${formatDate(a.fromDate)}: the date must be later`
