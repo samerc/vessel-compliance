@@ -101,8 +101,8 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
     []
   )
 
-  const finish = (justAdded?: string): void => {
-    const id = justAdded || savedId.current || addedId
+  const finish = (): void => {
+    const id = savedId.current || addedId
     onClose()
     if (id)
       window.dispatchEvent(
@@ -251,14 +251,12 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
 
   const onAdded = async (vessel: Vessel, matches: SanctionsMatch[]): Promise<void> => {
     setAddedId(vessel.id)
-    if (matches.length) {
+    // Said, but the scan goes on: the policy is signed already and only gets filed
+    if (matches.length)
       await alertDialog(
-        `${vessel.name} is added, but its name may be on a sanctions list (${matches[0].names[0]}). Review it on the vessel page first. The scan stays in its folder: file it with Add from scan on the Policies tab afterwards.`,
+        `${vessel.name} is added, but its name may be on a sanctions list (${matches[0].names[0]}). Its policies are filed next. Review the match on the vessel page afterwards.`,
         { title: 'Possible sanctions match' }
       )
-      finish(vessel.id)
-      return
-    }
     await openVessel(vessel)
   }
 
