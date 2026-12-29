@@ -1,3 +1,4 @@
+import { isTba } from '../../../shared/tba'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   ArrowLeft,
@@ -1940,10 +1941,17 @@ export default function PolicyDetail({
       (a) =>
         (a.entityName || '').trim() && (a.role || '').toLowerCase().replace(/[\s/]/g, '') !== 'co'
     )
+    const tba = insured.filter((a) => isTba(a.entityName))
+    if (tba.length > 0)
+      list.push({
+        text: `Still TBA: ${[...new Set(tba.map((a) => a.role || 'insured'))].join(', ')}`,
+        level: 'problem',
+        action: edit
+      })
     if (insured.length === 0)
       list.push({ text: 'No insured on the policy', level: 'problem', action: edit })
     else if (policy.showAddresses) {
-      const noAddr = insured.filter((a) => !(a.addressText || '').trim())
+      const noAddr = insured.filter((a) => !(a.addressText || '').trim() && !isTba(a.entityName))
       if (noAddr.length > 0)
         list.push({
           text: `No address for ${[...new Set(noAddr.map((a) => a.entityName))].join(', ')}`,

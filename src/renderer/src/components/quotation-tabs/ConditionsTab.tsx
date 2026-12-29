@@ -351,6 +351,15 @@ export default function ConditionsTab({
     const cs = { ...found, clauseIds: withoutHiddenIds(found.clauseIds, allClauses) }
     const hasPIAlts = piAlternatives.length >= 2
     const altId = hasPIAlts ? selectedPIAltId : null
+    // The preset's own wording; else the text typed here by hand. A wording that came with
+    // another preset goes when this one is applied
+    const wording: Record<string, string> = {}
+    for (const cid of cs.clauseIds) {
+      const now = descOverrides[altId ? `${cid}::${altId}` : cid]
+      const fromPreset = clauseSets.some((s) => s.descriptionOverrides?.[cid] === now)
+      const text = cs.descriptionOverrides?.[cid] || (fromPreset ? '' : now)
+      if (text) wording[cid] = text
+    }
 
     if (hasPIAlts && altId) {
       // Per-alternative: remove existing clauses for this alt, then add new set
@@ -362,19 +371,15 @@ export default function ConditionsTab({
         ok(await window.api.addQuotationClause(quotation.id, cid, altId))
       }
       // Apply description overrides scoped to this alternative
-      if (cs.descriptionOverrides) {
-        for (const [cid, desc] of Object.entries(cs.descriptionOverrides)) {
-          if (desc) await window.api.updateQuotationClauseOverride(quotation.id, cid, desc, altId)
-        }
-      }
+      for (const [cid, desc] of Object.entries(wording))
+        await window.api.updateQuotationClauseOverride(quotation.id, cid, desc, altId)
       showSuccess(
         `Applied "${cs.name}" to ${piAlternatives.find((a) => a.id === altId)?.label || 'alternative'}`
       )
     } else {
       // Bulk set (no alternatives or viewing "All")
-      const mergedOverrides = { ...descOverrides, ...cs.descriptionOverrides }
-      setDescOverrides(mergedOverrides)
-      await window.api.setQuotationClauses(quotation.id, cs.clauseIds, mergedOverrides)
+      setDescOverrides(wording)
+      await window.api.setQuotationClauses(quotation.id, cs.clauseIds, wording)
       showSuccess(`Applied "${cs.name}" clause set`)
     }
     await reloadClauses()

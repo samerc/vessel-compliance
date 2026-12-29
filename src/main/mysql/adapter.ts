@@ -7,6 +7,7 @@ import {
   particularsProblem
 } from '../../shared/vesselNumbers'
 import { addressForRole } from '../../shared/assuredAddress'
+import { isTba } from '../../shared/tba'
 import {
   mergePendingResults,
   parseHits,
@@ -23493,13 +23494,21 @@ export class MySQLAdapter {
 
     // Copy addresses
     const addresses = await this.getPolicyAddresses(policyId)
-    for (const addr of addresses) {
+    for (const [i, addr] of addresses.entries()) {
       await this.pool.execute(
         `
-                INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, role, address_text)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, entity_name, role, address_text, \`order\`)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             `,
-        [uuidv4(), newId, addr.entityId || null, addr.role || '', addr.addressText || '']
+        [
+          uuidv4(),
+          newId,
+          addr.entityId || null,
+          addr.entityId ? null : addr.entityName || null,
+          addr.role || '',
+          addr.addressText || '',
+          i
+        ]
       )
     }
 
@@ -24304,7 +24313,8 @@ export class MySQLAdapter {
     who: { userId: string; username?: string; parties?: ScreenedParty[] }
   ): Promise<string | null> {
     const name = MySQLAdapter.tidyName(typed || '')
-    if (!name) return null
+    // "TBA" is nobody yet: it prints on the policy and stays out of the Directory
+    if (!name || isTba(name)) return null
     const [found] = (await this.pool!.query('SELECT id FROM entities WHERE name = ? LIMIT 1', [
       name
     ])) as [RowDataPacket[], unknown]
@@ -24625,7 +24635,15 @@ export class MySQLAdapter {
                         INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, entity_name, role, address_text, \`order\`)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                     `,
-            [uuidv4(), policyId, entityId, null, r.role || '', r.addressText || '', ai]
+            [
+              uuidv4(),
+              policyId,
+              entityId,
+              entityId ? null : (r.entityName || '').trim() || null,
+              r.role || '',
+              r.addressText || '',
+              ai
+            ]
           )
         }
       } else {
@@ -24656,10 +24674,18 @@ export class MySQLAdapter {
                 ''
             await this.pool.execute(
               `
-                        INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, role, address_text, \`order\`)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, entity_name, role, address_text, \`order\`)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                     `,
-              [uuidv4(), policyId, a.entityId || null, a.role || '', addrText, ai]
+              [
+                uuidv4(),
+                policyId,
+                a.entityId || null,
+                a.entityId ? null : a.name,
+                a.role || '',
+                addrText,
+                ai
+              ]
             )
           }
         } else {

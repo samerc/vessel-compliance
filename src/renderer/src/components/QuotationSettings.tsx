@@ -1537,8 +1537,8 @@ function ClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element {
         </div>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
           Clause sets are pre-configured combinations of conditions. When creating a quotation, you
-          can apply a set to quickly select multiple clauses at once. Description overrides let you
-          customize clause text per set.
+          can apply a set to quickly select multiple clauses at once. A set can have its own wording
+          for a clause: click its pencil and type it beside the clause.
         </p>
 
         {clauseSets.length > 0 && (
@@ -1672,8 +1672,8 @@ function ClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element {
                     marginBottom: '8px'
                   }}
                 >
-                  Custom descriptions (optional) — override the default clause description when this
-                  set is applied:
+                  Wording for this set only (optional). Leave a clause empty to use its normal
+                  wording:
                 </p>
                 {clauses
                   .filter((c) => setClauseIds.has(c.id))

@@ -1,3 +1,4 @@
+import { isTba } from '../../shared/tba'
 import { db, MySQLAdapter } from '../mysql/adapter'
 import { sanctionsService } from '../sanctions/SanctionsService'
 import { searchSanctions } from '../sanctions/searchProcess'
@@ -66,6 +67,8 @@ async function resolveParties(
     if (!name) continue
     // A registry vessel or Directory entity by its id; anything else by the name typed
     const linked = (p.kind === 'vessel' || p.kind === 'entity') && !!p.id
+    // "TBA" is nobody to search yet
+    if (!linked && isTba(name)) continue
     const kind = linked ? (p.kind as 'vessel' | 'entity') : 'name'
     const id = linked ? (p.id as string) : await db.upsertScreenedName(name)
     const role = (p.role || '').trim() || 'Party'

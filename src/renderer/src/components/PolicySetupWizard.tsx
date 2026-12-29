@@ -55,6 +55,7 @@ import {
   PremiumLolOption
 } from '../../../shared/premium'
 import { asArray, isIpcError } from '../utils/ipc'
+import { isTba } from '../../../shared/tba'
 import { addressForRole, quotedAddress } from '../../../shared/assuredAddress'
 import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
 import {
@@ -3869,7 +3870,9 @@ function StepDetails({
                       margin: '4px 0 0'
                     }}
                   >
-                    Not in the Directory yet: added as a company when the policy is created.
+                    {isTba(r.entityName)
+                      ? 'Prints as TBA. Not added to the Directory.'
+                      : 'Not in the Directory yet: added as a company when the policy is created.'}
                   </p>
                 )}
                 <div style={{ marginTop: '8px' }}>

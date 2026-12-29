@@ -12,6 +12,7 @@ import {
   Vessel
 } from '../../../../shared/types'
 import { quotedAddress } from '../../../../shared/assuredAddress'
+import { isTba } from '../../../../shared/tba'
 import { formatAddressLines, formatEntityAddress } from '../../utils/addressText'
 import { asArray } from '../../utils/ipc'
 import { confirmDialog } from '../DialogHost'
@@ -120,6 +121,26 @@ export default function InsuredTab({
     }
   }
 
+  // Not known yet: "TBA" with the role chosen beside it (without one, the owner)
+  const handleAddTba = async (): Promise<void> => {
+    const role = newRole || roles.find((r) => /^registered owner/i.test(r.name))?.name
+    try {
+      await window.api.addQuotationAssured({
+        quotationId: quotation.id,
+        name: 'TBA',
+        role,
+        vesselLabel: newVesselLabel || undefined,
+        groupId: newGroupId || undefined,
+        order: assureds.length
+      })
+      setNewRole('')
+      showSuccess(role ? `TBA added as ${role}` : 'TBA added')
+      loadData()
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Failed to add TBA')
+    }
+  }
+
   const handleCreateRole = async (): Promise<void> => {
     if (!newRoleName.trim()) return
     try {
@@ -185,7 +206,7 @@ export default function InsuredTab({
 
   // "Print addresses" is on: who prints without one
   const withoutAddress = quotation.showAddresses
-    ? [...new Set(assureds.filter((a) => !addressText(a)).map((a) => a.name))]
+    ? [...new Set(assureds.filter((a) => !addressText(a) && !isTba(a.name)).map((a) => a.name))]
     : []
   const brokerWithoutAddress =
     !!quotation.showAddresses &&
@@ -307,15 +328,17 @@ export default function InsuredTab({
         )}
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600 }}>{a.name}</div>
-          <AssuredAddress
-            assured={a}
-            text={addressText(a)}
-            currentId={directoryAddress(a)?.id}
-            addresses={addresses.filter((x) => x.entityId === a.entityId)}
-            missing={!!quotation.showAddresses}
-            onPick={(addressId) => saveAddress(a, { addressId })}
-            onType={(text) => saveAddress(a, { text })}
-          />
+          {!isTba(a.name) && (
+            <AssuredAddress
+              assured={a}
+              text={addressText(a)}
+              currentId={directoryAddress(a)?.id}
+              addresses={addresses.filter((x) => x.entityId === a.entityId)}
+              missing={!!quotation.showAddresses}
+              onPick={(addressId) => saveAddress(a, { addressId })}
+              onType={(text) => saveAddress(a, { text })}
+            />
+          )}
         </div>
         {a.role && (
           <span
@@ -606,8 +629,12 @@ export default function InsuredTab({
       </div>
       {(withoutAddress.length > 0 || brokerWithoutAddress) && (
         <p style={{ fontSize: '0.8rem', color: 'var(--warning)', margin: '0 0 12px' }}>
-          {withoutAddress.length > 0 && `No address to print for ${withoutAddress.join(', ')}. `}
-          {brokerWithoutAddress && `${quotation.coName} has no address in the Directory.`}
+          {[
+            withoutAddress.length > 0 && `No address to print: ${withoutAddress.join(', ')}`,
+            brokerWithoutAddress && `${quotation.coName} has no address in the Directory`
+          ]
+            .filter(Boolean)
+            .join('; ')}
         </p>
       )}
       <div
@@ -732,6 +759,14 @@ export default function InsuredTab({
           style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
         >
           <Plus size={16} /> Add
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleAddTba()}
+          className="btn-secondary"
+          title="Adds TBA with the role chosen (Registered Owners when none is). It prints as TBA and is never added to the Directory"
+        >
+          TBA
         </button>
       </div>
 
