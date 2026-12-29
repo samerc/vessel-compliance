@@ -273,7 +273,7 @@ Two-section war quotations: Section 1 (Hull War) + Section 2 (P&I in excess of H
 - Header and list show the whole premium: `quotedPremium()` (screen) and `quotedTotals()` (adapter, all three list queries) add the Increased Value and both War sections
 - Excluded countries for a new quotation: P&I has India, Iran, Israel, Sri Lanka; Hull has Iran and Israel (user 2026-12-29). Editable in Quotation Settings
 - `fixStandardTexts` (flag `fix_standard_texts_v1`) corrected typing errors in the settings only; existing quotations keep their text
-- An administrator in no permission group can take every workflow step; approving a quotation that already has a `Q/` number keeps it
+- An administrator in no permission group can take every workflow step; approving a quotation that already has a `Q/` number keeps it and brings its register row up to date, unless another quotation has the same number (`isQuotationNumberShared`)
 
 ### Per-vessel Limit of Liability (fleet P&I)
 

@@ -27387,6 +27387,16 @@ export class MySQLAdapter {
     }
   }
 
+  /** Two quotations were given the same number in November 2026: its register row is not one's own */
+  async isQuotationNumberShared(quotationId: string, reference: string): Promise<boolean> {
+    if (!this.pool) return false
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT 1 FROM quotations WHERE reference_number = ? AND id <> ? LIMIT 1',
+      [reference, quotationId]
+    )
+    return rows.length > 0
+  }
+
   async getQuotationWorkflowLog(
     quotationId: string
   ): Promise<import('../../shared/types').QuotationWorkflowLog[]> {
@@ -28607,12 +28617,16 @@ export class MySQLAdapter {
   async getRecentItems(userId: string, limit = 8): Promise<RecentItem[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT id, user_id AS userId, item_type AS itemType, item_id AS itemId,
-                    item_label AS itemLabel, item_sublabel AS itemSublabel,
-                    viewed_at AS viewedAt
-             FROM user_recent_items
-             WHERE user_id = ?
-             ORDER BY viewed_at DESC
+      // The number or name it has now: a draft gets its number after it was opened
+      `SELECT r.id, r.user_id AS userId, r.item_type AS itemType, r.item_id AS itemId,
+                    COALESCE(q.reference_number, p.policy_number, v.name, r.item_label) AS itemLabel,
+                    r.item_sublabel AS itemSublabel, r.viewed_at AS viewedAt
+             FROM user_recent_items r
+             LEFT JOIN quotations q ON r.item_type = 'quotation' AND q.id = r.item_id
+             LEFT JOIN policy_documents p ON r.item_type = 'policy' AND p.id = r.item_id
+             LEFT JOIN vessels v ON r.item_type = 'vessel' AND v.id = r.item_id
+             WHERE r.user_id = ?
+             ORDER BY r.viewed_at DESC
              LIMIT ?`,
       [userId, limit]
     )

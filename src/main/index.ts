@@ -431,7 +431,8 @@ async function assignRegistryNumberLocked(
     }
     // Approved before and opened again to be edited: same number, its row brought up to date
     if (q.referenceNumber?.startsWith('Q/')) {
-      await updateRegistryRow(resolvedPath, q.referenceNumber, row)
+      if (!(await db.isQuotationNumberShared(quotationId, q.referenceNumber)))
+        await updateRegistryRow(resolvedPath, q.referenceNumber, row)
       return q.referenceNumber
     }
     const result = await assignRegistryNumber(
