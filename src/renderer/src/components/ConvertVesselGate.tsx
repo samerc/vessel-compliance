@@ -3,6 +3,7 @@ import { AlertCircle, Loader2 } from 'lucide-react'
 import type { QuotationVessel, Vessel, VesselAssured } from '../../../shared/types'
 import { Combobox } from './ui'
 import { asArray } from '../utils/ipc'
+import { isValidImo } from '../../../shared/vesselNumbers'
 import { useToast } from '../contexts/ToastContext'
 
 const digits = (s?: string | null): string => (s || '').replace(/\D/g, '')
@@ -41,6 +42,11 @@ function GateRow({
   const owners = target
     ? [...new Set(assureds.filter((a) => a.vesselId === target.id).map((a) => a.entityName))]
     : []
+  // Found by its name only: another number is a typing error, or another vessel of that name
+  const quotedImo = digits(qv.imoNumber)
+  const imoDiffers = !!target && !!quotedImo && quotedImo !== digits(target.imoNumber)
+  const quotedImoWrong = quotedImo.length === 7 && !isValidImo(quotedImo)
+  const matchedByNumber = !!match && !!quotedImo && quotedImo === digits(match.imoNumber)
   const imoTaken = vessels.some((v) => digits(v.imoNumber) === digits(imo) && digits(imo) !== '')
 
   return (
@@ -72,6 +78,24 @@ function GateRow({
           <div style={{ color: 'var(--text-secondary)' }}>
             Assureds: {owners.length ? owners.join(', ') : 'none'}
           </div>
+          {imoDiffers && (
+            <div
+              style={{
+                marginTop: '6px',
+                display: 'flex',
+                gap: '8px',
+                alignItems: 'flex-start',
+                color: 'var(--warning)'
+              }}
+            >
+              <AlertCircle size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <span>
+                The IMO numbers differ. Same vessel: link it, and the policy uses the number of the
+                vessel record. Another vessel with the same name: create its record below.
+                {quotedImoWrong ? ` ${quotedImo} fails the IMO check digit: please check it.` : ''}
+              </span>
+            </div>
+          )}
           {!sameName(target.name, qv.name) && (
             <div
               style={{
@@ -119,7 +143,7 @@ function GateRow({
         </div>
       </div>
 
-      {!match && (
+      {!matchedByNumber && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
           <input
             type="text"
