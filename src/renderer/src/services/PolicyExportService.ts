@@ -7448,12 +7448,7 @@ async function buildCreditAdviceBlobFresh(
           rows: caInstRows
         })
       )
-      detailsContent.push(
-        new Paragraph({
-          spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-          children: [new TextRun({ text: ' ', size: POL_FONT_SIZE, font: 'Arial' })]
-        })
-      )
+      // Nothing after the table: a blank line here made the gap before Period bigger
     }
   }
   rows.push(makeRow('Details', detailsContent))
