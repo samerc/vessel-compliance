@@ -74,6 +74,7 @@ import {
   warSection2
 } from '../../../shared/premium'
 import { careOfName } from '../../../shared/careOf'
+import { blueCardFileKey, blueCardPrefix, blueCardRef } from '../../../shared/blueCards'
 import { resolvePolicySurveyWarranty, DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
 import { warSectionTexts } from '../utils/warTexts'
 import JSZip from 'jszip'
@@ -129,6 +130,8 @@ type BlueCardType = 'BBC' | 'WRC' | 'MLC4.2' | 'MLC2.5.2'
 
 export interface BlueCardData {
   policyNumber: string
+  /** Its own number: a card that replaces another has -2, -3... */
+  cardNumber: string
   vesselName: string
   imoNumber: string
   /** Printed under its own label when the vessel has no IMO number */
@@ -359,7 +362,7 @@ function buildBbcWrcPage(
   isLastPage: boolean,
   settings: BcSettingsMap
 ): Paragraph[] {
-  const ref = `${data.policyNumber}/${cardType}`
+  const ref = blueCardRef(data.cardNumber, data.policyNumber, cardType)
   const inceptionFmt = bcFormatDate(data.inceptionDate)
   const expiryFmt = bcFormatDate(data.expiryDate)
   const gtNum =
@@ -577,7 +580,7 @@ function buildMlcPage(
   settings: BcSettingsMap
 ): Paragraph[] {
   const is42 = cardType === 'MLC4.2'
-  const ref = `${data.policyNumber}/MLC\u00a0\u00a0\u00a0 REG ${is42 ? '4.2' : '2.5.2'}`
+  const ref = `${blueCardPrefix(data.cardNumber, data.policyNumber)}/MLC\u00a0\u00a0\u00a0 REG ${is42 ? '4.2' : '2.5.2'}`
   const inceptionFmt = bcFormatDate(data.inceptionDate)
   const expiryFmt = bcFormatDate(data.expiryDate)
   const portOfRegistry = data.portOfRegistry || ''
@@ -855,9 +858,8 @@ async function buildBlueCardBlob(
   policyId?: string
 ): Promise<{ blob: Blob; fileName: string }> {
   if (!policyId) return buildBlueCardBlobFresh(data, cardType)
-  return polFrozenFile(policyId, `bc:${cardType}:${data.policyNumber}`, () =>
-    buildBlueCardBlobFresh(data, cardType, policyId)
-  )
+  const key = blueCardFileKey(data.cardNumber, data.policyNumber, cardType)
+  return polFrozenFile(policyId, key, () => buildBlueCardBlobFresh(data, cardType, policyId))
 }
 
 async function buildDebitAdviceBlob(policyId: string): Promise<{ blob: Blob; fileName: string }> {
@@ -994,8 +996,9 @@ async function buildBlueCardBlobFresh(
   })
 
   const blob = await polPack(document, polIsDraftNumber(data.policyNumber))
+  const number = blueCardPrefix(data.cardNumber, data.policyNumber)
   const bcVName = data.vesselName ? ` - ${data.vesselName}` : ''
-  return { blob, fileName: `${data.policyNumber}${bcVName} - ${cardType}.docx` }
+  return { blob, fileName: `${number}${bcVName} - ${cardType}.docx` }
 }
 
 /**

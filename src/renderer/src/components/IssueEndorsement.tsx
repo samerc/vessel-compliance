@@ -58,6 +58,7 @@ import {
   type EndorsementHeading
 } from '../utils/issueEndorsement'
 import { confirmDialog, promptDialog } from './DialogHost'
+import BlueCardsReissue from './BlueCardsReissue'
 import EndorsementChanges from './EndorsementChanges'
 import EndorsementPremiumForm from './EndorsementPremiumForm'
 import { PageViewer } from './PdfPages'
@@ -152,6 +153,9 @@ export default function IssueEndorsement({
   const [blocked, setBlocked] = useState<SanctionsScreening | null>(null)
   const [plan, setPlan] = useState<EndorsementPlan | null>(null)
   const [updating, setUpdating] = useState(false)
+  /** The policy whose blue cards name what changed */
+  const [cards, setCards] = useState<{ policyId: string; date: string } | null>(null)
+  const [renewing, setRenewing] = useState(false)
   const dirty = useRef(false)
   const editing = !!start.edit
 
@@ -412,6 +416,22 @@ export default function IssueEndorsement({
     return passes(s) ? null : s
   }
 
+  /** The active blue cards print the flag, the name and the owner: they are replaced then */
+  const cardsOf = async (saved: Row[]): Promise<typeof cards> => {
+    for (const [i, r] of saved.entries()) {
+      const { fields, starts, ends, dates } = pages[i]
+      const id = r.policy.record.policyDocumentId
+      const owner = [...starts, ...ends].some((c) => /owner/i.test(c.role))
+      if (r.policy.code !== 'P' || !id || !(fields.flag || fields.name || owner)) continue
+      if (!hasPermission('policies:manage')) continue
+      const list = asArray(await window.api.policyGetBlueCards(id))
+      if (!list.some((c) => c.status === 'active')) continue
+      const about = fields.flag ? /flag/i : fields.name ? /name/i : /owner/i
+      return { policyId: id, date: (dates.find((d) => about.test(d.about)) || dates[0]).date }
+    }
+    return null
+  }
+
   const create = async (): Promise<void> => {
     const problem =
       problemOf() ||
@@ -447,6 +467,7 @@ export default function IssueEndorsement({
         setRows((l) => l.map((x) => (x.policy.record.id === done ? { ...x, done: written } : x)))
       }
       onChanged()
+      setCards(await cardsOf(saved).catch(() => null))
       // The vessel's record gets what they change, when it does not have it yet
       setPlan(
         await planEndorsements(
@@ -521,12 +542,36 @@ export default function IssueEndorsement({
     }
   }
 
+  if (renewing && cards)
+    return (
+      <BlueCardsReissue
+        {...cards}
+        before={{
+          name: was.name,
+          flag: was.flag,
+          callSign: was.callSign,
+          grossTonnage: was.grossTonnage
+        }}
+        onDone={() => {
+          onChanged()
+          onClose()
+        }}
+        onClose={onClose}
+      />
+    )
+
   if (updating && plan)
     return (
       <EndorsementChanges
         plan={plan}
         onSaved={onChanged}
-        onClose={(done) => (done ? onClose() : setUpdating(false))}
+        onClose={(done) => {
+          setUpdating(false)
+          if (!done) return
+          // The new cards print the vessel as it is now
+          if (cards) setRenewing(true)
+          else onClose()
+        }}
       />
     )
 
@@ -540,12 +585,17 @@ export default function IssueEndorsement({
         width={620}
         footer={
           <>
-            <button className={plan ? 'btn-secondary' : 'btn-primary'} onClick={onClose}>
+            <button className={plan || cards ? 'btn-secondary' : 'btn-primary'} onClick={onClose}>
               Close
             </button>
             {plan && (
               <button className="btn-primary" onClick={() => setUpdating(true)}>
                 Update the vessel...
+              </button>
+            )}
+            {!plan && cards && (
+              <button className="btn-primary" onClick={() => setRenewing(true)}>
+                New blue cards...
               </button>
             )}
           </>
@@ -570,6 +620,12 @@ export default function IssueEndorsement({
         {plan && (
           <p className="muted" style={{ marginBottom: 0 }}>
             The vessel&apos;s record does not have these changes yet.
+            {cards && ' The new blue cards come after it.'}
+          </p>
+        )}
+        {!plan && cards && (
+          <p className="muted" style={{ marginBottom: 0 }}>
+            The blue cards still show the vessel as it was: new ones cancel and replace them.
           </p>
         )}
       </Modal>

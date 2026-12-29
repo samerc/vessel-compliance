@@ -48,6 +48,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Replace several blue cards together, after a change of flag, name or owner, or to name another company: they start on the date you give, end when the old ones did, and get the next number (-2, -3).'
+      },
+      {
+        tag: 'New',
         text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
       },
       {

@@ -1,0 +1,62 @@
+// The numbers of the blue cards: P26200001/BBC, then P26200001-2/BBC when it is replaced
+
+/** What a blue card prints of its vessel, kept as it was when the card was issued */
+export interface BlueCardVessel {
+  name?: string | null
+  flag?: string | null
+  callSign?: string | null
+  grossTonnage?: number | string | null
+}
+
+/** The replacement a number carries: 1 for the first card. A draft number ends with digits too */
+export function blueCardSuffix(
+  cardNumber: string | null | undefined,
+  policyNumber: string
+): number {
+  const n = cardNumber || ''
+  if (!policyNumber || !n.startsWith(policyNumber)) return 1
+  return Number(/^-(\d+)(?=\/|$)/.exec(n.slice(policyNumber.length))?.[1] || 1)
+}
+
+/** "P26200001" or "P26200001-2": what is before the type of the card */
+export function blueCardPrefix(
+  cardNumber: string | null | undefined,
+  policyNumber: string
+): string {
+  const suffix = blueCardSuffix(cardNumber, policyNumber)
+  return suffix > 1 ? `${policyNumber}-${suffix}` : policyNumber
+}
+
+/** The next card of a type, after all those there were (`numbers`), replaced ones too */
+export function nextBlueCard(
+  numbers: (string | null | undefined)[],
+  policyNumber: string,
+  cardType: string
+): { cardNumber: string; revisionNumber: number } {
+  const last = numbers.length ? Math.max(...numbers.map((n) => blueCardSuffix(n, policyNumber))) : 0
+  return {
+    cardNumber: `${policyNumber}${last ? `-${last + 1}` : ''}/${cardType}`,
+    revisionNumber: last
+  }
+}
+
+/** The number as the card prints it: P26200001-2/MLC REG 4.2 */
+export function blueCardRef(
+  cardNumber: string | null | undefined,
+  policyNumber: string,
+  cardType: string
+): string {
+  const type = cardType.replace(/^MLC(?=\d)/, 'MLC REG ')
+  return `${blueCardPrefix(cardNumber, policyNumber)}/${type}`
+}
+
+/** The key of its stored signed file. The first card keeps the one it had before */
+export const blueCardFileKey = (
+  cardNumber: string | null | undefined,
+  policyNumber: string,
+  cardType: string
+): string => `bc:${cardType}:${blueCardPrefix(cardNumber, policyNumber)}`
+
+/** `issuedOn` as it is to be read */
+export const blueCardReplaces = (ref: string, issuedOn: string): string =>
+  `This certificate cancels and replaces certificate ${ref} issued on ${issuedOn || 'N/A'}.`

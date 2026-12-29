@@ -2509,6 +2509,26 @@ fieldset {
   padding: 4px 0;
 }
 
+/* Blue cards replaced after a change of the vessel */
+.bc-new {
+  padding: 12px 0;
+  border-top: 1px solid var(--glass-border-color);
+}
+.bc-new .form-grid {
+  margin-top: 8px;
+}
+.bc-changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: var(--warning);
+}
+.bc-changed span {
+  flex: 1 1 240px;
+}
+
 /* Endorsement window */
 .end-policy {
   display: flex;

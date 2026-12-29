@@ -1489,9 +1489,9 @@ const api: Api = {
   policyGetBlueCards: (policyId: string) => ipcRenderer.invoke('policy:getBlueCards', policyId),
   policyGetRevisions: (policyNumber: string) =>
     ipcRenderer.invoke('policy:getRevisions', policyNumber),
-  policyAddBlueCard: (data) => ipcRenderer.invoke('policy:addBlueCard', data),
+  policyIssueBlueCards: (policyId: string, cards, before) =>
+    ipcRenderer.invoke('policy:issueBlueCards', policyId, cards, before),
   policyUpdateBlueCard: (id: string, data) => ipcRenderer.invoke('policy:updateBlueCard', id, data),
-  policySupersedeBlueCard: (id: string) => ipcRenderer.invoke('policy:supersedeBlueCard', id),
   policyUpdate: (id: string, fields) => ipcRenderer.invoke('policy:update', id, fields),
   policyAssignNumber: (id: string) => ipcRenderer.invoke('policy:assignNumber', id),
   policyGetCover: (id: string) => ipcRenderer.invoke('policy:getCover', id),

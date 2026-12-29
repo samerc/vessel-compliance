@@ -1,5 +1,6 @@
 import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
+import type { BlueCardVessel } from './blueCards'
 import type { AdviceFile, EndorsementPage } from './endorsementPage'
 import type { SignedEndorsement } from './signedScan'
 export interface FileNode {
@@ -3214,6 +3215,10 @@ export interface PolicyBlueCard {
   addressedToName: string | null
   addressedToAddress: string | null
   cancelReplaceText: string | null
+  /** The vessel as the card prints it; null = a card from before it was kept */
+  issuedVessel: BlueCardVessel | null
+  /** The day its signed file was made */
+  printedOn: string | null
 }
 
 /** An assured printed on a blue card besides its owner */
@@ -3223,25 +3228,22 @@ export interface BlueCardOwner {
   address?: string | null
 }
 
-/** A new blue card (policy:addBlueCard); the result echoes it with its id */
+/** A new blue card (policy:issueBlueCards): the backend gives its number */
 export interface PolicyBlueCardInput {
-  policyId: string
   cardType: string
-  cardNumber: string
+  /** The active card it cancels and replaces */
+  replacesId?: string | null
   inceptionDate: string
   expiryDate: string
-  revisionNumber: number
-  issuedDate: string
-  status?: string
-  ownerEntityId?: string
-  ownerName?: string
-  ownerAddress?: string
+  ownerEntityId?: string | null
+  ownerName?: string | null
+  ownerAddress?: string | null
   additionalOwners?: BlueCardOwner[]
-  portOfRegistry?: string
-  addressedToFlagId?: string
-  addressedToName?: string
-  addressedToAddress?: string
-  cancelReplaceText?: string
+  portOfRegistry?: string | null
+  addressedToFlagId?: string | null
+  addressedToName?: string | null
+  addressedToAddress?: string | null
+  cancelReplaceText?: string | null
 }
 
 /** Editable blue card fields (policy:updateBlueCard); a key that is present is written, null clears it */

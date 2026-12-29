@@ -42,6 +42,19 @@ import { useTheme } from '../contexts/ThemeContext'
 import { formatDate } from '../utils/dateUtils'
 import type { DeclarationFields, BlueCardData } from '../services/PolicyExportService'
 import BlueCardPeriod from './BlueCardPeriod'
+import BlueCardsReissue from './BlueCardsReissue'
+import { blueCardRef, blueCardReplaces } from '../../../shared/blueCards'
+import { localTodayISO } from '../../../shared/renewal'
+import { hasRealPolicyNumber } from '../../../shared/signedScan'
+import {
+  cardChanges,
+  cardOwners,
+  defaultPort,
+  hasRatified,
+  needsAuthority,
+  newOwnersCleared,
+  placeOfNewCard
+} from '../utils/blueCards'
 import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
@@ -565,6 +578,7 @@ export default function PolicyDetail({
     authAddr: ''
   })
   const [bcSaving, setBcSaving] = useState(false)
+  const [bcRenewing, setBcRenewing] = useState(false)
   const [bcForm, setBcForm] = useState<BlueCardFormData>({
     cardType: 'BBC',
     inceptionDate: '',
@@ -628,6 +642,14 @@ export default function PolicyDetail({
       setLoading(false)
     }
   }, [policyId, applyPolicyBundle, showError])
+
+  const refreshQuietly = useCallback(async (): Promise<void> => {
+    try {
+      applyPolicyBundle(await fetchPolicyBundle(policyId))
+    } catch {
+      // What is shown stays
+    }
+  }, [policyId, applyPolicyBundle])
 
   // Show the loading state again when another policy is opened in place (e.g. a new revision)
   const [loadingPolicyId, setLoadingPolicyId] = useState(policyId)
@@ -1313,55 +1335,24 @@ export default function PolicyDetail({
   }, [vesselFlagStateId, flagStates])
 
   // Build owner options from vessel assureds
-  const ownerOptions = useMemo(() => {
-    // Address as the conversion writes it: the assured's chosen address, else the entity's first
-    const formatAddress = (a?: EntityAddress): string =>
-      a
-        ? [
-            a.addressLine1,
-            a.addressLine2,
-            [a.city, a.postalCode].filter(Boolean).join(' '),
-            a.country
-          ]
-            .map((x) => (x || '').trim())
-            .filter(Boolean)
-            .join('\n')
-        : ''
-    const opts: Array<{ id: string; name: string; address?: string; role?: string }> = []
-    for (const va of vesselAssureds) {
-      const entity = assuredEntities.find((e) => e.id === va.entityId)
-      if (entity) {
-        const addr =
-          entityAddresses.find((a) => a.id === va.addressId) ||
-          entityAddresses.find((a) => a.entityId === va.entityId)
-        opts.push({ ...entity, address: formatAddress(addr) || entity.address, role: va.role })
-      }
-    }
-    // Sort: "Registered Owner" roles first
-    opts.sort((a, b) => {
-      const aIsOwner = a.role?.toLowerCase().includes('registered owner') ? 0 : 1
-      const bIsOwner = b.role?.toLowerCase().includes('registered owner') ? 0 : 1
-      return aIsOwner - bIsOwner
-    })
-    return opts
-  }, [vesselAssureds, assuredEntities, entityAddresses])
+  const ownerOptions = useMemo(
+    () => cardOwners(vesselAssureds, assuredEntities, entityAddresses),
+    [vesselAssureds, assuredEntities, entityAddresses]
+  )
 
-  // Increment card number for reissue
-  const incrementCardNumber = (cardNumber: string): string => {
-    // Pattern: P26200001/BBC or P26200001-2/BBC
-    const match = cardNumber.match(/^(.+?)(-(\d+))?(\/(.+))$/)
-    if (!match) return cardNumber + '-2'
-    const base = match[1]
-    const currentRev = match[3] ? parseInt(match[3]) : 1
-    const suffix = match[5] || ''
-    return `${base}-${currentRev + 1}/${suffix}`
-  }
-
-  // Get today's date as YYYY-MM-DD
-  const todayISO = new Date().toISOString().slice(0, 10)
-
-  // Determine if a card type needs addressed-to (BBC/WRC only)
-  const needsAddressedTo = (ct: string): boolean => ct === 'BBC' || ct === 'WRC'
+  // A draft follows the vessel by itself
+  const cardsChanged =
+    policy?.status === 'active' && hasRealPolicyNumber(policy.policyNumber || '')
+      ? [
+          ...new Set(
+            blueCards
+              .filter((c) => c.status === 'active')
+              .flatMap((c) =>
+                cardChanges(c, { name: policy.vesselName, flag: policy.flagStateName })
+              )
+          )
+        ]
+      : []
 
   // Cancel & replace applies only when the new blue card's period OVERLAPS the source card's
   // period. Consecutive periods (new inception == old expiry) do NOT overlap → no cancel/replace.
@@ -1378,7 +1369,10 @@ export default function PolicyDetail({
     return {
       on: overlaps,
       text: overlaps
-        ? `This certificate cancels and replaces certificate ${source.cardNumber} issued on ${formatDate(source.issuedDate) || source.issuedDate || 'N/A'}.`
+        ? blueCardReplaces(
+            blueCardRef(source.cardNumber, policy?.policyNumber || '', source.cardType),
+            formatDate(source.printedOn || source.issuedDate)
+          )
         : ''
     }
   }
@@ -1438,10 +1432,8 @@ export default function PolicyDetail({
   // Open issue modal
   const openIssueModal = (preselectedType?: CardType): void => {
     const ct = preselectedType || 'BBC'
-    const defaultPort =
-      flagPorts.length === 1 ? flagPorts[0].name : flagPorts.find((p) => p.isDefault)?.name || ''
     const fs = vesselFlagState
-    const isRatified = ct === 'BBC' ? fs?.ratifiedBunker : ct === 'WRC' ? fs?.ratifiedWreck : false
+    const isRatified = hasRatified(fs, ct)
 
     setBcForm({
       cardType: ct,
@@ -1451,7 +1443,7 @@ export default function PolicyDetail({
       ownerName: ownerOptions.length > 0 ? ownerOptions[0].name : '',
       ownerAddress: ownerOptions.length > 0 ? ownerOptions[0].address || '' : '',
       additionalOwners: [],
-      portOfRegistry: defaultPort,
+      portOfRegistry: defaultPort(flagPorts),
       addressedToFlagId: isRatified && fs ? fs.id : '',
       addressedToName: isRatified && fs ? fs.authorityName || '' : '',
       addressedToAddress: isRatified && fs ? fs.authorityAddress || '' : '',
@@ -1471,9 +1463,11 @@ export default function PolicyDetail({
     const ct = card.cardType as CardType
     // New card is issued today; expiry carries over from the source card. Cancel & replace is
     // driven by whether the new period overlaps the source period (not just "old card active").
-    const newInception = todayISO
+    const newInception = localTodayISO()
     const newExpiry = card.expiryDate || policy?.expiryDate || ''
     const cr = computeReissueCancelReplace(card, newInception, newExpiry)
+    // The port and the authority stay, unless the vessel has another flag now
+    const place = placeOfNewCard(card, vesselFlagState, flagPorts)
 
     setBcForm({
       cardType: ct,
@@ -1483,11 +1477,11 @@ export default function PolicyDetail({
       ownerName: card.ownerName || '',
       ownerAddress: card.ownerAddress || '',
       additionalOwners: card.additionalOwners || [],
-      portOfRegistry: card.portOfRegistry || '',
-      // Carry the source addressee; the user can switch to another flag state for the reissue.
-      addressedToFlagId: card.addressedToFlagId || '',
-      addressedToName: card.addressedToName || '',
-      addressedToAddress: card.addressedToAddress || '',
+      portOfRegistry: place.port,
+      // The user can switch to another flag state for the reissue
+      addressedToFlagId: place.flagId,
+      addressedToName: place.authority,
+      addressedToAddress: place.address,
       cancelReplace: cr.on,
       cancelReplaceText: cr.text
     })
@@ -1555,7 +1549,7 @@ export default function PolicyDetail({
   // Handle card type change in form
   const handleCardTypeChange = (ct: CardType): void => {
     const fs = vesselFlagState
-    const isRatified = ct === 'BBC' ? fs?.ratifiedBunker : ct === 'WRC' ? fs?.ratifiedWreck : false
+    const isRatified = hasRatified(fs, ct)
     setBcForm((f) => ({
       ...f,
       cardType: ct,
@@ -1576,7 +1570,7 @@ export default function PolicyDetail({
       return
     }
     // BBC/WRC must be addressed to a ratified flag state authority — block otherwise.
-    if (needsAddressedTo(bcForm.cardType) && !bcForm.addressedToFlagId) {
+    if (needsAuthority(bcForm.cardType) && !bcForm.addressedToFlagId) {
       showError(
         'Select the flag state authority this certificate is addressed to (add one if it is not listed)'
       )
@@ -1601,64 +1595,33 @@ export default function PolicyDetail({
         })
         showSuccess('Blue card updated')
       } else {
-        // Supersede old card if cancel & replace
-        if (bcModalMode === 'reissue' && bcReissueSource && bcForm.cancelReplace) {
-          await window.api.policySupersedeBlueCard(bcReissueSource.id)
-        } else if (bcModalMode === 'issue' && bcForm.cancelReplace) {
-          // Supersede any existing active card of this type
-          const existing = blueCards.find(
-            (bc) => bc.cardType === bcForm.cardType && bc.status === 'active'
-          )
-          if (existing) {
-            await window.api.policySupersedeBlueCard(existing.id)
+        // A company the vessel's policy does not have yet
+        const known = [bcReissueSource?.ownerName, ...ownerOptions.map((o) => o.name)]
+        const named = [bcForm.ownerName, ...bcForm.additionalOwners.map((o) => o.name)]
+        if (!(await newOwnersCleared(named.filter((n) => !known.includes(n))))) return
+        const replaced = !bcForm.cancelReplace
+          ? null
+          : bcModalMode === 'reissue'
+            ? bcReissueSource
+            : blueCards.find((bc) => bc.cardType === bcForm.cardType && bc.status === 'active')
+        await window.api.policyIssueBlueCards(policyId, [
+          {
+            cardType: bcForm.cardType,
+            replacesId: replaced?.id,
+            inceptionDate: bcForm.inceptionDate,
+            expiryDate: bcForm.expiryDate,
+            ownerEntityId: bcForm.ownerEntityId,
+            ownerName: bcForm.ownerName,
+            ownerAddress: bcForm.ownerAddress,
+            additionalOwners: bcForm.additionalOwners,
+            portOfRegistry: bcForm.portOfRegistry,
+            addressedToFlagId: bcForm.addressedToFlagId,
+            addressedToName: bcForm.addressedToName,
+            addressedToAddress: bcForm.addressedToAddress,
+            cancelReplaceText: bcForm.cancelReplace ? bcForm.cancelReplaceText : null
           }
-        }
-
-        // Determine card number
-        let cardNumber: string
-        if (bcModalMode === 'reissue' && bcReissueSource) {
-          cardNumber = incrementCardNumber(bcReissueSource.cardNumber)
-        } else {
-          // New issue — base from policy number
-          const existingOfType = blueCards.filter((bc) => bc.cardType === bcForm.cardType)
-          if (existingOfType.length > 0) {
-            const maxRev = Math.max(...existingOfType.map((bc) => bc.revisionNumber))
-            cardNumber = (policy?.policyNumber || '') + '-' + (maxRev + 2) + '/' + bcForm.cardType
-          } else {
-            cardNumber = (policy?.policyNumber || '') + '/' + bcForm.cardType
-          }
-        }
-
-        const revisionNumber =
-          bcModalMode === 'reissue' && bcReissueSource ? bcReissueSource.revisionNumber + 1 : 0
-
-        await window.api.policyAddBlueCard({
-          policyId,
-          cardType: bcForm.cardType,
-          cardNumber,
-          inceptionDate: bcForm.inceptionDate,
-          expiryDate: bcForm.expiryDate,
-          revisionNumber,
-          issuedDate: todayISO,
-          status: 'active',
-          // the adapter stores an empty/undefined value as NULL
-          ownerEntityId: bcForm.ownerEntityId || undefined,
-          ownerName: bcForm.ownerName || undefined,
-          ownerAddress: bcForm.ownerAddress || undefined,
-          additionalOwners: bcForm.additionalOwners,
-          portOfRegistry: bcForm.portOfRegistry || undefined,
-          addressedToFlagId: bcForm.addressedToFlagId || undefined,
-          addressedToName: bcForm.addressedToName || undefined,
-          addressedToAddress: bcForm.addressedToAddress || undefined,
-          cancelReplaceText: bcForm.cancelReplace ? bcForm.cancelReplaceText : undefined
-        })
+        ])
         showSuccess(bcModalMode === 'reissue' ? 'Blue card reissued' : 'Blue card issued')
-      }
-      // Blue card changes invalidate the frozen snapshot so exports re-freeze with them
-      try {
-        await window.api.policyUpdate(policyId, { exportSnapshot: null })
-      } catch {
-        /* non-critical */
       }
       setBcModalOpen(false)
       // Reload blue cards
@@ -1671,20 +1634,31 @@ export default function PolicyDetail({
     }
   }
 
+  /** A replaced card, or one of a signed policy, prints the vessel as it was when it was issued */
+  const vesselOnCard = (
+    card: BlueCard
+  ): Pick<BlueCardData, 'vesselName' | 'flagState' | 'callSign' | 'grossTonnage'> => {
+    const kept = policy?.signedAt || card.status !== 'active' ? card.issuedVessel : null
+    return {
+      vesselName: (kept ? kept.name : policy?.vesselName) || '',
+      flagState: (kept ? kept.flag : policy?.flagStateName) || '',
+      callSign: (kept ? kept.callSign : policy?.callSign) || '',
+      grossTonnage: (kept ? kept.grossTonnage : policy?.grossTonnage) || 0
+    }
+  }
+
   // Export single blue card
   const buildBlueCardData = (card: BlueCard, companyName: string): BlueCardData => ({
     policyNumber: policy?.policyNumber || '',
-    vesselName: policy?.vesselName || '',
+    cardNumber: card.cardNumber,
+    ...vesselOnCard(card),
     imoNumber: policy?.imoNumber || '',
     registryNumber: policy?.registryNumber || null,
-    flagState: policy?.flagStateName || '',
-    grossTonnage: policy?.grossTonnage || 0,
     inceptionDate: card.inceptionDate || policy?.inceptionDate || '',
     inceptionTime: policy?.inceptionTime || '',
     expiryDate: card.expiryDate || policy?.expiryDate || '',
     expiryTime: policy?.expiryTime || '',
     timezone: policy?.timezone || 'GMT',
-    callSign: policy?.callSign || '',
     portOfRegistry: card.portOfRegistry || '',
     ownerName: card.ownerName || '',
     ownerAddress: card.ownerAddress || '',
@@ -4346,7 +4320,11 @@ export default function PolicyDetail({
           <Tabs
             style={{ marginBottom: '16px' }}
             value={readTab}
-            onChange={setReadTab}
+            onChange={(tab) => {
+              setReadTab(tab)
+              // An endorsement may have changed the vessel or its cards meanwhile
+              if (tab === 'blueCards') void refreshQuietly()
+            }}
             items={[
               { key: 'overview', label: 'Overview', icon: <Ship size={15} /> },
               {
@@ -4909,10 +4887,21 @@ export default function PolicyDetail({
                     {blueCards.length}
                   </span>
                 )}
+                {blueCards.some((c) => c.status === 'active') && (
+                  <button
+                    className="btn-secondary btn-sm"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={() => setBcRenewing(true)}
+                    disabled={!hasPermission('policies:manage')}
+                    title="Cancel and replace several cards together"
+                  >
+                    <RefreshCw size={14} /> Replace cards...
+                  </button>
+                )}
                 <button
                   className="btn-primary"
                   style={{
-                    marginLeft: 'auto',
+                    marginLeft: blueCards.some((c) => c.status === 'active') ? undefined : 'auto',
                     padding: '5px 12px',
                     fontSize: '0.75rem',
                     fontWeight: 600,
@@ -4931,6 +4920,22 @@ export default function PolicyDetail({
                   <Plus size={14} /> Issue New
                 </button>
               </div>
+
+              {cardsChanged.length > 0 && (
+                <div className="bc-changed">
+                  <AlertTriangle size={16} />
+                  <span>
+                    The vessel changed since these cards were issued. {cardsChanged.join('. ')}.
+                  </span>
+                  <button
+                    className="btn-primary btn-sm"
+                    disabled={!hasPermission('policies:manage')}
+                    onClick={() => setBcRenewing(true)}
+                  >
+                    New blue cards...
+                  </button>
+                </div>
+              )}
 
               {/* Card type groups */}
               {CARD_TYPES.map((ct) => {
@@ -5077,17 +5082,6 @@ export default function PolicyDetail({
                                 {card.status}
                               </span>
                               {isActive && <Check size={14} style={{ color: '#00c864' }} />}
-                              {card.revisionNumber > 0 && (
-                                <span
-                                  style={{
-                                    fontSize: '0.7rem',
-                                    color: 'var(--text-secondary)',
-                                    fontWeight: 500
-                                  }}
-                                >
-                                  Rev. {card.revisionNumber}
-                                </span>
-                              )}
                             </div>
 
                             {/* Period */}
@@ -5225,6 +5219,17 @@ export default function PolicyDetail({
             </div>
           )}
 
+          {bcRenewing && (
+            <BlueCardsReissue
+              policyId={policyId}
+              onClose={() => setBcRenewing(false)}
+              onDone={() => {
+                setBcRenewing(false)
+                void refreshQuietly()
+              }}
+            />
+          )}
+
           {/* Blue Card Issue/Reissue/Edit Modal */}
           {bcModalOpen && (
             <Modal
@@ -5331,7 +5336,11 @@ export default function PolicyDetail({
               <div className="field" style={{ marginBottom: '14px' }}>
                 <label className="field-label">Owner</label>
                 <select
-                  value={bcForm.ownerEntityId || '__custom__'}
+                  value={
+                    ownerOptions.some((o) => o.id === bcForm.ownerEntityId)
+                      ? bcForm.ownerEntityId
+                      : '__custom__'
+                  }
                   onChange={(e) => handleOwnerChange(e.target.value)}
                   style={{ width: '100%', marginBottom: '8px' }}
                 >
@@ -5488,7 +5497,7 @@ export default function PolicyDetail({
               </div>
 
               {/* Addressed To (BBC/WRC only) */}
-              {needsAddressedTo(bcForm.cardType) && (
+              {needsAuthority(bcForm.cardType) && (
                 <div
                   style={{
                     marginBottom: '14px',

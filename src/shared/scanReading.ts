@@ -39,7 +39,7 @@ function titleOf(lines: string[]): { kind: ScanPageKind; endorsementNumber?: str
     if (/^.{0,4}\bCREDIT\s+ADVICE\b.{0,20}$/.test(l)) return { kind: 'credit' }
     const end = /^.{0,4}\bENDORSEMENT\b(.{0,16})$/.exec(l)
     if (end) return { kind: 'endorsement', endorsementNumber: /\d{1,3}/.exec(end[1])?.[0] || '' }
-    const ref = /[A-Z]\s?\d{8}\s*\/\s*(.+)$/.exec(l)?.[1] || ''
+    const ref = /[A-Z]\s?\d{8}(?:\s*-\s*\d{1,2})?\s*\/\s*(.+)$/.exec(l)?.[1] || ''
     if (/^BBC\b/.test(ref)) return { kind: 'bbc' }
     if (/^WRC\b/.test(ref)) return { kind: 'wrc' }
     const mlc = /^MLC\b/.test(ref) || /\bREGULATION\s+[24]\./.test(l)

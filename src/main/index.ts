@@ -57,6 +57,7 @@ import type {
   VesselQueryParams,
   VesselType,
   WikiImportFile,
+  PolicyBlueCardInput,
   WikiSettings,
   WikiTopicInput,
   ScreeningContextType,
@@ -74,6 +75,7 @@ import type {
   HomeTodoItem
 } from '../shared/types'
 import type { ReportSpec } from '../shared/reportData'
+import type { BlueCardVessel } from '../shared/blueCards'
 import { join, dirname, resolve, normalize, extname, basename, sep } from 'path'
 import { cleanCompanyName, documentFileBase, renameToDocumentName } from './documentNaming'
 import {
@@ -7211,27 +7213,27 @@ app.whenReady().then(() => {
     return db.getPolicyRevisions(policyNumber)
   })
   safeHandle(
-    'policy:addBlueCard',
+    'policy:issueBlueCards',
     async (
       event,
-      data: Parameters<typeof db.addPolicyBlueCard>[0] & {
-        policyDocumentId?: string
-        policyNumber?: string
-      }
+      policyId: string,
+      cards: PolicyBlueCardInput[],
+      before?: BlueCardVessel | null
     ) => {
       const user = await requirePermission(event, 'policies:manage')
-      const result = await db.addPolicyBlueCard(data)
-      db.logActivity({
-        userId: user.id,
-        username: user.username,
-        action: 'CREATE',
-        module: 'Policies',
-        entityType: 'blue_card',
-        entityId: data.policyId,
-        entityName: data.cardNumber || data.cardType || 'Blue Card',
-        details: `Added ${data.cardType || 'blue card'} ${data.cardNumber || ''}`.trim()
-      }).catch(() => {})
-      return result
+      const numbers = await db.issuePolicyBlueCards(policyId, cards, before)
+      for (const [i, number] of numbers.entries())
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'CREATE',
+          module: 'Policies',
+          entityType: 'blue_card',
+          entityId: policyId,
+          entityName: number,
+          details: `Issued blue card ${number}${cards[i].replacesId ? ' (cancels and replaces the one before)' : ''}`
+        }).catch(() => {})
+      return numbers
     }
   )
   safeHandle(
@@ -7241,21 +7243,6 @@ app.whenReady().then(() => {
       return db.updatePolicyBlueCard(id, data)
     }
   )
-  safeHandle('policy:supersedeBlueCard', async (event, id: string) => {
-    const user = await requirePermission(event, 'policies:manage')
-    const result = await db.supersedePolicyBlueCard(id)
-    db.logActivity({
-      userId: user.id,
-      username: user.username,
-      action: 'UPDATE',
-      module: 'Policies',
-      entityType: 'blue_card',
-      entityId: id,
-      entityName: 'Blue Card',
-      details: 'Superseded blue card'
-    }).catch(() => {})
-    return result
-  })
   safeHandle(
     'policy:convertFromQuotation',
     async (

@@ -1,5 +1,6 @@
 import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
+import type { BlueCardVessel } from '../shared/blueCards'
 import type {
   ScanFile,
   SignedScanRequest,
@@ -2257,9 +2258,13 @@ export interface Api {
       createdByName: string
     }[]
   >
-  policyAddBlueCard: (data: PolicyBlueCardInput) => Promise<PolicyBlueCardInput & { id: string }>
+  /** The new cards, together or none; returns their numbers */
+  policyIssueBlueCards: (
+    policyId: string,
+    cards: PolicyBlueCardInput[],
+    before?: BlueCardVessel | null
+  ) => Promise<string[]>
   policyUpdateBlueCard: (id: string, data: PolicyBlueCardUpdate) => Promise<void>
-  policySupersedeBlueCard: (id: string) => Promise<void>
   /** camelCase policy fields to write (the adapter maps each known key to its column) */
   policyUpdate: (id: string, fields: Record<string, unknown>) => Promise<void>
   policyAssignNumber: (id: string) => Promise<{ success: true; policyNumber: string }>

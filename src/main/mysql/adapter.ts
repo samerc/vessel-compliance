@@ -129,6 +129,7 @@ import {
   PIWarrantyTag,
   PaginatedResult,
   PolicyBlueCard,
+  PolicyBlueCardInput,
   PolicyBlueCardUpdate,
   BlueCardOwner,
   PolicyDocAddress,
@@ -284,6 +285,7 @@ import {
   snippetText,
   topicSearchText
 } from '../../shared/wikiSearch'
+import { blueCardFileKey, nextBlueCard, type BlueCardVessel } from '../../shared/blueCards'
 import schemaSql from './schema.sql?raw'
 
 /** Rows grouped by a key column, keeping their order (one query instead of one per parent) */
@@ -4248,7 +4250,9 @@ export class MySQLAdapter {
           ['addressed_to_address', 'TEXT NULL'],
           ['cancel_replace_text', 'TEXT NULL'],
           // JSON [{entityId, name, address}]: further assureds printed under the owner
-          ['additional_owners', 'TEXT NULL']
+          ['additional_owners', 'TEXT NULL'],
+          // JSON {name, flag, callSign, grossTonnage}: the vessel when the card was issued
+          ['issued_vessel', 'TEXT NULL']
         ]
         for (const [col, def] of bcNewCols) {
           if (!bcMigColNames.includes(col)) {
@@ -18307,10 +18311,12 @@ export class MySQLAdapter {
         const newCardNumber = oldCard.startsWith(oldNumber)
           ? policyNumber + oldCard.slice(oldNumber.length)
           : policyNumber + '/' + bc.card_type
-        await this.pool.execute('UPDATE policy_blue_cards SET card_number = ? WHERE id = ?', [
-          newCardNumber,
-          bc.id
-        ])
+        await this.pool.execute(
+          `UPDATE policy_blue_cards
+              SET card_number = ?, cancel_replace_text = REPLACE(cancel_replace_text, ?, ?)
+            WHERE id = ?`,
+          [newCardNumber, oldNumber, policyNumber, bc.id]
+        )
       }
     }
 
@@ -22481,15 +22487,27 @@ export class MySQLAdapter {
                    addressed_to_name as addressedToName,
                    addressed_to_address as addressedToAddress,
                    cancel_replace_text as cancelReplaceText,
-                   additional_owners as additionalOwners
+                   additional_owners as additionalOwners, issued_vessel as issuedVessel
             FROM policy_blue_cards
             WHERE policy_doc_id = ?
             ORDER BY card_type ASC, revision_number DESC
         `,
       [policyId]
     )
+    // The day a signed card was made is the date printed on it
+    const [files] = (await this.pool.query(
+      `SELECT f.doc_key AS docKey, DATE_FORMAT(f.created_at, '%Y-%m-%d') AS madeOn,
+              pd.policy_number AS policyNumber
+         FROM policy_export_files f JOIN policy_documents pd ON pd.id = f.policy_doc_id
+        WHERE f.policy_doc_id = ? AND f.doc_key LIKE 'bc:%'`,
+      [policyId]
+    )) as QueryRows
     return (rows as Row<PolicyBlueCard>[]).map((r) => ({
       ...r,
+      issuedVessel: MySQLAdapter.parseBlueCardVessel(r.issuedVessel),
+      printedOn:
+        files.find((f) => f.docKey === blueCardFileKey(r.cardNumber, f.policyNumber, r.cardType))
+          ?.madeOn || null,
       revisionNumber: Number(r.revisionNumber || 0),
       status: r.status || 'active',
       additionalOwners: MySQLAdapter.parseBlueCardOwners(r.additionalOwners)
@@ -22514,58 +22532,115 @@ export class MySQLAdapter {
     return clean.length ? JSON.stringify(clean) : null
   }
 
-  async addPolicyBlueCard(data: {
-    policyId: string
-    cardType: string
-    cardNumber: string
-    inceptionDate: string
-    expiryDate: string
-    revisionNumber: number
-    issuedDate: string
-    status?: string
-    ownerEntityId?: string
-    ownerName?: string
-    ownerAddress?: string
-    additionalOwners?: BlueCardOwner[]
-    portOfRegistry?: string
-    addressedToFlagId?: string
-    addressedToName?: string
-    addressedToAddress?: string
-    cancelReplaceText?: string
-  }): Promise<WithId<typeof data> | null> {
-    if (!this.pool) return null
-    const id = uuidv4()
-    await this.pool.execute(
-      `
-            INSERT INTO policy_blue_cards (id, policy_doc_id, card_type, card_number,
-                inception_date, expiry_date, revision_number, issued_date, status,
-                owner_entity_id, owner_name, owner_address, port_of_registry,
-                addressed_to_flag_id, addressed_to_name, addressed_to_address,
-                cancel_replace_text, additional_owners)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `,
-      [
-        id,
-        data.policyId,
-        data.cardType,
-        data.cardNumber,
-        data.inceptionDate,
-        data.expiryDate,
-        data.revisionNumber,
-        data.issuedDate,
-        data.status || 'active',
-        data.ownerEntityId || null,
-        data.ownerName || null,
-        data.ownerAddress || null,
-        data.portOfRegistry || null,
-        data.addressedToFlagId || null,
-        data.addressedToName || null,
-        data.addressedToAddress || null,
-        data.cancelReplaceText || null,
-        MySQLAdapter.blueCardOwnersSql(data.additionalOwners)
-      ]
+  /** Keeps on the cards what they print of the vessel, so a replaced card does not change with it.
+   *  `where` picks the cards (alias bc) */
+  private async stampBlueCards(
+    conn: Pick<PoolConnection, 'query'>,
+    where: string,
+    params: SqlValue[]
+  ): Promise<void> {
+    await conn.query(
+      `UPDATE policy_blue_cards bc
+         JOIN policy_documents pd ON pd.id = bc.policy_doc_id
+         JOIN vessels v ON v.id = pd.vessel_id
+         LEFT JOIN flag_states fs ON fs.id = v.flag_state_id
+          SET bc.issued_vessel = JSON_OBJECT('name', v.name, 'flag', fs.name,
+              'callSign', v.call_sign, 'grossTonnage', v.gross_tonnage)
+        WHERE ${where}`,
+      params
     )
-    return { id, ...data, status: data.status || 'active' }
+  }
+
+  private static parseBlueCardVessel(raw: unknown): BlueCardVessel | null {
+    try {
+      const v = typeof raw === 'string' && raw ? JSON.parse(raw) : raw
+      return v && typeof v === 'object' ? (v as BlueCardVessel) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * New cards, together or none of them. Each takes the next number of its type; one that
+   * replaces another (`replacesId`) supersedes it. `before` = the vessel before the change, for a
+   * replaced card that did not keep it. Returns the numbers.
+   */
+  async issuePolicyBlueCards(
+    policyId: string,
+    cards: PolicyBlueCardInput[],
+    before?: BlueCardVessel | null
+  ): Promise<string[]> {
+    if (!this.pool) throw new Error('DB not connected')
+    const numbers: string[] = []
+    await this.inTransaction(async (conn) => {
+      // One PC at a time gives numbers
+      const [[policy]] = (await conn.query(
+        `SELECT pd.policy_number AS number, v.name, fs.name AS flag, v.call_sign AS callSign,
+                v.gross_tonnage AS grossTonnage
+           FROM policy_documents pd JOIN vessels v ON v.id = pd.vessel_id
+           LEFT JOIN flag_states fs ON fs.id = v.flag_state_id
+          WHERE pd.id = ? FOR UPDATE`,
+        [policyId]
+      )) as QueryRows
+      if (!policy) throw new Error('The policy was not found')
+      for (const card of cards) {
+        if (card.expiryDate <= card.inceptionDate)
+          throw new Error('The blue card expiry must be after its inception')
+        // Earlier revisions of the policy keep their replaced cards
+        const [used] = (await conn.query(
+          `SELECT bc.id, bc.card_number AS number, bc.status, bc.issued_vessel AS vessel,
+                  bc.policy_doc_id AS policyDocId
+             FROM policy_blue_cards bc JOIN policy_documents pd ON pd.id = bc.policy_doc_id
+            WHERE pd.policy_number = ? AND bc.card_type = ?`,
+          [policy.number, card.cardType]
+        )) as QueryRows
+        if (card.replacesId) {
+          const old = used.find((c) => c.id === card.replacesId && c.policyDocId === policyId)
+          if (!old || old.status !== 'active')
+            throw new Error(`The ${card.cardType} card was replaced meanwhile: open it again`)
+          const { name, flag, callSign, grossTonnage } = policy
+          const vessel = {
+            ...{ name, flag, callSign, grossTonnage },
+            ...Object.fromEntries(Object.entries(before || {}).filter(([, v]) => v))
+          }
+          await conn.query(
+            "UPDATE policy_blue_cards SET status = 'superseded', issued_vessel = ? WHERE id = ?",
+            [old.vessel || JSON.stringify(vessel), old.id]
+          )
+        }
+        const next = nextBlueCard(
+          used.map((c) => c.number),
+          policy.number,
+          card.cardType
+        )
+        const id = uuidv4()
+        await conn.query('INSERT INTO policy_blue_cards SET ?', [
+          {
+            id,
+            policy_doc_id: policyId,
+            card_type: card.cardType,
+            card_number: next.cardNumber,
+            revision_number: next.revisionNumber,
+            inception_date: card.inceptionDate,
+            expiry_date: card.expiryDate,
+            issued_date: localTodayISO(),
+            status: 'active',
+            owner_entity_id: card.ownerEntityId || null,
+            owner_name: card.ownerName || null,
+            owner_address: card.ownerAddress || null,
+            additional_owners: MySQLAdapter.blueCardOwnersSql(card.additionalOwners),
+            port_of_registry: card.portOfRegistry || null,
+            addressed_to_flag_id: card.addressedToFlagId || null,
+            addressed_to_name: card.addressedToName || null,
+            addressed_to_address: card.addressedToAddress || null,
+            cancel_replace_text: card.cancelReplaceText || null
+          }
+        ])
+        await this.stampBlueCards(conn, 'bc.id = ?', [id])
+        numbers.push(next.cardNumber)
+      }
+    })
+    return numbers
   }
 
   async updatePolicyBlueCard(id: string, data: PolicyBlueCardUpdate): Promise<void> {
@@ -22599,11 +22674,21 @@ export class MySQLAdapter {
     if (sets.length === 0) return
     vals.push(id)
     await this.pool.execute(`UPDATE policy_blue_cards SET ${sets.join(', ')} WHERE id = ?`, vals)
-  }
-
-  async supersedePolicyBlueCard(id: string): Promise<void> {
-    if (!this.pool) return
-    await this.pool.execute(`UPDATE policy_blue_cards SET status = 'superseded' WHERE id = ?`, [id])
+    // Its stored signed file says something else now; the policy's other files stay
+    const [[card]] = (await this.pool.query(
+      `SELECT bc.policy_doc_id AS policyId, bc.card_number AS number, bc.card_type AS type,
+              pd.policy_number AS policyNumber, pd.signed_at AS signedAt
+         FROM policy_blue_cards bc JOIN policy_documents pd ON pd.id = bc.policy_doc_id
+        WHERE bc.id = ?`,
+      [id]
+    )) as QueryRows
+    if (card)
+      await this.pool.execute(
+        'DELETE FROM policy_export_files WHERE policy_doc_id = ? AND doc_key = ?',
+        [card.policyId, blueCardFileKey(card.number, card.policyNumber, card.type)]
+      )
+    if (card && !card.signedAt)
+      await this.stampBlueCards(this.pool, "bc.id = ? AND bc.status = 'active'", [id])
   }
 
   async updatePolicyDocument(
@@ -22985,8 +23070,8 @@ export class MySQLAdapter {
                     inception_date, expiry_date, revision_number, issued_date, status,
                     owner_entity_id, owner_name, owner_address, port_of_registry,
                     addressed_to_flag_id, addressed_to_name, addressed_to_address, cancel_replace_text,
-                    additional_owners)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    additional_owners, issued_vessel)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `,
         [
           uuidv4(),
@@ -23005,7 +23090,8 @@ export class MySQLAdapter {
           bc.addressedToName || null,
           bc.addressedToAddress || null,
           bc.cancelReplaceText || null,
-          MySQLAdapter.blueCardOwnersSql(bc.additionalOwners)
+          MySQLAdapter.blueCardOwnersSql(bc.additionalOwners),
+          bc.issuedVessel ? JSON.stringify(bc.issuedVessel) : null
         ]
       )
     }
@@ -24340,6 +24426,7 @@ export class MySQLAdapter {
             ]
           )
         }
+        await this.stampBlueCards(this.pool, 'bc.policy_doc_id = ?', [policyId])
       }
 
       // The vessel's own policy record (Renewals, annual documents, customer views) follows the
@@ -29826,6 +29913,10 @@ export class MySQLAdapter {
       'UPDATE policy_documents SET signed_by = ?, signed_at = CURRENT_TIMESTAMP, signed_method = ?, export_snapshot = NULL WHERE id = ? AND signed_at IS NULL',
       [userId, method, policyId]
     )
+    // The cards print the vessel as it is on the day of the signature, and keep it
+    await this.stampBlueCards(this.pool, "bc.policy_doc_id = ? AND bc.status = 'active'", [
+      policyId
+    ])
     // Files stored before this signing do not carry the signature
     await this.clearPolicyExportFiles(policyId)
   }
