@@ -24918,6 +24918,11 @@ export class MySQLAdapter {
     updates: Partial<VesselDynamicPolicy>
   ): Promise<void> {
     if (!this.pool) return
+    const [[old]] = await this.pool.query<RowDataPacket[]>(
+      'SELECT status FROM vessel_dynamic_policies WHERE id = ?',
+      [id]
+    )
+    const was = old?.status
     const fields: string[] = []
     const values: SqlValue[] = []
     if (updates.policyNumber !== undefined) {
@@ -24975,7 +24980,9 @@ export class MySQLAdapter {
       `UPDATE vessel_dynamic_policies SET ${fields.join(', ')} WHERE id = ?`,
       values
     )
-    if (updates.status !== undefined) await syncCancellation(this.pool, id)
+    // The form sends the status with every save: one cancelled long ago is not told again
+    if (updates.status !== undefined && updates.status !== was)
+      await syncCancellation(this.pool, id)
   }
 
   async setQuotationSentDate(policyId: string, date: string | null): Promise<void> {
