@@ -116,7 +116,8 @@ import {
   type AdviceKind,
   type EndorsementFiles,
   type EndorsementPage,
-  type EndorsementPremium
+  type EndorsementPremium,
+  stampsOf
 } from '../../../shared/endorsementPage'
 // formatDate not needed — blue cards use bcFormatDate, policies use polFormatDateUS
 
@@ -8661,7 +8662,110 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
   return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'advice')
 }
 
-/** The Word files of an endorsement written in the window: its own, and those of its premium */
+/** The Debit Advice for the cost of the stamps, as the office writes it (user 2026-12-29) */
+async function polStampsAdvice(
+  page: EndorsementPage,
+  number: number,
+  amount: number,
+  look: EndorsementLook
+): Promise<Blob> {
+  const line = (
+    text: string,
+    o: { bold?: boolean; under?: boolean; right?: boolean; after?: number } = {}
+  ): Paragraph =>
+    new Paragraph({
+      alignment: o.right ? AlignmentType.RIGHT : AlignmentType.LEFT,
+      spacing: { before: 0, after: o.after || 0, line: 240, lineRule: 'auto' as const },
+      children: [
+        new TextRun({
+          text,
+          size: POL_FONT_SIZE,
+          font: 'Arial',
+          color: '000000',
+          bold: o.bold,
+          ...(o.under && { underline: {} })
+        })
+      ]
+    })
+  const table = (rows: Paragraph[][][], share: number): Table => {
+    const first = Math.round(POL_CONTENT_W * share)
+    const widths = [first, POL_CONTENT_W - first]
+    return new Table({
+      width: { size: POL_CONTENT_W, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: widths,
+      rows: rows.map(
+        (cells) =>
+          new TableRow({
+            children: cells.map(
+              (content, i) =>
+                new TableCell({
+                  width: { size: widths[i], type: WidthType.DXA },
+                  borders: polNoBorders(),
+                  verticalAlign: VerticalAlign.TOP,
+                  margins: { top: 0, bottom: 0, left: 0, right: 60 },
+                  children: content
+                })
+            )
+          })
+      )
+    })
+  }
+  const bold = { bold: true }
+  const children: (Paragraph | Table)[] = [
+    line('DEBIT ADVICE', { bold: true, under: true, right: true }),
+    line(`${page.city || 'Beirut'}, ${polFormatDateUS(page.issuedOn)}`, { right: true }),
+    polEmptyP(),
+    ...(page.insured.length
+      ? [
+          table(
+            page.insured.map((c) => [
+              [line(c.name, bold), ...addressLines(c.address).map((l) => line(l, bold))],
+              [line(c.role ? `\u201cas ${c.role}\u201d` : '', bold)]
+            ]),
+            0.64
+          ),
+          ...addressLines(page.insuredNote).map((l) => line(l, bold))
+        ]
+      : []),
+    ...(page.careOf.trim() ? [line(`c/o ${page.careOf.trim()}`, bold)] : []),
+    polEmptyP(),
+    line('We passed to the debit of your account the following:'),
+    polEmptyP(),
+    table(
+      [
+        [
+          [
+            line(`Cost of Stamps on Endorsement N\u00b0 ${number}`),
+            line(
+              `${page.cover} ${page.policyNumber} - Re: M/V ${page.vesselName.trim().toUpperCase()}`
+            )
+          ],
+          [
+            line('\u00a0'),
+            line(`LL.${amount.toLocaleString('en-US')}.-`, bold),
+            line('==========', bold)
+          ]
+        ]
+      ],
+      0.72
+    )
+  ]
+  const document = new Document({
+    numbering: polMakeDocxNumbering(),
+    sections: [
+      {
+        properties: polMakePageProperties(),
+        headers: { default: new Header({ children: polLetterhead(look) }) },
+        footers: { default: await polBuildAdviceFooter(null, look.settings, null) },
+        children
+      }
+    ]
+  })
+  return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'advice')
+}
+
+/** The Word files of an endorsement written in the window: its own, and its advices */
 export function endorsementWordFiles(
   page: EndorsementPage,
   number: number
@@ -8675,6 +8779,8 @@ export function endorsementWordFiles(
     }
     const { premium } = page
     const titles = advicesOf(premium)
+    const stamps = stampsOf(page)
+    if (stamps) files.stamps = await bytes(await polStampsAdvice(page, number, stamps, look))
     if (!premium || !titles.premium) return files
     const source = { page, number, premium, look, companyName: await polCompanyName() }
     files.premium = await bytes(await polEndorsementAdvice(source, 'premium'))

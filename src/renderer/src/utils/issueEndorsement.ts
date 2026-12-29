@@ -16,6 +16,8 @@ import {
   headingAfter,
   insuredAfter,
   leadCase,
+  STAMPS_SETTING_KEY,
+  stampsSetting,
   type EndorsedCompany,
   type EndorsementDate,
   type EndorsementPage,
@@ -73,6 +75,8 @@ export interface EndorsementContext {
   policies: EndorsablePolicy[]
   wordings: EndorsementTemplate[]
   banks: { id: string; name: string; details: string }[]
+  /** Cost of the stamps, in LL; 0 = not asked */
+  stamps: number
 }
 
 /** The vessel's own values before the change that is being endorsed */
@@ -118,7 +122,7 @@ export async function loadEndorsementContext(
   /** Listed also when it is not in force */
   policyId?: string
 ): Promise<EndorsementContext> {
-  const [vessel, lists, links, all, types, templates, zones, settings, texts, banks] =
+  const [vessel, lists, links, all, types, templates, zones, settings, texts, banks, stamps] =
     await Promise.all([
       loadVesselRecord(vesselId),
       loadAssuredLists(),
@@ -129,7 +133,8 @@ export async function loadEndorsementContext(
       window.api.getSetting('policy_timezones'),
       window.api.getSetting('policyExportSettings'),
       window.api.piGetSectionTexts(),
-      window.api.bankGetAll()
+      window.api.bankGetAll(),
+      window.api.getSetting(STAMPS_SETTING_KEY)
     ])
   if (!vessel || !Array.isArray(links) || !Array.isArray(all) || !Array.isArray(templates))
     throw new Error('The vessel could not be loaded')
@@ -149,6 +154,9 @@ export async function loadEndorsementContext(
       entityId: a.entityId
     }))
   const broker = links.find((a) => isCareOfRole(a.role))?.entityName
+  // Owners first, then the managers: in the order of the roles, as a policy prints them
+  const roleOrder = new Map(lists.roles.map((r, i) => [r.name.toLowerCase(), r.order ?? i]))
+  const rank = (c: EndorsedCompany): number => roleOrder.get(c.role.toLowerCase()) ?? 999
 
   const bankList = asArray<EndorsementContext['banks'][number]>(banks)
   /** The policy's own; else the only one there is for the currency */
@@ -205,7 +213,9 @@ export async function loadEndorsementContext(
           address: addressOf(a.entityId, a.role),
           entityId: a.entityId
         }))
-        const insured = onPolicy.length ? onPolicy : recorded.length ? recorded : vesselInsured
+        const insured = [
+          ...(onPolicy.length ? onPolicy : recorded.length ? recorded : vesselInsured)
+        ].sort((a, b) => rank(a) - rank(b))
         const typeCode = code(p)
         const number = p.linkedPolicyNumber || p.policyNumber || ''
         return {
@@ -262,6 +272,7 @@ export async function loadEndorsementContext(
     lists,
     policies,
     banks: bankList,
+    stamps: stampsSetting(typeof stamps === 'string' ? stamps : null),
     wordings: templates
       .filter((t) => t.sectionKey.startsWith('end_'))
       .sort((a, b) => a.orderIndex - b.orderIndex)
@@ -306,6 +317,8 @@ export interface EndorsementDraft {
   paragraphs: string[]
   extra: string
   issuedOn: string
+  /** Cost of the stamps, in LL; null = no Debit Advice for it */
+  stamps: number | null
 }
 
 export const emptyDraft = (): EndorsementDraft => ({
@@ -317,7 +330,8 @@ export const emptyDraft = (): EndorsementDraft => ({
   texts: {},
   paragraphs: [],
   extra: '',
-  issuedOn: localTodayISO()
+  issuedOn: localTodayISO(),
+  stamps: null
 })
 
 /** The heading of endorsement `number`: what those before it changed is counted in */
@@ -387,7 +401,8 @@ export function pageFor(
     // Those the app does not have were issued too
     earlier: Array.from({ length: Math.max(0, Math.min(number, 1000) - 1) }, (_, i) => i + 1),
     issuedOn: draft.issuedOn,
-    premium
+    premium,
+    stamps: draft.stamps
   }
   const kind = leadCase(page)
   return kind ? { ...page, lead: textFor(kind) } : page
@@ -412,7 +427,8 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
     },
     paragraphs: page.paragraphs,
     extra: page.extra,
-    issuedOn: page.issuedOn
+    issuedOn: page.issuedOn,
+    stamps: page.stamps || null
   }
 }
 

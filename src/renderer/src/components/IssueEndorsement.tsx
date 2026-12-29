@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PolicyEndorsement, SanctionsScreening } from '../../../shared/types'
 import {
+  advicesOf,
   asWording,
   ENDORSED_FIELDS,
   INSURED_VALUES,
@@ -200,7 +201,7 @@ export default function IssueEndorsement({
             done: null
           }))
         )
-        const base = edit?.page ? draftOf(edit.page) : emptyDraft()
+        const base = edit?.page ? draftOf(edit.page) : { ...emptyDraft(), stamps: c.stamps || null }
         const d: EndorsementDraft = {
           ...base,
           ...(start.fields && { fields: start.fields }),
@@ -260,6 +261,8 @@ export default function IssueEndorsement({
     pageFor(draft, headingOf(r), r.number, wordings, premiumFor(r), r.policy, was)
   const active = rows.filter((r) => r.on)
   const pages = active.map(pageOf)
+  // No advice for a premium: the one for the stamps can be made
+  const unpaid = active.filter((_, i) => !advicesOf(pages[i].premium).premium)
   const unsigned = active.filter(
     (r) => r.policy.record.linkedPolicyStatus === 'active' && !r.policy.record.linkedPolicySigned
   )
@@ -1116,6 +1119,25 @@ export default function IssueEndorsement({
                   }}
                 />
               </Field>
+              {(ctx.stamps > 0 || !!draft.stamps) && unpaid.length > 0 && (
+                <label className="end-check">
+                  <input
+                    type="checkbox"
+                    checked={!!draft.stamps}
+                    onChange={(e) =>
+                      change({
+                        stamps: e.target.checked ? start.edit?.page?.stamps || ctx.stamps : null
+                      })
+                    }
+                  />
+                  <span>
+                    Make the Debit Advice for the cost of stamps (LL{' '}
+                    {(draft.stamps || ctx.stamps).toLocaleString('en-US')})
+                    {unpaid.length < active.length &&
+                      ` of ${unpaid.map((r) => r.policy.label).join(' and ')}`}
+                  </span>
+                </label>
+              )}
               {folder && !folder.folder && (
                 <VesselFolderAsk
                   vessel={ctx.vessel.vessel}

@@ -1,14 +1,63 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import type { EndorsementTemplate } from '../../../shared/types'
-import { WORDING_CASES, type WordingCase } from '../../../shared/endorsementPage'
+import {
+  STAMPS_SETTING_KEY,
+  stampsSetting,
+  WORDING_CASES,
+  type WordingCase
+} from '../../../shared/endorsementPage'
 import { useToast } from '../contexts/ToastContext'
 import { asArray } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
-import { DragHandle, moveInArray, useDragSort } from './ui'
+import { DragHandle, Field, MoneyInput, moveInArray, useDragSort } from './ui'
 
 const messageOf = (e: unknown, fallback: string): string =>
   (e instanceof Error && e.message) || fallback
+
+function StampsCost(): React.JSX.Element {
+  const { showError, showSuccess } = useToast()
+  const [amount, setAmount] = useState<number | null>(null)
+  const saved = useRef<number | null>(null)
+  useEffect(() => {
+    let live = true
+    void window.api.getSetting(STAMPS_SETTING_KEY).then((v) => {
+      if (!live) return
+      saved.current = stampsSetting(typeof v === 'string' ? v : null)
+      setAmount(saved.current)
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  return (
+    <div style={{ maxWidth: 320, marginBottom: 20 }}>
+      <Field
+        label="Cost of stamps on an endorsement (LL)"
+        hint="On its own Debit Advice when there is no premium to pay. Empty or 0: none is made"
+      >
+        <MoneyInput
+          value={amount}
+          showZero
+          onChange={(v) => setAmount(v ?? 0)}
+          onBlur={async (v) => {
+            const next = Math.max(0, v || 0)
+            const before = saved.current
+            if (before === null || next === before) return
+            saved.current = next
+            try {
+              await window.api.setSetting(STAMPS_SETTING_KEY, String(next))
+              showSuccess('Cost of stamps saved')
+            } catch (e) {
+              saved.current = before
+              showError(messageOf(e, 'The cost of stamps was not saved'))
+            }
+          }}
+        />
+      </Field>
+    </div>
+  )
+}
 
 /** The ways each case of an endorsement is worded; the first of a list is used by itself */
 export default function EndorsementWordings(): React.JSX.Element {
@@ -57,6 +106,7 @@ export default function EndorsementWordings(): React.JSX.Element {
 
   return (
     <div>
+      <StampsCost />
       <h4 style={{ fontSize: '0.85rem', margin: '0 0 8px' }}>Wordings of the endorsements</h4>
       <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
         A new endorsement starts with the first wording of its case. The others are in a list there.

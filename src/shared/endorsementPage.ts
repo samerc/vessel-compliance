@@ -66,6 +66,8 @@ export interface EndorsementPage {
   issuedOn: string
   /** What it costs or gives back; not on pages written before 2026-12-29 */
   premium?: EndorsementPremium | null
+  /** Cost of the stamps, in LL: its Debit Advice is made when the premium makes none */
+  stamps?: number | null
 }
 
 export type InsuredValueKey = 'hm' | 'iv' | 'war' | 'limit'
@@ -551,6 +553,19 @@ export function advicesOf(p: EndorsementPremium | null | undefined): Record<Advi
   }
 }
 
+/** The cost of the stamps, in LL (user 2026-12-29). '0' = no Debit Advice for it */
+export const STAMPS_SETTING_KEY = 'endorsement_stamps'
+export const DEFAULT_STAMPS = 200000
+export function stampsSetting(raw: string | null | undefined): number {
+  const n = raw?.trim() ? Number(raw) : DEFAULT_STAMPS
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_STAMPS
+}
+
+/** What the Debit Advice for the stamps asks; 0 = none: the premium has its own advice */
+export const stampsOf = (page: Pick<EndorsementPage, 'stamps' | 'premium'>): number =>
+  advicesOf(page.premium).premium ? 0 : Math.max(0, Number(page.stamps) || 0)
+export const STAMPS_TITLE = 'Debit Advice'
+
 /** A Word file made with the endorsement */
 export interface AdviceFile {
   /** "Debit Advice" */
@@ -562,6 +577,7 @@ export interface EndorsementFiles {
   endorsement: Uint8Array
   premium?: Uint8Array
   commission?: Uint8Array
+  stamps?: Uint8Array
 }
 /** Where they were saved: the endorsement (no title) first */
 export type EndorsementWritten = AdviceFile[]
