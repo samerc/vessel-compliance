@@ -44,7 +44,7 @@ import type { DeclarationFields, BlueCardData } from '../services/PolicyExportSe
 import BlueCardPeriod from './BlueCardPeriod'
 import BlueCardsReissue from './BlueCardsReissue'
 import { useOwnerCheck } from './useOwnerCheck'
-import { blueCardRef, blueCardReplaces } from '../../../shared/blueCards'
+import { blueCardRef, blueCardReplaces, blueCardsOverlap } from '../../../shared/blueCards'
 import { localTodayISO } from '../../../shared/renewal'
 import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import {
@@ -1359,39 +1359,33 @@ export default function PolicyDetail({
         ]
       : []
 
-  // Cancel & replace applies only when the new blue card's period OVERLAPS the source card's
-  // period. Consecutive periods (new inception == old expiry) do NOT overlap → no cancel/replace.
-  const computeReissueCancelReplace = (
-    source: BlueCard,
-    newInception: string,
-    newExpiry: string
-  ): { on: boolean; text: string } => {
-    const overlaps =
-      !!source.expiryDate &&
-      !!newInception &&
-      new Date(newInception) < new Date(source.expiryDate) &&
-      (!newExpiry || !source.inceptionDate || new Date(source.inceptionDate) < new Date(newExpiry))
-    return {
-      on: overlaps,
-      text: overlaps
-        ? blueCardReplaces(
-            blueCardRef(source.cardNumber, policy?.policyNumber || '', source.cardType),
-            formatDate(source.printedOn || source.issuedDate)
-          )
-        : ''
-    }
+  // Only one card of a type is valid at a time: a new one replaces those its period OVERLAPS.
+  // Consecutive periods (new inception == old expiry) do NOT overlap → no cancel/replace.
+  const replacedBy = (
+    f: Pick<BlueCardFormData, 'cardType' | 'inceptionDate' | 'expiryDate'>
+  ): BlueCard[] =>
+    blueCards.filter(
+      (c) => c.status === 'active' && c.cardType === f.cardType && blueCardsOverlap(c, f)
+    )
+  const replacesText = (f: BlueCardFormData): string =>
+    replacedBy(f)
+      .map((old) =>
+        blueCardReplaces(
+          blueCardRef(old.cardNumber, policy?.policyNumber || '', old.cardType),
+          formatDate(old.printedOn || old.issuedDate)
+        )
+      )
+      .join('\n')
+  const withReplaced = (f: BlueCardFormData): BlueCardFormData => {
+    const text = replacesText(f)
+    return { ...f, cancelReplace: !!text, cancelReplaceText: text }
   }
 
-  // Update a blue-card date; in reissue mode, re-derive cancel & replace from the new period.
+  // Update a blue-card date; a new card replaces those its period overlaps
   const updateBcDate = (field: 'inceptionDate' | 'expiryDate', value: string): void => {
     setBcForm((f) => {
       const next = { ...f, [field]: value }
-      if (bcModalMode === 'reissue' && bcReissueSource) {
-        const cr = computeReissueCancelReplace(bcReissueSource, next.inceptionDate, next.expiryDate)
-        next.cancelReplace = cr.on
-        next.cancelReplaceText = cr.text
-      }
-      return next
+      return bcModalMode === 'edit' ? next : withReplaced(next)
     })
   }
 
@@ -1440,21 +1434,23 @@ export default function PolicyDetail({
     const fs = vesselFlagState
     const isRatified = hasRatified(fs, ct)
 
-    setBcForm({
-      cardType: ct,
-      inceptionDate: policy?.inceptionDate || '',
-      expiryDate: policy?.expiryDate || '',
-      ownerEntityId: ownerOptions.length > 0 ? ownerOptions[0].id : '',
-      ownerName: ownerOptions.length > 0 ? ownerOptions[0].name : '',
-      ownerAddress: ownerOptions.length > 0 ? ownerOptions[0].address || '' : '',
-      additionalOwners: [],
-      portOfRegistry: defaultPort(flagPorts),
-      addressedToFlagId: isRatified && fs ? fs.id : '',
-      addressedToName: isRatified && fs ? fs.authorityName || '' : '',
-      addressedToAddress: isRatified && fs ? fs.authorityAddress || '' : '',
-      cancelReplace: false,
-      cancelReplaceText: ''
-    })
+    setBcForm(
+      withReplaced({
+        cardType: ct,
+        inceptionDate: policy?.inceptionDate || '',
+        expiryDate: policy?.expiryDate || '',
+        ownerEntityId: ownerOptions.length > 0 ? ownerOptions[0].id : '',
+        ownerName: ownerOptions.length > 0 ? ownerOptions[0].name : '',
+        ownerAddress: ownerOptions.length > 0 ? ownerOptions[0].address || '' : '',
+        additionalOwners: [],
+        portOfRegistry: defaultPort(flagPorts),
+        addressedToFlagId: isRatified && fs ? fs.id : '',
+        addressedToName: isRatified && fs ? fs.authorityName || '' : '',
+        addressedToAddress: isRatified && fs ? fs.authorityAddress || '' : '',
+        cancelReplace: false,
+        cancelReplaceText: ''
+      })
+    )
     setBcModalMode('issue')
     setBcPreselectedType(preselectedType || null)
     setBcEditId(null)
@@ -1471,26 +1467,27 @@ export default function PolicyDetail({
     // driven by whether the new period overlaps the source period (not just "old card active").
     const newInception = localTodayISO()
     const newExpiry = card.expiryDate || policy?.expiryDate || ''
-    const cr = computeReissueCancelReplace(card, newInception, newExpiry)
     // The port and the authority stay, unless the vessel has another flag now
     const place = placeOfNewCard(card, vesselFlagState, flagPorts)
 
-    setBcForm({
-      cardType: ct,
-      inceptionDate: newInception,
-      expiryDate: newExpiry,
-      ownerEntityId: card.ownerEntityId || '',
-      ownerName: card.ownerName || '',
-      ownerAddress: card.ownerAddress || '',
-      additionalOwners: card.additionalOwners || [],
-      portOfRegistry: place.port,
-      // The user can switch to another flag state for the reissue
-      addressedToFlagId: place.flagId,
-      addressedToName: place.authority,
-      addressedToAddress: place.address,
-      cancelReplace: cr.on,
-      cancelReplaceText: cr.text
-    })
+    setBcForm(
+      withReplaced({
+        cardType: ct,
+        inceptionDate: newInception,
+        expiryDate: newExpiry,
+        ownerEntityId: card.ownerEntityId || '',
+        ownerName: card.ownerName || '',
+        ownerAddress: card.ownerAddress || '',
+        additionalOwners: card.additionalOwners || [],
+        portOfRegistry: place.port,
+        // The user can switch to another flag state for the reissue
+        addressedToFlagId: place.flagId,
+        addressedToName: place.authority,
+        addressedToAddress: place.address,
+        cancelReplace: false,
+        cancelReplaceText: ''
+      })
+    )
     setBcModalMode('reissue')
     setBcPreselectedType(ct)
     setBcEditId(null)
@@ -1558,13 +1555,15 @@ export default function PolicyDetail({
   const handleCardTypeChange = (ct: CardType): void => {
     const fs = vesselFlagState
     const isRatified = hasRatified(fs, ct)
-    setBcForm((f) => ({
-      ...f,
-      cardType: ct,
-      addressedToFlagId: isRatified && fs ? fs.id : f.addressedToFlagId,
-      addressedToName: isRatified && fs ? fs.authorityName || '' : f.addressedToName,
-      addressedToAddress: isRatified && fs ? fs.authorityAddress || '' : f.addressedToAddress
-    }))
+    setBcForm((f) =>
+      withReplaced({
+        ...f,
+        cardType: ct,
+        addressedToFlagId: isRatified && fs ? fs.id : f.addressedToFlagId,
+        addressedToName: isRatified && fs ? fs.authorityName || '' : f.addressedToName,
+        addressedToAddress: isRatified && fs ? fs.authorityAddress || '' : f.addressedToAddress
+      })
+    )
   }
 
   // Save blue card (issue, reissue, or edit)
@@ -1615,15 +1614,10 @@ export default function PolicyDetail({
         })
         showSuccess('Blue card updated')
       } else {
-        const replaced = !bcForm.cancelReplace
-          ? null
-          : bcModalMode === 'reissue'
-            ? bcReissueSource
-            : blueCards.find((bc) => bc.cardType === bcForm.cardType && bc.status === 'active')
         await window.api.policyIssueBlueCards(policyId, [
           {
             cardType: bcForm.cardType,
-            replacesId: replaced?.id,
+            replacesIds: replacedBy(bcForm).map((c) => c.id),
             inceptionDate: bcForm.inceptionDate,
             expiryDate: bcForm.expiryDate,
             ownerEntityId: bcForm.ownerEntityId,
@@ -1634,7 +1628,7 @@ export default function PolicyDetail({
             addressedToFlagId: bcForm.addressedToFlagId,
             addressedToName: bcForm.addressedToName,
             addressedToAddress: bcForm.addressedToAddress,
-            cancelReplaceText: bcForm.cancelReplace ? bcForm.cancelReplaceText : null
+            cancelReplaceText: bcForm.cancelReplaceText.trim() || replacesText(bcForm) || null
           }
         ])
         showSuccess(bcModalMode === 'reissue' ? 'Blue card reissued' : 'Blue card issued')
@@ -5754,23 +5748,36 @@ export default function PolicyDetail({
                     : '1px solid transparent'
                 }}
               >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontSize: '0.85rem',
-                    fontWeight: 500
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={bcForm.cancelReplace}
-                    onChange={(e) => setBcForm((f) => ({ ...f, cancelReplace: e.target.checked }))}
-                  />
-                  Cancel & Replace existing card
-                </label>
+                {bcModalMode === 'edit' ? (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      cursor: 'pointer',
+                      fontSize: '0.85rem',
+                      fontWeight: 500
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={bcForm.cancelReplace}
+                      onChange={(e) =>
+                        setBcForm((f) => ({ ...f, cancelReplace: e.target.checked }))
+                      }
+                    />
+                    Cancel & Replace existing card
+                  </label>
+                ) : (
+                  bcForm.cancelReplace && (
+                    <span style={{ fontSize: '0.85rem', fontWeight: 500 }}>
+                      Only one card of a type is valid at a time: this one cancels and replaces{' '}
+                      {replacedBy(bcForm)
+                        .map((c) => c.cardNumber)
+                        .join(', ')}
+                    </span>
+                  )
+                )}
                 {bcForm.cancelReplace && (
                   <textarea
                     placeholder="Cancel & replace text..."

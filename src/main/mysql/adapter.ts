@@ -285,7 +285,12 @@ import {
   snippetText,
   topicSearchText
 } from '../../shared/wikiSearch'
-import { blueCardFileKey, nextBlueCard, type BlueCardVessel } from '../../shared/blueCards'
+import {
+  blueCardFileKey,
+  blueCardsOverlap,
+  nextBlueCard,
+  type BlueCardVessel
+} from '../../shared/blueCards'
 import schemaSql from './schema.sql?raw'
 
 /** Rows grouped by a key column, keeping their order (one query instead of one per parent) */
@@ -22562,7 +22567,7 @@ export class MySQLAdapter {
 
   /**
    * New cards, together or none of them. Each takes the next number of its type; one that
-   * replaces another (`replacesId`) supersedes it. `before` = the vessel before the change, for a
+   * replaces others (`replacesIds`) supersedes them. `before` = the vessel before the change, for a
    * replaced card that did not keep it. Returns the numbers.
    */
   async issuePolicyBlueCards(
@@ -22589,13 +22594,14 @@ export class MySQLAdapter {
         // Earlier revisions of the policy keep their replaced cards
         const [used] = (await conn.query(
           `SELECT bc.id, bc.card_number AS number, bc.status, bc.issued_vessel AS vessel,
-                  bc.policy_doc_id AS policyDocId
+                  bc.policy_doc_id AS policyDocId, bc.inception_date AS inceptionDate,
+                  bc.expiry_date AS expiryDate
              FROM policy_blue_cards bc JOIN policy_documents pd ON pd.id = bc.policy_doc_id
             WHERE pd.policy_number = ? AND bc.card_type = ?`,
           [policy.number, card.cardType]
         )) as QueryRows
-        if (card.replacesId) {
-          const old = used.find((c) => c.id === card.replacesId && c.policyDocId === policyId)
+        for (const oldId of card.replacesIds || []) {
+          const old = used.find((c) => c.id === oldId && c.policyDocId === policyId)
           if (!old || old.status !== 'active')
             throw new Error(`The ${card.cardType} card was replaced meanwhile: open it again`)
           const { name, flag, callSign, grossTonnage } = policy
@@ -22608,6 +22614,14 @@ export class MySQLAdapter {
             [old.vessel || JSON.stringify(vessel), old.id]
           )
         }
+        const valid = used.find(
+          (c) =>
+            !card.replacesIds?.includes(c.id) &&
+            c.policyDocId === policyId &&
+            c.status === 'active' &&
+            blueCardsOverlap(c as Row<PolicyBlueCard>, card)
+        )
+        if (valid) throw new Error(MySQLAdapter.validBlueCard(card.cardType, valid.number))
         const next = nextBlueCard(
           used.map((c) => c.number),
           policy.number,
@@ -22643,8 +22657,33 @@ export class MySQLAdapter {
     return numbers
   }
 
+  private static validBlueCard = (type: string, number: string): string =>
+    `Only one ${type} card can be valid at a time: ${number} covers part of these dates. Replace it instead`
+
   async updatePolicyBlueCard(id: string, data: PolicyBlueCardUpdate): Promise<void> {
     if (!this.pool) return
+    if (data.inceptionDate || data.expiryDate) {
+      const [cards] = (await this.pool.query(
+        `SELECT o.id, o.card_type AS cardType, o.card_number AS number, o.status,
+                o.inception_date AS inceptionDate, o.expiry_date AS expiryDate
+           FROM policy_blue_cards bc
+           JOIN policy_blue_cards o
+             ON o.policy_doc_id = bc.policy_doc_id AND o.card_type = bc.card_type
+          WHERE bc.id = ?`,
+        [id]
+      )) as [Row<PolicyBlueCard & { number: string }>[], unknown]
+      const was = cards.find((c) => c.id === id)
+      const now = {
+        inceptionDate: data.inceptionDate || was?.inceptionDate,
+        expiryDate: data.expiryDate || was?.expiryDate
+      }
+      const moved = now.inceptionDate !== was?.inceptionDate || now.expiryDate !== was?.expiryDate
+      const other = cards.find(
+        (c) => c.id !== id && c.status === 'active' && blueCardsOverlap(c, now)
+      )
+      if (was?.status === 'active' && moved && other)
+        throw new Error(MySQLAdapter.validBlueCard(was.cardType, other.number))
+    }
     const sets: string[] = []
     const vals: SqlValue[] = []
     const fieldMap: Record<string, string> = {

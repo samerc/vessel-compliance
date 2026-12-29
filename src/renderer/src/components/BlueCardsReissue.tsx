@@ -240,7 +240,7 @@ export default function BlueCardsReissue({
           const same = flagId === (card.addressedToFlagId || '')
           return {
             cardType: card.cardType,
-            replacesId: card.id,
+            replacesIds: [card.id],
             inceptionDate: inception,
             expiryDate: card.expiryDate,
             ownerEntityId: owner ? owner.id : card.ownerEntityId,

@@ -57,6 +57,20 @@ export const blueCardFileKey = (
   cardType: string
 ): string => `bc:${cardType}:${blueCardPrefix(cardNumber, policyNumber)}`
 
+interface CardPeriod {
+  inceptionDate?: string | null
+  expiryDate?: string | null
+}
+
+/** Only one card of a type is valid at a time: one that starts the day the other ends is fine */
+export const blueCardsOverlap = (a: CardPeriod, b: CardPeriod): boolean =>
+  !!a.inceptionDate &&
+  !!a.expiryDate &&
+  !!b.inceptionDate &&
+  !!b.expiryDate &&
+  a.inceptionDate < b.expiryDate &&
+  b.inceptionDate < a.expiryDate
+
 /** `issuedOn` as it is to be read */
 export const blueCardReplaces = (ref: string, issuedOn: string): string =>
   `This certificate cancels and replaces certificate ${ref} issued on ${issuedOn || 'N/A'}.`

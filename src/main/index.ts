@@ -7231,7 +7231,7 @@ app.whenReady().then(() => {
           entityType: 'blue_card',
           entityId: policyId,
           entityName: number,
-          details: `Issued blue card ${number}${cards[i].replacesId ? ' (cancels and replaces the one before)' : ''}`
+          details: `Issued blue card ${number}${cards[i].replacesIds?.length ? ' (cancels and replaces the one before)' : ''}`
         }).catch(() => {})
       return numbers
     }

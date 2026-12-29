@@ -3231,8 +3231,8 @@ export interface BlueCardOwner {
 /** A new blue card (policy:issueBlueCards): the backend gives its number */
 export interface PolicyBlueCardInput {
   cardType: string
-  /** The active card it cancels and replaces */
-  replacesId?: string | null
+  /** The active cards it cancels and replaces */
+  replacesIds?: string[]
   inceptionDate: string
   expiryDate: string
   ownerEntityId?: string | null
