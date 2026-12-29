@@ -35,3 +35,19 @@ export async function savePolicyFile(
   if (res.saved) return res.filePath
   return saveFile(blob, fileName)
 }
+
+/** Saves several exports of a policy at once: into its folder, or one folder chosen for all */
+export async function savePolicyFiles(
+  files: { blob: Blob; fileName: string }[],
+  policyId: string
+): Promise<string> {
+  const data = await Promise.all(
+    files.map(async (f) => ({
+      fileName: f.fileName,
+      data: new Uint8Array(await f.blob.arrayBuffer())
+    }))
+  )
+  const res = await window.api.policyWriteExportFiles(policyId, data)
+  if (!res.saved) throw new SaveCancelledError()
+  return res.folder
+}

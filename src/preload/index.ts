@@ -1535,6 +1535,8 @@ const api: Api = {
     ipcRenderer.invoke('policy:setExportFolder', policyId, base, year),
   policyWriteExportFile: (policyId: string, data: Uint8Array, fileName: string) =>
     ipcRenderer.invoke('policy:writeExportFile', policyId, data, fileName),
+  policyWriteExportFiles: (policyId: string, files: { fileName: string; data: Uint8Array }[]) =>
+    ipcRenderer.invoke('policy:writeExportFiles', policyId, files),
   policyOpenFolder: (policyId: string) => ipcRenderer.invoke('policy:openFolder', policyId),
   policyConvertFromQuotation: (quotationId: string, options) =>
     ipcRenderer.invoke('policy:convertFromQuotation', quotationId, options),

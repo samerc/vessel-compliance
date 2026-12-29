@@ -2354,6 +2354,11 @@ export interface Api {
     | { saved: true; filePath: string }
     | { saved: false; reason: 'none' | 'missing'; folder?: string }
   >
+  /** Every file into the policy's folder, or one chosen when it has none (saved: false = closed) */
+  policyWriteExportFiles: (
+    policyId: string,
+    files: { fileName: string; data: Uint8Array }[]
+  ) => Promise<{ saved: true; folder: string } | { saved: false }>
   policyOpenFolder: (policyId: string) => Promise<void | { error: true; message: string }>
   policyConvertFromQuotation: (
     quotationId: string,

@@ -26,7 +26,7 @@ import {
   ChevronRight,
   Copy,
   FileSpreadsheet,
-  FileArchive,
+  Files,
   MoreHorizontal,
   PenTool,
   LayoutList,
@@ -1748,12 +1748,12 @@ export default function PolicyDetail({
         data: buildBlueCardData(card, reportSettings.companyName || 'Insurance Company'),
         cardType: card.cardType as 'BBC' | 'WRC' | 'MLC4.2' | 'MLC2.5.2'
       }))
-      const { exportPolicyBundleZip } = await import('../services/PolicyExportService')
-      await exportPolicyBundleZip(policyId, {
+      const { exportPolicyBundle } = await import('../services/PolicyExportService')
+      const saved = await exportPolicyBundle(policyId, {
         includeCA: commissionAmount != null && commissionAmount > 0,
         blueCards: bundleBlueCards
       })
-      showSuccess('All documents exported as ZIP')
+      showSuccess(`${saved.count} documents saved in ${saved.folder}`)
     } catch (err) {
       showError(errMessage(err, 'Failed to export documents'))
     } finally {
@@ -2507,7 +2507,7 @@ export default function PolicyDetail({
                 disabled={exportingBundle}
                 title="Policy, debit and credit advice and every active blue card in one ZIP"
               >
-                <FileArchive size={16} /> {exportingBundle ? 'Zipping...' : 'Export All'}
+                <Files size={16} /> {exportingBundle ? 'Exporting...' : 'Export All'}
               </button>
             </>
           )}

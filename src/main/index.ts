@@ -176,7 +176,7 @@ import { searchSanctions, stopSanctionsSearchProcess } from './sanctions/searchP
 import type { SanctionsEntity } from './sanctions/SanctionsDatabase'
 import { normalizeText } from './sanctions/normalize'
 import type { ParsedDefect } from './workers/defectParser'
-import { findYearFolder, prepareYearFolder, writeIntoFolder } from './policyFolder'
+import { findYearFolder, prepareYearFolder, writeIntoFolder, exportFolderFor } from './policyFolder'
 import {
   documentYears,
   documentsPlaceFor,
@@ -7346,6 +7346,19 @@ app.whenReady().then(() => {
       return { folder }
     }
   )
+  const writeExport = (folder: string, fileName: string, data: Uint8Array): string => {
+    try {
+      return writeIntoFolder(exportFolderFor(folder, fileName), fileName, data)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')
+        throw new Error(
+          `${basename(fileName)} could not be saved in ${folder}: the folder is read-only or the file is open in another program.`,
+          { cause: err }
+        )
+      throw err
+    }
+  }
   // Saves an export into the policy's folder without asking. saved: false = no folder (or it
   // cannot be reached): the renderer asks where to save instead
   safeHandle(
@@ -7356,17 +7369,27 @@ app.whenReady().then(() => {
       if (!stored) return { saved: false, reason: 'none' }
       const folder = normalize(resolveFilePath(stored))
       if (!existsSync(folder)) return { saved: false, reason: 'missing', folder }
-      try {
-        return { saved: true, filePath: writeIntoFolder(folder, fileName, data) }
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')
-          throw new Error(
-            `${basename(fileName)} could not be saved in ${folder}: the folder is read-only or the file is open in another program.`,
-            { cause: err }
-          )
-        throw err
+      return { saved: true, filePath: writeExport(folder, fileName, data) }
+    }
+  )
+  // Export All: every document into the policy's folder. No folder (or it cannot be reached) =
+  // one is chosen, once for all of them
+  safeHandle(
+    'policy:writeExportFiles',
+    async (event, policyId: string, files: { fileName: string; data: Uint8Array }[]) => {
+      requireSession(event)
+      const stored = await db.getPolicyExportFolder(policyId)
+      let folder = stored ? normalize(resolveFilePath(stored)) : ''
+      if (!folder || !existsSync(folder)) {
+        const picked = await dialog.showOpenDialog({
+          title: 'Choose the folder for the documents',
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (picked.canceled || !picked.filePaths[0]) return { saved: false }
+        folder = picked.filePaths[0]
       }
+      for (const f of files) writeExport(folder, f.fileName, f.data)
+      return { saved: true, folder }
     }
   )
   safeHandle('policy:openFolder', async (event, policyId: string) => {

@@ -33,6 +33,15 @@ export function prepareYearFolder(base: string, year: number): string {
   return folder
 }
 
+/** Where an export goes: a PDF into the PDF folder of the policy's folder, the rest next to it */
+export function exportFolderFor(folder: string, fileName: string): string {
+  if (extname(fileName).toLowerCase() !== '.pdf') return folder
+  if (basename(folder).toLowerCase() === PDF_FOLDER.toLowerCase()) return folder
+  const pdfs = join(folder, PDF_FOLDER)
+  mkdirSync(pdfs, { recursive: true })
+  return pdfs
+}
+
 /** Writes the file into the folder without asking; an existing name gets " (2)", " (3)"... */
 export function writeIntoFolder(folder: string, fileName: string, data: Uint8Array): string {
   const name = basename(fileName).replace(/[<>:"/\\|?*]/g, '_')

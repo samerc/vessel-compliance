@@ -1,6 +1,6 @@
 import { vesselNumber } from '../../../shared/vesselNumbers'
 import { tcTypeTitle } from '../../../shared/signedScan'
-import { saveFile, savePolicyFile } from '../utils/saveFile'
+import { saveFile, savePolicyFile, savePolicyFiles } from '../utils/saveFile'
 import {
   Document,
   TabStopType,
@@ -7551,59 +7551,47 @@ export const previewPolicyDocument = (
   kind: 'policy' | 'da' | 'ca'
 ): Promise<Uint8Array> => previewPolicyDesign(policyId, null, kind)
 
-// ==================== Policy Bundle (ZIP) Export ====================
+// ==================== Export All ====================
+
+interface PolicyBundleOptions {
+  includeCA?: boolean
+  blueCards?: { data: BlueCardData; cardType: BlueCardType }[]
+}
 
 /**
- * Export all policy documents as a single ZIP: policy DOCX, Debit Advice,
+ * Exports all policy documents into the policy's folder: policy DOCX, Debit Advice,
  * optional Credit Advice (when there is commission), and each supplied blue card.
  * All content comes from the frozen export snapshot, exactly like the individual exports.
  */
-export function exportPolicyBundleZip(
+export function exportPolicyBundle(
   policyId: string,
-  opts: { includeCA?: boolean; blueCards?: { data: BlueCardData; cardType: BlueCardType }[] } = {}
-): Promise<void> {
-  return polInTurn(() => buildPolicyBundleZip(policyId, opts))
-}
-
-async function buildPolicyBundleZip(
-  policyId: string,
-  opts: { includeCA?: boolean; blueCards?: { data: BlueCardData; cardType: BlueCardType }[] }
-): Promise<void> {
-  const zip = new JSZip()
-  exportRunCache = new Map()
-  try {
-    await buildPolicyBundleFiles(zip, policyId, opts)
-  } finally {
-    exportRunCache = null
-  }
+  opts: PolicyBundleOptions = {}
+): Promise<{ folder: string; count: number }> {
+  return polInTurn(async () => {
+    exportRunCache = new Map()
+    try {
+      // Nothing is saved unless every document could be made
+      const files = await buildPolicyBundleFiles(policyId, opts)
+      return { folder: await savePolicyFiles(files, policyId), count: files.length }
+    } finally {
+      exportRunCache = null
+    }
+  })
 }
 
 async function buildPolicyBundleFiles(
-  zip: JSZip,
   policyId: string,
-  opts: { includeCA?: boolean; blueCards?: { data: BlueCardData; cardType: BlueCardType }[] }
-): Promise<void> {
+  opts: PolicyBundleOptions
+): Promise<{ blob: Blob; fileName: string }[]> {
   const pol = await capturePolicyDocxBuffer(policyId)
   // generatePolicyDocxBuffer returns fileName WITHOUT extension (the PDF path re-derives it)
   const polFileName = /\.docx$/i.test(pol.fileName) ? pol.fileName : `${pol.fileName}.docx`
-  zip.file(polFileName, pol.buffer)
-
-  const da = await buildDebitAdviceBlob(policyId)
-  zip.file(da.fileName, da.blob)
-
-  if (opts.includeCA) {
-    const ca = await buildCreditAdviceBlob(policyId)
-    zip.file(ca.fileName, ca.blob)
-  }
-
-  for (const bc of opts.blueCards || []) {
-    const built = await buildBlueCardBlob(bc.data, bc.cardType, policyId)
-    zip.file(built.fileName, built.blob)
-  }
-
-  const zipBlob = await zip.generateAsync({ type: 'blob' })
-  const base = pol.fileName.replace(/\.docx$/i, '')
-  await polDownloadBlob(zipBlob, `${base} (All Documents).zip`, policyId)
+  const files = [{ blob: new Blob([pol.buffer]), fileName: polFileName }]
+  files.push(await buildDebitAdviceBlob(policyId))
+  if (opts.includeCA) files.push(await buildCreditAdviceBlob(policyId))
+  for (const bc of opts.blueCards || [])
+    files.push(await buildBlueCardBlob(bc.data, bc.cardType, policyId))
+  return files
 }
 
 // ============================================================================
