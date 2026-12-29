@@ -242,6 +242,11 @@ export const DEFAULT_WORDINGS: { case: WordingCase; name: string; text: string }
     text: 'Additional Premium of {amount}{detail} to be adjusted pro-rata at expiry of the policy.'
   },
   {
+    case: 'end_premium',
+    name: 'As per the Debit Advice',
+    text: '{amount} as per attached Debit Advice.'
+  },
+  {
     case: 'end_return',
     name: 'As per the Credit Advice',
     text: 'Return Premium of {amount}{detail}, as per the relative Credit Advice.'
@@ -645,16 +650,19 @@ export function endorsementBody(page: EndorsementPage): {
   for (const text of page.paragraphs) if (text.trim()) blocks.push({ kind: 'text', text })
   if (page.extra.replace(/<[^>]*>|&nbsp;|\s/g, '')) blocks.push({ kind: 'html', html: page.extra })
   const p = page.premium
-  if (p)
+  if (p) {
+    const text = p.text.trim() || firstOf(p.isReturn ? 'end_return' : 'end_premium')
     blocks.push({
       kind: 'row',
+      // The condition is on the Debit Advice when the sentence does not say when it is payable
       title: p.isReturn
         ? 'RETURN PREMIUM'
-        : p.advice
+        : p.advice && text.includes('{payable}')
           ? 'ADDITIONAL PREMIUM PAYMENT CONDITION PRECEDENT'
           : 'ADDITIONAL PREMIUM',
-      lines: [fill(p.text.trim() || firstOf(p.isReturn ? 'end_return' : 'end_premium'), values)]
+      lines: [fill(text, values)]
     })
+  }
   return { lead: kind ? fill(page.lead.trim() || firstOf(kind), values) : '', blocks }
 }
 

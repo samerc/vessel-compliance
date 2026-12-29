@@ -109,6 +109,7 @@ import {
   endorsementBody,
   escapeHtml,
   headingAfter,
+  insuredAfter,
   particularsBefore,
   type EndorsedCompany,
   type EndorsementBlock,
@@ -8479,10 +8480,12 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
     )
 
   const rows: { title: string; content: (Paragraph | Table)[] }[] = []
-  const insured: (Paragraph | Table)[] = page.insured.length
+  // After the change: a new company owes the premium, as the office writes it (user 2026-12-29)
+  const parties = insuredAfter(page)
+  const insured: (Paragraph | Table)[] = parties.length
     ? [
         table(
-          page.insured.map((c) => [
+          parties.map((c) => [
             [line(c.name), ...addressLines(c.address).map((l) => line(l))],
             [line(c.role ? `\u201cas ${c.role}\u201d` : '')]
           ]),

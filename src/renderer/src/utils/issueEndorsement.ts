@@ -279,7 +279,7 @@ export const wordingsOf = (
     : DEFAULT_WORDINGS.filter((w) => w.case === kind)
 }
 
-/** The premium's wording: one that names the payment dates only when there are some */
+/** The premium's wording: one that names the payment dates or the advice only when there are some */
 export const premiumWording = (
   draft: Pick<EndorsementDraft, 'texts'>,
   wordings: EndorsementTemplate[],
@@ -287,7 +287,7 @@ export const premiumWording = (
 ): string => {
   const kind: WordingCase = p.isReturn ? 'end_return' : 'end_premium'
   const list = wordingsOf(wordings, kind)
-  const dated = (t: string): boolean => t.includes('{payable}')
+  const dated = (t: string): boolean => /\{payable\}|debit advice/i.test(t)
   const chosen = draft.texts[kind]
   if (chosen && (p.advice || !dated(chosen))) return chosen
   return (p.isReturn || p.advice ? list[0] : list.find((w) => !dated(w.text)))?.text || ''
