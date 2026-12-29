@@ -85,6 +85,7 @@ import AssuredManager from './AssuredManager'
 import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import PolicyEndorsements from './PolicyEndorsements'
+import EndorsedFigures from './EndorsedFigures'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
@@ -1155,7 +1156,14 @@ export default function VesselDetail({
       const start: EndorsementStart = {
         fields: Object.fromEntries(changed),
         date: nameChange?.date,
-        before: { name: oldValues.name }
+        before: {
+          name: oldValues.name,
+          fields: {
+            name: oldValues.name,
+            flag: (flagStates || []).find((f) => f.id === oldValues.flagStateId)?.name || '',
+            classification: oldValues.classificationSociety
+          }
+        }
       }
       if (
         await confirmDialog(
@@ -5382,6 +5390,12 @@ function DynamicPoliciesView({
                             </div>
                           )
                         })}
+                      <EndorsedFigures
+                        effects={(p.endorsements || []).flatMap((e) => e.effect || [])}
+                        premium={null}
+                        labelStyle={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}
+                        valueStyle={{ fontWeight: 500, fontSize: '0.85rem' }}
+                      />
                       {!!p.annualPremium && (
                         <div style={{ fontSize: '0.85rem' }}>
                           <span style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>

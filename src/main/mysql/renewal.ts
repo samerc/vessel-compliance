@@ -585,8 +585,10 @@ export class RenewalEngine {
     ncb: number | null
     upcc: number | null
     hasIv: boolean
+    /** With IV: the H&M and IV parts of the premium charged, null = no IV */
+    split: { main: number; iv: number } | null
   }> {
-    const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false }
+    const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false, split: null }
     const src = await this.loadSource(p.quotationId)
     // Hull only for now (user 2026-12-22)
     if (!src || src.q.quotationTypeCode !== 'H') return empty
@@ -619,7 +621,17 @@ export class RenewalEngine {
       if (m) texts['Coverage Code'] = m[1]
     }
     const r = this.quotedRates(src, qv)
-    return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv }
+    const alt: Altern | null = av
+      ? { kind: 'av', id: av.id, label: '', premium: num(av.premiumAmount) }
+      : hullAlt
+        ? { kind: 'hull', id: hullAlt.id, label: '', premium: null }
+        : null
+    const yearly = hasIv ? this.quotedPremium(src, qv, alt) : null
+    const split = yearly && {
+      main: round2(yearly.main / src.annualFactor),
+      iv: round2(yearly.iv / src.annualFactor)
+    }
+    return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv, split }
   }
 
   // ── Preview ────────────────────────────────────────────────────────────────────────

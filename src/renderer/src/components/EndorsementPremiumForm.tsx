@@ -6,6 +6,7 @@ import {
   type EndorsementPremium
 } from '../../../shared/endorsementPage'
 import { adviceNames, calculatedAmount, type PremiumDraft } from '../utils/endorsementPremium'
+import { formatDate } from '../utils/dateUtils'
 import { DateInput, Field, MoneyInput } from './ui'
 
 export interface EndorsementBank {
@@ -22,6 +23,8 @@ export default function EndorsementPremiumForm({
   days,
   banks,
   direct,
+  ncb,
+  dueDates,
   onChange,
   onRemove
 }: {
@@ -33,6 +36,10 @@ export default function EndorsementPremiumForm({
   days: { left: number; total: number } | null
   banks: EndorsementBank[]
   direct: boolean
+  /** The policy's own, suggested */
+  ncb: number | null
+  /** Due dates of the policy */
+  dueDates: string[]
   onChange: (d: PremiumDraft) => void
   onRemove: () => void
 }): React.JSX.Element {
@@ -72,10 +79,17 @@ export default function EndorsementPremiumForm({
           <MoneyInput
             aria-label={`Annual premium of ${label}`}
             value={d.annual}
-            onChange={(v) => set({ annual: v || null, amount: null })}
+            onChange={(v) =>
+              set({
+                annual: v || null,
+                amount: null,
+                // The NCB of the policy, until the user changes it
+                ...(v && !d.annual && d.ncb == null && { ncb })
+              })
+            }
           />
         </Field>
-        <Field label="NCB %">
+        <Field label="NCB %" hint={ncb ? `The policy has ${ncb}%` : undefined}>
           <input
             type="number"
             min={0}
@@ -215,6 +229,13 @@ export default function EndorsementPremiumForm({
                 value={p.date}
                 onChange={(e) => setPayment(i, { date: e.target.value })}
               />
+              {d.isReturn && p.date && dueDates.length > 0 && (
+                <span className="muted">
+                  {dueDates.includes(p.date)
+                    ? `Instalment ${dueDates.indexOf(p.date) + 1} of the policy`
+                    : `Not a date of the policy (${dueDates.map((x) => formatDate(x)).join(', ')})`}
+                </span>
+              )}
               {d.payments.length > 1 && (
                 <MoneyInput
                   aria-label={`Payment ${i + 1} amount of ${label}`}

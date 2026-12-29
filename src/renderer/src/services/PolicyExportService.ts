@@ -67,7 +67,12 @@ import {
   EndorsementSection,
   EndorsementInstalment
 } from '../../../shared/types'
-import { computePayablePremium, ivPayablePremium, vesselTechnical } from '../../../shared/premium'
+import {
+  computePayablePremium,
+  ivPayablePremium,
+  vesselTechnical,
+  warSection2
+} from '../../../shared/premium'
 import { careOfName } from '../../../shared/careOf'
 import { resolvePolicySurveyWarranty, DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
 import { warSectionTexts } from '../utils/warTexts'
@@ -104,6 +109,7 @@ import {
   endorsementBody,
   escapeHtml,
   headingAfter,
+  particularsBefore,
   type EndorsedCompany,
   type EndorsementBlock,
   type AdviceKind,
@@ -1479,7 +1485,27 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   )
 
   // Resolve the target vessel up-front — filterByAlt (below) references these.
-  const safeQVessels = Array.isArray(quotationVessels) ? quotationVessels : []
+  // An endorsement changes the vessel from its own date: until it is signed, the policy is still
+  // printed as it started (user 2026-12-29)
+  const was = policy.signedAt
+    ? {}
+    : particularsBefore(ok(await window.api.endorsementList(policyId)))
+  const particulars = {
+    ...(was.builtYear && { builtYear: Number(was.builtYear) }),
+    ...(was.grossTonnage && { grossTonnage: Number(was.grossTonnage) }),
+    ...(was.callSign && { callSign: was.callSign }),
+    ...(was.name && { name: was.name })
+  }
+  const safeQVessels = (Array.isArray(quotationVessels) ? quotationVessels : []).map((v) =>
+    v.vesselId === policy.vesselId
+      ? {
+          ...v,
+          ...particulars,
+          ...(was.flag && { flag: was.flag }),
+          ...(was.classification && { classification: was.classification })
+        }
+      : v
+  )
   const vessel = safeQVessels.find((v) => v.vesselId === policy.vesselId) || safeQVessels[0] || null
 
   // Filter by selected alternative and vessel scope
@@ -1526,7 +1552,7 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   const vesselIacsById: Record<string, boolean> = {}
   try {
     const classSocieties = (await classSocRead) || []
-    const safeQV = Array.isArray(quotationVessels) ? quotationVessels : []
+    const safeQV = safeQVessels
     // Each vessel's classes, read all at once
     const classIdsByQv = new Map(
       await Promise.all(
@@ -1536,7 +1562,11 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
             async (qv) =>
               [
                 qv.id,
-                await window.api.getVesselClassifications(qv.vesselId!).catch(() => null)
+                qv.vesselId === policy.vesselId && was.classification
+                  ? was.classification
+                      .split(' / ')
+                      .flatMap((n) => classSocieties.find((s) => s.name === n)?.id || [])
+                  : await window.api.getVesselClassifications(qv.vesselId!).catch(() => null)
               ] as const
           )
       )
@@ -1572,10 +1602,7 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
       }
       // Fallback: if junction table empty, resolve classificationSociety ID from vessel
       if (!vesselClassificationNames[qv.id] && qv.vesselId) {
-        const realV = (Array.isArray(quotationVessels) ? quotationVessels : []).find(
-          (v) => v.id === qv.id
-        )
-        const classId = realV?.classification || safeQV.find((v) => v.id === qv.id)?.classification
+        const classId = qv.classification
         if (classId) {
           const cs = classSocieties.find(
             (s) => s.id === classId || s.name === classId || s.abbreviation === classId
@@ -1605,7 +1632,17 @@ async function loadPolicyExportData(policyId: string): Promise<PolicyExportData>
   const safeFlagStates: { id: string; name: string }[] = Array.isArray(flagStatesRaw)
     ? flagStatesRaw
     : []
-  const safeAllVessels: Vessel[] = Array.isArray(allVessels) ? allVessels : []
+  const safeAllVessels: Vessel[] = (Array.isArray(allVessels) ? allVessels : []).map((v) =>
+    v.id === policy.vesselId
+      ? {
+          ...v,
+          ...particulars,
+          // Not in the list of flags: the name on the quotation's vessel is taken
+          ...(was.flag && { flagStateId: safeFlagStates.find((f) => f.name === was.flag)?.id }),
+          ...(was.classification && { classificationSociety: was.classification })
+        }
+      : v
+  )
 
   // Try quotation vessel first, then fall back to real vessel data from the policy JOIN
   let vesselInfo: PolVesselInfo = vessel
@@ -6758,7 +6795,7 @@ async function buildDebitAdviceBlobFresh(
     const s1Rate = wq.premiumRate ?? data.warSettings?.defaultRate ?? 0
     const s2Rate = wq.warExcessRate ?? data.warSettings?.defaultExcessRate ?? 0
     const s1Tech = v?.warSection1Premium ?? (s1Amt * s1Rate) / 100
-    const s2Tech = v?.warSection2Premium ?? ((s2Amt - s1Amt) * s2Rate) / 100
+    const s2Tech = v?.warSection2Premium ?? warSection2(s2Amt, s1Amt, s2Rate)
     const techSum = s1Tech + s2Tech
     if (!(techSum > 0)) return null
     const s1Pay = Math.round(((totalPremium * s1Tech) / techSum) * 100) / 100
@@ -8428,7 +8465,14 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
   const schedule = (value: (x: (typeof due)[number]) => number): Table =>
     table(
       due.map((x, i) => [
-        [line(`${polOrdinal(i + 1)} Instalment due ${polFormatDateUS(x.date)}`)],
+        [
+          line(
+            // A return is credited against the policy's own instalments: their number, when known
+            isReturn && !x.no
+              ? `Instalment due ${polFormatDateUS(x.date)}`
+              : `${polOrdinal(x.no || i + 1)} Instalment due ${polFormatDateUS(x.date)}`
+          )
+        ],
         [line(polFormatCurrency(value(x), currency))]
       ]),
       share(0.55)

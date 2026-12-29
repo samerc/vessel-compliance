@@ -7738,7 +7738,7 @@ const SECTION_TEXT_FIELDS: {
   },
   {
     key: 'importantNoticeWar',
-    label: 'Important Notice (War)',
+    label: 'Important Notice (War, empty = none)',
     section: 'Important Notice',
     rows: 5
   },
@@ -10318,10 +10318,7 @@ function WarSettingsTab({ showSuccess, showError }: TabProps): React.JSX.Element
             placeholder="e.g., December 18, 2023"
           />
         </Field>
-        <Field
-          label="Default rate (per mille ‰)"
-          hint={<>Premium = Sum Insured &times; Rate / 1000</>}
-        >
+        <Field label="Default rate (%)" hint={<>Premium = Sum Insured &times; Rate / 100</>}>
           <input
             type="number"
             step="0.001"
@@ -10332,7 +10329,24 @@ function WarSettingsTab({ showSuccess, showError }: TabProps): React.JSX.Element
                 defaultRate: e.target.value ? parseFloat(e.target.value) : undefined
               })
             }
-            placeholder="e.g., 0.30"
+            placeholder="e.g., 0.03"
+          />
+        </Field>
+        <Field
+          label="Section 2 default rate (%)"
+          hint="P&I war risks in excess, used when the quotation has no rate of its own"
+        >
+          <input
+            type="number"
+            step="0.0001"
+            value={settings.defaultExcessRate ?? ''}
+            onChange={(e) =>
+              setSettings({
+                ...settings,
+                defaultExcessRate: e.target.value ? parseFloat(e.target.value) : undefined
+              })
+            }
+            placeholder="e.g., 0.0075"
           />
         </Field>
         <Field

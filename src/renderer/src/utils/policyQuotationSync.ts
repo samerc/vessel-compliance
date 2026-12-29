@@ -20,6 +20,7 @@ import {
 import { isPiLike } from '../../../shared/quotationTypes'
 import { policyCoverId } from '../../../shared/policyCover'
 import { addressForRole } from '../../../shared/assuredAddress'
+import { particularsBefore } from '../../../shared/endorsementPage'
 import { resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
 
@@ -30,7 +31,29 @@ export interface QuotationBaseline {
   insured: string[]
   subjectivities: string[]
   surveyWarranties: string[]
+  /** The vessel when the policy was made, and never brought up to date: the review shows what
+   *  changed on it since. Not on policies made before 2026-12-29 */
+  vessel?: Record<string, string>
 }
+
+/** Shown in the review under these names */
+const VESSEL_LABELS: [string, string, (v: QuotationVessel) => unknown][] = [
+  ['name', 'Vessel name', (v) => v.name],
+  ['imoNumber', 'IMO number', (v) => v.imoNumber],
+  ['flag', 'Flag', (v) => v.flag],
+  ['classification', 'Class', (v) => v.classification],
+  ['vesselType', 'Vessel type', (v) => v.vesselType],
+  ['builtYear', 'Year built', (v) => v.builtYear],
+  ['grossTonnage', 'Gross tonnage', (v) => v.grossTonnage],
+  ['callSign', 'Call sign', (v) => v.callSign]
+]
+const vesselNow = (v: QuotationVessel): Record<string, string> =>
+  Object.fromEntries(
+    VESSEL_LABELS.map(([key, , of]) => {
+      const x = of(v)
+      return [key, x == null ? '' : key === 'grossTonnage' ? String(Number(x)) : String(x).trim()]
+    })
+  )
 
 /** What the quotation says now for one policy, with what is needed to apply it */
 interface QuotationView {
@@ -183,7 +206,8 @@ async function loadQuotationView(
         .map((i) => i.daysFromInception),
       insured: insuredRows.map((r) => `${r.entityId}|${r.role}`),
       subjectivities: subjectivities.map((s) => s.text),
-      surveyWarranties
+      surveyWarranties,
+      vessel: vesselNow(qv)
     },
     insuredRows,
     subjectivities: subjectivities.map((s) => ({ id: s.id, text: s.text }))
@@ -236,7 +260,8 @@ export async function findQuotationChanges(
     await storeBaseline(policy.id, view.baseline)
     return { changes: [], view }
   }
-  const now = view.baseline
+  // The vessel stays as it was when the policy was made
+  const now = { ...view.baseline, vessel: base.vessel }
   const changes: QuotationChange[] = []
   if (Math.abs(now.premium - base.premium) >= 0.005)
     changes.push({
@@ -319,6 +344,15 @@ export async function compareWithQuotation(
   ])
   if (!view || !cover) throw new Error('The vessel is not on the quotation')
   const out: PolicyDifference[] = []
+  const made = parseBaseline(policy.quotationBaseline)?.vessel
+  const now = view.baseline.vessel
+  if (made && now) {
+    // One changed by an endorsement is printed as it was: nothing to look at
+    const endorsed = particularsBefore(ok(await window.api.endorsementList(policy.id)))
+    for (const [key, label] of VESSEL_LABELS)
+      if ((made[key] || '') !== (now[key] || '') && !endorsed[key as keyof typeof endorsed])
+        out.push({ label, quotation: made[key] || 'empty', policy: now[key] || 'empty' })
+  }
   const add = (label: string, quotation: string, now: string): void => {
     if (quotation !== now) out.push({ label, quotation, policy: now })
   }
@@ -372,7 +406,7 @@ export async function applyQuotationChanges(
   keys: QuotationChangeKey[]
 ): Promise<void> {
   const { view } = found
-  const now = view.baseline
+  const now = { ...view.baseline, vessel: parseBaseline(policy.quotationBaseline)?.vessel }
   const fields: Record<string, unknown> = {}
   let premium = policy.premiumAmount
   if (keys.includes('premium')) {

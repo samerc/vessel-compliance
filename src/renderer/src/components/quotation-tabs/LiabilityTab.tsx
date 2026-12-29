@@ -602,7 +602,9 @@ export default function LiabilityTab({
             <option value="">Pick a template…</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.defaultCurrency} — {t.textTemplate}
+                {(t.textTemplate || '')
+                  .replace(/\{currency\}/g, t.defaultCurrency || '')
+                  .replace(/\{amount\}/g, '...')}
               </option>
             ))}
           </select>

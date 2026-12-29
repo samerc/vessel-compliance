@@ -13,15 +13,17 @@ const dateOf = (p: VesselDynamicPolicy, re: RegExp): string | null =>
   p.values?.find((v) => v.fieldType === 'date' && re.test(v.characteristicName || ''))?.valueDate ||
   null
 
-/** The premium charged: every premium of the record (H&M and increased value) */
+/** The premium charged: of the policy it follows (after NCB / UPCC), else every premium of the
+ *  record (H&M and increased value); with what its endorsements add or return */
 const premiumOf = (p: VesselDynamicPolicy): number =>
-  (p.values || []).reduce(
-    (n, v) =>
-      v.fieldType === 'amount' && /premium/i.test(v.characteristicName || '')
-        ? n + (Number(v.valueAmount) || 0)
-        : n,
-    0
-  )
+  (Number(p.linkedPolicyPremium) ||
+    (p.values || []).reduce(
+      (n, v) =>
+        v.fieldType === 'amount' && /premium/i.test(v.characteristicName || '')
+          ? n + (Number(v.valueAmount) || 0)
+          : n,
+      0
+    )) + (p.endorsements || []).reduce((n, e) => n + (e.effect?.premium || 0), 0)
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 

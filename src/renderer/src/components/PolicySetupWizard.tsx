@@ -1754,14 +1754,13 @@ export default function PolicySetupWizard({
         return
       }
       const policies = Array.isArray(result) ? result : []
-      // Each policy's year folder ({vessel folder}6, or 2026-2... when one holds a policy)
+      // Each policy's year folder ({vessel folder}6)
       const folderErrors: string[] = []
       // The screening report PDF is built once, while the folders are set up
       const screeningPdf = buildScreeningReportPdf(screening)
         .then(async (b) => new Uint8Array(await b.arrayBuffer()))
         .catch(() => null)
-      // One folder at a time: the year folder name (2026, 2026-2...) depends on what the
-      // vessel folder already holds, and two vessels may share a folder
+      // One folder at a time: two vessels may share a folder
       for (const p of policies) {
         const base = data.policyFolders[p.vesselId]
         if (!base) continue
@@ -4485,8 +4484,7 @@ function StepPolicyFolders({
       <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem' }}>Policy folder</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
         The vessel&apos;s folder. The folder of the year the policy starts in is made inside it (for
-        example {year}, or {year}-2 when {year} already holds a policy) and every export of this
-        policy is saved there.
+        example {year}) and every export of this policy is saved there.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {selectedVesselIds.map((vid) => {
@@ -4893,7 +4891,7 @@ function StepReview({
                 <span style={{ minWidth: '28px', fontWeight: 600, color: 'var(--text-secondary)' }}>
                   #{i + 1}
                 </span>
-                <span style={{ flex: 1 }}>{date}</span>
+                <span style={{ flex: 1 }}>{formatDate(date) || date}</span>
                 <span style={{ fontWeight: 600 }}>
                   {(data.instalmentAmounts[i] || 0).toLocaleString()}{' '}
                   {quotation.premiumCurrency || 'USD'}

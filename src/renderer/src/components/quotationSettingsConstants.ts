@@ -192,7 +192,7 @@ export const DEFAULT_SECTION_TEXTS: PISectionTexts = {
   tradingConditionG:
     'Cover under this Paragraph 2 to be expressly subject, in any event, to the Sanction Limitation and Exclusion clause contained elsewhere in the Policy, which shall remain paramount.',
   tradingIsrael:
-    "Warranted no Israeli trading, involvement, cargo, counterparts whatsoever. A breach of this warranty will automatically void the cover, and discharge Insurer's from any liability howsoever arising as from inception of the policy.",
+    'Warranted no Israeli trading, involvement, cargo, counterparts whatsoever. A breach of this warranty will automatically void the cover, and discharge the Insurer from any liability howsoever arising as from inception of the policy.',
   ddqCountriesIntro:
     'Due Diligence Questionnaire required for trading with the following countries:',
   warrantiesBreach: `In the event of any breach of the above warranties the Insurer shall be discharged from all liability from the date of the breach whether or not the breach is material to or in any way connected with the risk or any loss or claim and whether or not the breach is remedied before loss but without prejudice to any liability incurred by the Insurer before that date.

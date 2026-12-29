@@ -430,7 +430,7 @@ async function assignRegistryNumberLocked(
       broker
     }
     // Approved before and opened again to be edited: same number, its row brought up to date
-    if (q.referenceNumber?.startsWith('Q/') && (await db.wasQuotationApproved(quotationId))) {
+    if (q.referenceNumber?.startsWith('Q/')) {
       await updateRegistryRow(resolvedPath, q.referenceNumber, row)
       return q.referenceNumber
     }
@@ -9495,7 +9495,7 @@ app.whenReady().then(() => {
     const hadNumber = !String(qRows[0]?.reference_number || 'DRAFT-').startsWith('DRAFT-')
     // Find valid path (BFS)
     const userPerms = await db.resolveUserPermissions(user.id)
-    const reachable = await db.getReachableSteps(currentStepId, userPerms)
+    const reachable = await db.getReachableSteps(currentStepId, userPerms, user.role === 'admin')
     if (!reachable.some((s) => s.id === toStepId)) throw new Error('Cannot transition to this step')
     // Check if any transition in the path requires auto-revision
     const directTransition = transitions.find(
@@ -9659,9 +9659,17 @@ app.whenReady().then(() => {
   }
 
   safeHandle('workflow:assignQuotationNumber', async (event, quotationId: string) => {
-    await requirePermission(event, 'quotations:approve')
+    const user = await requirePermission(event, 'quotations:approve')
     return db.withNamedLock(`vc_qmove_${quotationId}`, async () => {
       const ref = await assignQuotationNumberViaRegistry(quotationId)
+      // Approved is a step of the workflow too: left at Draft it would ask to be approved again
+      const approved = (await db.getWorkflowSteps()).find(
+        (s) => s.name.toLowerCase() === 'approved'
+      )
+      const at = (await db.getQuotation(quotationId))?.workflowStepId
+      const moves = await db.getWorkflowTransitions()
+      if (approved && moves.some((t) => t.fromStepId === at && t.toStepId === approved.id))
+        await db.moveQuotationToStep(quotationId, approved.id, user.id, user.username)
       await db.updateQuotation(quotationId, { status: 'approved' })
       return { referenceNumber: ref }
     })
@@ -9698,7 +9706,7 @@ app.whenReady().then(() => {
     )
     const currentStepId = qRows[0]?.workflow_step_id || null
     const userPerms = await db.resolveUserPermissions(user.id)
-    return db.getReachableSteps(currentStepId, userPerms)
+    return db.getReachableSteps(currentStepId, userPerms, user.role === 'admin')
   })
 
   // Survey Warranty Templates (Quotation Settings)

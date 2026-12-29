@@ -91,8 +91,10 @@ import { ScreeningBadge } from './ScreeningPanel'
 import { ReadOnlyContext } from '../contexts/ReadOnlyContext'
 import { ok, asArray } from '../utils/ipc'
 import { hullConditionsMissingAmount } from '../utils/hullConditionAmounts'
+import { quotationMissing } from '../utils/quotationMissing'
+import { quotedPremium } from '../../../shared/premium'
 import { confirmDialog } from './DialogHost'
-import { isPiLike, textsForType } from '../../../shared/quotationTypes'
+import { defaultTradingCountries, isPiLike, textsForType } from '../../../shared/quotationTypes'
 import { formatDate } from '../utils/dateUtils'
 import { useStickyBar } from '../utils/useStickyBar'
 
@@ -212,6 +214,11 @@ const warningTab = (w: string): EditorTab | null => {
   if (w.startsWith('Agreed Insured Value')) return 'agreedValue'
   if (w.startsWith('Sum Insured')) return 'sumInsured'
   if (w.startsWith('Insured Value')) return 'insuredValue'
+  if (w.startsWith('Increased Value')) return 'agreedValue'
+  if (w.startsWith('Conditions')) return 'hullConditions'
+  if (w.startsWith('Deductibles')) return 'deductibles'
+  if (w.startsWith('Period')) return 'period'
+  if (w.startsWith('Sanctions clause')) return 'sanctions'
   return null
 }
 
@@ -283,6 +290,7 @@ export default function QuotationEditor({
   // policyTypes removed — type shown as badge, not editable
   const [vessels, setVessels] = useState<Vessel[]>([])
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
+  const [warPremium, setWarPremium] = useState<number>()
   const [vesselVersion, setVesselVersion] = useState(0)
   const [globalTexts, setGlobalTexts] = useState<PISectionTexts>(DEFAULT_SECTION_TEXTS)
   const [sanctionsVersions, setSanctionsVersions] = useState<PISanctionsVersion[]>([])
@@ -781,16 +789,12 @@ export default function QuotationEditor({
       const masterCountries = await window.api.piGetTradingExcludedCountries()
       if (Array.isArray(masterCountries) && masterCountries.length > 0) {
         const typeCode = q.quotationTypeCode || 'P'
-        const filtered = masterCountries.filter((c) => {
-          if (!c.excludeTypes) return true // null = all types
-          return c.excludeTypes.split(',').includes(typeCode)
-        })
+        const own = await window.api
+          .getSetting(`default_excluded_countries_${typeCode}`)
+          .catch(() => null)
         await window.api.setQuotationExcludedCountries(
           q.id,
-          filtered.map((c) => ({
-            name: c.name,
-            listType: c.listType
-          }))
+          defaultTradingCountries(masterCountries, typeCode, own)
         )
       }
       // Reload quotation to pick up fresh settings
@@ -962,6 +966,7 @@ export default function QuotationEditor({
     if (quotation.upccEnabled && noWording(quotation.upccText))
       warnings.push('UPCC is ticked but has no wording (Premium tab)')
 
+    warnings.push(...(await quotationMissing(quotation).catch(() => [])))
     warnings.push(...(await sanctionsWarnings(quotation.id, trigger)))
 
     return warnings
@@ -1016,6 +1021,8 @@ export default function QuotationEditor({
     }
   }
 
+  const noPeriod = !q.periodText?.trim()
+  const noOwnSanctions = !q.sanctionsTextOverride?.trim()
   // Warning dots: the export checks, re-run shortly after the section or the key amounts change
   useEffect(() => {
     let alive = true
@@ -1028,6 +1035,17 @@ export default function QuotationEditor({
         if (k) (byTab[k] ||= []).push(w)
       }
       setTabWarnings(byTab)
+      // Both War sections are priced per vessel, on their own tab
+      if (q.warExcessEnabled) {
+        const [list, war] = await Promise.all([
+          window.api.getQuotationVessels(q.id),
+          masterData('warGetSettings')
+        ]).catch(() => [null, null])
+        if (alive && Array.isArray(list))
+          setWarPremium(
+            quotedPremium(q, list, { rate: war?.defaultRate, excessRate: war?.defaultExcessRate })
+          )
+      }
     }, 500)
     return () => {
       alive = false
@@ -1041,8 +1059,20 @@ export default function QuotationEditor({
     q.limitOfLiabilityAmount,
     q.limitOfLiabilityVesselAmounts,
     q.agreedValue,
-    q.insuredValueAmount
+    q.insuredValueAmount,
+    q.ivEnabled,
+    q.ivValue,
+    q.ivPremiumAmount,
+    noPeriod,
+    q.sanctionsClauseVersion,
+    noOwnSanctions,
+    q.premiumRate,
+    q.warExcessEnabled,
+    q.warSection2Only,
+    q.warExcessAmount,
+    q.warExcessRate
   ])
+  const askedPremium = q.warExcessEnabled ? warPremium : quotedPremium(q, [])
 
   const doExport = async (
     quotation: Quotation,
@@ -1634,7 +1664,7 @@ export default function QuotationEditor({
           {/* Every save of the editor and its tabs: Saving... / Saved / Last change not saved */}
           {canEdit && !isLocked && <SaveStatus />}
           {/* Premium at a glance (quotation level; alternatives / vessels are on the Premium tab) */}
-          {q.premiumAmount ? (
+          {askedPremium ? (
             <button
               type="button"
               className="badge badge-neutral"
@@ -1643,11 +1673,13 @@ export default function QuotationEditor({
               title="Open the Premium section"
             >
               Premium {q.premiumCurrency || ''}{' '}
-              {Number(q.premiumAmount).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+              {askedPremium.toLocaleString(undefined, { maximumFractionDigits: 2 })}
             </button>
           ) : null}
           {/* DRAFT badge */}
-          {(q.referenceNumber || '').startsWith('DRAFT-') && <Badge tone="neutral">Draft</Badge>}
+          {(q.referenceNumber || '').startsWith('DRAFT-') && q.workflowStepName !== 'Draft' && (
+            <Badge tone="neutral">Draft</Badge>
+          )}
           {/* Type badge (same chip as the quotation list) */}
           {q.quotationTypeName && (
             <TypeChip code={q.quotationTypeCode} name={q.quotationTypeName} />

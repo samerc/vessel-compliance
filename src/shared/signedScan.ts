@@ -2,6 +2,7 @@
 // gives each part a document type and the app names, completes (T&C) and files them.
 // Shared by the scanner window, its settings and the main process.
 
+import type { EndorsementEffect } from './endorsementPage'
 import { DEFAULT_SIGNED_MAIL_TEXTS, parseSignedMailTexts } from './signedMail'
 import type { SignedMailTexts } from './signedMail'
 
@@ -407,6 +408,8 @@ export interface SignedEndorsement {
   subject: string
   /** Effective date (yyyy-mm-dd), '' = not known */
   date: string
+  /** What it changes of the premium and the insured values */
+  effect?: EndorsementEffect | null
 }
 
 /** The endorsements filed for a policy, by number. Older entries have their subject in the name */
@@ -434,6 +437,7 @@ export function withIssued(
     own: boolean
     file: boolean
     advices?: string[]
+    effect?: EndorsementEffect | null
   }[]
 ): SignedEndorsement[] {
   const byNumber = new Map(issued.map((e) => [e.number, e]))
@@ -441,7 +445,13 @@ export function withIssued(
     const own = byNumber.get(parseInt(s.number, 10))
     if (!own) return s
     byNumber.delete(own.number)
-    return { ...s, id: own.id, subject: s.subject || own.subject, date: s.date || own.date }
+    return {
+      ...s,
+      id: own.id,
+      subject: s.subject || own.subject,
+      date: s.date || own.date,
+      effect: own.effect
+    }
   })
   for (const e of byNumber.values())
     out.push({
@@ -453,6 +463,7 @@ export function withIssued(
       own: e.own,
       file: e.file,
       advices: e.advices,
+      effect: e.effect,
       state: e.signed
         ? 'signed'
         : e.status === 'earlier'

@@ -60,7 +60,7 @@ export function textsForType<T extends object>(texts: T, code?: string | null): 
 /**
  * The excluded / DDQ countries a new quotation starts with (Trading tab): the settings list
  * filtered by type, unless a type-specific list is saved (`default_excluded_countries_{code}`);
- * Hull without one takes Israel + the DDQ list only.
+ * Hull without one takes Iran, Israel + the DDQ list only.
  */
 export function defaultTradingCountries(
   master: { name: string; listType: string; excludeTypes?: string | null }[],
@@ -81,7 +81,7 @@ export function defaultTradingCountries(
   }
   const list =
     typeCode === 'H'
-      ? typeFiltered.filter((c) => c.listType === 'ddq' || c.name.toLowerCase() === 'israel')
+      ? typeFiltered.filter((c) => c.listType === 'ddq' || /^(iran|israel)$/i.test(c.name.trim()))
       : typeFiltered
   return list.map((c) => ({ name: c.name, listType: c.listType }))
 }

@@ -7,6 +7,7 @@ import type { PolicyEndorsement, SanctionsScreening } from '../../../shared/type
 import {
   asWording,
   ENDORSED_FIELDS,
+  INSURED_VALUES,
   endorsementBody,
   endorsementProblem,
   endorsementSubject,
@@ -61,7 +62,7 @@ import EndorsementPremiumForm from './EndorsementPremiumForm'
 import { PageViewer } from './PdfPages'
 import RichTextEditor from './RichTextEditor'
 import { ScreeningPanel } from './ScreeningPanel'
-import { Combobox, DateInput, Field, Modal, Spinner } from './ui'
+import { Combobox, DateInput, Field, Modal, MoneyInput, Spinner } from './ui'
 import VesselFolderAsk from './VesselFolderAsk'
 import { VesselParticularsFields } from './VesselParticulars'
 import YearFolderChoice from './YearFolderChoice'
@@ -219,6 +220,7 @@ export default function IssueEndorsement({
             ...Object.keys(d.fields).filter((k) => d.fields[k as EndorsedField]),
             ...(d.ends.length || d.starts.length ? ['companies'] : []),
             ...(d.paragraphs.length || d.extra ? ['text'] : []),
+            ...(Object.keys(d.values).length ? ['values'] : []),
             ...(edit?.page?.premium ? ['premium'] : [])
           ])
         )
@@ -245,11 +247,22 @@ export default function IssueEndorsement({
     return daysLeft(h.from, draft.dates[0].date, h.to)
   }
   const premiumFor = (r: Row): EndorsementPremium | null =>
-    r.premium && premiumOf(r.premium, daysOf(r), premiumWording(draft, wordings, r.premium))
+    r.premium &&
+    premiumOf(
+      r.premium,
+      daysOf(r),
+      premiumWording(draft, wordings, r.premium),
+      r.policy.premium.dueDates
+    )
+  // The vessel before the change; one opened again keeps what it was written with
+  const was = { ...ctx?.vessel.now, ...before?.fields, ...start.edit?.page?.was }
   const pageOf = (r: Row): EndorsementPage =>
-    pageFor(draft, headingOf(r), r.number, wordings, premiumFor(r))
+    pageFor(draft, headingOf(r), r.number, wordings, premiumFor(r), r.policy, was)
   const active = rows.filter((r) => r.on)
   const pages = active.map(pageOf)
+  const unsigned = active.filter(
+    (r) => r.policy.record.linkedPolicyStatus === 'active' && !r.policy.record.linkedPolicySigned
+  )
   const autoSubject = pages[0] ? endorsementSubject({ ...pages[0], ends: draft.ends }) : ''
   const finalSubject = (subject ?? autoSubject).trim()
 
@@ -286,6 +299,7 @@ export default function IssueEndorsement({
     if (next.delete(key)) {
       if (key === 'companies') change({ ends: [], starts: [] })
       else if (key === 'text') change({ paragraphs: [], extra: '' })
+      else if (key === 'values') change({ values: {} })
       else if (key === 'premium') setPremiums(() => null)
       else change({ fields: { ...draft.fields, [key]: '' } })
     } else {
@@ -301,6 +315,8 @@ export default function IssueEndorsement({
     for (const k of CHIPS)
       if (open.has(k.key) && !draft.fields[k.key]?.trim())
         return `Enter the new ${k.label.toLowerCase()}, or click ${k.label} again to take it out`
+    if (open.has('values') && !Object.values(draft.values).some(Boolean))
+      return 'Enter the new insured value, or click Insured value again to take it out'
     if (open.has('premium') && !active.some((r) => r.premium))
       return 'Enter the premium, or click Premium again to take it out'
     for (const [i, page] of pages.entries()) {
@@ -557,6 +573,7 @@ export default function IssueEndorsement({
     )
 
   const now = ctx?.vessel.now
+  const valueKinds = INSURED_VALUES.filter((v) => active.some((r) => r.policy.code === v.code))
   const usedCases: WordingCase[] = [
     ...new Set<WordingCase>([
       ...pages.flatMap((p) => leadCase(p) || []),
@@ -740,6 +757,12 @@ export default function IssueEndorsement({
                   </div>
                 )
               })}
+              {unsigned.length > 0 && (
+                <p className="muted" style={{ margin: '8px 0 0' }}>
+                  {unsigned.map((r) => r.policy.label).join(', ')}: not signed yet. Printed again,
+                  it still shows the vessel as it was before this endorsement.
+                </p>
+              )}
             </div>
 
             <div className="form-section">
@@ -748,6 +771,7 @@ export default function IssueEndorsement({
                 {[
                   ...CHIPS,
                   { key: 'companies', label: 'Owners, managers...' },
+                  ...(valueKinds.length ? [{ key: 'values', label: 'Insured value' }] : []),
                   { key: 'premium', label: 'Premium' },
                   { key: 'text', label: 'Other text' }
                 ].map((c) => (
@@ -779,6 +803,24 @@ export default function IssueEndorsement({
                     )}
                     only={onlyFields}
                   />
+                </div>
+              )}
+              {open.has('values') && (
+                <div className="form-grid cols-3">
+                  {valueKinds.map((v) => (
+                    <Field
+                      key={v.key}
+                      label={`New ${v.label.replace(/^(?!H&M)./, (c) => c.toLowerCase())}`}
+                    >
+                      <MoneyInput
+                        aria-label={`New ${v.label}`}
+                        value={draft.values[v.key] ?? null}
+                        onChange={(n) =>
+                          change({ values: { ...draft.values, [v.key]: n || undefined } })
+                        }
+                      />
+                    </Field>
+                  ))}
                 </div>
               )}
               {open.has('companies') && (
@@ -1032,6 +1074,8 @@ export default function IssueEndorsement({
                       days={daysOf(r)}
                       banks={ctx.banks}
                       direct={r.policy.premium.direct}
+                      ncb={r.policy.premium.ncb}
+                      dueDates={r.policy.premium.dueDates}
                       onChange={(premium) => patchRow(id, { premium })}
                       onRemove={() =>
                         active.filter((x) => x.premium).length > 1

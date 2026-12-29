@@ -1,5 +1,6 @@
 import type {
   EndorsementTemplate,
+  PolicyDocument,
   PolicyEndorsement,
   PolicyType,
   VesselAssured,
@@ -10,6 +11,7 @@ import { careOfName } from '../../../shared/careOf'
 import {
   DEFAULT_COVER_TITLES,
   DEFAULT_WORDINGS,
+  INSURED_VALUES,
   endorsementNumberOf,
   headingAfter,
   insuredAfter,
@@ -18,6 +20,7 @@ import {
   type EndorsementDate,
   type EndorsementPage,
   type EndorsementPremium,
+  type InsuredValues,
   type WordingCase
 } from '../../../shared/endorsementPage'
 import { localTodayISO } from '../../../shared/renewal'
@@ -52,6 +55,8 @@ export type EndorsementHeading = Pick<
 
 export interface EndorsablePolicy {
   record: VesselDynamicPolicy
+  /** H, P, W... */
+  code: string
   /** "Hull H26..." */
   label: string
   /** Every number the app knows: issued, listed and scanned */
@@ -73,6 +78,7 @@ export interface EndorsementContext {
 /** The vessel's own values before the change that is being endorsed */
 export interface BeforeChange {
   name?: string
+  fields?: Partial<Record<EndorsedField, string>>
   /** Companies the vessel and its policies have changed already */
   ends?: EndorsedCompany[]
   starts?: EndorsedCompany[]
@@ -96,6 +102,16 @@ const parsed = <T>(raw: unknown, fallback: T): T => {
 /** "12:00" is written Noon, as on the policies */
 const timeText = (time: string | null | undefined, zone: string): string =>
   `${time === '12:00' ? 'Noon' : time || '00:00'} ${zone}`.trim()
+
+/** The policy's NCB: from its quotation, else as it is written on the vessel */
+function ncbOf(p: VesselDynamicPolicy, doc: PolicyDocument | null): number | null {
+  if (doc?.premiumBreakdown) return doc.premiumBreakdown.ncbPercent || null
+  const v = p.values?.find((x) => /^ncb$/i.test((x.characteristicName || '').trim()))
+  const n = parseFloat(String(v?.valueText || '').replace(',', '.'))
+  // Some are kept as 0.05
+  const pct = n > 0 && n < 1 ? Math.round(n * 10000) / 100 : n
+  return pct > 0 && pct < 100 ? pct : null
+}
 
 export async function loadEndorsementContext(
   vesselId: string,
@@ -168,11 +184,12 @@ export async function loadEndorsementContext(
       )
       .map(async (p): Promise<EndorsablePolicy> => {
         const isBroker = p.customerType === 'broker' && !!p.customerEntityId
-        const [own, doc, printed, usual] = await Promise.all([
+        const [own, doc, printed, usual, due] = await Promise.all([
           window.api.endorsementOfRecord(p.id),
           p.policyDocumentId ? window.api.policyGetById(p.policyDocumentId) : null,
           p.policyDocumentId ? window.api.policyGetAddresses(p.policyDocumentId) : [],
-          isBroker ? window.api.commissionResolve(p.customerEntityId || null, p.policyTypeId) : 0
+          isBroker ? window.api.commissionResolve(p.customerEntityId || null, p.policyTypeId) : 0,
+          p.policyDocumentId ? window.api.policyGetInstalments(p.policyDocumentId) : []
         ])
         const endorsements = ok(own)
         const open = (p.assureds || []).filter((a) => !a.toDate)
@@ -193,6 +210,7 @@ export async function loadEndorsementContext(
         const number = p.linkedPolicyNumber || p.policyNumber || ''
         return {
           record: p,
+          code: typeCode,
           label: `${p.policyTypeName || ''} ${number}`.trim(),
           known: [
             ...new Set([
@@ -229,6 +247,10 @@ export async function loadEndorsementContext(
             commission: Number(doc?.commissionPercent ?? (typeof usual === 'number' ? usual : 0)),
             broker: isBroker ? brokerOf(p) : null,
             direct: p.customerType === 'direct',
+            ncb: ncbOf(p, doc),
+            dueDates: asArray(due)
+              .map((i) => (i.dueDate || '').slice(0, 10))
+              .sort(),
             bankId: bankFor(doc?.bankId, p.currency)?.id || null,
             bank: bankFor(doc?.bankId, p.currency)?.details || ''
           }
@@ -275,6 +297,8 @@ export const premiumWording = (
 export interface EndorsementDraft {
   dates: EndorsementDate[]
   fields: Partial<Record<EndorsedField, string>>
+  /** New insured values: each policy takes those of its type */
+  values: InsuredValues
   ends: EndorsedCompany[]
   starts: EndorsedCompany[]
   /** Wordings the user chose or edited, with their {placeholders} */
@@ -287,6 +311,7 @@ export interface EndorsementDraft {
 export const emptyDraft = (): EndorsementDraft => ({
   dates: [{ date: localTodayISO(), time: '', about: '' }],
   fields: {},
+  values: {},
   ends: [],
   starts: [],
   texts: {},
@@ -325,7 +350,10 @@ export function pageFor(
   heading: EndorsementHeading,
   number: number,
   wordings: EndorsementTemplate[],
-  premium: EndorsementPremium | null = null
+  premium: EndorsementPremium | null,
+  policy: Pick<EndorsablePolicy, 'code' | 'premium'>,
+  /** The vessel before the change */
+  was: Partial<Record<EndorsedField, string>>
 ): EndorsementPage {
   const textFor = (kind: WordingCase): string =>
     draft.texts[kind] ?? wordingsOf(wordings, kind)[0]?.text ?? ''
@@ -333,6 +361,20 @@ export function pageFor(
     ...heading,
     dates: draft.dates.map((d) => ({ ...d, time: d.time.trim() || heading.fromTime })),
     fields: Object.fromEntries(Object.entries(draft.fields).filter(([, v]) => v?.trim())),
+    // The same as the new one = the vessel was changed first: not known any more
+    was: Object.fromEntries(
+      Object.entries(draft.fields).flatMap(([k, v]) => {
+        const old = was[k as EndorsedField]?.trim()
+        return v?.trim() && old && old.toLowerCase() !== v.trim().toLowerCase() ? [[k, old]] : []
+      })
+    ),
+    values: Object.fromEntries(
+      INSURED_VALUES.filter((v) => v.code === policy.code && draft.values[v.key]).map((v) => [
+        v.key,
+        draft.values[v.key]
+      ])
+    ),
+    currency: policy.premium.currency,
     ends: draft.ends.filter((e) => heading.insured.some((c) => sameAssured(c, e))),
     starts: draft.starts
       .filter((s) => s.name.trim() || s.role.trim())
@@ -357,6 +399,7 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
   return {
     dates: page.dates,
     fields: page.fields,
+    values: page.values || {},
     ends: page.ends,
     starts: page.starts,
     texts: {

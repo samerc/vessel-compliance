@@ -112,7 +112,8 @@ import {
   upccPercentFor,
   upccPercentText,
   ncbPercentFor,
-  ncbPercentText
+  ncbPercentText,
+  warSection2
 } from '../../../shared/premium'
 
 /**
@@ -4934,8 +4935,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           for (const v of data.quotationVessels) {
             const s1Amt = v.agreedValue ?? wq.agreedValue ?? 0
             const s2Amt = v.warExcessAmount ?? wq.warExcessAmount ?? 0
-            const s2Prem =
-              v.warSection2Premium ?? Math.round((((s2Amt - s1Amt) * dpS2Rate) / 100) * 100) / 100
+            const s2Prem = v.warSection2Premium ?? warSection2(s2Amt, s1Amt, dpS2Rate)
             const label =
               data.quotationVessels.length > 1 ? (v.name || v.vesselLabel).toUpperCase() : ''
             lines.push({ label, tech: s2Prem, prev: v.previousSection2Premium ?? undefined })
@@ -4947,8 +4947,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
             const s2Amt = v.warExcessAmount ?? wq.warExcessAmount ?? 0
             const s1Prem =
               v.warSection1Premium ?? Math.round(((s1Amt * dpS1Rate) / 100) * 100) / 100
-            const s2Prem =
-              v.warSection2Premium ?? Math.round((((s2Amt - s1Amt) * dpS2Rate) / 100) * 100) / 100
+            const s2Prem = v.warSection2Premium ?? warSection2(s2Amt, s1Amt, dpS2Rate)
             if (data.quotationVessels.length > 1) premContent.push(bp(vi.name))
             const dPrevS1 = v.previousSection1Premium
             const dPrevS2 = v.previousSection2Premium
@@ -5716,8 +5715,10 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
           : data.quotation.quotationTypeCode === 'F'
             ? 'importantNoticeFDD'
             : ''
+  // War has only its own notice: the general one is about the P&I terms (user 2026-12-29)
   const _inText =
-    (_inTypeKey && st(data, _inTypeKey as keyof PISectionTexts)) || st(data, 'importantNotice')
+    (_inTypeKey && st(data, _inTypeKey as keyof PISectionTexts)) ||
+    (data.quotation.quotationTypeCode === 'W' ? '' : st(data, 'importantNotice'))
   if (_inText) {
     afterTable.push(emptyP())
     // The heading is printed always (as on the policy); the per-type texts are the body only

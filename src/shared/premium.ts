@@ -287,6 +287,34 @@ export interface PremiumContext {
   warDefaults?: { rate?: number | null; excessRate?: number | null }
 }
 
+/** War, Section 2: the excess layer over Section 1. No amount (or one under Section 1) = 0 */
+export const warSection2 = (s2Amount: number, s1Amount: number, rate: number): number =>
+  Math.max(0, round2(((s2Amount - s1Amount) * rate) / 100))
+
+/** What a quotation asks in all, before NCB / UPCC, for the lists and headings: with its IV and
+ *  both War sections. Undefined = nothing entered on the quotation itself */
+export function quotedPremium(
+  q: Quotation,
+  vessels: QuotationVessel[],
+  warDefaults?: PremiumContext['warDefaults']
+): number | undefined {
+  if (q.quotationTypeCode === 'W' && q.warExcessEnabled && vessels.length) {
+    const ctx: PremiumContext = {
+      quotation: q,
+      vessels,
+      piAlts: [],
+      hullAlts: [],
+      lolOptions: [],
+      altVesselPrems: {},
+      discounts: [],
+      warDefaults
+    }
+    return round2(vessels.reduce((t, v) => t + vesselTechnical(ctx, v, '', ''), 0)) || undefined
+  }
+  if (!q.premiumAmount) return undefined
+  return round2(Number(q.premiumAmount) + (q.ivEnabled ? Number(q.ivPremiumAmount) || 0 : 0))
+}
+
 // Technical premium of ONE quotation vessel for the chosen alternative / LOL option.
 // Fleet-level amounts (an alternative or LOL premium with no per-vessel breakdown, IV) are
 // shared across the quotation's vessels in proportion to their own premiums (evenly if none).
@@ -306,7 +334,7 @@ export function vesselTechnical(
     const s1Rate = q.premiumRate ?? ctx.warDefaults?.rate ?? 0
     const s2Rate = q.warExcessRate ?? ctx.warDefaults?.excessRate ?? 0
     const s1Prem = qv.warSection1Premium ?? round2((s1Amt * s1Rate) / 100)
-    const s2Prem = qv.warSection2Premium ?? round2(((s2Amt - s1Amt) * s2Rate) / 100)
+    const s2Prem = qv.warSection2Premium ?? warSection2(s2Amt, s1Amt, s2Rate)
     // Section-2-only cover charges the excess layer only (as the quotation premium)
     return round2(q.warSection2Only ? s2Prem : s1Prem + s2Prem)
   }

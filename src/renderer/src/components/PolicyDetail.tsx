@@ -45,6 +45,8 @@ import BlueCardPeriod from './BlueCardPeriod'
 import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
+import EndorsedFigures from './EndorsedFigures'
+import { effectOf, type EndorsementEffect } from '../../../shared/endorsementPage'
 import type { DiscountGiven, GivenDiscount } from '../utils/premiumCalc'
 import {
   calcCancellation,
@@ -85,6 +87,7 @@ import {
   upccPercentFor,
   ncbPercentFor,
   breakdownForNewPayable,
+  round2,
   type PremiumBreakdown
 } from '../../../shared/premium'
 import { ok, asArray } from '../utils/ipc'
@@ -291,6 +294,7 @@ export default function PolicyDetail({
     }
   }, [])
   const [endorsementCount, setEndorsementCount] = useState<number | null>(null)
+  const [endorsementEffects, setEndorsementEffects] = useState<EndorsementEffect[]>([])
   const [revisionCount, setRevisionCount] = useState<number | null>(null)
   const [addEndorsementNonce, setAddEndorsementNonce] = useState(0)
   useEffect(() => {
@@ -303,13 +307,26 @@ export default function PolicyDetail({
       .then(([ends, revs]) => {
         if (!alive) return
         setEndorsementCount(Array.isArray(ends) ? ends.length : null)
+        setEndorsementEffects(
+          asArray(ends).flatMap(
+            (e) =>
+              effectOf({
+                number: e.endorsementNumber,
+                date: e.effectiveDate,
+                status: e.status,
+                premium: e.premiumAmount == null ? null : Number(e.premiumAmount),
+                currency: e.premiumCurrency,
+                page: e.page
+              }) || []
+          )
+        )
         setRevisionCount(Array.isArray(revs) ? revs.length : null)
       })
       .catch(() => {})
     return () => {
       alive = false
     }
-  }, [policy])
+  }, [policy, readTab])
 
   // Receipts naming this policy (by id or number)
   const [receiptSummary, setReceiptSummary] = useState<ReceiptPolicySummary | null>(null)
@@ -4554,6 +4571,30 @@ export default function PolicyDetail({
                         {formatAmount(policy.premiumAmount, policy.premiumCurrency)}
                       </div>
                     </div>
+                    <EndorsedFigures
+                      effects={endorsementEffects}
+                      premium={{
+                        amount: policy.premiumAmount,
+                        currency: policy.premiumCurrency || 'USD'
+                      }}
+                      labelStyle={labelStyle}
+                      valueStyle={{ ...valueStyle, fontWeight: 600 }}
+                    />
+                    {policy.nonRefundableType === 'percentage' && !!policy.nonRefundablePercent && (
+                      <div>
+                        <div style={labelStyle}>Non-refundable</div>
+                        <div style={valueStyle}>
+                          {Number(policy.nonRefundablePercent)}% of the premium (
+                          {formatAmount(
+                            round2(
+                              (policy.premiumAmount * Number(policy.nonRefundablePercent)) / 100
+                            ),
+                            policy.premiumCurrency
+                          )}
+                          )
+                        </div>
+                      </div>
+                    )}
                     {breakdownText(policy.premiumBreakdown, policy.premiumCurrency) && (
                       <div>
                         <div style={labelStyle}>Before discounts</div>

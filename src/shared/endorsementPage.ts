@@ -41,6 +41,11 @@ export interface EndorsementPage {
   dates: EndorsementDate[]
   /** New values, as printed */
   fields: Partial<Record<EndorsedField, string>>
+  /** The same on the vessel before: a policy not signed yet is still printed as it started */
+  was?: Partial<Record<EndorsedField, string>>
+  /** New insured values, in the currency of the policy */
+  values?: InsuredValues
+  currency?: string
   /** Companies that leave and that come */
   ends: EndorsedCompany[]
   starts: EndorsedCompany[]
@@ -63,6 +68,96 @@ export interface EndorsementPage {
   premium?: EndorsementPremium | null
 }
 
+export type InsuredValueKey = 'hm' | 'iv' | 'war' | 'limit'
+export type InsuredValues = Partial<Record<InsuredValueKey, number>>
+export const INSURED_VALUES: {
+  key: InsuredValueKey
+  /** Type of policy that has it */
+  code: string
+  title: string
+  label: string
+  subject: string
+  /** Its field on the vessel's policy record */
+  field: string
+}[] = [
+  {
+    key: 'hm',
+    code: 'H',
+    title: 'AGREED INSURED VALUE',
+    label: 'H&M value',
+    subject: 'Insured Value',
+    field: 'H&M Value'
+  },
+  {
+    key: 'iv',
+    code: 'H',
+    title: 'INCREASED VALUE',
+    label: 'Increased value',
+    subject: 'Increased Value',
+    field: 'IV Value'
+  },
+  {
+    key: 'war',
+    code: 'W',
+    title: 'SUM INSURED',
+    label: 'Sum insured',
+    subject: 'Sum Insured',
+    field: 'Sum Insured'
+  },
+  {
+    key: 'limit',
+    code: 'P',
+    title: 'LIMIT OF LIABILITY',
+    label: 'Limit of liability',
+    subject: 'Limit of Liability',
+    field: 'Limit of Liability'
+  }
+]
+
+const valuesOf = (page: Pick<EndorsementPage, 'values'>): typeof INSURED_VALUES =>
+  INSURED_VALUES.filter((v) => (page.values?.[v.key] || 0) > 0)
+
+/** What one endorsement changes of the figures of its policy */
+export interface EndorsementEffect {
+  number: number
+  /** yyyy-mm-dd */
+  date: string
+  /** What it adds to the premium; negative = returned */
+  premium: number
+  currency: string
+  values: InsuredValues
+}
+
+/** null = not issued yet, or no figure changes */
+export function effectOf(e: {
+  number: number
+  date: string
+  status: string
+  premium: number | null
+  currency: string | null
+  page: EndorsementPage | null
+}): EndorsementEffect | null {
+  const values = e.page?.values || {}
+  if (e.status !== 'exported' || (!e.premium && !Object.keys(values).length)) return null
+  return {
+    number: e.number,
+    date: e.date,
+    premium: Number(e.premium) || 0,
+    currency: e.currency || e.page?.currency || 'USD',
+    values
+  }
+}
+
+/** The vessel's particulars before the first endorsement that changed each */
+export function particularsBefore(
+  list: { endorsementNumber: number; page: EndorsementPage | null; filePath: string | null }[]
+): Partial<Record<EndorsedField, string>> {
+  return list
+    .filter((e) => e.page?.was && e.filePath)
+    .sort((a, b) => b.endorsementNumber - a.endorsementNumber)
+    .reduce((all, e) => ({ ...all, ...e.page?.was }), {})
+}
+
 /** Kept as printed, like the heading: the advices are made from it and nothing else */
 export interface EndorsementPremium {
   /** It goes back to the client: a Credit Advice, and a Debit Advice for the commission */
@@ -78,7 +173,8 @@ export interface EndorsementPremium {
   amount: number
   /** false = nothing is due now (adjusted at expiry): no advice is made */
   advice: boolean
-  instalments: { date: string; amount: number; commission?: number }[]
+  /** `no` = which instalment of the policy it is, for a return premium */
+  instalments: { date: string; amount: number; commission?: number; no?: number | null }[]
   /** % */
   commission: number
   broker: { name: string; address: string } | null
@@ -344,7 +440,9 @@ export function leadCase(page: EndorsementPage): WordingCase | null {
   const fields = fieldsOf(page).length
   const { ends, starts } = page
   // A premium alone, or with free text: "the cover has been amended as follows:"
-  if (!fields && !ends.length && !starts.length) return page.premium ? 'end_many' : null
+  const values = valuesOf(page).length > 0
+  if (!fields && !ends.length && !starts.length) return page.premium || values ? 'end_many' : null
+  if (values) return 'end_many'
   if (!fields && !ends.length) return 'end_add'
   if (!fields && !starts.length && !staysElsewhere(page)) return 'end_remove'
   const classRow = !!page.fields.classification?.trim() && /[^{}]{8}/.test(page.classLine)
@@ -537,6 +635,12 @@ export function endorsementBody(page: EndorsementPage): {
             : shown(f.key, page.fields[f.key] || '')
         ]
       })
+    for (const v of valuesOf(page))
+      blocks.push({
+        kind: 'row',
+        title: v.title,
+        lines: [moneyText(page.values?.[v.key] || 0, page.currency || 'USD')]
+      })
   }
   for (const text of page.paragraphs) if (text.trim()) blocks.push({ kind: 'text', text })
   if (page.extra.replace(/<[^>]*>|&nbsp;|\s/g, '')) blocks.push({ kind: 'html', html: page.extra })
@@ -574,14 +678,18 @@ export const closingText = (page: Pick<EndorsementPage, 'closing' | 'earlier'>):
 
 /** The subject in the office's words: "Managers, Flag & Class" */
 export function endorsementSubject(
-  page: Pick<EndorsementPage, 'insured' | 'fields' | 'ends' | 'starts' | 'premium'>
+  page: Pick<EndorsementPage, 'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values'>
 ): string {
   const roles: string[] = []
   for (const c of inOrder([...page.ends, ...page.starts], page.insured))
     if (c.role && !roles.some((r) => sameRoleName(r, c.role))) roles.push(c.role)
   return (
     words(
-      [...(roles.length > 3 ? ['Insured'] : roles), ...fieldsOf(page).map((f) => f.subject)],
+      [
+        ...(roles.length > 3 ? ['Insured'] : roles),
+        ...fieldsOf(page).map((f) => f.subject),
+        ...valuesOf(page).map((v) => v.subject)
+      ],
       ' & '
     ) || (page.premium ? `${page.premium.isReturn ? 'Return' : 'Additional'} Premium` : '')
   )

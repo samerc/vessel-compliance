@@ -254,12 +254,13 @@ import {
 } from '../../shared/types'
 import type { ReportAccess, ReportData, ReportPolicy, ReportSpec } from '../../shared/reportData'
 import { formatDateForMySQL } from './utils'
-import { breakdownForNewPayable } from '../../shared/premium'
+import { breakdownForNewPayable, quotedPremium, round2 } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
 import { endorsementsOf, parseSignedScanInfo, withIssued } from '../../shared/signedScan'
 import {
   commissionOf,
   DEFAULT_WORDINGS,
+  effectOf,
   endorsementNumberOf,
   nextEndorsementNumber,
   parseAdviceFiles,
@@ -3486,6 +3487,8 @@ export class MySQLAdapter {
       // items. Runs after the warranty / subjectivity type_scope columns exist (new installs).
       try {
         await this.migrateFddQuotations()
+        await this.mergePolicyTypes('C', 'Cargo')
+        await this.fixStandardTexts()
       } catch (e) {
         console.error('FD&D migration:', e)
       }
@@ -11014,59 +11017,7 @@ export class MySQLAdapter {
     }
 
     // b) Merge duplicate FD&D types (e.g. "FDD" seeded next to a user-made "FD&D") into one
-    const [fTypes] = (await this.pool.query(
-      "SELECT pt.id, pt.name, pt.created_at, (SELECT COUNT(*) FROM policy_type_characteristics c WHERE c.policy_type_id = pt.id) + (SELECT COUNT(*) FROM vessel_dynamic_policies d WHERE d.policy_type_id = pt.id) + (SELECT COUNT(*) FROM quotations q WHERE q.quotation_type_id = pt.id) AS refs FROM policy_types pt WHERE pt.code = 'F' ORDER BY refs DESC, pt.created_at ASC"
-    )) as QueryRows
-    if (fTypes.length > 1) {
-      const keep = fTypes[0].id as string
-      const conn = await this.pool.getConnection()
-      try {
-        await conn.beginTransaction()
-        for (const dup of fTypes.slice(1)) {
-          const dupId = dup.id as string
-          // Junction / unique-per-type tables: move what does not clash, drop the rest
-          await conn.execute(
-            'INSERT IGNORE INTO document_type_policy_types (document_type_id, policy_type_id) SELECT document_type_id, ? FROM document_type_policy_types WHERE policy_type_id = ?',
-            [keep, dupId]
-          )
-          await conn.execute('DELETE FROM document_type_policy_types WHERE policy_type_id = ?', [
-            dupId
-          ])
-          for (const table of [
-            'policy_type_commissions',
-            'entity_commission_overrides',
-            'vessel_policies'
-          ]) {
-            await conn.execute(
-              `UPDATE IGNORE ${table} SET policy_type_id = ? WHERE policy_type_id = ?`,
-              [keep, dupId]
-            )
-            await conn.execute(`DELETE FROM ${table} WHERE policy_type_id = ?`, [dupId])
-          }
-          // Plain references
-          for (const [table, col] of [
-            ['policy_type_characteristics', 'policy_type_id'],
-            ['policy_type_conditions', 'policy_type_id'],
-            ['vessel_dynamic_policies', 'policy_type_id'],
-            ['quotations', 'policy_type_id'],
-            ['quotations', 'quotation_type_id']
-          ]) {
-            await conn.execute(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`, [keep, dupId])
-          }
-          await conn.execute('DELETE FROM policy_types WHERE id = ?', [dupId])
-        }
-        await conn.execute("UPDATE policy_types SET name = 'FD&D' WHERE id = ?", [keep])
-        await conn.commit()
-        console.log(`[migration] merged ${fTypes.length - 1} duplicate FD&D type(s) into ${keep}`)
-      } catch (e) {
-        await conn.rollback()
-        throw e
-      } finally {
-        conn.release()
-      }
-    } else if (fTypes.length === 1 && fTypes[0].name === 'FDD') {
-      await this.pool.execute("UPDATE policy_types SET name = 'FD&D' WHERE id = ?", [fTypes[0].id])
-    }
+    await this.mergePolicyTypes('F', 'FD&D')
 
     // c) FD&D used to see every P&I warranty and subjectivity: keep that, now as an explicit tag
     if ((await this.getSetting('migration_fdd_scope_v1')) !== '1') {
@@ -11135,6 +11086,85 @@ export class MySQLAdapter {
         /* exclude_types not there yet */
       }
     }
+  }
+
+  /** Types of one code that were made twice, joined into the one most used */
+  private async mergePolicyTypes(code: string, name: string): Promise<void> {
+    if (!this.pool) return
+    const [fTypes] = (await this.pool.query(
+      'SELECT pt.id, pt.name, pt.created_at, (SELECT COUNT(*) FROM policy_type_characteristics c WHERE c.policy_type_id = pt.id) + (SELECT COUNT(*) FROM vessel_dynamic_policies d WHERE d.policy_type_id = pt.id) + (SELECT COUNT(*) FROM quotations q WHERE q.quotation_type_id = pt.id) AS refs FROM policy_types pt WHERE pt.code = ? ORDER BY refs DESC, pt.created_at ASC',
+      [code]
+    )) as QueryRows
+    if (fTypes.length > 1) {
+      const keep = fTypes[0].id as string
+      const conn = await this.pool.getConnection()
+      try {
+        await conn.beginTransaction()
+        for (const dup of fTypes.slice(1)) {
+          const dupId = dup.id as string
+          // Junction / unique-per-type tables: move what does not clash, drop the rest
+          await conn.execute(
+            'INSERT IGNORE INTO document_type_policy_types (document_type_id, policy_type_id) SELECT document_type_id, ? FROM document_type_policy_types WHERE policy_type_id = ?',
+            [keep, dupId]
+          )
+          await conn.execute('DELETE FROM document_type_policy_types WHERE policy_type_id = ?', [
+            dupId
+          ])
+          for (const table of [
+            'policy_type_commissions',
+            'entity_commission_overrides',
+            'vessel_policies'
+          ]) {
+            await conn.execute(
+              `UPDATE IGNORE ${table} SET policy_type_id = ? WHERE policy_type_id = ?`,
+              [keep, dupId]
+            )
+            await conn.execute(`DELETE FROM ${table} WHERE policy_type_id = ?`, [dupId])
+          }
+          // Plain references
+          for (const [table, col] of [
+            ['policy_type_characteristics', 'policy_type_id'],
+            ['policy_type_conditions', 'policy_type_id'],
+            ['vessel_dynamic_policies', 'policy_type_id'],
+            ['quotations', 'policy_type_id'],
+            ['quotations', 'quotation_type_id']
+          ]) {
+            await conn.execute(`UPDATE ${table} SET ${col} = ? WHERE ${col} = ?`, [keep, dupId])
+          }
+          await conn.execute('DELETE FROM policy_types WHERE id = ?', [dupId])
+        }
+        await conn.execute('UPDATE policy_types SET name = ? WHERE id = ?', [name, keep])
+        await conn.commit()
+        console.log(
+          `[migration] merged ${fTypes.length - 1} duplicate ${name} type(s) into ${keep}`
+        )
+      } catch (e) {
+        await conn.rollback()
+        throw e
+      } finally {
+        conn.release()
+      }
+    } else if (fTypes.length === 1 && fTypes[0].name === 'FDD') {
+      await this.pool.execute('UPDATE policy_types SET name = ? WHERE id = ?', [name, fTypes[0].id])
+    }
+  }
+
+  /** Typing errors in the standard texts (user 2026-12-29); quotations already made keep theirs */
+  private async fixStandardTexts(): Promise<void> {
+    if (!this.pool || (await this.getSetting('fix_standard_texts_v1')) === '1') return
+    await this.pool.query(
+      "UPDATE pi_sub_limit_templates SET text_template = REPLACE(text_template, 'any on accident', 'any one accident')"
+    )
+    await this.pool.query(
+      "UPDATE war_conditions SET text = REPLACE(text, 'at terms to agreed', 'at terms to be agreed')"
+    )
+    await this.pool.query(
+      `UPDATE app_settings SET setting_value = REPLACE(REPLACE(setting_value,
+              'discharge Insurer\\'s from any liability', 'discharge the Insurer from any liability'),
+              'discharge Insurer’s from any liability', 'discharge the Insurer from any liability')
+        WHERE setting_key = 'pi_section_texts'`
+    )
+    await this.setSetting('fix_standard_texts_v1', '1')
   }
 
   async getSetting(key: string): Promise<string | null> {
@@ -15326,7 +15356,7 @@ export class MySQLAdapter {
                     COALESCE(v.rebuilt_year, qv.rebuilt_year) as rebuiltYear,
                     COALESCE(v.gross_tonnage, qv.gross_tonnage) as grossTonnage,
                     COALESCE(fs.name, qv.flag) as flag,
-                    COALESCE(v.vessel_type, qv.vessel_type) as vesselType,
+                    COALESCE(vt.name, NULLIF(v.vessel_type, ''), qv.vessel_type) as vesselType,
                     COALESCE(v.classification_society, qv.classification) as classification,
                     COALESCE(v.call_sign, qv.call_sign) as callSign,
                     qv.premium_amount as premiumAmount,
@@ -15341,6 +15371,7 @@ export class MySQLAdapter {
              FROM quotation_vessels qv
              LEFT JOIN vessels v ON qv.vessel_id = v.id
              LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
+             LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id
              WHERE qv.quotation_id = ?
              ORDER BY qv.order_index ASC`,
       [quotationId]
@@ -16159,6 +16190,7 @@ export class MySQLAdapter {
       ])
     }
 
+    const totals = await this.quotedTotals(qIds)
     return filtered.map((r) => ({
       ...r,
       vesselName: vesselMap.get(r.id) || null,
@@ -16168,9 +16200,53 @@ export class MySQLAdapter {
       hullClauseCodes: null,
       isRenewal: Boolean(r.isRenewal),
       isLocked: Boolean(r.isLocked),
-      premiumAmount: r.premiumAmount ? Number(r.premiumAmount) : undefined,
+      premiumAmount: totals.get(r.id) ?? (r.premiumAmount ? Number(r.premiumAmount) : undefined),
       revisionNumber: Number(r.revisionNumber || 0)
     }))
+  }
+
+  /** The whole premium of the quotations that have more than one part (IV, War Section 2) */
+  private async quotedTotals(ids: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>()
+    if (!ids.length) return out
+    const [rows] = (await this.pool!.query(
+      `SELECT q.id, pt.code AS quotationTypeCode, q.premium_amount AS premiumAmount,
+              q.iv_enabled AS ivEnabled, q.iv_premium_amount AS ivPremiumAmount,
+              q.agreed_value AS agreedValue, q.premium_rate AS premiumRate,
+              q.war_excess_enabled AS warExcessEnabled, q.war_section2_only AS warSection2Only,
+              q.war_excess_amount AS warExcessAmount, q.war_excess_rate AS warExcessRate
+         FROM quotations q LEFT JOIN policy_types pt ON pt.id = q.quotation_type_id
+        WHERE q.id IN (?) AND (q.war_excess_enabled = 1 OR (q.iv_enabled = 1 AND q.iv_premium_amount > 0))`,
+      [ids]
+    )) as [RowDataPacket[], unknown]
+    if (!rows.length) return out
+    const [vessels] = (await this.pool!.query(
+      `SELECT quotation_id AS quotationId, agreed_value AS agreedValue,
+              war_excess_amount AS warExcessAmount, war_section1_premium AS warSection1Premium,
+              war_section2_premium AS warSection2Premium
+         FROM quotation_vessels WHERE quotation_id IN (?)`,
+      [rows.map((r) => r.id)]
+    )) as [RowDataPacket[], unknown]
+    const war = await this.getWarSettings()
+    // Decimals come as text
+    const numbers = (r: RowDataPacket): RowDataPacket =>
+      Object.fromEntries(
+        Object.entries(r).map(([k, v]) => [
+          k,
+          typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v
+        ])
+      ) as RowDataPacket
+    for (const r of rows) {
+      const total = quotedPremium(
+        numbers(r) as unknown as Quotation,
+        vessels
+          .filter((v) => v.quotationId === r.id)
+          .map((v) => numbers(v) as unknown as QuotationVessel),
+        { rate: war.defaultRate, excessRate: war.defaultExcessRate }
+      )
+      if (total != null) out.set(r.id, total)
+    }
+    return out
   }
 
   async getQuotationsForVessel(vesselId: string): Promise<VesselQuotationRow[]> {
@@ -16253,7 +16329,9 @@ export class MySQLAdapter {
       hullMap.get(h.quotation_id)!.push(h.code || h.name)
     }
 
+    const totals = await this.quotedTotals(qIds)
     return filteredRows.map((r) => {
+      r.premiumAmount = totals.get(r.id) ?? r.premiumAmount
       r.isRenewal = Boolean(r.isRenewal)
       r.premiumAmount = r.premiumAmount ? Number(r.premiumAmount) : null
       r.revisionNumber = Number(r.revisionNumber || 0)
@@ -16299,7 +16377,7 @@ export class MySQLAdapter {
       quotationDate: 'q.quotation_date',
       vesselName: 'qv_agg.vessel_name',
       coName: 'q.co_name',
-      premiumAmount: 'q.premium_amount',
+      premiumAmount: 'q.premium_amount + IF(q.iv_enabled = 1, COALESCE(q.iv_premium_amount, 0), 0)',
       status: 'q.status',
       updatedAt: 'q.updated_at',
       createdAt: 'q.created_at',
@@ -16465,13 +16543,15 @@ export class MySQLAdapter {
       this.pool,
       (rows as Row<QuotationListRow>[]).filter((r) => r.outcome === 'waiting').map((r) => r.id)
     )
+    const totals = await this.quotedTotals((rows as RowDataPacket[]).map((r) => r.id))
     return {
       rows: (rows as Row<QuotationListRow>[]).map((r) => ({
         ...r,
         validUntil: sent.get(r.id)?.validUntil || null,
         isRenewal: Boolean(r.isRenewal),
         isLocked: Boolean(r.isLocked),
-        premiumAmount: r.premiumAmount != null ? Number(r.premiumAmount) : null,
+        premiumAmount:
+          totals.get(r.id) ?? (r.premiumAmount != null ? Number(r.premiumAmount) : null),
         revisionNumber: Number(r.revisionNumber || 0),
         vesselCount: Number(r.vesselCount || 0),
         acceptedVessels: Number(r.acceptedVessels || 0)
@@ -21338,6 +21418,7 @@ export class MySQLAdapter {
                     vdp.signed_info as signedInfo,
                     pdoc.policy_number as linkedPolicyNumber, pdoc.status as linkedPolicyStatus,
                     (pdoc.signed_at IS NOT NULL) as linkedPolicySigned,
+                    pdoc.premium_amount as linkedPolicyPremium,
                     vdp.expired_by_policy_document_id as renewedByPolicyId,
                     rpdoc.policy_number as renewedByPolicyNumber
              FROM vessel_dynamic_policies vdp
@@ -21395,6 +21476,7 @@ export class MySQLAdapter {
               endorsement_number AS number, COALESCE(subject, '') AS subject, status,
               is_cancellation AS cancels, signed_at IS NOT NULL AS signed,
               page IS NOT NULL AS own, file_path IS NOT NULL AS filed, advice_files AS advices,
+              page, premium_amount AS premium, premium_currency AS currency,
               DATE_FORMAT(effective_date, '%Y-%m-%d') AS date
          FROM policy_endorsements WHERE vessel_policy_id IN (?) OR policy_doc_id IN (?)`,
       [policies.map((p) => p.id), docIds.length ? docIds : ['']]
@@ -21418,7 +21500,15 @@ export class MySQLAdapter {
             signed: !!Number(e.signed),
             own: !!Number(e.own),
             file: !!Number(e.filed),
-            advices: parseAdviceFiles(e.advices).map((f) => f.title)
+            advices: parseAdviceFiles(e.advices).map((f) => f.title),
+            effect: effectOf({
+              number: Number(e.number),
+              date: e.date || '',
+              status: e.status || 'draft',
+              premium: e.premium == null ? null : Number(e.premium),
+              currency: e.currency,
+              page: parseEndorsementPage(e.page)
+            })
           }))
       )
 
@@ -22079,7 +22169,7 @@ export class MySQLAdapter {
             SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName, qt.id as quotationTypeId,
                    q.reference_number as quotationReference,
                    COALESCE(cq.premium_currency, q.premium_currency) as premiumCurrency,
-                   v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, v.vessel_type as vesselType,
+                   v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, COALESCE(vt.name, NULLIF(v.vessel_type, '')) as vesselType,
                    v.flag_state_id as flagStateId, v.built_year as builtYear, v.rebuilt_year as rebuiltYear, v.gross_tonnage as grossTonnage,
                    v.classification_society as classificationSociety, v.fleet_id as fleetId, v.call_sign as callSign,
                    fs.name as flagStateName, fs.iso3_code as flagIso3Code,
@@ -22094,6 +22184,7 @@ export class MySQLAdapter {
             LEFT JOIN policy_types qt ON q.quotation_type_id = qt.id
             LEFT JOIN vessels v ON pd.vessel_id = v.id
             LEFT JOIN flag_states fs ON v.flag_state_id = fs.id
+            LEFT JOIN vessel_types vt ON v.vessel_type_id = vt.id
             LEFT JOIN entities e ON v.customer_id = e.id
             LEFT JOIN banks b ON pd.bank_id = b.id
             LEFT JOIN fleets f ON v.fleet_id = f.id
@@ -23124,21 +23215,31 @@ export class MySQLAdapter {
           await this.setVesselPolicyValue(l.id, premChar.id, 'value_amount', premium, false)
       }
       // Hull: the H&M premium the conversion filled follows too, only while it still shows the
-      // old policy premium (a typed one, or an H&M / IV split, stays)
+      // old policy premium, alone or with the IV premium (one typed on the vessel stays)
       if (premium != null && premium > 0 && before.premium != null && premium !== before.premium) {
         const [hm] = (await pool.query(
           `SELECT v.id, v.value_amount FROM vessel_policy_values v
              JOIN policy_type_characteristics c ON c.id = v.characteristic_id
-            WHERE v.policy_id = ? AND c.field_type = 'amount' AND LOWER(TRIM(c.name)) = 'h&m premium'
-            LIMIT 1`,
+            WHERE v.policy_id = ? AND c.field_type = 'amount' AND v.value_amount IS NOT NULL
+              AND LOWER(TRIM(c.name)) IN ('h&m premium', 'iv premium')
+            ORDER BY LOWER(TRIM(c.name)) = 'h&m premium' DESC`,
           [l.id]
         )) as [RowDataPacket[], unknown]
-        const shown = hm[0]?.value_amount == null ? null : Number(hm[0].value_amount)
-        if (shown != null && Math.abs(shown - Number(before.premium)) < 0.005)
-          await pool.execute('UPDATE vessel_policy_values SET value_amount = ? WHERE id = ?', [
-            premium,
-            hm[0].id
-          ])
+        const old = Number(before.premium)
+        const shown = hm.reduce((t, r) => t + Number(r.value_amount), 0)
+        if (hm.length && old > 0 && Math.abs(shown - old) < 0.02) {
+          let left = premium
+          // The IV keeps its part of it; the rest is H&M
+          for (const r of [...hm].reverse()) {
+            const part =
+              r === hm[0] ? round2(left) : round2((Number(r.value_amount) * premium) / old)
+            left -= part
+            await pool.execute('UPDATE vessel_policy_values SET value_amount = ? WHERE id = ?', [
+              part,
+              r.id
+            ])
+          }
+        }
       }
       if (inception === before.inception || !inception || !endChar) continue
       // The previous period ends when this one starts: re-check it against the new start
@@ -23375,7 +23476,8 @@ export class MySQLAdapter {
   /**
    * The record's other figures from the quotation, only where the field is empty (what the user
    * typed stays): values, limit, deductible, AMD, GA, NCB / UPCC, Hull coverage code, and the
-   * H&M premium when there is no IV (with IV the split is left to the user).
+   * H&M premium. With IV both premiums, when they are the quoted ones (one changed in the
+   * converter is not split by the app).
    */
   private async fillVesselPolicyFromQuotation(
     p: {
@@ -23412,6 +23514,10 @@ export class MySQLAdapter {
     const upcc = hasBreakdown ? (p.upccPercent ?? null) : f.upcc
     const beforeDiscounts = hasBreakdown || (ncb == null && upcc == null)
     if (!f.hasIv && p.premium > 0 && beforeDiscounts) amounts['H&M Premium'] = p.premium
+    if (f.split && beforeDiscounts && Math.abs(f.split.main + f.split.iv - p.premium) < 0.02) {
+      amounts['H&M Premium'] = f.split.main
+      if (f.split.iv > 0) amounts['IV Premium'] = f.split.iv
+    }
     if (ncb != null && ncb > 0) texts['NCB'] = pct(ncb)
     if (upcc != null && upcc > 0) texts['UPCC'] = pct(upcc)
 
@@ -27281,18 +27387,6 @@ export class MySQLAdapter {
     }
   }
 
-  /** Whether it was at Approved before (and moved away from there) */
-  async wasQuotationApproved(quotationId: string): Promise<boolean> {
-    if (!this.pool) return false
-    const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT 1 FROM quotation_workflow_log l
-         JOIN quotation_workflow_steps s ON s.id = l.from_step_id AND LOWER(s.name) = 'approved'
-        WHERE l.quotation_id = ? LIMIT 1`,
-      [quotationId]
-    )
-    return rows.length > 0
-  }
-
   async getQuotationWorkflowLog(
     quotationId: string
   ): Promise<import('../../shared/types').QuotationWorkflowLog[]> {
@@ -27313,7 +27407,9 @@ export class MySQLAdapter {
 
   async getReachableSteps(
     currentStepId: string | null,
-    userPermissions: string[]
+    userPermissions: string[],
+    /** An admin may do everything, also when in no permission group */
+    isAdmin = false
   ): Promise<import('../../shared/types').WorkflowStep[]> {
     if (!this.pool) return []
     if (!currentStepId) {
@@ -27336,7 +27432,7 @@ export class MySQLAdapter {
       for (const t of outgoing) {
         if (visited.has(t.toStepId)) continue
         // Check permission
-        if (t.permissionKey && !userPermissions.includes(t.permissionKey)) continue
+        if (!isAdmin && t.permissionKey && !userPermissions.includes(t.permissionKey)) continue
         visited.add(t.toStepId)
         reachable.add(t.toStepId)
         queue.push(t.toStepId)

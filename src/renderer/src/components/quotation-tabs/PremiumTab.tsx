@@ -29,7 +29,8 @@ import {
   computePayablePremium,
   hullClausesPerVesselOnly,
   quotationIvPayable,
-  round2
+  round2,
+  warSection2
 } from '../../../../shared/premium'
 import { cachedSetting, masterData } from './masterDataCache'
 import { htmlToPlainText } from '../../utils/htmlToDocx'
@@ -1297,9 +1298,7 @@ export default function PremiumTab({
                 const s2Amount = v.warExcessAmount ?? quotation.warExcessAmount ?? 0
                 const s1Prem =
                   v.warSection1Premium ?? Math.round(((s1Amount * s1Rate) / 100) * 100) / 100
-                const s2Prem =
-                  v.warSection2Premium ??
-                  Math.round((((s2Amount - s1Amount) * s2Rate) / 100) * 100) / 100
+                const s2Prem = v.warSection2Premium ?? warSection2(s2Amount, s1Amount, s2Rate)
                 return (
                   <div
                     key={v.id}
@@ -1943,9 +1942,7 @@ export default function PremiumTab({
             const s2Amount = v.warExcessAmount ?? quotation.warExcessAmount ?? 0
             const s1Prem =
               v.warSection1Premium ?? Math.round(((s1Amount * s1Rate) / 100) * 100) / 100
-            const s2Prem =
-              v.warSection2Premium ??
-              Math.round((((s2Amount - s1Amount) * s2Rate) / 100) * 100) / 100
+            const s2Prem = v.warSection2Premium ?? warSection2(s2Amount, s1Amount, s2Rate)
             return (
               <div
                 key={v.id}

@@ -33,6 +33,10 @@ export interface PremiumStart {
   broker: EndorsementPremium['broker']
   /** The policy is taken without a broker: no commission */
   direct: boolean
+  /** % the policy has: suggested with a yearly premium */
+  ncb: number | null
+  /** Due dates of the policy, in order (none known for a policy typed by hand) */
+  dueDates: string[]
   bankId: string | null
   bank: string
 }
@@ -80,7 +84,9 @@ export const calculatedAmount = (
 export function premiumOf(
   d: PremiumDraft,
   days: { left: number; total: number } | null,
-  text: string
+  text: string,
+  /** Due dates of the policy: a return premium names the instalment it is credited against */
+  dueDates: string[] = []
 ): EndorsementPremium {
   const amount = d.amount ?? calculatedAmount(d, days)
   const { payments } = d
@@ -100,7 +106,8 @@ export function premiumOf(
     advice: d.advice,
     instalments: listed.map((p) => ({
       date: p.date,
-      amount: p.amount ?? parts.shift() ?? 0
+      amount: p.amount ?? parts.shift() ?? 0,
+      ...(d.isReturn && { no: dueDates.indexOf(p.date) + 1 || null })
     })),
     commission: d.commission,
     broker: d.broker,

@@ -265,6 +265,15 @@ Two-section war quotations: Section 1 (Hull War) + Section 2 (P&I in excess of H
 - **Export Premium**: Per-vessel Section 1 + Section 2 premium lines
 - **War settings** (`war_settings` JSON): `defaultExcessRate`, `section1Text`, `section2Text`, `combinedLimitText`
 - **Section order**: `interest` added before `sumInsured` in WAR_SECTION_ORDER
+- **Section 2 default rate (%)** is its own field in War settings; `warSection2()` in `src/shared/premium.ts` is the one calculation (never below 0). War prints its own Important Notice (War settings, empty = none), not the P&I one
+
+### Missing Amounts and Whole Premium (2026-12-29)
+
+- `utils/quotationMissing.ts` gives the export warnings and the orange tab dots: period, sanctions clause, IV amount and premium, Hull condition amounts, War Section 1 / 2 amounts and rates, P&I deductibles
+- Header and list show the whole premium: `quotedPremium()` (screen) and `quotedTotals()` (adapter, all three list queries) add the Increased Value and both War sections
+- Excluded countries for a new quotation: P&I has India, Iran, Israel, Sri Lanka; Hull has Iran and Israel (user 2026-12-29). Editable in Quotation Settings
+- `fixStandardTexts` (flag `fix_standard_texts_v1`) corrected typing errors in the settings only; existing quotations keep their text
+- An administrator in no permission group can take every workflow step; approving a quotation that already has a `Q/` number keeps it
 
 ### Per-vessel Limit of Liability (fleet P&I)
 

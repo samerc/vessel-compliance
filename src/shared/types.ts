@@ -1943,6 +1943,8 @@ export interface VesselDynamicPolicy {
   linkedPolicyNumber?: string | null
   linkedPolicyStatus?: string | null
   linkedPolicySigned?: boolean | number | null
+  /** Its payable premium, after NCB / UPCC */
+  linkedPolicyPremium?: number | string | null
   /** The policy that renews this record (it stays active until its own end date) */
   renewedByPolicyId?: string | null
   renewedByPolicyNumber?: string | null
