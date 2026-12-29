@@ -1701,7 +1701,7 @@ export default function QuotationEditor({
           {/* Every save of the editor and its tabs: Saving... / Saved / Last change not saved */}
           {canEdit && !isLocked && <SaveStatus />}
           {/* Premium at a glance (quotation level; alternatives / vessels are on the Premium tab) */}
-          {askedPremium ? (
+          {askedPremium && !isCover ? (
             <button
               type="button"
               className="badge badge-neutral"

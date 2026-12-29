@@ -987,7 +987,9 @@ export default function PremiumTab({
     <div>
       <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>Premium</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 14px' }}>
-        Configure premium amounts, discounts, instalments, and non-refundable terms.
+        {quotation.policyCover
+          ? 'Discounts, non-refundable terms and premium wordings. The premium and the instalments are changed on the policy itself: Edit Policy, Premium.'
+          : 'Configure premium amounts, discounts, instalments, and non-refundable terms.'}
       </p>
 
       {!quotation.isRenewal && !quotation.policyCover && alreadyInsured.length > 0 && (
@@ -1026,8 +1028,44 @@ export default function PremiumTab({
         </div>
       )}
 
+      {/* The cover of a policy: the total is on the policy, only its split on the debit and credit
+          advice is taken from here */}
+      {quotation.policyCover && quotation.quotationTypeCode === 'H' && quotation.ivEnabled && (
+        <div className="form-grid" style={{ marginBottom: '16px' }}>
+          <Field
+            label={`Increased Value premium (${currency})`}
+            hint={`The part of the premium shown as Section B on the debit advice${
+              isMultiVessel ? ', for all the vessels' : ''
+            }${hasDiscount ? ', before the discounts' : ''}`}
+          >
+            <MoneyInput
+              value={quotation.ivPremiumAmount}
+              onChange={(val) => setQ((p) => ({ ...p, ivPremiumAmount: val || undefined }))}
+              onBlur={(val) => updateField('ivPremiumAmount', val || null)}
+            />
+          </Field>
+        </div>
+      )}
+
+      {quotation.policyCover && quotation.isProRata && (
+        <div className="form-grid" style={{ marginBottom: '16px' }}>
+          <Field
+            label={`Premium for a full year (${currency})`}
+            hint={`Shown as "Pro-rata ... per annum" on the debit advice${
+              hasDiscount ? ', after the discounts' : ''
+            }`}
+          >
+            <MoneyInput
+              value={quotation.annualPremiumAmount}
+              onChange={(val) => setQ((p) => ({ ...p, annualPremiumAmount: val || undefined }))}
+              onBlur={(val) => updateField('annualPremiumAmount', val || null)}
+            />
+          </Field>
+        </div>
+      )}
+
       {/* Single vessel: premium inputs */}
-      {!isMultiVessel && (
+      {!isMultiVessel && !quotation.policyCover && (
         <div style={{ marginBottom: '16px' }}>
           {/* P&I with multiple alternatives: per-alternative premium */}
           {isPiLike(quotation.quotationTypeCode) && piAlternatives.length > 1 ? (
@@ -1842,54 +1880,56 @@ export default function PremiumTab({
         </div>
       )}
 
-      {/* Instalments (always visible) */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          padding: '10px 14px',
-          borderRadius: '8px',
-          border: '1px solid var(--table-border)',
-          marginBottom: '16px'
-        }}
-      >
-        <label
+      {/* Instalments */}
+      {!quotation.policyCover && (
+        <div
           style={{
-            fontSize: '0.82rem',
-            fontWeight: 600,
-            color: 'var(--text-primary)',
-            minWidth: '140px'
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            border: '1px solid var(--table-border)',
+            marginBottom: '16px'
           }}
         >
-          Instalments
-        </label>
-        <input
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={quotation.numInstalments ?? ''}
-          onChange={(e) => {
-            const raw = e.target.value.replace(/\D/g, '')
-            if (raw === '') {
-              setQ((p) => ({ ...p, numInstalments: undefined }))
-              return
-            }
-            const v = Math.max(1, Math.min(12, parseInt(raw) || 1))
-            setQ((p) => ({ ...p, numInstalments: v }))
-          }}
-          onBlur={(e) => {
-            const v = Math.max(1, Math.min(12, parseInt(e.target.value) || 1))
-            setQ((p) => ({ ...p, numInstalments: v }))
-            updateField('numInstalments', v)
-            handleSaveInstalments(v)
-          }}
-          style={{ width: '80px' }}
-        />
-      </div>
+          <label
+            style={{
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              color: 'var(--text-primary)',
+              minWidth: '140px'
+            }}
+          >
+            Instalments
+          </label>
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={quotation.numInstalments ?? ''}
+            onChange={(e) => {
+              const raw = e.target.value.replace(/\D/g, '')
+              if (raw === '') {
+                setQ((p) => ({ ...p, numInstalments: undefined }))
+                return
+              }
+              const v = Math.max(1, Math.min(12, parseInt(raw) || 1))
+              setQ((p) => ({ ...p, numInstalments: v }))
+            }}
+            onBlur={(e) => {
+              const v = Math.max(1, Math.min(12, parseInt(e.target.value) || 1))
+              setQ((p) => ({ ...p, numInstalments: v }))
+              updateField('numInstalments', v)
+              handleSaveInstalments(v)
+            }}
+            style={{ width: '80px' }}
+          />
+        </div>
+      )}
 
       {/* Instalment Schedule (right after count) */}
-      {instalments.length > 0 && (
+      {!quotation.policyCover && instalments.length > 0 && (
         <div
           style={{
             marginBottom: '16px',
@@ -1929,139 +1969,148 @@ export default function PremiumTab({
         </div>
       )}
 
-      {/* Multi-vessel: war excess per-vessel Section 1 + Section 2 */}
-      {isMultiVessel && quotation.quotationTypeCode === 'W' && quotation.warExcessEnabled && (
-        <div
-          style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}
-        >
-          {qVessels.map((v) => {
-            const vName = (v.name || v.vesselLabel).toUpperCase()
-            const s1Rate = quotation.premiumRate ?? warSettings?.defaultRate ?? 0
-            const s2Rate = quotation.warExcessRate ?? warSettings?.defaultExcessRate ?? 0
-            const s1Amount = v.agreedValue || quotation.agreedValue || 0
-            const s2Amount = v.warExcessAmount ?? quotation.warExcessAmount ?? 0
-            const s1Prem =
-              v.warSection1Premium ?? Math.round(((s1Amount * s1Rate) / 100) * 100) / 100
-            const s2Prem = v.warSection2Premium ?? warSection2(s2Amount, s1Amount, s2Rate)
-            return (
-              <div
-                key={v.id}
-                style={{
-                  padding: '12px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--table-border)'
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '8px' }}>
-                  {vName}
-                </div>
+      {/* Multi-vessel, or the cover of a policy (the split on the debit advice): war excess
+          per-vessel Section 1 + Section 2 */}
+      {(quotation.policyCover ? !quotation.warSection2Only : isMultiVessel) &&
+        quotation.quotationTypeCode === 'W' &&
+        quotation.warExcessEnabled && (
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}
+          >
+            {quotation.policyCover && (
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                How the premium is divided on the debit advice
+              </span>
+            )}
+            {qVessels.map((v) => {
+              const vName = (v.name || v.vesselLabel).toUpperCase()
+              const s1Rate = quotation.premiumRate ?? warSettings?.defaultRate ?? 0
+              const s2Rate = quotation.warExcessRate ?? warSettings?.defaultExcessRate ?? 0
+              const s1Amount = v.agreedValue || quotation.agreedValue || 0
+              const s2Amount = v.warExcessAmount ?? quotation.warExcessAmount ?? 0
+              const s1Prem =
+                v.warSection1Premium ?? Math.round(((s1Amount * s1Rate) / 100) * 100) / 100
+              const s2Prem = v.warSection2Premium ?? warSection2(s2Amount, s1Amount, s2Rate)
+              return (
                 <div
+                  key={v.id}
                   style={{
-                    display: 'flex',
-                    gap: '10px',
-                    alignItems: 'center',
-                    marginBottom: '6px'
+                    padding: '12px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--table-border)'
                   }}
                 >
-                  <span
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', marginBottom: '8px' }}>
+                    {vName}
+                  </div>
+                  <div
                     style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--text-secondary)',
-                      minWidth: '80px'
+                      display: 'flex',
+                      gap: '10px',
+                      alignItems: 'center',
+                      marginBottom: '6px'
                     }}
                   >
-                    Section 1:
-                  </span>
-                  <MoneyInput
-                    value={v.warSection1Premium ?? (s1Prem || undefined)}
-                    onChange={(val) =>
-                      setQVessels((prev) =>
-                        prev.map((qv) =>
-                          qv.id === v.id ? { ...qv, warSection1Premium: val || undefined } : qv
-                        )
-                      )
-                    }
-                    onBlur={(val) =>
-                      window.api.updateQuotationVessel(v.id, {
-                        warSection1Premium: val || null
-                      })
-                    }
-                    placeholder={`Auto: ${s1Prem.toLocaleString()}`}
-                    style={{ width: '140px', fontSize: '0.85rem', textAlign: 'right' }}
-                    showZero
-                  />
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    {currency} p.a.
-                  </span>
-                  {v.previousSection1Premium != null && (
-                    <span style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>
-                      Previous: {currency}{' '}
-                      {v.previousSection1Premium.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                      })}
+                    <span
+                      style={{
+                        fontSize: '0.78rem',
+                        color: 'var(--text-secondary)',
+                        minWidth: '80px'
+                      }}
+                    >
+                      Section 1:
                     </span>
-                  )}
-                  {v.previousSection1Premium != null &&
-                    renderWarSectionIncrease(v, 1, s1Prem, s2Prem)}
-                </div>
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <span
-                    style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--text-secondary)',
-                      minWidth: '80px'
-                    }}
-                  >
-                    Section 2:
-                  </span>
-                  <MoneyInput
-                    value={v.warSection2Premium ?? (s2Prem || undefined)}
-                    onChange={(val) =>
-                      setQVessels((prev) =>
-                        prev.map((qv) =>
-                          qv.id === v.id ? { ...qv, warSection2Premium: val || undefined } : qv
+                    <MoneyInput
+                      value={v.warSection1Premium ?? (s1Prem || undefined)}
+                      onChange={(val) =>
+                        setQVessels((prev) =>
+                          prev.map((qv) =>
+                            qv.id === v.id ? { ...qv, warSection1Premium: val || undefined } : qv
+                          )
                         )
-                      )
-                    }
-                    onBlur={(val) =>
-                      window.api.updateQuotationVessel(v.id, {
-                        warSection2Premium: val || null
-                      })
-                    }
-                    placeholder={`Auto: ${s2Prem.toLocaleString()}`}
-                    style={{ width: '140px', fontSize: '0.85rem', textAlign: 'right' }}
-                    showZero
-                  />
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    {currency} p.a.
-                  </span>
-                  {v.previousSection2Premium != null && (
-                    <span style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>
-                      Previous: {currency}{' '}
-                      {v.previousSection2Premium.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                      })}
+                      }
+                      onBlur={(val) =>
+                        window.api.updateQuotationVessel(v.id, {
+                          warSection1Premium: val || null
+                        })
+                      }
+                      placeholder={`Auto: ${s1Prem.toLocaleString()}`}
+                      style={{ width: '140px', fontSize: '0.85rem', textAlign: 'right' }}
+                      showZero
+                    />
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      {currency} p.a.
                     </span>
-                  )}
-                  {v.previousSection2Premium != null &&
-                    renderWarSectionIncrease(v, 2, s2Prem, s1Prem)}
+                    {v.previousSection1Premium != null && (
+                      <span style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>
+                        Previous: {currency}{' '}
+                        {v.previousSection1Premium.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2
+                        })}
+                      </span>
+                    )}
+                    {v.previousSection1Premium != null &&
+                      renderWarSectionIncrease(v, 1, s1Prem, s2Prem)}
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+                    <span
+                      style={{
+                        fontSize: '0.78rem',
+                        color: 'var(--text-secondary)',
+                        minWidth: '80px'
+                      }}
+                    >
+                      Section 2:
+                    </span>
+                    <MoneyInput
+                      value={v.warSection2Premium ?? (s2Prem || undefined)}
+                      onChange={(val) =>
+                        setQVessels((prev) =>
+                          prev.map((qv) =>
+                            qv.id === v.id ? { ...qv, warSection2Premium: val || undefined } : qv
+                          )
+                        )
+                      }
+                      onBlur={(val) =>
+                        window.api.updateQuotationVessel(v.id, {
+                          warSection2Premium: val || null
+                        })
+                      }
+                      placeholder={`Auto: ${s2Prem.toLocaleString()}`}
+                      style={{ width: '140px', fontSize: '0.85rem', textAlign: 'right' }}
+                      showZero
+                    />
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      {currency} p.a.
+                    </span>
+                    {v.previousSection2Premium != null && (
+                      <span style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>
+                        Previous: {currency}{' '}
+                        {v.previousSection2Premium.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2
+                        })}
+                      </span>
+                    )}
+                    {v.previousSection2Premium != null &&
+                      renderWarSectionIncrease(v, 2, s2Prem, s1Prem)}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
+              )
+            })}
+          </div>
+        )}
 
       {/* Multi-vessel hull with alternatives: per-alternative premium (not per vessel) */}
-      {isMultiVessel && hullMultiAlt && renderHullAltPremiums()}
+      {!quotation.policyCover && isMultiVessel && hullMultiAlt && renderHullAltPremiums()}
 
       {/* Multi-vessel P&I / FD&D with alternatives: per vessel under each alternative */}
-      {isMultiVessel && piMultiAlt && renderPiAltPremiums()}
+      {!quotation.policyCover && isMultiVessel && piMultiAlt && renderPiAltPremiums()}
 
       {/* Multi-vessel: per-vessel premium table (standard, non-war-excess, non-hull-alternatives) */}
-      {isMultiVessel &&
+      {!quotation.policyCover &&
+        isMultiVessel &&
         !hullMultiAlt &&
         !piMultiAlt &&
         !(quotation.quotationTypeCode === 'W' && quotation.warExcessEnabled) &&
@@ -2523,7 +2572,8 @@ export default function PremiumTab({
 
       {/* Payable Premium summary (single vessel, or multi-vessel hull with fleet-total alternatives).
                 Suppressed for the per-vessel matrix, which already shows payable inline. */}
-      {(!isMultiVessel || (hullMultiAlt && !perVesselAlts)) &&
+      {!quotation.policyCover &&
+        (!isMultiVessel || (hullMultiAlt && !perVesselAlts)) &&
         hasDiscount &&
         (technicalPremium > 0 ||
           (piMultiAlt && piAlternatives.some((a) => (a.premiumAmount || 0) > 0))) &&

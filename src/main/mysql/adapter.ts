@@ -23194,7 +23194,13 @@ export class MySQLAdapter {
       surveyWarrantyTexts: 'survey_warranty_texts',
       signingPages: 'signing_pages',
       signingTotal: 'signing_total',
-      quotationBaseline: 'quotation_baseline'
+      quotationBaseline: 'quotation_baseline',
+      technicalPremium: 'technical_premium',
+      ncbPercent: 'ncb_percent',
+      ncbAmount: 'ncb_amount',
+      upccPercent: 'upcc_percent',
+      upccAmount: 'upcc_amount',
+      otherDiscountAmount: 'other_discount_amount'
     }
     const sets: string[] = []
     const vals: SqlValue[] = []
@@ -23229,8 +23235,8 @@ export class MySQLAdapter {
           premium: MySQLAdapter.recordPremiumOfRow(b)
         }
         // A new payable premium keeps the stored discounts: the technical premium is worked
-        // back (rates kept), so the breakdown still adds up
-        const old = MySQLAdapter.breakdownOfRow(b)
+        // back (rates kept), so the breakdown still adds up. Not when it comes with its own
+        const old = 'technicalPremium' in fields ? null : MySQLAdapter.breakdownOfRow(b)
         const newPayable = fields.premiumAmount == null ? null : Number(fields.premiumAmount)
         if (old && newPayable != null && Math.abs(newPayable - old.payable) >= 0.01) {
           const nb = breakdownForNewPayable(old, newPayable)

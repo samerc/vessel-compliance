@@ -10,11 +10,13 @@ import type {
   QuotationVessel
 } from '../../../shared/types'
 import {
-  computePayablePremium,
+  breakdownForNewPayable,
+  premiumBreakdown,
   vesselTechnical,
   splitInstalments,
   addMonthsISO,
   round2,
+  PremiumBreakdown,
   PremiumContext
 } from '../../../shared/premium'
 import { isPiLike } from '../../../shared/quotationTypes'
@@ -59,6 +61,8 @@ const vesselNow = (v: QuotationVessel): Record<string, string> =>
 interface QuotationView {
   policyId: string
   baseline: QuotationBaseline
+  /** The yearly premium offered to the policy, taken apart */
+  offer: PremiumBreakdown
   insuredRows: { entityId: string; entityName: string; role: string; addressText: string }[]
   subjectivities: { id: string; text: string }[]
 }
@@ -76,6 +80,24 @@ export interface QuotationChange {
 export interface QuotationChanges {
   changes: QuotationChange[]
   view: QuotationView
+}
+
+/** The year's premium of the policy */
+const yearPremium = (policy: PolicyDocument): number =>
+  Number(
+    policy.proRata && policy.perAnnumPremium ? policy.perAnnumPremium : policy.premiumAmount
+  ) || 0
+
+/** What the policy's own premium has more (or less) than the quotation's, before the discounts */
+function ownPremiumDifference(policy: PolicyDocument): number {
+  const base = parseBaseline(policy.quotationBaseline)
+  const year = yearPremium(policy)
+  if (!base || Math.abs(year - base.premium) < 0.005) return 0
+  const b = policy.premiumBreakdown
+  if (!b) return round2(year - base.premium)
+  return round2(
+    breakdownForNewPayable(b, year).technical - breakdownForNewPayable(b, base.premium).technical
+  )
 }
 
 async function loadQuotationView(
@@ -160,14 +182,13 @@ async function loadQuotationView(
         : undefined
   }
   const altId = policy.selectedAlternativeId || ''
-  const premium = round2(
-    computePayablePremium(
-      vesselTechnical(ctx, qv, altId, policy.selectedLolOptionId || ''),
-      q,
-      discounts,
-      qv
-    )
-  )
+  const technical = vesselTechnical(ctx, qv, altId, policy.selectedLolOptionId || '')
+  const quoted = premiumBreakdown(technical, q, discounts, qv)
+  const premium = round2(quoted.payable)
+  // A policy with its own cover may have its own premium (typed in Edit Policy): a discount
+  // changed on the cover is taken off that one, not off the premium of the quotation
+  const own = policy.coverQuotationId ? ownPremiumDifference(policy) : 0
+  const offer = own ? premiumBreakdown(round2(technical + own), q, discounts, qv) : quoted
 
   // Insured: the quotation assureds for this vessel, each with the address of its role
   const links = asArray(linksRaw)
@@ -210,6 +231,7 @@ async function loadQuotationView(
       surveyWarranties,
       vessel: vesselNow(qv)
     },
+    offer,
     insuredRows,
     subjectivities: subjectivities.map((s) => ({ id: s.id, text: s.text }))
   }
@@ -268,11 +290,8 @@ export async function findQuotationChanges(
     changes.push({
       key: 'premium',
       label: 'Premium',
-      policyValue: money(
-        policy.proRata && policy.perAnnumPremium ? policy.perAnnumPremium : policy.premiumAmount,
-        policy.premiumCurrency
-      ),
-      quotationValue: money(now.premium, policy.premiumCurrency)
+      policyValue: money(yearPremium(policy), policy.premiumCurrency),
+      quotationValue: money(view.offer.payable, policy.premiumCurrency)
     })
   if (!same(now.instalmentDays, base.instalmentDays))
     changes.push({
@@ -358,12 +377,10 @@ export async function compareWithQuotation(
     if (quotation !== now) out.push({ label, quotation, policy: now })
   }
   const ccy = policy.premiumCurrency
-  const annual =
-    policy.proRata && policy.perAnnumPremium ? policy.perAnnumPremium : policy.premiumAmount
   add(
     policy.proRata ? 'Premium for the year' : 'Premium',
     money(view.baseline.premium, ccy),
-    money(Number(annual) || 0, ccy)
+    money(yearPremium(policy), ccy)
   )
   const due = (d: number): string =>
     shortDate(addMonthsISO((policy.inceptionDate || '').slice(0, 10), Math.round(d / 30)))
@@ -412,10 +429,18 @@ export async function applyQuotationChanges(
   let premium = policy.premiumAmount
   if (keys.includes('premium')) {
     if (policy.proRata && policy.perAnnumPremium && policy.perAnnumPremium > 0) {
-      premium = round2(now.premium * (policy.premiumAmount / policy.perAnnumPremium))
-      fields.perAnnumPremium = now.premium
-    } else premium = now.premium
+      premium = round2(view.offer.payable * (policy.premiumAmount / policy.perAnnumPremium))
+      fields.perAnnumPremium = view.offer.payable
+    } else premium = view.offer.payable
     fields.premiumAmount = premium
+    // With the discounts of now, not those the policy was made with
+    const b = breakdownForNewPayable(view.offer, premium)
+    fields.technicalPremium = b.technical
+    fields.ncbPercent = b.ncbPercent
+    fields.ncbAmount = b.ncbAmount
+    fields.upccPercent = b.upccPercent
+    fields.upccAmount = b.upccAmount
+    fields.otherDiscountAmount = b.otherDiscount
   }
   if (keys.includes('subjectivities') && policy.selectedSubjectivityIds) {
     const base = parseBaseline(policy.quotationBaseline)

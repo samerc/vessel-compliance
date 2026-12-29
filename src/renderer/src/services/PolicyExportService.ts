@@ -70,6 +70,7 @@ import {
 import {
   computePayablePremium,
   ivPayablePremium,
+  technicalForPayable,
   vesselTechnical,
   warSection2
 } from '../../../shared/premium'
@@ -5191,7 +5192,14 @@ async function buildPolicyDocx(
   if ((data.discounts || []).length > 0) {
     const q = data.quotation
     const cur = q.premiumCurrency || 'USD'
-    const tech = data.technicalPremium ?? (data.vessel?.premiumAmount || q.premiumAmount || 0)
+    const quoted = data.technicalPremium ?? (data.vessel?.premiumAmount || q.premiumAmount || 0)
+    // A premium typed on the policy: the amounts are taken off that one
+    const own = data.policy.proRata ? 0 : Number(data.policy.premiumAmount) || 0
+    const tech =
+      own &&
+      Math.abs(own - computePayablePremium(quoted, q, data.discounts || [], data.vessel)) >= 0.01
+        ? technicalForPayable(own, q, data.discounts || [], data.vessel)
+        : quoted
     // Base after NCB/UPCC (no extra discounts), then each discount reduces it in order
     let base = computePayablePremium(tech, q, [], data.vessel)
     for (const d of data.discounts || []) {
