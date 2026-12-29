@@ -1,3 +1,4 @@
+import { DEFAULT_WORDINGS } from '../../../shared/endorsementPage'
 import EndorsementWordings from './EndorsementWordings'
 import { useState, useEffect, useEffectEvent } from 'react'
 import {
@@ -3157,9 +3158,7 @@ function EndorsementSettingsTab({
         window.api.endorsementGetTriggerFields(),
         window.api.endorsementGetTemplates()
       ])
-      setClosingText(
-        ct || 'All other terms and conditions of the above-mentioned policy remain unchanged.'
-      )
+      setClosingText(ct || DEFAULT_WORDINGS.find((w) => w.case === 'end_closing')?.text || '')
       setTriggerFields(Array.isArray(tf) ? tf : [])
       // The wordings of the endorsement window have their own lists
       setTemplates(

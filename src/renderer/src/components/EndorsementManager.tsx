@@ -223,14 +223,13 @@ export default function EndorsementManager({
     setPolicyInstalments(d.policyInstalments)
   }, [])
 
+  // After a change: the list stays on screen, or the window open over it would start again
   const loadData = useCallback(async (): Promise<void> => {
-    setLoading(true)
     try {
       applyData(await fetchEndorsementPageData(policyDocId))
     } catch {
       showError('Failed to load endorsements')
     }
-    setLoading(false)
   }, [policyDocId, showError, applyData])
 
   useEffect(() => {

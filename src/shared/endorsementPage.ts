@@ -309,6 +309,15 @@ export function wordingValues(page: EndorsementPage): Record<string, string> {
   }
 }
 
+/** Only the {placeholders} of this case: the class is {value} in a sentence, {class} in its line */
+export function valuesOfCase(
+  kind: WordingCase,
+  values: Record<string, string>
+): Record<string, string> {
+  const own = WORDING_CASES.find((c) => c.key === kind)?.hint || ''
+  return Object.fromEntries(Object.entries(values).filter(([k]) => own.includes(`{${k}}`)))
+}
+
 /** The opening sentence and what stands under it */
 export function endorsementBody(page: EndorsementPage): {
   lead: string

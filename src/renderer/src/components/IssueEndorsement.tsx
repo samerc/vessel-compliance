@@ -13,6 +13,7 @@ import {
   leadCase,
   missingNumbers,
   nextEndorsementNumber,
+  valuesOfCase,
   wordingValues,
   WORDING_CASES,
   type EndorsedCompany,
@@ -122,6 +123,7 @@ export default function IssueEndorsement({
   const [ctx, setCtx] = useState<EndorsementContext | null>(null)
   const [draft, setDraft] = useState<EndorsementDraft>(emptyDraft)
   const [rows, setRows] = useState<Row[]>([])
+  const [before, setBefore] = useState<BeforeChange>()
   const [open, setOpen] = useState<Set<string>>(new Set())
   /** null = as the app words it */
   const [subject, setSubject] = useState<string | null>(null)
@@ -158,6 +160,8 @@ export default function IssueEndorsement({
           return
         }
         setCtx(c)
+        // A company that left already comes back in the heading, with its address
+        setBefore(start.before && { ...start.before, ends: start.before.ends?.map(addressed(c)) })
         setRows(
           mine.map((policy) => ({
             policy,
@@ -178,16 +182,8 @@ export default function IssueEndorsement({
         const d: EndorsementDraft = {
           ...base,
           ...(start.fields && { fields: start.fields }),
-          ...(start.ends && { ends: start.ends }),
-          ...(start.starts && {
-            starts: start.starts.map((x) => ({
-              ...x,
-              address:
-                x.address ||
-                addressForRole(x.entityId, x.role, [], c.lists.addresses)?.addressLine1 ||
-                ''
-            }))
-          }),
+          ...(start.ends && { ends: start.ends.map(addressed(c)) }),
+          ...(start.starts && { starts: start.starts.map(addressed(c)) }),
           ...(start.date && { dates: [{ ...base.dates[0], date: start.date }] })
         }
         setDraft(d)
@@ -214,7 +210,7 @@ export default function IssueEndorsement({
 
   const wordings = useMemo(() => ctx?.wordings || [], [ctx])
   const headingOf = (r: Row): EndorsementHeading => ({
-    ...(editing ? r.policy.heading : headingFor(r.policy, r.number, start.before)),
+    ...(editing ? r.policy.heading : headingFor(r.policy, r.number, before)),
     ...r.heading
   })
   const pageOf = (r: Row): EndorsementPage => pageFor(draft, headingOf(r), r.number, wordings)
@@ -284,12 +280,14 @@ export default function IssueEndorsement({
 
   /** Rows of the database, for what was saved */
   const save = async (): Promise<Row[]> => {
-    const list = active.map((r, i): EndorsementToSave => ({
+    // One whose Word file is made stays as it is: saved again it would be a draft
+    const unmade = active.flatMap((r, i) => (r.done ? [] : [{ r, page: pages[i] }]))
+    const list = unmade.map(({ r, page }): EndorsementToSave => ({
       id: r.id,
       vesselPolicyId: r.policy.record.id,
       number: r.number,
       subject: finalSubject,
-      page: pages[i],
+      page,
       earlier: missingNumbers(r.number, r.policy.known).flatMap((n) => {
         const e = r.earlier[n]
         return e?.subject.trim() && e.date
@@ -297,18 +295,22 @@ export default function IssueEndorsement({
           : []
       })
     }))
-    const ids = await window.api.endorsementSaveAll(list)
+    const ids = list.length ? await window.api.endorsementSaveAll(list) : []
     dirty.current = false
-    const saved = active.map((r, i) => ({
-      ...r,
-      id: ids[i],
-      // The earlier ones are rows now: they are not sent twice
-      earlier: {},
-      policy: {
-        ...r.policy,
-        known: [...new Set([...r.policy.known, ...list[i].earlier.map((e) => e.number)])]
+    const saved = active.map((r) => {
+      const at = unmade.findIndex((o) => o.r === r)
+      if (at < 0) return r
+      return {
+        ...r,
+        id: ids[at],
+        // The earlier ones are rows now: they are not sent twice
+        earlier: {},
+        policy: {
+          ...r.policy,
+          known: [...new Set([...r.policy.known, ...list[at].earlier.map((e) => e.number)])]
+        }
       }
-    }))
+    })
     setRows((l) => l.map((r) => saved.find((s) => s.policy.record.id === r.policy.record.id) || r))
     onChanged()
     return saved
@@ -562,7 +564,7 @@ export default function IssueEndorsement({
           id={`w-${kind}`}
           rows={2}
           value={shown}
-          onChange={(e) => setText(asWording(e.target.value, values))}
+          onChange={(e) => setText(asWording(e.target.value, valuesOfCase(kind, values)))}
         />
       </div>
     )
@@ -1161,6 +1163,15 @@ export default function IssueEndorsement({
     </>
   )
 }
+
+/** A company of the Directory with its address, when none is given */
+const addressed =
+  (c: EndorsementContext) =>
+  (x: EndorsedCompany): EndorsedCompany => ({
+    ...x,
+    address:
+      x.address || addressForRole(x.entityId, x.role, [], c.lists.addresses)?.addressLine1 || ''
+  })
 
 async function chooseFolder(
   now: EndorsementFolder | null,
