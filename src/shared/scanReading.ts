@@ -74,6 +74,15 @@ function policyNumberOf(text: string, lines: string[]): string | null {
   return m ? m[1].toUpperCase() + m[2] : null
 }
 
+/** 2 for a blue card with REF P26200001-2/BBC; 1 = the first one, or not read the same twice */
+export function cardSuffixOf(page: ScanPageReading | undefined): number {
+  if (!page?.kind || !['bbc', 'wrc', 'mlc42', 'mlc252'].includes(page.kind)) return 1
+  const read = page.texts.map((t) =>
+    Number(/[A-Z]\s?\d{8}(?:\s*-\s*(\d{1,2}))?\s*\/\s*(?:BBC|WRC|MLC)/i.exec(t)?.[1] || 1)
+  )
+  return read.every((n) => n === read[0]) ? read[0] || 1 : 1
+}
+
 /** `second` = another reading of the same page: the endorsement number must be the same in both */
 export function readScanPage(text: string, blank = false, second?: string): ScanPageReading {
   const lines = text

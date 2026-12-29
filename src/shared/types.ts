@@ -1953,6 +1953,8 @@ export interface VesselDynamicPolicy {
   signedFolder?: string | null
   /** Signed endorsements filed from scans */
   endorsements?: SignedEndorsement[]
+  /** The valid blue cards made in the app for a policy typed in Word */
+  blueCards?: RecordBlueCardLine[]
 }
 
 /** An inactive policy of a vessel being set active again (the user ticks those that come back) */
@@ -2274,7 +2276,8 @@ export const ENDORSEMENT_PRESET_SECTIONS = [
 // names its parties (vessel, owners, managers, operators, customer / broker, payer)
 export type ScreeningTrigger =
   'quotation' | 'approval' | 'conversion' | 'endorsement' | 'receipt' | 'manual'
-export type ScreeningContextType = 'quotation' | 'policy' | 'endorsement' | 'receipt'
+/** record = a policy typed on the vessel */
+export type ScreeningContextType = 'quotation' | 'policy' | 'record' | 'endorsement' | 'receipt'
 /** CLEAR = screened within 30 days (after the last list update) without a hit */
 export type PartyScreeningStatus = 'CLEAR' | 'REVIEW' | 'MATCH' | 'NOT_SCREENED' | 'ERROR'
 
@@ -3219,6 +3222,10 @@ export interface PolicyBlueCard {
   issuedVessel: BlueCardVessel | null
   /** The day its signed file was made */
   printedOn: string | null
+  /** A card of a policy typed in Word: its record on the vessel, its file, the hour of its period */
+  vesselPolicyId?: string | null
+  filePath?: string | null
+  periodTime?: string | null
 }
 
 /** An assured printed on a blue card besides its owner */
@@ -3228,11 +3235,38 @@ export interface BlueCardOwner {
   address?: string | null
 }
 
+/** A card made in Word outside the app, when a new one replaces it */
+export interface OutsideBlueCard {
+  /** 1 = the first card, 2 = the one with -2 */
+  suffix: number
+  issuedDate: string
+  inceptionDate?: string
+  expiryDate?: string
+  ownerName?: string
+  vessel?: BlueCardVessel
+  filePath?: string
+}
+
+/** A valid blue card of a policy typed in Word, on the vessel's policy list */
+export interface RecordBlueCardLine {
+  id: string
+  cardType: string
+  number: string
+  from: string
+  to: string
+  /** Its Word file was made */
+  filed: boolean
+}
+
 /** A new blue card (policy:issueBlueCards): the backend gives its number */
 export interface PolicyBlueCardInput {
   cardType: string
   /** The active cards it cancels and replaces */
   replacesIds?: string[]
+  /** The card it replaces was made in Word, outside the app */
+  replacesOutside?: OutsideBlueCard | null
+  /** "Noon Lebanon Local Standard Time", for a policy typed in Word */
+  periodTime?: string | null
   inceptionDate: string
   expiryDate: string
   ownerEntityId?: string | null

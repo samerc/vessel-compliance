@@ -579,7 +579,7 @@ export default function PolicyDetail({
   })
   const [bcSaving, setBcSaving] = useState(false)
   const [bcRenewing, setBcRenewing] = useState(false)
-  const bcCheck = useOwnerCheck(policyId)
+  const bcCheck = useOwnerCheck({ policyId })
   const [bcForm, setBcForm] = useState<BlueCardFormData>({
     cardType: 'BBC',
     inceptionDate: '',

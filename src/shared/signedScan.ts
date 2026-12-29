@@ -41,6 +41,8 @@ export interface SignedScanPart {
   subject?: string
   /** Of an endorsement: yyyy-mm-dd */
   effectiveDate?: string
+  /** Of a blue card that replaces another: 2 = P26200001-2/BBC */
+  cardSuffix?: number
 }
 
 /** A scan with the documents of one policy of the vessel, or of several signed together */
@@ -303,7 +305,7 @@ export function signedScanFileName(
   settings: SignedScanSettings,
   type: SignedScanType,
   v: { policyNumber: string; vesselName: string; typeName: string; tc?: 'none' | 'docx' },
-  part: { endorsementNumber?: string; subject?: string } = {},
+  part: { endorsementNumber?: string; subject?: string; cardSuffix?: number } = {},
   ext = 'pdf'
 ): string {
   // Function replacers: a "$" in a subject is not a replacement pattern
@@ -315,7 +317,8 @@ export function signedScanFileName(
     .replace(/\{number\}/gi, () => (part.endorsementNumber || '').trim())
     .replace(/\{subject\}/gi, () => (part.subject || '').trim())
   const values: Record<string, string> = {
-    policy_number: v.policyNumber,
+    policy_number:
+      Number(part.cardSuffix) > 1 ? `${v.policyNumber}-${part.cardSuffix}` : v.policyNumber,
     vessel: vesselFileName(v.vesselName),
     cover: v.typeName,
     type: typeText

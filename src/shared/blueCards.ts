@@ -1,5 +1,7 @@
 // The numbers of the blue cards: P26200001/BBC, then P26200001-2/BBC when it is replaced
 
+export const BLUE_CARD_TYPES = ['BBC', 'WRC', 'MLC4.2', 'MLC2.5.2']
+
 /** What a blue card prints of its vessel, kept as it was when the card was issued */
 export interface BlueCardVessel {
   name?: string | null
@@ -34,11 +36,11 @@ export function nextBlueCard(
   cardType: string
 ): { cardNumber: string; revisionNumber: number } {
   const last = numbers.length ? Math.max(...numbers.map((n) => blueCardSuffix(n, policyNumber))) : 0
-  return {
-    cardNumber: `${policyNumber}${last ? `-${last + 1}` : ''}/${cardType}`,
-    revisionNumber: last
-  }
+  return { cardNumber: blueCardNumber(policyNumber, last + 1, cardType), revisionNumber: last }
 }
+
+export const blueCardNumber = (policyNumber: string, suffix: number, cardType: string): string =>
+  `${policyNumber}${suffix > 1 ? `-${suffix}` : ''}/${cardType}`
 
 /** The number as the card prints it: P26200001-2/MLC REG 4.2 */
 export function blueCardRef(

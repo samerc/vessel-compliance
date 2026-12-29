@@ -271,11 +271,12 @@ export class DailyAlertScheduler {
     const todayStr = localISO(new Date())
 
     const [rows] = await this.db.pool.query(
-      `SELECT bc.card_number as cardNumber, bc.card_type as cardType, bc.expiry_date as expiryDate,
-              pd.policy_number as policyNumber
+      `SELECT bc.card_number as cardNumber, bc.card_type as cardType, bc.expiry_date as expiryDate
        FROM policy_blue_cards bc
-       JOIN policy_documents pd ON bc.policy_doc_id = pd.id
+       LEFT JOIN policy_documents pd ON bc.policy_doc_id = pd.id
+       LEFT JOIN vessel_dynamic_policies vdp ON bc.vessel_policy_id = vdp.id
        WHERE bc.status = 'active'
+       AND (pd.id IS NOT NULL OR vdp.status = 'active')
        AND bc.expiry_date IS NOT NULL
        AND bc.expiry_date > ?
        AND bc.expiry_date <= ?`,

@@ -75,7 +75,7 @@ import type {
   HomeTodoItem
 } from '../shared/types'
 import type { ReportSpec } from '../shared/reportData'
-import type { BlueCardVessel } from '../shared/blueCards'
+import { BLUE_CARD_TYPES, blueCardPrefix, type BlueCardVessel } from '../shared/blueCards'
 import { join, dirname, resolve, normalize, extname, basename, sep } from 'path'
 import { cleanCompanyName, documentFileBase, renameToDocumentName } from './documentNaming'
 import {
@@ -5310,6 +5310,10 @@ app.whenReady().then(() => {
         label = r.label
       } else if (req.contextType === 'policy') {
         const r = await db.getPolicyScreeningParties(req.contextId)
+        input = r.parties
+        label = r.label
+      } else if (req.contextType === 'record') {
+        const r = await db.getRecordScreeningParties(req.contextId)
         input = r.parties
         label = r.label
       } else if (req.contextType === 'endorsement') {
@@ -10944,11 +10948,175 @@ app.whenReady().then(() => {
     if (err) throw new Error(err)
     return true
   })
+  // ── Blue cards of a policy typed in Word ──
+  safeHandle('blueCard:ofRecord', async (event, vesselPolicyId: string) => {
+    requireSession(event)
+    return db.getRecordBlueCards(String(vesselPolicyId))
+  })
+  safeHandle(
+    'blueCard:issueForRecord',
+    async (
+      event,
+      vesselPolicyId: string,
+      cards: PolicyBlueCardInput[],
+      before?: BlueCardVessel | null
+    ) => {
+      const user = await requirePermission(event, 'policies:manage')
+      const record = await db.getSignedScanRecord(String(vesselPolicyId))
+      if (!record) throw new Error('The policy was not found on the vessel')
+      if (record.policyDocumentId)
+        throw new Error('This policy was created in the app: issue its blue cards on its own page')
+      if (record.typeCode !== 'P' || !hasRealPolicyNumber(record.policyNumber))
+        throw new Error('Blue cards are for a P&I policy with its number')
+      if (!Array.isArray(cards) || !cards.length || cards.length > 8)
+        throw new Error('Nothing to issue')
+      for (const c of cards)
+        if (
+          !BLUE_CARD_TYPES.includes(c.cardType) ||
+          [c.inceptionDate, c.expiryDate].some((d) => !/^\d{4}-\d\d-\d\d$/.test(String(d))) ||
+          (c.replacesOutside && !(Number(c.replacesOutside.suffix) > 0))
+        )
+          throw new Error('The card is not complete')
+      const issued = await db.issueRecordBlueCards(String(vesselPolicyId), cards, before)
+      for (const [i, { number }] of issued.entries()) {
+        const replaces = cards[i].replacesIds?.length || cards[i].replacesOutside
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'CREATE',
+          module: 'Policies',
+          entityType: 'blue_card',
+          entityId: String(vesselPolicyId),
+          entityName: number,
+          details: `Issued blue card ${number}${replaces ? ' (cancels and replaces the one before)' : ''}`
+        }).catch(() => {})
+      }
+      db.addVesselAuditEntry(
+        record.vesselId,
+        'Blue cards',
+        null,
+        `${issued.map((c) => c.number).join(', ')} issued`,
+        user.username
+      ).catch(() => {})
+      return issued
+    }
+  )
+  // The Word files of cards just issued, or of one whose file is gone: all of them or none
+  safeHandle(
+    'blueCard:writeFiles',
+    async (
+      event,
+      files: { id: string; data: Uint8Array }[],
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
+    ): Promise<string[]> => {
+      await requirePermission(event, 'policies:manage')
+      if (!Array.isArray(files) || !files.length || files.length > 8) throw new Error('No card')
+      const cards = await Promise.all(files.map((f) => db.getRecordBlueCard(String(f.id))))
+      const first = cards[0]
+      if (!first || cards.some((c) => c?.vesselPolicyId !== first.vesselPolicyId))
+        throw new Error('The blue card was deleted meanwhile')
+      if (
+        files.some(
+          ({ data }) =>
+            !(data instanceof Uint8Array) || !data.length || data.length > 20 * 1024 * 1024
+        )
+      )
+        throw new Error('Invalid file')
+      const record = await db.getSignedScanRecord(first.vesselPolicyId)
+      if (!record) throw new Error('The policy was not found on the vessel')
+      const place = await endorsementPlace(first.vesselPolicyId, chosenFolder, when)
+      if (!place.folder) throw new Error(place.error || 'Choose the folder of the vessel')
+      const settings = parseSignedScanSettings(await db.getSetting(SIGNED_SCAN_SETTINGS_KEY))
+      if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
+      const written: { id: string; path: string }[] = []
+      try {
+        for (const [i, card] of cards.entries()) {
+          const id = card!.cardType.toLowerCase().replace(/\./g, '')
+          const type = [...settings.types, ...DEFAULT_SIGNED_SCAN_SETTINGS.types].find(
+            (t) => t.id === id
+          )!
+          const name = signedScanFileName(
+            settings,
+            type,
+            {
+              ...record,
+              policyNumber: blueCardPrefix(card!.cardNumber, record.policyNumber),
+              vesselName: card!.issuedVessel?.name || record.vesselName
+            },
+            {},
+            'docx'
+          )
+          written.push({
+            id: card!.id,
+            path: writeIntoFolder(place.folder, name, files[i].data)
+          })
+        }
+        await db.setBlueCardFiles(
+          written.map((f) => ({ ...f, path: canonicalizeFilePath(f.path) }))
+        )
+      } catch (err) {
+        for (const f of written)
+          try {
+            unlinkSync(f.path)
+          } catch {
+            /* open in Word already: it stays */
+          }
+        throw err
+      }
+      if (place.base && !record.vesselFolder)
+        await db.setVesselPolicyFolder(record.vesselId, canonicalizeFilePath(place.base))
+      return written.map((f) => f.path)
+    }
+  )
+  const blueCardFile = async (id: string): Promise<{ number: string; path: string | null }> => {
+    const card = await db.getRecordBlueCard(String(id))
+    if (!card) throw new Error('The blue card was deleted meanwhile')
+    const path = card.filePath && normalize(resolveFilePath(card.filePath))
+    return { number: card.cardNumber, path: path && existsSync(path) ? path : null }
+  }
+  safeHandle('blueCard:openFile', async (event, id: string) => {
+    requireSession(event)
+    const { path } = await blueCardFile(id)
+    if (!path) return false
+    const err = await shell.openPath(path)
+    if (err) throw new Error(err)
+    return true
+  })
+  // With its Word file: left in the folder, it would be read as a card of the policy
+  safeHandle('blueCard:delete', async (event, id: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    const { number, path } = await blueCardFile(id)
+    await db.deleteRecordBlueCard(String(id))
+    if (path)
+      try {
+        unlinkSync(path)
+      } catch {
+        throw new Error(
+          `${number} is deleted, but not its file: close it in Word and delete ${path}`
+        )
+      }
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'DELETE',
+      module: 'Policies',
+      entityType: 'blue_card',
+      entityId: String(id),
+      entityName: number,
+      details: `Deleted blue card ${number}`
+    }).catch(() => {})
+  })
   // The policies written by hand in Word: read where they are, never changed (wordPolicies.ts)
   const wordPolicyFolder = async (vesselId: string): Promise<string | null> => {
     const { policies, documents } = await vesselFoldersNow(vesselId)
     const kept = policies || (documents && vesselFolderOf(documents))
     return kept ? normalize(resolveFilePath(kept)) : null
+  }
+  const wordPapersIn = (folder: string): ReturnType<typeof listWordPapers> => {
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} cannot be reached. Check the network, then try again.`)
+    return listWordPapers(folder)
   }
   safeHandle('wordPolicy:list', async (event, vesselId: string): Promise<WordPolicyFolder> => {
     await requirePermission(event, 'policies:manage')
@@ -10959,15 +11127,13 @@ app.whenReady().then(() => {
       const suggested = vesselFolderFrom([docs.folder, ...docs.candidates], name)
       return { folder: null, papers: [], suggestedFolder: suggested }
     }
-    if (!existsSync(folder))
-      throw new Error(`The folder ${folder} cannot be reached. Check the network, then try again.`)
-    return { folder, papers: await listWordPapers(folder) }
+    return { folder, papers: await wordPapersIn(folder) }
   })
   safeHandle('wordPolicy:read', async (event, vesselId: string, number: string) => {
     await requirePermission(event, 'policies:manage')
     const folder = await wordPolicyFolder(String(vesselId))
     if (!folder) throw new Error('The vessel has no folder yet')
-    return readWordPapers((await listWordPapers(folder)).filter((p) => p.number === number))
+    return readWordPapers((await wordPapersIn(folder)).filter((p) => p.number === number))
   })
   safeHandle('wordPolicy:text', async (event, data: Uint8Array): Promise<string> => {
     await requirePermission(event, 'policies:manage')

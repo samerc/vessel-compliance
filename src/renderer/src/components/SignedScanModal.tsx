@@ -33,6 +33,7 @@ import type {
   SignedScanTarget
 } from '../../../shared/signedScan'
 import {
+  cardSuffixOf,
   groupScanPages,
   nearNumber,
   otherPolicyNumbers,
@@ -756,13 +757,15 @@ export default function SignedScanModal({
       .filter((p) => p.slot === slot.key)
       .map((p) => ({ ...p, type: types.find((t) => t.id === p.typeId) || null }))
     type OwnPart = (typeof own)[number]
+    const suffixOf = (p: OwnPart): number =>
+      p.type?.kind === 'document' ? cardSuffixOf(readings?.[p.start]) : 1
     const nameOf = (p: OwnPart): string =>
       settings && target && p.type
         ? signedScanFileName(
             settings,
             p.type,
             { ...target, tc: tc ? 'docx' : 'none' },
-            { endorsementNumber: p.number, subject: p.subject }
+            { endorsementNumber: p.number, subject: p.subject, cardSuffix: suffixOf(p) }
           )
         : ''
     const kept = own.filter((p) => p.type)
@@ -907,6 +910,7 @@ export default function SignedScanModal({
       own,
       docs,
       nameOf,
+      suffixOf,
       policyParts,
       values,
       number,
@@ -992,6 +996,7 @@ export default function SignedScanModal({
             parts: v.docs.map((d) => ({
               typeId: d[0].typeId,
               pages: d.flatMap(pagesOf),
+              ...(v.suffixOf(d[0]) > 1 && { cardSuffix: v.suffixOf(d[0]) }),
               ...(d[0].type?.kind === 'endorsement' && {
                 endorsementNumber: d[0].number.trim(),
                 subject: d[0].subject.trim(),

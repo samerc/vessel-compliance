@@ -90,7 +90,7 @@ const CUR = '(?:US\\s?\\$|USD|EUR|€|GBP|£)'
 const AMOUNT = `${CUR}\\s*(\\d[\\d,]*(?:\\.\\d+)?)`
 const MONTHS =
   'january february march april may june july august september october november december'.split(' ')
-const DATE = `(?:${MONTHS.join('|')})[,.]?\\s*\\d{1,2}(?:st|nd|rd|th)?[,.]?\\s*\\d{4}`
+export const DATE = `(?:${MONTHS.join('|')})[,.]?\\s*\\d{1,2}(?:st|nd|rd|th)?[,.]?\\s*\\d{4}`
 
 export const flat = (s: string): string => s.replace(/\s+/g, ' ').trim()
 export const plain = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -160,9 +160,11 @@ export function partsOf(file: WordFile): WordPart[] {
       })
   }
   if (starts.length === 0) {
+    const top = text.slice(0, 1500)
     const card =
-      /\b(?:BUNKERS|WRECK|MARITIME\s+LABOUR|MLC)\b/i.test(text.slice(0, 1500)) &&
-      /DISTINCTIVE\s+NUMBER|CERTIFICATE\s+(?:FURNISHED|OF)/i.test(text)
+      /\bREF\b[^\n]*\d\s*\/\s*(?:BBC|WRC|MLC)\b/i.test(top) ||
+      (/\b(?:BUNKERS|WRECK|MARITIME\s+LABOUR|MLC)\b/i.test(top) &&
+        /DISTINCTIVE\s+NUMBER|CERTIFICATE\s+(?:FURNISHED|OF)/i.test(text))
     const policy = /^[ \t]*INSURED VESSEL\b|^[ \t]*THE INSURED\b/im.test(text) && !card
     starts.push({
       at: 0,
@@ -188,7 +190,20 @@ export function partsOf(file: WordFile): WordPart[] {
   })
 }
 
+const CARD_REF =
+  /\b[HPWFCRYL]\s?2\d{6,9}(?:\s*-\s*(\d{1,2}))?\s*\/\s*(BBC|WRC|MLC)\b[^\n\d]*(2\.5\.2|4\.2)?/i
+/** "REF: P26200001-2/MLC REG 4.2": the type as in the app, and 2 */
+export function cardRef(text: string): { cardType: string; suffix: number } | null {
+  const m = CARD_REF.exec(text)
+  if (!m) return null
+  const kind = m[2].toUpperCase()
+  const cardType = kind === 'MLC' ? (m[3] ? `MLC${m[3]}` : '') : kind
+  return cardType ? { cardType, suffix: Number(m[1] || 1) } : null
+}
+
 function cardTitle(name: string, text: string): string {
+  const ref = cardRef(text)
+  if (ref) return `Blue card ${ref.cardType.replace('MLC', 'MLC ')}`
   const s = `${name}\n${text.slice(0, 600)}`
   const kind = /MLC\D{0,4}2\.?5/i.test(name)
     ? 'MLC 2.5.2'
@@ -332,7 +347,19 @@ export function policiesOf(files: WordFile[]): WordPolicy[] {
     const n = numberInName(f.name)
     if (n) by.set(n, [...(by.get(n) || []), f])
   }
-  return [...by].map(([number, own]) => ({ number, files: own, parts: own.flatMap(partsOf) }))
+  return [...by].map(([number, own]) => {
+    const parts = own.flatMap(partsOf)
+    // A blue card with -2 replaces the one before: only the last of a type is valid
+    const last = (p: WordPart): boolean => {
+      const ref = p.kind === 'card' && cardRef(p.text)
+      if (!ref) return true
+      return !parts.some((o) => {
+        const other = o.kind === 'card' && cardRef(o.text)
+        return other && other.cardType === ref.cardType && other.suffix > ref.suffix
+      })
+    }
+    return { number, files: own, parts: parts.filter(last) }
+  })
 }
 
 /** Whether the papers of one policy agree with each other */

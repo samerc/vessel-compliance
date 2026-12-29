@@ -115,6 +115,9 @@ export function mailFileLine(
 ): string {
   if (f.kind === 'policy') return `${POLICY_TITLES[typeCode] || `${typeName} Policy`} ${no}`
   if (f.kind === 'endorsement') return `End.${(f.endorsementNumber || '').trim()} – ${no}`
+  // A blue card that replaces another is P26200001-2, in the name of its file too
+  const suffix = f.name.startsWith(`${no}-`) && /^-\d{1,2}(?= )/.exec(f.name.slice(no.length))
+  if (suffix) no += suffix[0]
   switch (f.typeId) {
     case 'bbc':
       return `Bunker Blue Card ${no}/BBC`

@@ -48,7 +48,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'Replace several blue cards together, after a change of flag, name or owner, or to name another company: they start on the date you give, end when the old ones did, and get the next number (-2, -3).'
+        text: 'Replace several blue cards together, after a change of flag, name or owner, or to name another company: they start on the date you give, end when the old ones did, and get the next number (-2, -3). For a policy typed in Word: open the vessel, Policies, Blue cards. The app reads the cards in the folder of the vessel and saves the new ones beside them in Word.'
       },
       {
         tag: 'New',

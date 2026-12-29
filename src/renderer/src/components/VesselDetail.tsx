@@ -1,6 +1,7 @@
 import { imoWarning, normalizeImo, particularsProblem } from '../../../shared/vesselNumbers'
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import {
+  CreditCard,
   ArrowLeft,
   Eye,
   CheckCircle,
@@ -87,6 +88,8 @@ import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import PolicyEndorsements from './PolicyEndorsements'
 import EndorsedFigures from './EndorsedFigures'
+import BlueCardsReissue from './BlueCardsReissue'
+import RecordBlueCards from './RecordBlueCards'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
@@ -4465,6 +4468,8 @@ function DynamicPoliciesView({
   const [conditions, setConditions] = useState<PolicyTypeCondition[]>([])
   const [entities, setEntities] = useState<Entity[]>([])
   const [activeTypeTab, setActiveTypeTab] = useState<string>('current')
+  /** The policy whose blue cards are issued */
+  const [cardsFor, setCardsFor] = useState<string | null>(null)
   // Once, when the policies are there (adjust state during render)
   const [shownPolicyId, setShownPolicyId] = useState<string | null>(null)
   const policyToShow =
@@ -5457,6 +5462,7 @@ function DynamicPoliciesView({
                       onChanged={onReload}
                       onEdit={(edit) => onEndorse({ policyId: p.id, edit })}
                     />
+                    <RecordBlueCards policy={p} onChanged={onReload} />
                     <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
                       {linkedOf(p) && (
                         <button
@@ -5514,6 +5520,22 @@ function DynamicPoliciesView({
                             style={{ fontSize: '0.8rem', padding: '4px 12px' }}
                           >
                             <FileText size={14} /> Endorsement
+                          </button>
+                        )}
+                      {/* An app policy has them on its own page */}
+                      {!linkedOf(p) &&
+                        !p.policyDocumentId &&
+                        p.status !== 'cancelled' &&
+                        policyTypes.find((t) => t.id === p.policyTypeId)?.code === 'P' &&
+                        hasRealPolicyNumber(p.policyNumber) &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() => setCardsFor(p.id)}
+                            className="btn-secondary"
+                            title="Issue the blue cards as Word files, or cancel and replace them"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <CreditCard size={14} /> Blue cards
                           </button>
                         )}
                       <CopyButton
@@ -5977,6 +5999,18 @@ function DynamicPoliciesView({
           isDangerous={confirmation.isDangerous}
           onConfirm={confirmation.onConfirm}
           onCancel={() => setConfirmation((prev) => ({ ...prev, show: false }))}
+        />
+      )}
+      {cardsFor && (
+        <BlueCardsReissue
+          key={cardsFor}
+          record={{ id: cardsFor, vesselId }}
+          onClose={() => setCardsFor(null)}
+          onDone={() => {
+            setCardsFor(null)
+            onReload()
+            onVesselChanged()
+          }}
         />
       )}
       {scanPolicyId && (

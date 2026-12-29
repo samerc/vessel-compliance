@@ -124,7 +124,7 @@ import {
 
 // ==================== Blue Card Types ====================
 
-type BlueCardType = 'BBC' | 'WRC' | 'MLC4.2' | 'MLC2.5.2'
+export type BlueCardType = 'BBC' | 'WRC' | 'MLC4.2' | 'MLC2.5.2'
 
 // ==================== Input Types ====================
 
@@ -882,6 +882,18 @@ export async function exportBlueCardDocx(
 ): Promise<void> {
   const { blob, fileName } = await polInTurn(() => buildBlueCardBlob(data, cardType, policyId))
   await polDownloadBlob(blob, fileName, policyId)
+}
+
+/** The Word file of a card of a policy typed in Word, with the settings of today */
+export function blueCardWordFile(
+  data: Omit<BlueCardData, 'companyName'>,
+  cardType: BlueCardType
+): Promise<Uint8Array> {
+  return polInTurn(async () => {
+    const companyName = await polCompanyName()
+    const { blob } = await buildBlueCardBlobFresh({ ...data, companyName }, cardType)
+    return new Uint8Array(await blob.arrayBuffer())
+  })
 }
 
 async function buildBlueCardBlobFresh(

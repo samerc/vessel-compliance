@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, FileText, FolderOpen, Loader2, Plus, Save, Trash2 } from 'lucide-react'
+import { Eye, FileText, Loader2, Plus, Save, Trash2 } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -19,7 +19,6 @@ import {
   wordingValues,
   WORDING_CASES,
   type EndorsedCompany,
-  type EndorsementFolder,
   type EndorsementPage,
   type EndorsementPremium,
   type EndorsementToSave,
@@ -65,9 +64,9 @@ import { PageViewer } from './PdfPages'
 import RichTextEditor from './RichTextEditor'
 import { ScreeningPanel } from './ScreeningPanel'
 import { Combobox, DateInput, Field, Modal, MoneyInput, Spinner } from './ui'
-import VesselFolderAsk from './VesselFolderAsk'
 import { VesselParticularsFields } from './VesselParticulars'
-import YearFolderChoice from './YearFolderChoice'
+import type { CardRecord } from '../utils/blueCardSource'
+import { usePolicyFolder } from './usePolicyFolder'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -90,6 +89,8 @@ export interface EndorsementStart {
   /** An endorsement written in the window, to change it */
   edit?: PolicyEndorsement
 }
+
+type CardsToReplace = { policyId?: string; record?: CardRecord; date: string }
 
 interface Row {
   policy: EndorsablePolicy
@@ -145,16 +146,13 @@ export default function IssueEndorsement({
   const [open, setOpen] = useState<Set<string>>(new Set())
   /** null = as the app words it */
   const [subject, setSubject] = useState<string | null>(null)
-  const [folder, setFolder] = useState<EndorsementFolder | null>(null)
-  const [chosen, setChosen] = useState<string | null>(null)
-  const [years, setYears] = useState<Record<number, number>>({})
   const [busy, setBusy] = useState('')
   const [preview, setPreview] = useState<{ pdf: PDFDocumentProxy; page: number } | null>(null)
   const [blocked, setBlocked] = useState<SanctionsScreening | null>(null)
   const [plan, setPlan] = useState<EndorsementPlan | null>(null)
   const [updating, setUpdating] = useState(false)
-  /** The policy whose blue cards name what changed */
-  const [cards, setCards] = useState<{ policyId: string; date: string } | null>(null)
+  /** The policies whose blue cards name what changed, one after the other */
+  const [cards, setCards] = useState<CardsToReplace[]>([])
   const [renewing, setRenewing] = useState(false)
   const dirty = useRef(false)
   const editing = !!start.edit
@@ -275,18 +273,7 @@ export default function IssueEndorsement({
 
   // The folder of the first policy ticked: they share the vessel's
   const lead = active[0]?.policy.record.id || ''
-  const when = JSON.stringify(years)
-  useEffect(() => {
-    if (!lead) return
-    let live = true
-    window.api
-      .endorsementFolder(lead, chosen, { years: JSON.parse(when) })
-      .then((f) => live && setFolder(ok(f)))
-      .catch((e) => live && showError(messageOf(e, 'The folder could not be found')))
-    return () => {
-      live = false
-    }
-  }, [lead, chosen, when, showError])
+  const place = usePolicyFolder(lead, ctx?.vessel.vessel)
 
   const change = (patch: Partial<EndorsementDraft>): void => {
     dirty.current = true
@@ -417,26 +404,30 @@ export default function IssueEndorsement({
   }
 
   /** The active blue cards print the flag, the name and the owner: they are replaced then */
-  const cardsOf = async (saved: Row[]): Promise<typeof cards> => {
+  const cardsOf = async (saved: Row[]): Promise<CardsToReplace[]> => {
+    if (!hasPermission('policies:manage')) return []
+    const found: CardsToReplace[] = []
     for (const [i, r] of saved.entries()) {
       const { fields, starts, ends, dates } = pages[i]
-      const id = r.policy.record.policyDocumentId
+      const { id, policyDocumentId } = r.policy.record
       const owner = [...starts, ...ends].some((c) => /owner/i.test(c.role))
-      if (r.policy.code !== 'P' || !id || !(fields.flag || fields.name || owner)) continue
-      if (!hasPermission('policies:manage')) continue
-      const list = asArray(await window.api.policyGetBlueCards(id))
-      if (!list.some((c) => c.status === 'active')) continue
+      if (r.policy.code !== 'P' || !(fields.flag || fields.name || owner)) continue
+      // Those of a policy typed in Word are looked for in its folder, in the window
+      const list = policyDocumentId
+        ? asArray(await window.api.policyGetBlueCards(policyDocumentId))
+        : null
+      if (list && !list.some((c) => c.status === 'active')) continue
       const about = fields.flag ? /flag/i : fields.name ? /name/i : /owner/i
-      return { policyId: id, date: (dates.find((d) => about.test(d.about)) || dates[0]).date }
+      found.push({
+        ...(policyDocumentId ? { policyId: policyDocumentId } : { record: { id, vesselId } }),
+        date: (dates.find((d) => about.test(d.about)) || dates[0]).date
+      })
     }
-    return null
+    return found
   }
 
   const create = async (): Promise<void> => {
-    const problem =
-      problemOf() ||
-      (!folder?.folder && 'Choose the folder of the vessel first') ||
-      (folder?.askYears && !years[folder.startYear] && 'Choose the year folder')
+    const problem = problemOf() || place.problem
     if (problem) {
       showError(problem)
       return
@@ -460,14 +451,14 @@ export default function IssueEndorsement({
         const written = await window.api.endorsementWriteFile(
           id,
           await endorsementWordFiles(pages[i], r.number),
-          chosen,
-          { years }
+          place.chosen,
+          place.when
         )
         const done = r.policy.record.id
         setRows((l) => l.map((x) => (x.policy.record.id === done ? { ...x, done: written } : x)))
       }
       onChanged()
-      setCards(await cardsOf(saved).catch(() => null))
+      setCards(await cardsOf(saved).catch(() => []))
       // The vessel's record gets what they change, when it does not have it yet
       setPlan(
         await planEndorsements(
@@ -542,10 +533,15 @@ export default function IssueEndorsement({
     }
   }
 
-  if (renewing && cards)
+  const nextCards = (): void => {
+    if (cards.length > 1) setCards((l) => l.slice(1))
+    else onClose()
+  }
+  if (renewing && cards.length)
     return (
       <BlueCardsReissue
-        {...cards}
+        key={cards[0].policyId || cards[0].record?.id}
+        {...cards[0]}
         before={{
           name: was.name,
           flag: was.flag,
@@ -554,9 +550,9 @@ export default function IssueEndorsement({
         }}
         onDone={() => {
           onChanged()
-          onClose()
+          nextCards()
         }}
-        onClose={onClose}
+        onClose={nextCards}
       />
     )
 
@@ -569,7 +565,7 @@ export default function IssueEndorsement({
           setUpdating(false)
           if (!done) return
           // The new cards print the vessel as it is now
-          if (cards) setRenewing(true)
+          if (cards.length) setRenewing(true)
           else onClose()
         }}
       />
@@ -585,7 +581,10 @@ export default function IssueEndorsement({
         width={620}
         footer={
           <>
-            <button className={plan || cards ? 'btn-secondary' : 'btn-primary'} onClick={onClose}>
+            <button
+              className={plan || cards.length ? 'btn-secondary' : 'btn-primary'}
+              onClick={onClose}
+            >
               Close
             </button>
             {plan && (
@@ -593,7 +592,7 @@ export default function IssueEndorsement({
                 Update the vessel...
               </button>
             )}
-            {!plan && cards && (
+            {!plan && cards.length > 0 && (
               <button className="btn-primary" onClick={() => setRenewing(true)}>
                 New blue cards...
               </button>
@@ -620,10 +619,10 @@ export default function IssueEndorsement({
         {plan && (
           <p className="muted" style={{ marginBottom: 0 }}>
             The vessel&apos;s record does not have these changes yet.
-            {cards && ' The new blue cards come after it.'}
+            {cards.length > 0 && ' The new blue cards come after it.'}
           </p>
         )}
-        {!plan && cards && (
+        {!plan && cards.length > 0 && (
           <p className="muted" style={{ marginBottom: 0 }}>
             The blue cards still show the vessel as it was: new ones cancel and replace them.
           </p>
@@ -1194,43 +1193,7 @@ export default function IssueEndorsement({
                   </span>
                 </label>
               )}
-              {folder && !folder.folder && (
-                <VesselFolderAsk
-                  vessel={ctx.vessel.vessel}
-                  suggested={folder.suggestedFolder}
-                  error={folder.error}
-                  onChoose={() => void chooseFolder(folder, setChosen)}
-                  onUse={async (dir) => setChosen(dir)}
-                />
-              )}
-              {folder?.folder && (
-                <div className="scan-folder" style={{ marginTop: 10 }}>
-                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                    Saved in{' '}
-                    {folder.askYears && !years[folder.startYear]
-                      ? 'the year folder you choose'
-                      : folder.folder}
-                    {!folder.exists && <span className="muted"> (new folder)</span>}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-secondary btn-sm"
-                    title="Choose the vessel's folder (the year folder is found or created in it) or a year folder"
-                    onClick={() => void chooseFolder(folder, setChosen)}
-                  >
-                    <FolderOpen size={14} /> Change
-                  </button>
-                </div>
-              )}
-              {folder?.askYears && (
-                <YearFolderChoice
-                  name={ctx.vessel.vessel.name}
-                  startYear={folder.startYear}
-                  years={folder.askYears}
-                  value={years[folder.startYear]}
-                  onChange={(y) => setYears((m) => ({ ...m, [folder.startYear]: y }))}
-                />
-              )}
+              {place.block}
             </div>
 
             {active.map((r) => {
@@ -1389,14 +1352,6 @@ const addressed =
     address:
       x.address || addressForRole(x.entityId, x.role, [], c.lists.addresses)?.addressLine1 || ''
   })
-
-async function chooseFolder(
-  now: EndorsementFolder | null,
-  choose: (dir: string) => void
-): Promise<void> {
-  const dir = await window.api.dialogOpenFolder(now?.folder || now?.suggestedFolder || undefined)
-  if (dir && typeof dir === 'string') choose(dir)
-}
 
 /** "Managers", "Flag", "Class": the changes one by one, for their own dates */
 function endorsementSubjects(draft: EndorsementDraft, page: EndorsementPage | undefined): string[] {

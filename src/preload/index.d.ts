@@ -2411,6 +2411,22 @@ export interface Api {
   wordPolicyOpenFile: (vesselId: string, name: string) => Promise<void>
   // Policy Endorsements
   /** Every endorsement of a vessel's policy record, its app policy's included */
+  /** Blue cards of a policy typed in Word, by its record on the vessel */
+  blueCardsOfRecord: (vesselPolicyId: string) => Promise<PolicyBlueCard[]>
+  blueCardIssueForRecord: (
+    vesselPolicyId: string,
+    cards: PolicyBlueCardInput[],
+    before?: BlueCardVessel | null
+  ) => Promise<{ id: string; number: string }[]>
+  /** The paths, in the order given */
+  blueCardWriteFiles: (
+    files: { id: string; data: Uint8Array }[],
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<string[]>
+  /** false = the file is gone, or was not made */
+  blueCardOpenFile: (id: string) => Promise<boolean>
+  blueCardDelete: (id: string) => Promise<void>
   endorsementOfRecord: (vesselPolicyId: string) => Promise<PolicyEndorsement[]>
   endorsementFolder: (
     vesselPolicyId: string,

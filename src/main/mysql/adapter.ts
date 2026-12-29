@@ -130,6 +130,7 @@ import {
   PaginatedResult,
   PolicyBlueCard,
   PolicyBlueCardInput,
+  RecordBlueCardLine,
   PolicyBlueCardUpdate,
   BlueCardOwner,
   PolicyDocAddress,
@@ -287,6 +288,7 @@ import {
 } from '../../shared/wikiSearch'
 import {
   blueCardFileKey,
+  blueCardNumber,
   blueCardsOverlap,
   nextBlueCard,
   type BlueCardVessel
@@ -4257,13 +4259,22 @@ export class MySQLAdapter {
           // JSON [{entityId, name, address}]: further assureds printed under the owner
           ['additional_owners', 'TEXT NULL'],
           // JSON {name, flag, callSign, grossTonnage}: the vessel when the card was issued
-          ['issued_vessel', 'TEXT NULL']
+          ['issued_vessel', 'TEXT NULL'],
+          // Cards of a policy typed in Word: its record on the vessel instead of policy_doc_id,
+          // the Word file made, and the hour of its period ("Noon Lebanon Local Standard Time")
+          ['vessel_policy_id', 'VARCHAR(36) NULL'],
+          ['file_path', 'VARCHAR(1024) NULL'],
+          ['period_time', 'VARCHAR(100) NULL']
         ]
         for (const [col, def] of bcNewCols) {
           if (!bcMigColNames.includes(col)) {
             await this.pool.query(`ALTER TABLE policy_blue_cards ADD COLUMN ${col} ${def}`)
           }
         }
+        if (bcMigCols.some((c) => c.Field === 'policy_doc_id' && c.Null === 'NO'))
+          await this.pool.query(
+            'ALTER TABLE policy_blue_cards MODIFY policy_doc_id VARCHAR(36) NULL'
+          )
       }
 
       // Migration: Add ratification flags and authority details to flag_states
@@ -4500,6 +4511,7 @@ export class MySQLAdapter {
         { table: 'policy_documents', name: 'idx_pd_vessel', cols: 'vessel_id' },
         { table: 'policy_documents', name: 'idx_pd_status', cols: 'status' },
         { table: 'policy_blue_cards', name: 'idx_pbc_policy', cols: 'policy_doc_id' },
+        { table: 'policy_blue_cards', name: 'idx_pbc_record', cols: 'vessel_policy_id' },
         { table: 'policy_doc_instalments', name: 'idx_pdi_policy', cols: 'policy_doc_id' },
         { table: 'policy_doc_addresses', name: 'idx_pda_policy', cols: 'policy_doc_id' },
         { table: 'vessel_dynamic_policies', name: 'idx_vdp_customer', cols: 'customer_entity_id' },
@@ -7915,6 +7927,10 @@ export class MySQLAdapter {
       )
       await run(
         'DELETE e FROM policy_endorsements e JOIN vessel_dynamic_policies p ON p.id = e.vessel_policy_id WHERE e.policy_doc_id IS NULL AND p.vessel_id = ?',
+        [id]
+      )
+      await run(
+        'DELETE c FROM policy_blue_cards c JOIN vessel_dynamic_policies p ON p.id = c.vessel_policy_id WHERE c.policy_doc_id IS NULL AND p.vessel_id = ?',
         [id]
       )
       await run(
@@ -21628,6 +21644,21 @@ export class MySQLAdapter {
           }))
       )
 
+    // The valid blue cards of those typed in Word (an app policy has its own page for them)
+    const [cardRows] = await this.pool.query(
+      `SELECT id, vessel_policy_id AS vesselPolicyId, card_type AS cardType, card_number AS number,
+              inception_date AS \`from\`, expiry_date AS \`to\`, file_path IS NOT NULL AS filed
+         FROM policy_blue_cards WHERE status = 'active' AND vessel_policy_id IN (?)
+        ORDER BY card_type, inception_date`,
+      [policies.map((p) => p.id)]
+    )
+    for (const p of policies)
+      p.blueCards = p.policyDocumentId
+        ? []
+        : (cardRows as Row<RecordBlueCardLine & { vesselPolicyId: string }>[])
+            .filter((c) => c.vesselPolicyId === p.id)
+            .map((c) => ({ ...c, filed: !!Number(c.filed) }))
+
     // Who is assured under each: current first, owners, then managers, then the others
     const [assuredRows] = await this.pool.query(
       `SELECT a.id, a.policy_id AS policyId, a.entity_id AS entityId,
@@ -22478,11 +22509,11 @@ export class MySQLAdapter {
     }))
   }
 
-  async getPolicyBlueCards(policyId: string): Promise<PolicyBlueCard[]> {
-    if (!this.pool) return []
-    const [rows] = await this.pool.query(
+  private async blueCardRows(where: string, id: string): Promise<PolicyBlueCard[]> {
+    const [rows] = await this.pool!.query(
       `
-            SELECT id, policy_doc_id as policyDocId, card_type as cardType,
+            SELECT id, vessel_policy_id AS vesselPolicyId, file_path AS filePath,
+                   period_time AS periodTime, policy_doc_id as policyDocId, card_type as cardType,
                    card_number as cardNumber, inception_date as inceptionDate,
                    expiry_date as expiryDate, revision_number as revisionNumber,
                    issued_date as issuedDate, status,
@@ -22494,11 +22525,29 @@ export class MySQLAdapter {
                    cancel_replace_text as cancelReplaceText,
                    additional_owners as additionalOwners, issued_vessel as issuedVessel
             FROM policy_blue_cards
-            WHERE policy_doc_id = ?
+            WHERE ${where} = ?
             ORDER BY card_type ASC, revision_number DESC
         `,
-      [policyId]
+      [id]
     )
+    return (rows as Row<PolicyBlueCard>[]).map((r) => ({
+      ...r,
+      issuedVessel: MySQLAdapter.parseBlueCardVessel(r.issuedVessel),
+      printedOn: null,
+      revisionNumber: Number(r.revisionNumber || 0),
+      status: r.status || 'active',
+      additionalOwners: MySQLAdapter.parseBlueCardOwners(r.additionalOwners)
+    }))
+  }
+
+  /** Those of a policy typed in Word, by its record on the vessel */
+  async getRecordBlueCards(vesselPolicyId: string): Promise<PolicyBlueCard[]> {
+    return this.pool ? this.blueCardRows('vessel_policy_id', vesselPolicyId) : []
+  }
+
+  async getPolicyBlueCards(policyId: string): Promise<PolicyBlueCard[]> {
+    if (!this.pool) return []
+    const rows = await this.blueCardRows('policy_doc_id', policyId)
     // The day a signed card was made is the date printed on it
     const [files] = (await this.pool.query(
       `SELECT f.doc_key AS docKey, DATE_FORMAT(f.created_at, '%Y-%m-%d') AS madeOn,
@@ -22507,15 +22556,11 @@ export class MySQLAdapter {
         WHERE f.policy_doc_id = ? AND f.doc_key LIKE 'bc:%'`,
       [policyId]
     )) as QueryRows
-    return (rows as Row<PolicyBlueCard>[]).map((r) => ({
+    return rows.map((r) => ({
       ...r,
-      issuedVessel: MySQLAdapter.parseBlueCardVessel(r.issuedVessel),
       printedOn:
         files.find((f) => f.docKey === blueCardFileKey(r.cardNumber, f.policyNumber, r.cardType))
-          ?.madeOn || null,
-      revisionNumber: Number(r.revisionNumber || 0),
-      status: r.status || 'active',
-      additionalOwners: MySQLAdapter.parseBlueCardOwners(r.additionalOwners)
+          ?.madeOn || null
     }))
   }
 
@@ -22542,11 +22587,12 @@ export class MySQLAdapter {
   private async stampBlueCards(
     conn: Pick<PoolConnection, 'query'>,
     where: string,
-    params: SqlValue[]
+    params: SqlValue[],
+    holder = 'JOIN policy_documents pd ON pd.id = bc.policy_doc_id'
   ): Promise<void> {
     await conn.query(
       `UPDATE policy_blue_cards bc
-         JOIN policy_documents pd ON pd.id = bc.policy_doc_id
+         ${holder}
          JOIN vessels v ON v.id = pd.vessel_id
          LEFT JOIN flag_states fs ON fs.id = v.flag_state_id
           SET bc.issued_vessel = JSON_OBJECT('name', v.name, 'flag', fs.name,
@@ -22575,40 +22621,61 @@ export class MySQLAdapter {
     cards: PolicyBlueCardInput[],
     before?: BlueCardVessel | null
   ): Promise<string[]> {
+    return (await this.issueBlueCards('policy', policyId, cards, before)).map((c) => c.number)
+  }
+
+  /** Those of a policy typed in Word (`vesselPolicyId`): the card replaced may be a Word file only
+   *  (`replacesOutside`), kept as one made outside the app so the numbers go on */
+  issueRecordBlueCards(
+    vesselPolicyId: string,
+    cards: PolicyBlueCardInput[],
+    before?: BlueCardVessel | null
+  ): Promise<{ id: string; number: string }[]> {
+    return this.issueBlueCards('record', vesselPolicyId, cards, before)
+  }
+
+  private async issueBlueCards(
+    kind: 'policy' | 'record',
+    holderId: string,
+    cards: PolicyBlueCardInput[],
+    before?: BlueCardVessel | null
+  ): Promise<{ id: string; number: string }[]> {
     if (!this.pool) throw new Error('DB not connected')
-    const numbers: string[] = []
+    const issued: { id: string; number: string }[] = []
+    const own = kind === 'policy' ? 'policy_documents' : 'vessel_dynamic_policies'
+    const column = kind === 'policy' ? 'policy_doc_id' : 'vessel_policy_id'
     await this.inTransaction(async (conn) => {
       // One PC at a time gives numbers
       const [[policy]] = (await conn.query(
         `SELECT pd.policy_number AS number, v.name, fs.name AS flag, v.call_sign AS callSign,
                 v.gross_tonnage AS grossTonnage
-           FROM policy_documents pd JOIN vessels v ON v.id = pd.vessel_id
+           FROM ${own} pd JOIN vessels v ON v.id = pd.vessel_id
            LEFT JOIN flag_states fs ON fs.id = v.flag_state_id
           WHERE pd.id = ? FOR UPDATE`,
-        [policyId]
+        [holderId]
       )) as QueryRows
       if (!policy) throw new Error('The policy was not found')
+      const { name, flag, callSign, grossTonnage } = policy
+      const vessel = {
+        ...{ name, flag, callSign, grossTonnage },
+        ...Object.fromEntries(Object.entries(before || {}).filter(([, v]) => v))
+      }
       for (const card of cards) {
         if (card.expiryDate <= card.inceptionDate)
           throw new Error('The blue card expiry must be after its inception')
         // Earlier revisions of the policy keep their replaced cards
         const [used] = (await conn.query(
           `SELECT bc.id, bc.card_number AS number, bc.status, bc.issued_vessel AS vessel,
-                  bc.policy_doc_id AS policyDocId, bc.inception_date AS inceptionDate,
-                  bc.expiry_date AS expiryDate
-             FROM policy_blue_cards bc JOIN policy_documents pd ON pd.id = bc.policy_doc_id
-            WHERE pd.policy_number = ? AND bc.card_type = ?`,
-          [policy.number, card.cardType]
+                  bc.${column} AS holderId, bc.inception_date AS inceptionDate,
+                  bc.expiry_date AS expiryDate, bc.revision_number AS revision
+             FROM policy_blue_cards bc JOIN ${own} pd ON pd.id = bc.${column}
+            WHERE ${kind === 'policy' ? 'pd.policy_number' : 'pd.id'} = ? AND bc.card_type = ?`,
+          [kind === 'policy' ? policy.number : holderId, card.cardType]
         )) as QueryRows
         for (const oldId of card.replacesIds || []) {
-          const old = used.find((c) => c.id === oldId && c.policyDocId === policyId)
+          const old = used.find((c) => c.id === oldId && c.holderId === holderId)
           if (!old || old.status !== 'active')
             throw new Error(`The ${card.cardType} card was replaced meanwhile: open it again`)
-          const { name, flag, callSign, grossTonnage } = policy
-          const vessel = {
-            ...{ name, flag, callSign, grossTonnage },
-            ...Object.fromEntries(Object.entries(before || {}).filter(([, v]) => v))
-          }
           await conn.query(
             "UPDATE policy_blue_cards SET status = 'superseded', issued_vessel = ? WHERE id = ?",
             [old.vessel || JSON.stringify(vessel), old.id]
@@ -22617,21 +22684,44 @@ export class MySQLAdapter {
         const valid = used.find(
           (c) =>
             !card.replacesIds?.includes(c.id) &&
-            c.policyDocId === policyId &&
+            c.holderId === holderId &&
             c.status === 'active' &&
             blueCardsOverlap(c as Row<PolicyBlueCard>, card)
         )
         if (valid) throw new Error(MySQLAdapter.validBlueCard(card.cardType, valid.number))
-        const next = nextBlueCard(
-          used.map((c) => c.number),
-          policy.number,
-          card.cardType
-        )
+        // The number of a policy typed on the vessel can be corrected: its cards count by revision
+        const numbers =
+          kind === 'policy'
+            ? used.map((c) => String(c.number || ''))
+            : used.map((c) => blueCardNumber(policy.number, Number(c.revision) + 1, card.cardType))
+        const outside = kind === 'record' ? card.replacesOutside : null
+        if (outside) {
+          const cardNumber = blueCardNumber(policy.number, outside.suffix, card.cardType)
+          numbers.push(cardNumber)
+          await conn.query('INSERT INTO policy_blue_cards SET ?', [
+            {
+              id: uuidv4(),
+              vessel_policy_id: holderId,
+              card_type: card.cardType,
+              card_number: cardNumber,
+              revision_number: outside.suffix - 1,
+              inception_date: outside.inceptionDate || null,
+              expiry_date: outside.expiryDate || null,
+              issued_date: outside.issuedDate || null,
+              status: 'outside',
+              owner_name: outside.ownerName || null,
+              issued_vessel: JSON.stringify(outside.vessel || vessel),
+              file_path: outside.filePath || null
+            }
+          ])
+        }
+        const next = nextBlueCard(numbers, policy.number, card.cardType)
         const id = uuidv4()
         await conn.query('INSERT INTO policy_blue_cards SET ?', [
           {
             id,
-            policy_doc_id: policyId,
+            [column]: holderId,
+            period_time: card.periodTime || null,
             card_type: card.cardType,
             card_number: next.cardNumber,
             revision_number: next.revisionNumber,
@@ -22650,11 +22740,55 @@ export class MySQLAdapter {
             cancel_replace_text: card.cancelReplaceText || null
           }
         ])
-        await this.stampBlueCards(conn, 'bc.id = ?', [id])
-        numbers.push(next.cardNumber)
+        await this.stampBlueCards(conn, 'bc.id = ?', [id], `JOIN ${own} pd ON pd.id = bc.${column}`)
+        issued.push({ id, number: next.cardNumber })
       }
     })
-    return numbers
+    return issued
+  }
+
+  /** A card of a policy typed in Word, with that policy */
+  async getRecordBlueCard(
+    id: string
+  ): Promise<(PolicyBlueCard & { vesselPolicyId: string; policyNumber: string }) | null> {
+    if (!this.pool) return null
+    const [card] = await this.blueCardRows('id', id)
+    if (!card?.vesselPolicyId) return null
+    const [[p]] = (await this.pool.query(
+      'SELECT policy_number AS number FROM vessel_dynamic_policies WHERE id = ?',
+      [card.vesselPolicyId]
+    )) as QueryRows
+    return p ? { ...card, vesselPolicyId: card.vesselPolicyId, policyNumber: p.number || '' } : null
+  }
+
+  async setBlueCardFiles(files: { id: string; path: string }[]): Promise<void> {
+    await this.inTransaction(async (conn) => {
+      for (const f of files)
+        await conn.query('UPDATE policy_blue_cards SET file_path = ? WHERE id = ?', [f.path, f.id])
+    })
+  }
+
+  /** Takes back the last card of its type; the one it replaced is valid again. One made outside
+   *  the app is forgotten: it is read from its file the next time */
+  async deleteRecordBlueCard(id: string): Promise<void> {
+    if (!this.pool) return
+    await this.inTransaction(async (conn) => {
+      const [cards] = (await conn.query(
+        `SELECT o.id, o.status, o.revision_number AS revision
+           FROM policy_blue_cards bc
+           JOIN policy_blue_cards o
+             ON o.vessel_policy_id = bc.vessel_policy_id AND o.card_type = bc.card_type
+          WHERE bc.id = ? ORDER BY o.revision_number DESC FOR UPDATE`,
+        [id]
+      )) as QueryRows
+      if (cards[0]?.id !== id) throw new Error('Only the last card of its type can be deleted')
+      await conn.query('DELETE FROM policy_blue_cards WHERE id = ?', [id])
+      const old = cards[1]
+      if (old?.status === 'outside')
+        await conn.query('DELETE FROM policy_blue_cards WHERE id = ?', [old.id])
+      else if (old?.status === 'superseded')
+        await conn.query("UPDATE policy_blue_cards SET status = 'active' WHERE id = ?", [old.id])
+    })
   }
 
   private static validBlueCard = (type: string, number: string): string =>
@@ -24709,6 +24843,10 @@ export class MySQLAdapter {
     // Those of a policy of the app stay with it
     await this.pool.execute(
       'DELETE FROM policy_endorsements WHERE vessel_policy_id = ? AND policy_doc_id IS NULL',
+      [id]
+    )
+    await this.pool.execute(
+      'DELETE FROM policy_blue_cards WHERE vessel_policy_id = ? AND policy_doc_id IS NULL',
       [id]
     )
     await this.pool.execute(

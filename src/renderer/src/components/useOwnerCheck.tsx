@@ -9,7 +9,10 @@ import { ScreeningPanel } from './ScreeningPanel'
  * an endorsement: a hit stops the card until Compliance clears it with a reason, a sanctioned
  * company stays blocked.
  */
-export function useOwnerCheck(policyId: string): {
+export function useOwnerCheck(
+  /** A policy of the app, or the vessel's record of one typed in Word */
+  of: { policyId: string } | { recordId: string }
+): {
   /** false = stopped: `panel` says why */
   cleared: (owners: { id?: string | null; name: string }[]) => Promise<boolean>
   panel: React.JSX.Element | null
@@ -35,8 +38,9 @@ export function useOwnerCheck(policyId: string): {
         ok(
           await window.api.screeningCreate({
             trigger: 'endorsement',
-            contextType: 'policy',
-            contextId: policyId,
+            ...('recordId' in of
+              ? { contextType: 'record' as const, contextId: of.recordId }
+              : { contextType: 'policy' as const, contextId: of.policyId }),
             extraParties: parties.current
           })
         )
