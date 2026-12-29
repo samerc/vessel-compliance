@@ -439,5 +439,26 @@ export function compareMoney(policy: string, debit: string, quotation: string): 
       )
     }
   }
+  // Never silent about what was not compared
+  const unread = (x: [unknown, string][]): string =>
+    x.flatMap(([found, what]) => (found ? [] : [what])).join(', ')
+  const here = unread([
+    [premium, 'premium'],
+    [value, 'insured value or limit']
+  ])
+  const there = unread([
+    [q.premiums.length, 'premium'],
+    [q.values.length, 'insured value or limit'],
+    [start, 'start of the period']
+  ])
+  if (here || there)
+    out.push({
+      level: 'look',
+      group: 'money',
+      label: 'Not compared, check by eye',
+      where: 'Policy',
+      says: here ? `could not read: ${here}` : 'read',
+      expected: there ? `could not read in the quotation: ${there}` : 'read in the quotation'
+    })
   return out
 }

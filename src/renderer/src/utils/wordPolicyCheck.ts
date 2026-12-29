@@ -220,7 +220,11 @@ export async function quotationsFor(
     (a, b) => Number(a.status === 'draft') - Number(b.status === 'draft') || made(b) - made(a)
   )
   for (const q of near) {
-    const from = startOfQuotation(await textOfQuotation(q.id, ctx.record.vessel.id))
+    const from = await textOfQuotation(q.id, ctx.record.vessel.id)
+      .then(startOfQuotation)
+      // One that cannot be written out is not suggested, the rest of the check goes on
+      .catch(() => undefined)
+    if (from === undefined) continue
     const off = from ? Math.abs(Date.parse(from) - Date.parse(start!)) / DAY : 0
     // Months apart is another cover; a year apart is a year typed wrong, which is told
     if (off <= 60 || (off > 335 && off < 400)) return { list, suggested: q.id }
@@ -240,6 +244,20 @@ export async function checkWordPolicy(
   const policy = mine.parts.find((p) => p.kind === 'policy')
   if (!policy) return out
   out.push(...checkVessel(ctx, policy, mine.parts))
+  // Never silent about what was not compared
+  const unread = [
+    ...(periodIn(policy.text) ? [] : ['period']),
+    ...(insuredOf(policy.text).length > 0 ? [] : ['insured'])
+  ]
+  if (unread.length > 0)
+    out.push({
+      level: 'look',
+      group: 'period',
+      label: 'Not compared, check by eye',
+      where: 'Policy',
+      says: `could not read: ${unread.join(', ')}`,
+      expected: ''
+    })
   if (quotationId) {
     const text = await textOfQuotation(quotationId, ctx.record.vessel.id)
     const debit = mine.parts.find((p) => p.kind === 'debit' && !p.endorsement)

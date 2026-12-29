@@ -114,11 +114,18 @@ export default function WordPolicyCheck({
         const lines = await checkWordPolicy(context, number, files, chosen)
         const r = { number, files, failed: unread, quotations: list, quotationId: chosen, lines }
         // What was right as it is last time still is, as long as it says the same
-        const keys = new Set(lines.map(lineKey))
-        const fine = (last?.accepted || []).filter((k) => keys.has(k))
+        // (from the last check that had the line: another quotation may have been tried between)
+        const mine = earlier.filter((c) => c.policyNumber === number)
+        const fine = lines
+          .map(lineKey)
+          .filter((k) =>
+            mine.find((c) => c.lines.some((l) => lineKey(l) === k))?.accepted.includes(k)
+          )
         setResult(r)
         setAccepted(fine)
-        if (files.length > 0) setResult({ ...r, checkId: await save(r, fine) })
+        // With a file missing from it, it is not a check
+        if (files.length > 0 && unread.length === 0)
+          setResult({ ...r, checkId: await save(r, fine) })
       } catch (e) {
         setFailed(messageOf(e, 'The policy could not be checked'))
       } finally {
@@ -315,7 +322,16 @@ export default function WordPolicyCheck({
               </div>
 
               <div className="word-check-sum" role="status">
-                {open.length === 0 ? (
+                {result.failed.length > 0 && (
+                  <strong style={{ color: 'var(--danger)' }}>
+                    {result.failed.length === 1
+                      ? '1 file was not checked.'
+                      : `${result.failed.length} files were not checked.`}
+                  </strong>
+                )}
+                {open.length === 0 && result.failed.length > 0 ? (
+                  <span className="muted">Nothing wrong in the others</span>
+                ) : open.length === 0 ? (
                   <>
                     <CheckCircle2 size={18} className="word-check-good" />
                     <strong>
@@ -348,6 +364,7 @@ export default function WordPolicyCheck({
                         key={lineKey(l)}
                         line={l}
                         fine={accepted.includes(lineKey(l))}
+                        disabled={busy || result.failed.length > 0}
                         onFine={(v) => void toggle(l, v)}
                       />
                     ))}
@@ -405,10 +422,12 @@ export default function WordPolicyCheck({
 function Line({
   line,
   fine,
+  disabled,
   onFine
 }: {
   line: CheckLine
   fine: boolean
+  disabled: boolean
   onFine: (v: boolean) => void
 }): React.JSX.Element {
   return (
@@ -420,8 +439,13 @@ function Line({
         <strong>{line.label}</strong>
         <span className="muted">{line.where}</span>
         <label className="end-check">
-          <input type="checkbox" checked={fine} onChange={(e) => onFine(e.target.checked)} /> Right
-          as it is
+          <input
+            type="checkbox"
+            checked={fine}
+            disabled={disabled}
+            onChange={(e) => onFine(e.target.checked)}
+          />{' '}
+          Right as it is
         </label>
       </div>
       <dl>
