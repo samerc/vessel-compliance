@@ -208,7 +208,7 @@ Per-quotation P&I alternatives (similar to hull):
 
 - **Table**: `quotation_pi_alternatives` with label, premium_amount
 - **Alternative Selector Bar**: Below tab row, colored chips per alternative
-- **Per-Alternative Scoping**: Conditions, warranties, deductibles, exclusions can be scoped to specific alternatives
+- **Per-Alternative Scoping**: Conditions, warranties, deductibles, exclusions can be scoped to specific alternatives. On the Warranties tab each section header (set, Individual, Custom) has the same buttons for all its warranties at once (`AlternativeScopeChips` with `section`; none lit = they differ)
 - **Export**: Alternative-specific content with "Additional applicable to Alternative N" sections
 - **Preset wording** (P&I clause sets): a set can carry its own wording per clause (`pi_clause_set_items.description_override`; Quotation Settings > P&I / FD&D > Conditions > Clause Sets, the pencil). Applying a set (ConditionsTab `applySet`) uses its wording, else a text typed by hand on the quotation; a wording that came with another set is dropped
 - **TBA** (`shared/tba.ts`, 2026-12-29): the TBA button on the Insured tab adds an assured "TBA" with the role chosen. `isTba` names are never added to the Directory, never screened and never asked for an address; they print, stay by name on the policy (`policy_doc_addresses.entity_name`, revisions too) and the policy's "Check before exporting" lists them as still TBA

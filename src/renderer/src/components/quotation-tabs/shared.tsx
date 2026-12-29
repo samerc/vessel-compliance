@@ -23,30 +23,39 @@ export function HiddenInSettingsBadge({
   )
 }
 
+/** Which alternative an item is for. With `section` the buttons sit in the section's header and set
+ *  every item in it; `currentAltId` undefined = the items differ, so no button is lit. */
 export function AlternativeScopeChips({
   alternatives,
   currentAltId,
-  onChangeAltId
+  onChangeAltId,
+  section
 }: {
   alternatives: QuotationPIAlternative[]
-  currentAltId: string | null
+  currentAltId: string | null | undefined
   onChangeAltId: (altId: string | null) => void
+  section?: string
 }): React.JSX.Element | null {
   if (alternatives.length < 2) return null
+  const hint = (name: string): string | undefined =>
+    section ? `Set everything under ${section} to ${name}` : undefined
   return (
-    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: section ? 0 : '4px' }}>
       <button
         onClick={() => onChangeAltId(null)}
+        title={hint('all alternatives')}
         style={{
           padding: '2px 8px',
           borderRadius: '4px',
           fontSize: '0.7rem',
           fontWeight: 600,
-          border: !currentAltId
-            ? '1.5px solid var(--accent-primary)'
-            : '1px solid var(--input-border)',
-          background: !currentAltId ? 'rgba(var(--accent-primary-rgb), 0.12)' : 'transparent',
-          color: !currentAltId ? 'var(--accent-primary)' : 'var(--text-secondary)',
+          border:
+            currentAltId === null
+              ? '1.5px solid var(--accent-primary)'
+              : '1px solid var(--input-border)',
+          background:
+            currentAltId === null ? 'rgba(var(--accent-primary-rgb), 0.12)' : 'transparent',
+          color: currentAltId === null ? 'var(--accent-primary)' : 'var(--text-secondary)',
           cursor: 'pointer'
         }}
       >
@@ -59,6 +68,7 @@ export function AlternativeScopeChips({
           <button
             key={alt.id}
             onClick={() => onChangeAltId(alt.id)}
+            title={hint(alt.label || `Alt ${idx + 1}`)}
             style={{
               padding: '2px 8px',
               borderRadius: '4px',

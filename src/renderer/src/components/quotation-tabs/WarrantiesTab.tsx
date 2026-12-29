@@ -155,6 +155,11 @@ export default function WarrantiesTab({
 
   const saveSelected = async (ids: string[]): Promise<void> => {
     setSelectedIds(ids)
+    // A warranty taken off loses its vessels and its alternative (added again, it is for all)
+    const kept = <T,>(map: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(map).filter(([id]) => ids.includes(id)))
+    setWarrantyVesselScopes(kept)
+    setWarrantyAltIds(kept)
     await window.api.setQuotationWarranties(quotation.id, ids)
   }
 
@@ -211,20 +216,45 @@ export default function WarrantiesTab({
     await window.api.updateQuotationWarrantyVesselScope(quotation.id, piWarrantyId, scope)
   }
 
-  const updateWarrantyAltId = async (piWarrantyId: string, altId: string | null): Promise<void> => {
-    const rows = await window.api.getQuotationWarranties(quotation.id)
-    const row = (Array.isArray(rows) ? rows : []).find((r) => r.piWarrantyId === piWarrantyId)
-    if (row) {
-      ok(await window.api.updateQuotationItemAlternativeId('quotation_warranties', row.id, altId))
-      setWarrantyAltIds((prev) => ({ ...prev, [piWarrantyId]: altId }))
-    }
+  // One warranty, or a whole section at once
+  const updateWarrantyAltIds = async (
+    piWarrantyIds: string[],
+    altId: string | null
+  ): Promise<void> => {
+    const rows = ok(await window.api.getQuotationWarranties(quotation.id))
+    await Promise.all(
+      rows
+        .filter(
+          (r) => piWarrantyIds.includes(r.piWarrantyId) && (r.alternativeId || null) !== altId
+        )
+        .map(async (r) => {
+          ok(await window.api.updateQuotationItemAlternativeId('quotation_warranties', r.id, altId))
+          setWarrantyAltIds((prev) => ({ ...prev, [r.piWarrantyId]: altId }))
+        })
+    )
   }
 
-  const updateCustomWarrantyAltId = async (id: string, altId: string | null): Promise<void> => {
-    ok(await window.api.updateQuotationItemAlternativeId('quotation_custom_warranties', id, altId))
-    setCustomWarranties((prev) =>
-      prev.map((cw) => (cw.id === id ? { ...cw, alternativeId: altId } : cw))
+  const updateCustomWarrantyAltIds = async (ids: string[], altId: string | null): Promise<void> => {
+    await Promise.all(
+      ids.map(async (id) => {
+        ok(
+          await window.api.updateQuotationItemAlternativeId(
+            'quotation_custom_warranties',
+            id,
+            altId
+          )
+        )
+        setCustomWarranties((prev) =>
+          prev.map((cw) => (cw.id === id ? { ...cw, alternativeId: altId } : cw))
+        )
+      })
     )
+  }
+
+  // The alternative a whole section is for; undefined when its warranties differ
+  const sharedAltId = (altIds: (string | null | undefined)[]): string | null | undefined => {
+    const first = altIds[0] || null
+    return altIds.every((a) => (a || null) === first) ? first : undefined
   }
 
   const updateCustomWarrantyScope = async (id: string, scope: string[] | null): Promise<void> => {
@@ -384,6 +414,18 @@ export default function WarrantiesTab({
     height: '16px',
     accentColor: 'var(--accent-primary)',
     marginTop: '2px'
+  }
+
+  const sectionTitle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontSize: '0.72rem',
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    padding: '4px 8px 4px 0',
+    textTransform: 'uppercase',
+    letterSpacing: '0.3px'
   }
 
   // Two-panel layout state
@@ -975,6 +1017,14 @@ export default function WarrantiesTab({
                       <span style={{ fontSize: '0.8rem', fontWeight: 600, flex: 1 }}>
                         {as.set.name}
                       </span>
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <AlternativeScopeChips
+                          alternatives={piAlternatives}
+                          currentAltId={sharedAltId(as.idsInSelected.map((i) => warrantyAltIds[i]))}
+                          onChangeAltId={(altId) => updateWarrantyAltIds(as.idsInSelected, altId)}
+                          section={as.set.name}
+                        />
+                      </span>
                       <span
                         style={{
                           fontSize: '0.7rem',
@@ -1073,7 +1123,7 @@ export default function WarrantiesTab({
                             <AlternativeScopeChips
                               alternatives={piAlternatives}
                               currentAltId={warrantyAltIds[wid] || null}
-                              onChangeAltId={(altId) => updateWarrantyAltId(wid, altId)}
+                              onChangeAltId={(altId) => updateWarrantyAltIds([wid], altId)}
                             />
                           </div>
                         )
@@ -1085,18 +1135,15 @@ export default function WarrantiesTab({
               {/* Loose items (not in any set) */}
               {looseSelectedIds.length > 0 && (
                 <div style={{ marginBottom: '6px' }}>
-                  {appliedSets.length > 0 && (
-                    <div
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        color: 'var(--text-secondary)',
-                        padding: '4px 0 2px',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.3px'
-                      }}
-                    >
-                      Individual
+                  {(appliedSets.length > 0 || piAlternatives.length > 1) && (
+                    <div style={sectionTitle}>
+                      <span style={{ flex: 1 }}>Individual</span>
+                      <AlternativeScopeChips
+                        alternatives={piAlternatives}
+                        currentAltId={sharedAltId(looseSelectedIds.map((i) => warrantyAltIds[i]))}
+                        onChangeAltId={(altId) => updateWarrantyAltIds(looseSelectedIds, altId)}
+                        section="Individual"
+                      />
                     </div>
                   )}
                   <div
@@ -1176,7 +1223,7 @@ export default function WarrantiesTab({
                           <AlternativeScopeChips
                             alternatives={piAlternatives}
                             currentAltId={warrantyAltIds[id] || null}
-                            onChangeAltId={(altId) => updateWarrantyAltId(id, altId)}
+                            onChangeAltId={(altId) => updateWarrantyAltIds([id], altId)}
                           />
                         </div>
                       )
@@ -1188,17 +1235,19 @@ export default function WarrantiesTab({
               {/* Custom warranties */}
               {customWarranties.length > 0 && (
                 <div style={{ marginBottom: '6px' }}>
-                  <div
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      color: 'var(--text-secondary)',
-                      padding: '4px 0 2px',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.3px'
-                    }}
-                  >
-                    Custom
+                  <div style={sectionTitle}>
+                    <span style={{ flex: 1 }}>Custom</span>
+                    <AlternativeScopeChips
+                      alternatives={piAlternatives}
+                      currentAltId={sharedAltId(customWarranties.map((cw) => cw.alternativeId))}
+                      onChangeAltId={(altId) =>
+                        updateCustomWarrantyAltIds(
+                          customWarranties.map((cw) => cw.id),
+                          altId
+                        )
+                      }
+                      section="Custom"
+                    />
                   </div>
                   <div
                     style={{
@@ -1351,7 +1400,7 @@ export default function WarrantiesTab({
                           <AlternativeScopeChips
                             alternatives={piAlternatives}
                             currentAltId={cw.alternativeId || null}
-                            onChangeAltId={(altId) => updateCustomWarrantyAltId(cw.id, altId)}
+                            onChangeAltId={(altId) => updateCustomWarrantyAltIds([cw.id], altId)}
                           />
                         </div>
                       )
