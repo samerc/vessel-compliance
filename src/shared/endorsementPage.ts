@@ -70,6 +70,8 @@ export interface EndorsementPage {
   stamps?: number | null
   /** It cancels the policy; 'cards' = its blue cards with it */
   cancel?: 'cover' | 'cards' | null
+  /** It withdraws a cancellation that was sent: the policy is in force again */
+  reinstate?: boolean
 }
 
 export type InsuredValueKey = 'hm' | 'iv' | 'war' | 'limit'
@@ -221,6 +223,7 @@ export type WordingCase =
   | 'end_cancel_cards'
   | 'end_credit'
   | 'end_cancel_closing'
+  | 'end_reinstate'
 
 export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] = [
   { key: 'end_one', label: 'One change', hint: '{when} {what} {value}' },
@@ -239,7 +242,8 @@ export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] 
   { key: 'end_cancel', label: 'Cancellation', hint: '{when} {cover}' },
   { key: 'end_cancel_cards', label: 'Cancellation with blue cards', hint: '{when} {cover}' },
   { key: 'end_credit', label: 'Credit premium of a cancellation', hint: '{amount} {detail}' },
-  { key: 'end_cancel_closing', label: 'Closing of a cancellation', hint: '' }
+  { key: 'end_cancel_closing', label: 'Closing of a cancellation', hint: '' },
+  { key: 'end_reinstate', label: 'Back in force after a cancellation', hint: '{when} {cover}' }
 ]
 
 /** The closing of a cancellation for non-payment */
@@ -386,6 +390,17 @@ export const DEFAULT_WORDINGS: { case: WordingCase; name: string; text: string }
     case: 'end_cancel_closing',
     name: BALANCE_WORDING,
     text: 'The Insurer reserves all rights in accordance with the terms, clauses, conditions and warranties of the cover, including the Insurer’s right to secure the balance premium.'
+  },
+  // Never "the cover is cancelled" here: the scan reader would take it for a cancellation
+  {
+    case: 'end_reinstate',
+    name: 'Without interruption',
+    text: 'It is hereby noted and agreed that the notice of cancellation is withdrawn and that, with effect from {when}, the cover remains in force without interruption.'
+  },
+  {
+    case: 'end_reinstate',
+    name: 'In force again',
+    text: 'It is hereby noted and agreed that the notice of cancellation is withdrawn and that the cover is in force again with effect from {when}.'
   }
 ]
 
@@ -503,6 +518,7 @@ export function inOrder(list: EndorsedCompany[], insured: EndorsedCompany[]): En
 /** The case of the opening sentence; null = nothing listed changes (free text only) */
 export function leadCase(page: EndorsementPage): WordingCase | null {
   if (page.cancel) return page.cancel === 'cards' ? 'end_cancel_cards' : 'end_cancel'
+  if (page.reinstate) return 'end_reinstate'
   const fields = fieldsOf(page).length
   const { ends, starts } = page
   // A premium alone, or with free text: "the cover has been amended as follows:"
@@ -777,10 +793,11 @@ export const closingText = (
 export function endorsementSubject(
   page: Pick<
     EndorsementPage,
-    'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values' | 'cancel'
+    'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values' | 'cancel' | 'reinstate'
   >
 ): string {
   if (page.cancel) return 'Cancellation'
+  if (page.reinstate) return 'Reinstatement'
   const roles: string[] = []
   for (const c of inOrder([...page.ends, ...page.starts], page.insured))
     if (c.role && !roles.some((r) => sameRoleName(r, c.role))) roles.push(c.role)

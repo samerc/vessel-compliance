@@ -61,6 +61,18 @@ export const sameDaysText = (vesselName: string, typeName: string, twins: CoverR
     )
     .join(', ')}.`
 
+/** What to say of a policy that is back on the vessel beside another one, '' = nothing */
+export async function doubledText(vesselId: string, recordId: string): Promise<string> {
+  const all = await recordsOf(vesselId)
+  const own = all.find((p) => p.id === recordId)
+  if (!own || own.status !== 'active') return ''
+  const cover = coverRow(own)
+  const twins = overlapping(all.map(coverRow), { ...cover, exceptId: own.id })
+  return twins.length
+    ? sameDaysText('The vessel', own.policyTypeName || '', twins).replace('already ', '')
+    : ''
+}
+
 /** false = the user stopped */
 export async function confirmDoubleCover(
   vesselId: string,

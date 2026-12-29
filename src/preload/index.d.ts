@@ -1,3 +1,4 @@
+import type { DeletedPolicy, UndoPreview, UndoResult, UndoTarget } from '../shared/policyUndo'
 import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
 import type { BlueCardVessel } from '../shared/blueCards'
@@ -1443,14 +1444,30 @@ export interface Api {
   /** Reasons typed for earlier cancellations */
   getCancelReasons: () => Promise<string[]>
   /** What the reinsurer still has to be told of the vessel's war policies */
+  /** What a cancellation or a sale changed, and what can go back */
+  policyUndoPreview: (target: UndoTarget, sent: Record<string, boolean>) => Promise<UndoPreview>
+  policyUndoRestore: (
+    target: UndoTarget,
+    opts: {
+      sent: Record<string, boolean>
+      reason: string
+      /** Undo in the message right after it: no reason asked */
+      quick?: boolean
+    }
+  ) => Promise<UndoResult>
+  policyUndoLastSale: (vesselId: string) => Promise<{ id: string; on: string } | null>
+  policyUndoDeleted: (vesselId: string) => Promise<DeletedPolicy[]>
+  policyUndoRestoreDeleted: (
+    id: string
+  ) => Promise<{ vesselId: string; label: string; recordId: string }>
   /** null = no longer waiting: they stay in force */
   setPoliciesWaiting: (ids: string[], waiting: PolicyWaiting | null, note?: string) => Promise<void>
   reinsurerNotices: (vesselId: string) => Promise<ReinsurerNotice[]>
   reinsurerNoticeTold: (id: string, on: string | null) => Promise<void>
   cancelVesselPolicy: (
     id: string,
-    data: { effectiveDate: string; reason: string; note: string }
-  ) => Promise<string>
+    data: { effectiveDate: string; reason: string; note: string; waiting?: string[] }
+  ) => Promise<void>
   /** All or none; resolves the ids changed (one no longer `from` is left alone) */
   changeVesselPolicyStatuses: (changes: PolicyStatusChange[], undo?: boolean) => Promise<string[]>
   /** One value ('policyNumber' or the id of a field), refused when it is no longer `from` */

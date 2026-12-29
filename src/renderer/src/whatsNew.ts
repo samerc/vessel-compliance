@@ -65,6 +65,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Mistakes can be corrected: put a cancelled policy back in force, undo the sale of a vessel in one step from its Actions menu, and restore a policy deleted from a vessel. If the cancellation was already sent, the app writes the endorsement that puts the policy back.'
+      },
+      {
+        tag: 'New',
         text: 'Tell the reinsurer: when a war policy is cancelled or endorsed, a reminder stays on the vessel and on Home until you mark the reinsurer as told.'
       },
       {

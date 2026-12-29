@@ -147,6 +147,16 @@ import {
   setNoticeTold
 } from './mysql/reinsurerNotices'
 import {
+  deletedPolicies,
+  lastSale,
+  loggedDeletion,
+  loggedOnVessel,
+  restoreDeleted,
+  undoNow,
+  undoPreview
+} from './mysql/policyUndo'
+import type { UndoTarget } from '../shared/policyUndo'
+import {
   clearWaiting,
   labelsOf,
   markWaiting,
@@ -2205,7 +2215,9 @@ app.whenReady().then(() => {
     // Cancelling policies needs the same right as Cancel Policy
     if (sale.cancellations?.some((c) => c.policyDocId))
       await requirePermission(event, 'policies:manage')
-    await db.applyVesselSale(vesselId, sale, user.username, user.id)
+    await loggedOnVessel(db.pool!, 'sale', vesselId, 'Sale of the vessel', user, () =>
+      db.applyVesselSale(vesselId, sale, user.username, user.id)
+    )
     for (const c of sale.cancellations || []) {
       db.addVesselAuditEntry(
         vesselId,
@@ -6889,6 +6901,77 @@ app.whenReady().then(() => {
         ).catch(() => {})
     }
   )
+  // A cancellation, a sale or a deletion made by mistake (mysql/policyUndo.ts)
+  safeHandle(
+    'policyUndo:preview',
+    async (event, target: UndoTarget, sent: Record<string, boolean>) => {
+      const user = await requirePermission(event, 'policies:manage')
+      return undoPreview(db.pool!, user, target || {}, sent || {})
+    }
+  )
+  safeHandle(
+    'policyUndo:restore',
+    async (
+      event,
+      target: UndoTarget,
+      opts: { sent: Record<string, boolean>; reason: string; quick?: boolean }
+    ) => {
+      const user = await requirePermission(event, 'policies:manage')
+      if (target?.logId) await requirePermission(event, 'vessels:edit')
+      const reason = String(opts?.reason || '')
+        .trim()
+        .slice(0, 500)
+      const { lines, label, ...result } = await undoNow(db.pool!, user, target || {}, {
+        sent: opts?.sent || {},
+        reason,
+        quick: opts?.quick
+      })
+      const details = `${lines.join('. ')}.${reason ? ` Reason: ${reason}` : ''}`
+      db.addVesselAuditEntry(
+        result.vesselId,
+        target.logId ? 'Sale undone' : 'Policy put back in force',
+        null,
+        details,
+        user.username
+      ).catch(() => {})
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: 'UNDO',
+        module: 'Policies',
+        entityType: target.logId ? 'vessel' : 'policy',
+        entityId: target.recordId || target.docId || result.vesselId,
+        entityName: label,
+        details
+      }).catch(() => {})
+      return result
+    }
+  )
+  safeHandle('policyUndo:lastSale', (event, vesselId: string) =>
+    lastSale(db.pool!, requireSession(event), String(vesselId))
+  )
+  safeHandle('policyUndo:deleted', async (event, vesselId: string) => {
+    await requirePermission(event, 'policies:manage')
+    return deletedPolicies(db.pool!, String(vesselId))
+  })
+  safeHandle('policyUndo:restoreDeleted', async (event, id: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    const r = await restoreDeleted(db.pool!, String(id), user.username)
+    db.addVesselAuditEntry(r.vesselId, 'Policy restored', null, r.label, user.username).catch(
+      () => {}
+    )
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'RESTORE',
+      module: 'Policies',
+      entityType: 'policy',
+      entityId: r.recordId,
+      entityName: r.label,
+      details: 'Restored a deleted policy'
+    }).catch(() => {})
+    return r
+  })
   safeHandle('vessels:getPolicyForCancel', async (event, id: string) => {
     await requirePermission(event, 'policies:manage')
     const [policy] = await db.getVesselSalePolicies('', id)
@@ -6897,17 +6980,33 @@ app.whenReady().then(() => {
   })
   safeHandle(
     'vessels:cancelDynamicPolicy',
-    async (event, id: string, data: { effectiveDate: string; reason: string; note: string }) => {
+    async (
+      event,
+      id: string,
+      data: { effectiveDate: string; reason: string; note: string; waiting?: string[] }
+    ) => {
       const user = await requirePermission(event, 'policies:manage')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.effectiveDate || ''))
         throw new Error('Enter the cancellation date')
-      const { vesselId, label, previousStatus } = await db.cancelVesselPolicyRecord(
-        id,
-        data.note,
-        data.effectiveDate,
-        String(data.reason || '')
-          .trim()
-          .slice(0, 255)
+      const reason = String(data.reason || '')
+        .trim()
+        .slice(0, 255)
+      const [own] = await labelsOf(db.pool!, [String(id)])
+      if (!own) throw new Error('The policy was not found')
+      const { vesselId, label } = await loggedOnVessel(
+        db.pool!,
+        'cancel',
+        own.vesselId,
+        own.label,
+        user,
+        async () => {
+          const done = await db.cancelVesselPolicyRecord(id, data.note, data.effectiveDate, reason)
+          await markWaiting(db.pool!, (data.waiting || []).map(String), {
+            since: data.effectiveDate,
+            reason
+          })
+          return done
+        }
       )
       db.addVesselAuditEntry(
         vesselId,
@@ -6926,7 +7025,6 @@ app.whenReady().then(() => {
         entityName: label,
         details: `Cancelled effective ${data.effectiveDate}${data.reason ? `: ${data.reason}` : ''}`
       }).catch(() => {})
-      return previousStatus
     }
   )
   safeHandle(
@@ -7000,7 +7098,11 @@ app.whenReady().then(() => {
       [id]
     )
     const polVesselName = polDelRows[0]?.vesselName || id
-    const result = await db.deleteVesselDynamicPolicy(id)
+    const [own] = await labelsOf(db.pool!, [String(id)])
+    if (!own) throw new Error('The policy was deleted already')
+    await loggedDeletion(db.pool!, String(id), own.vesselId, own.label, user, () =>
+      db.deleteVesselDynamicPolicy(id)
+    )
     db.logActivity({
       userId: user.id,
       username: user.username,
@@ -7011,7 +7113,6 @@ app.whenReady().then(() => {
       entityName: polVesselName,
       details: `Deleted policy for vessel ${polVesselName}`
     }).catch(() => {})
-    return result
   })
   safeHandle(
     'vessels:setDynamicPolicyValues',
@@ -7777,10 +7878,29 @@ app.whenReady().then(() => {
     async (
       event,
       policyDocId: string,
-      options: Omit<Parameters<typeof db.cancelPolicy>[1], 'createdBy'> & { policyNumber?: string }
+      options: Omit<Parameters<typeof db.cancelPolicy>[1], 'createdBy'> & {
+        policyNumber?: string
+        waiting?: string[]
+      }
     ) => {
       const user = await requirePermission(event, 'policies:manage')
-      const endorsementId = await db.cancelPolicy(policyDocId, { ...options, createdBy: user.id })
+      const doc = await db.getPolicyDocumentById(policyDocId)
+      if (!doc?.vesselId) throw new Error('Policy not found')
+      const endorsementId = await loggedOnVessel(
+        db.pool!,
+        'cancel',
+        doc.vesselId,
+        doc.policyNumber || '',
+        user,
+        async () => {
+          const id = await db.cancelPolicy(policyDocId, { ...options, createdBy: user.id })
+          await markWaiting(db.pool!, (options.waiting || []).map(String), {
+            since: options.effectiveDate,
+            reason: options.reason || ''
+          })
+          return id
+        }
+      )
       const cancelledNumber =
         options.policyNumber || (await db.getPolicyDocumentById(policyDocId))?.policyNumber
       db.logActivity({

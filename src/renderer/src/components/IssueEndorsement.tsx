@@ -93,6 +93,8 @@ export interface EndorsementStart {
   before?: BeforeChange
   /** The policies were cancelled: it says so, with what goes back of each (by record) */
   cancel?: { reason: string; time?: string; returns: Record<string, CancelReturn | null> }
+  /** Their cancellation was sent and is withdrawn: what was credited is charged again (by record) */
+  reinstate?: { time?: string; charges: Record<string, CancelReturn | null> }
   /** An endorsement written in the window, to change it */
   edit?: PolicyEndorsement
 }
@@ -179,7 +181,7 @@ export default function IssueEndorsement({
         const { edit } = start
         const mine = edit
           ? c.policies.filter((p) => p.endorsements.some((e) => e.id === edit.id))
-          : start.cancel
+          : start.cancel || start.reinstate
             ? c.policies.filter((p) =>
                 [start.policyId, ...(start.policyIds || [])].includes(p.record.id)
               )
@@ -200,7 +202,11 @@ export default function IssueEndorsement({
         // A company that left already comes back in the heading, with its address
         setBefore(start.before && { ...start.before, ends: start.before.ends?.map(addressed(c)) })
         const back = (p: EndorsablePolicy): CancelReturn | null | undefined =>
-          start.cancel?.returns[p.record.id]
+          (start.cancel?.returns || start.reinstate?.charges)?.[p.record.id]
+        const credit = (p: EndorsablePolicy): PremiumDraft | null => {
+          const d = creditOf(p, back(p))
+          return d && start.reinstate ? { ...d, isReturn: false } : d
+        }
         setRows(
           mine.map((policy) => ({
             policy: back(policy)?.dueDates.length
@@ -224,7 +230,7 @@ export default function IssueEndorsement({
                   edit.page.premium,
                   daysLeft(edit.page.from, edit.page.dates[0].date, edit.page.to)
                 )
-              : creditOf(policy, back(policy)),
+              : credit(policy),
             done: null
           }))
         )
@@ -239,13 +245,17 @@ export default function IssueEndorsement({
               {
                 ...base.dates[0],
                 date: start.date,
-                ...(start.cancel?.time && {
-                  time: timeLike(start.cancel.time, mine[0].heading.fromTime)
+                ...((start.cancel || start.reinstate)?.time && {
+                  time: timeLike(
+                    (start.cancel || start.reinstate)?.time || '',
+                    mine[0].heading.fromTime
+                  )
                 })
               }
             ]
           }),
-          ...(start.cancel && { cancel: true })
+          ...(start.cancel && { cancel: true }),
+          ...(start.reinstate && { reinstate: true })
         }
         // The balance of the premium is still claimed
         if (start.cancel && isUnpaid(start.cancel.reason)) {
@@ -266,7 +276,7 @@ export default function IssueEndorsement({
             ...(d.ends.length || d.starts.length ? ['companies'] : []),
             ...(d.paragraphs.length || d.extra ? ['text'] : []),
             ...(Object.keys(d.values).length ? ['values'] : []),
-            ...(edit?.page?.premium || mine.some((p) => creditOf(p, back(p))) ? ['premium'] : [])
+            ...(edit?.page?.premium || mine.some((p) => credit(p)) ? ['premium'] : [])
           ])
         )
       })
@@ -758,7 +768,7 @@ export default function IssueEndorsement({
   return (
     <>
       <Modal
-        title={`${editing ? 'Change' : 'New'} ${draft.cancel ? 'cancellation endorsement' : 'endorsement'}${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
+        title={`${editing ? 'Change' : 'New'} ${draft.cancel ? 'cancellation endorsement' : draft.reinstate ? 'reinstatement endorsement' : 'endorsement'}${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
         icon={<FileText size={18} />}
         onClose={() => void close()}
         closeOnOverlay={false}
@@ -872,11 +882,15 @@ export default function IssueEndorsement({
 
             <div className="form-section">
               <h4 className="form-section-title">
-                {draft.cancel ? 'With the cancellation' : 'What changes'}
+                {draft.cancel
+                  ? 'With the cancellation'
+                  : draft.reinstate
+                    ? 'The policy is in force again'
+                    : 'What changes'}
               </h4>
               <div className="end-chips">
                 {[
-                  ...(draft.cancel
+                  ...(draft.cancel || draft.reinstate
                     ? []
                     : [
                         ...CHIPS,
@@ -1147,7 +1161,7 @@ export default function IssueEndorsement({
               <button
                 type="button"
                 className="link-btn"
-                hidden={draft.cancel}
+                hidden={draft.cancel || draft.reinstate}
                 onClick={() => {
                   // Each change with a date of its own, named as the office does
                   const names = endorsementSubjects(draft, pages[0])

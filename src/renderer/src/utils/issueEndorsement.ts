@@ -1,3 +1,4 @@
+import { isCancellation, isReinstatement } from '../../../shared/policyUndo'
 import type {
   EndorsementTemplate,
   PolicyDocument,
@@ -66,6 +67,8 @@ export interface EndorsablePolicy {
   label: string
   /** Every number the app knows: issued, listed and scanned */
   known: number[]
+  /** A cancellation and what withdrew it: they do not apply to the policy any more */
+  withdrawn: number[]
   endorsements: PolicyEndorsement[]
   /** Before any endorsement of the app is counted in */
   heading: EndorsementHeading
@@ -248,6 +251,9 @@ export async function loadEndorsementContext(
               ...(p.endorsements || []).map((e) => endorsementNumberOf(e.number))
             ])
           ].filter(Boolean),
+          withdrawn: (p.endorsements || [])
+            .filter((e) => isCancellation(e.subject) || isReinstatement(e.subject))
+            .map((e) => endorsementNumberOf(e.number)),
           endorsements,
           heading: {
             cover: titles[typeCode] || DEFAULT_COVER_TITLES[typeCode] || p.policyTypeName || '',
@@ -341,6 +347,8 @@ export interface EndorsementDraft {
   stamps: number | null
   /** It cancels the policies */
   cancel: boolean
+  /** It withdraws their cancellation */
+  reinstate: boolean
 }
 
 export const emptyDraft = (): EndorsementDraft => ({
@@ -354,7 +362,8 @@ export const emptyDraft = (): EndorsementDraft => ({
   extra: '',
   issuedOn: localTodayISO(),
   stamps: null,
-  cancel: false
+  cancel: false,
+  reinstate: false
 })
 
 /** The heading of endorsement `number`: what those before it changed is counted in */
@@ -388,7 +397,7 @@ export function pageFor(
   number: number,
   wordings: EndorsementTemplate[],
   premium: EndorsementPremium | null,
-  policy: Pick<EndorsablePolicy, 'code' | 'premium'>,
+  policy: Pick<EndorsablePolicy, 'code' | 'premium' | 'withdrawn'>,
   /** The vessel before the change */
   was: Partial<Record<EndorsedField, string>>
 ): EndorsementPage {
@@ -422,11 +431,15 @@ export function pageFor(
     extra: draft.extra,
     closing: textFor(closingCase({ cancel: draft.cancel ? 'cover' : null })),
     // Those the app does not have were issued too
-    earlier: Array.from({ length: Math.max(0, Math.min(number, 1000) - 1) }, (_, i) => i + 1),
+    earlier: Array.from(
+      { length: Math.max(0, Math.min(number, 1000) - 1) },
+      (_, i) => i + 1
+    ).filter((n) => !policy.withdrawn.includes(n)),
     issuedOn: draft.issuedOn,
     premium,
     stamps: draft.stamps,
-    ...(draft.cancel && { cancel: policy.code === 'P' ? 'cards' : 'cover' })
+    ...(draft.cancel && { cancel: policy.code === 'P' ? 'cards' : 'cover' }),
+    ...(draft.reinstate && { reinstate: true })
   }
   const kind = leadCase(page)
   return kind ? { ...page, lead: textFor(kind) } : page
@@ -453,7 +466,8 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
     extra: page.extra,
     issuedOn: page.issuedOn,
     stamps: page.stamps || null,
-    cancel: !!page.cancel
+    cancel: !!page.cancel,
+    reinstate: !!page.reinstate
   }
 }
 

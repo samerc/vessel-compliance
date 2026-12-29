@@ -1013,6 +1013,13 @@ const api: Api = {
     ipcRenderer.invoke('vessels:updateDynamicPolicy', id, updates),
   getVesselPolicyForCancel: (id: string) => ipcRenderer.invoke('vessels:getPolicyForCancel', id),
   getCancelReasons: () => ipcRenderer.invoke('policies:getCancelReasons'),
+  policyUndoPreview: (target: unknown, sent: Record<string, boolean>) =>
+    ipcRenderer.invoke('policyUndo:preview', target, sent),
+  policyUndoRestore: (target: unknown, opts: unknown) =>
+    ipcRenderer.invoke('policyUndo:restore', target, opts),
+  policyUndoLastSale: (vesselId: string) => ipcRenderer.invoke('policyUndo:lastSale', vesselId),
+  policyUndoDeleted: (vesselId: string) => ipcRenderer.invoke('policyUndo:deleted', vesselId),
+  policyUndoRestoreDeleted: (id: string) => ipcRenderer.invoke('policyUndo:restoreDeleted', id),
   setPoliciesWaiting: (ids: string[], waiting: unknown, note?: string) =>
     ipcRenderer.invoke('vessels:setPoliciesWaiting', ids, waiting, note),
   reinsurerNotices: (vesselId: string) => ipcRenderer.invoke('reinsurerNotice:list', vesselId),

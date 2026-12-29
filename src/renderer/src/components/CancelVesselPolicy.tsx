@@ -140,22 +140,13 @@ export default function CancelVesselPolicy({
         `Cancelled ${formatDate(date)}${time ? ` ${time}` : ''}: ${why.replace(/\.$/, '')}.` +
         (mode === 'return' ? returnNote(result, choice, cur) : NOT_CALCULATED) +
         (note.trim() ? ` ${note.trim()}` : '')
-      const was = await window.api.cancelVesselPolicy(policyId, {
+      await window.api.cancelVesselPolicy(policyId, {
         effectiveDate: date,
         reason: why,
-        note: line
+        note: line,
+        waiting: others.map((p) => p.id).filter((id) => !noReminder.includes(id))
       })
-      const remind = others.map((p) => p.id).filter((id) => !noReminder.includes(id))
-      if (remind.length)
-        await window.api
-          .setPoliciesWaiting(remind, { since: date, reason: why })
-          .catch(() => showError('The reminder of the other policies was not saved'))
-      cancelled(
-        policyId,
-        was,
-        line,
-        remind.length ? () => window.api.setPoliciesWaiting(remind, null) : undefined
-      )
+      cancelled({ recordId: policyId })
       if (!write || !numbered) return onDone()
       const before = policy.waitingSince
         ? beforeCancelled(

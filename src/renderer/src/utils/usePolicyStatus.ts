@@ -1,4 +1,5 @@
 import type { PolicyStatusChange } from '../../../shared/types'
+import type { UndoTarget } from '../../../shared/policyUndo'
 import { useToast } from '../contexts/ToastContext'
 
 const count = (n: number): string => `${n} ${n === 1 ? 'policy' : 'policies'}`
@@ -7,17 +8,15 @@ const count = (n: number): string => `${n} ${n === 1 ? 'policy' : 'policies'}`
 export function usePolicyStatus(onChanged: () => void): {
   /** Resolves true when at least one changed */
   change: (changes: PolicyStatusChange[]) => Promise<boolean>
-  /** The message after a cancellation (its window wrote `note` in the notes). `also` = what else
-   *  is taken back with it */
-  cancelled: (id: string, previousStatus: string, note: string, also?: () => Promise<void>) => void
+  /** The message after a cancellation: Undo puts back all it changed */
+  cancelled: (target: UndoTarget) => void
 } {
   const { showError, showUndo } = useToast()
 
   const undoOf =
-    (back: PolicyStatusChange[], also?: () => Promise<void>): (() => Promise<void>) =>
+    (back: PolicyStatusChange[]): (() => Promise<void>) =>
     async () => {
       const ids = await window.api.changeVesselPolicyStatuses(back, true)
-      if (ids.length) await also?.()
       onChanged()
       if (ids.length < back.length)
         throw new Error(
@@ -47,10 +46,10 @@ export function usePolicyStatus(onChanged: () => void): {
         return false
       }
     },
-    cancelled: (id, previousStatus, note, also) =>
-      showUndo(
-        'Policy cancelled',
-        undoOf([{ id, from: 'cancelled', to: previousStatus, removeNote: note }], also)
-      )
+    cancelled: (target) =>
+      showUndo('Policy cancelled', async () => {
+        await window.api.policyUndoRestore(target, { sent: {}, reason: '', quick: true })
+        onChanged()
+      })
   }
 }

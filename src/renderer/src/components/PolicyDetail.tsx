@@ -117,6 +117,7 @@ import CancelReason from './CancelReason'
 import PolicyWarDeclaration from './PolicyWarDeclaration'
 import ReinsurerNotices from './ReinsurerNotices'
 import OtherPolicies from './OtherPolicies'
+import PutBack from './PutBack'
 import WaitingPolicies from './WaitingPolicies'
 import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
@@ -419,6 +420,7 @@ export default function PolicyDetail({
   // The vessel's records: is this one waiting for its client, and which others are active
   const [vesselRecords, setVesselRecords] = useState<VesselDynamicPolicy[]>([])
   const [noReminder, setNoReminder] = useState<string[]>([])
+  const [puttingBack, setPuttingBack] = useState(false)
   // Cancel on date: the NCB/UPCC given can be reclaimed (taken off the return premium). Filled
   // from the quotation when the dialog opens; off by default (only some cancellations)
   const [cancelReclaim, setCancelReclaim] = useState(false)
@@ -613,7 +615,7 @@ export default function PolicyDetail({
     Array<{ id: string; name: string; address?: string }>
   >([])
 
-  const { showError, showSuccess } = useToast()
+  const { showError, showSuccess, showUndo } = useToast()
   const { hasPermission, user } = useAuth()
   const { theme } = useTheme()
   const isLight = theme === 'light' || theme === 'aurora'
@@ -4359,7 +4361,22 @@ export default function PolicyDetail({
                 </b>
                 <span>{[policy.cancelReason, policy.cancelNote].filter(Boolean).join('. ')}</span>
               </div>
+              {hasPermission('policies:manage') && (
+                <button className="btn-secondary btn-sm" onClick={() => setPuttingBack(true)}>
+                  Put back in force
+                </button>
+              )}
             </div>
+          )}
+          {puttingBack && (
+            <PutBack
+              target={{ docId: policy.id }}
+              onClose={() => setPuttingBack(false)}
+              onDone={() => {
+                setPuttingBack(false)
+                void loadData()
+              }}
+            />
           )}
           <WaitingPolicies
             records={vesselRecords}
@@ -6209,14 +6226,16 @@ export default function PolicyDetail({
                   [cancelMode === 'none' && 'Return premium not calculated.', cancelNote.trim()]
                     .filter(Boolean)
                     .join(' ') || undefined,
-                policyNumber: policy.policyNumber
+                policyNumber: policy.policyNumber,
+                waiting: others.map((p) => p.id).filter((id) => !noReminder.includes(id))
               })
-              const remind = others.map((p) => p.id).filter((id) => !noReminder.includes(id))
-              if (remind.length)
-                await window.api
-                  .setPoliciesWaiting(remind, { since: effectiveDate, reason: cancelReason.trim() })
-                  .catch(() => showError('The reminder of the other policies was not saved'))
-              showSuccess('Policy cancelled')
+              showUndo('Policy cancelled', async () => {
+                await window.api.policyUndoRestore(
+                  { docId: policyId },
+                  { sent: {}, reason: '', quick: true }
+                )
+                await loadData()
+              })
               setShowCancelModal(false)
               // Reload to reflect cancelled status
               loadData()

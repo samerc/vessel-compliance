@@ -41,6 +41,10 @@ export async function syncCancellation(db: Db, recordId: string): Promise<void> 
   const [[war]] = await db.query<RowDataPacket[]>(WAR_RECORD, [recordId])
   if (!war) return
   await db.query(
+    "DELETE FROM reinsurer_notices WHERE vessel_policy_id = ? AND kind = 'reinstated'",
+    [recordId]
+  )
+  await db.query(
     `INSERT IGNORE INTO reinsurer_notices (id, vessel_id, vessel_policy_id, kind, ref, what, effective_on)
      VALUES (?, ?, ?, 'cancelled', '', ?, ?)`,
     [randomUUID(), war.vesselId, recordId, war.reason || '', war.cancelledOn]
@@ -56,8 +60,8 @@ export async function noticeEndorsement(
   again = false
 ): Promise<void> {
   const [[war]] = await db.query<RowDataPacket[]>(WAR_RECORD, [recordId])
-  // The cancellation has its own notice
-  if (!war || !(e.number > 0) || /cancel/i.test(e.subject)) return
+  // A cancellation, and what puts the policy back, have their own notice
+  if (!war || !(e.number > 0) || /cancel|reinstat/i.test(e.subject)) return
   const day = /^\d{4}-\d\d-\d\d$/.test(e.date) ? e.date : null
   const row = [randomUUID(), war.vesselId, recordId, String(e.number), e.subject, day]
   await db.query(
@@ -134,6 +138,6 @@ export async function noticesTodo(pool: Pool): Promise<HomeTodoItem[]> {
     vesselId: n.vesselId,
     vesselName: n.vesselName,
     date: n.createdOn,
-    note: `War policy ${n.policyNumber || ''} ${n.kind === 'cancelled' ? 'cancelled' : `endorsement No. ${n.ref}${n.what ? ` ${n.what}` : ''}`}`
+    note: `War policy ${n.policyNumber || ''} ${n.kind === 'cancelled' ? 'cancelled' : n.kind === 'reinstated' ? 'is in force again' : `endorsement No. ${n.ref}${n.what ? ` ${n.what}` : ''}`}`
   }))
 }

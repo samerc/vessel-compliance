@@ -1018,6 +1018,23 @@ CREATE TABLE IF NOT EXISTS reinsurer_notices (
   INDEX idx_reinsurer_notice_vessel (vessel_id, told_on)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- What a cancellation, a sale or the deletion of a policy changed, to put it back
+-- (mysql/policyUndo.ts)
+CREATE TABLE IF NOT EXISTS policy_undo (
+  id VARCHAR(36) PRIMARY KEY,
+  kind VARCHAR(20) NOT NULL,
+  vessel_id VARCHAR(36) NOT NULL,
+  label VARCHAR(255) NULL,
+  made_by VARCHAR(36) NULL,
+  made_by_name VARCHAR(255) NULL,
+  made_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  data LONGTEXT NOT NULL,
+  undone_at DATETIME NULL,
+  undone_by VARCHAR(255) NULL,
+  undone_reason TEXT NULL,
+  INDEX idx_policy_undo (vessel_id, kind, made_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- The checks of the policies written by hand in Word (shared/wordPolicy.ts)
 CREATE TABLE IF NOT EXISTS word_policy_checks (
   id VARCHAR(36) PRIMARY KEY,

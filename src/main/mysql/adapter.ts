@@ -464,6 +464,8 @@ const ENDORSEMENT_COLUMNS = `id, policy_doc_id AS policyDocId, vessel_policy_id 
   signed_by AS signedBy, signed_at AS signedAt, created_by AS createdBy, created_at AS createdAt,
   updated_at AS updatedAt, screen_parties AS screenParties`
 
+const CANCELLED_STAYS = 'A cancelled policy is put back with its button Put back in force'
+
 export class MySQLAdapter {
   pool: Pool | null = null
   private configPath: string = ''
@@ -6226,6 +6228,15 @@ export class MySQLAdapter {
           )
         await this.setSetting('endorsement_cancel_wordings_added', '1')
       }
+      if ((await this.getSetting('endorsement_reinstate_wordings_added')) !== '1') {
+        const own = DEFAULT_WORDINGS.filter((w) => w.case === 'end_reinstate')
+        for (const [i, w] of (wordingsNew ? [] : own).entries())
+          await this.pool.query(
+            'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
+            [uuidv4(), w.name, w.case, w.text, 1300 + i]
+          )
+        await this.setSetting('endorsement_reinstate_wordings_added', '1')
+      }
 
       // Migration: add is_full_width to endorsement_sections
       try {
@@ -7999,7 +8010,8 @@ export class MySQLAdapter {
         'vessel_policies',
         'word_policy_checks',
         'war_declarations',
-        'reinsurer_notices'
+        'reinsurer_notices',
+        'policy_undo'
       ]
       for (const t of ownTables) await run(`DELETE FROM \`${t}\` WHERE vessel_id = ?`, [id])
       await run("DELETE FROM user_recent_items WHERE item_type = 'vessel' AND item_id = ?", [id])
@@ -10122,7 +10134,7 @@ export class MySQLAdapter {
     await this.inTransaction(async (conn) => {
       for (const c of changes) {
         const [rows] = await conn.query<RowDataPacket[]>(
-          `SELECT vdp.vessel_id AS vesselId, vdp.status, vdp.notes, vdp.policy_number AS number,
+          `SELECT vdp.vessel_id AS vesselId, vdp.status, vdp.policy_number AS number,
                   pt.name AS typeName
              FROM vessel_dynamic_policies vdp
              LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
@@ -10131,14 +10143,11 @@ export class MySQLAdapter {
         )
         const p = rows[0]
         if (!p || p.status !== c.from) continue
-        let notes: string | null = p.notes
-        if (c.removeNote && notes === c.removeNote) notes = null
-        else if (c.removeNote && notes?.endsWith(`\n${c.removeNote}`))
-          notes = notes.slice(0, -c.removeNote.length - 1)
-        await conn.execute(
-          'UPDATE vessel_dynamic_policies SET status = ?, notes = ? WHERE id = ?',
-          [c.to, notes, c.id]
-        )
+        if (c.from === 'cancelled') throw new Error(CANCELLED_STAYS)
+        await conn.execute('UPDATE vessel_dynamic_policies SET status = ? WHERE id = ?', [
+          c.to,
+          c.id
+        ])
         await syncCancellation(conn, c.id)
         done.push({
           id: c.id,
@@ -24952,6 +24961,8 @@ export class MySQLAdapter {
       [id]
     )
     const was = old?.status
+    if (was === 'cancelled' && updates.status && updates.status !== 'cancelled')
+      throw new Error(CANCELLED_STAYS)
     const fields: string[] = []
     const values: SqlValue[] = []
     if (updates.policyNumber !== undefined) {

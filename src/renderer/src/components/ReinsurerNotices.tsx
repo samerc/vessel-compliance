@@ -11,13 +11,19 @@ import { CopyButton } from './ui'
 const headline = (n: ReinsurerNotice): string =>
   n.kind === 'cancelled'
     ? `War policy ${n.policyNumber || ''} was cancelled`
-    : `Endorsement No. ${n.ref} of war policy ${n.policyNumber || ''}`
+    : n.kind === 'reinstated'
+      ? `War policy ${n.policyNumber || ''} is in force again: its cancellation is withdrawn`
+      : `Endorsement No. ${n.ref} of war policy ${n.policyNumber || ''}`
 
 /** For the email: what the reinsurer needs to know, in one line */
 const lineOf = (n: ReinsurerNotice): string =>
   [
     `M/V ${n.vesselName}, War Cover ${n.policyNumber || ''}: `,
-    n.kind === 'cancelled' ? 'cancelled' : `Endorsement No. ${n.ref} ${n.what || ''}`.trim(),
+    n.kind === 'cancelled'
+      ? 'cancelled'
+      : n.kind === 'reinstated'
+        ? 'the cancellation is withdrawn, the policy is in force'
+        : `Endorsement No. ${n.ref} ${n.what || ''}`.trim(),
     n.effectiveOn ? ` with effect from ${formatDate(n.effectiveOn)}` : ''
   ].join('')
 

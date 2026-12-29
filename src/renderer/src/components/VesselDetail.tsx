@@ -41,7 +41,8 @@ import {
   History,
   ScanLine,
   MoreHorizontal,
-  ArrowRightLeft
+  ArrowRightLeft,
+  RotateCcw
 } from 'lucide-react'
 import {
   SIGNED_SCAN_SETTINGS_KEY,
@@ -101,6 +102,9 @@ import VesselSoldModal from './VesselSoldModal'
 import CancelVesselPolicy from './CancelVesselPolicy'
 import ReinsurerNotices from './ReinsurerNotices'
 import WaitingPolicies from './WaitingPolicies'
+import PutBack from './PutBack'
+import DeletedPolicies from './DeletedPolicies'
+import { openCancellation, type DeletedPolicy } from '../../../shared/policyUndo'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { confirmDoubleCover } from '../utils/doubleCover'
 import { recordDate } from '../utils/scanPolicyForm'
@@ -560,6 +564,9 @@ export default function VesselDetail({
   const [askRename, setAskRename] = useState(false)
   const [showFormerNames, setShowFormerNames] = useState(false)
   const [showSold, setShowSold] = useState(false)
+  /** The last sale recorded here, when this user can undo it */
+  const [lastSale, setLastSale] = useState<{ id: string; on: string } | null>(null)
+  const [undoSale, setUndoSale] = useState<string | null>(null)
   // Bumped after a sale: the Assured tab reads the assureds again
   const [assuredKey, setAssuredKey] = useState(0)
   const [showNotesModal, setShowNotesModal] = useState(false)
@@ -837,6 +844,27 @@ export default function VesselDetail({
     // A name being typed stays, unless the vessel was renamed
     if (fresh.name !== vessel.name) setEditName(fresh.name)
   }, [vessel.id, vessel.name])
+
+  const afterSale = (): void => {
+    setAssuredKey((k) => k + 1)
+    void loadDynamicPolicies()
+    void refreshVessel()
+    void window.api
+      .getVesselNameHistory(vessel.id)
+      .then((h) => setNameHistory(asArray<VesselNameHistory>(h)))
+  }
+  useEffect(() => {
+    let live = true
+    window.api
+      .policyUndoLastSale(vessel.id)
+      .then((s) => {
+        if (live) setLastSale(s && s.id ? s : null)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [vessel.id, dynamicPolicies])
 
   useEffect(() => {
     void loadData()
@@ -2415,6 +2443,17 @@ export default function VesselDetail({
                           <ArrowRightLeft size={16} /> Vessel sold
                         </button>
                       )}
+                      {lastSale &&
+                        hasPermission('vessels:edit') &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() => setUndoSale(lastSale.id)}
+                            title="Recorded by mistake: the name, the owners and the policies go back"
+                          >
+                            <RotateCcw size={16} /> Undo the sale recorded on{' '}
+                            {formatDate(lastSale.on)}
+                          </button>
+                        )}
                       <button onClick={handleToggleVesselActive}>
                         {vesselActive ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
                         {vesselActive ? 'Set inactive' : 'Set active'}
@@ -3798,6 +3837,16 @@ export default function VesselDetail({
               }}
             />
           )}
+          {undoSale && (
+            <PutBack
+              target={{ logId: undoSale }}
+              onClose={() => setUndoSale(null)}
+              onDone={() => {
+                setUndoSale(null)
+                afterSale()
+              }}
+            />
+          )}
           {showSold && (
             <VesselSoldModal
               vesselId={vessel.id}
@@ -3808,12 +3857,7 @@ export default function VesselDetail({
                 setShowSold(false)
                 showSuccess('Sale recorded')
                 if (next) setEndorse(next)
-                setAssuredKey((k) => k + 1)
-                loadDynamicPolicies()
-                void refreshVessel()
-                void window.api
-                  .getVesselNameHistory(vessel.id)
-                  .then((h) => setNameHistory(asArray<VesselNameHistory>(h)))
+                afterSale()
               }}
             />
           )}
@@ -4519,6 +4563,8 @@ function DynamicPoliciesView({
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null)
   /** Policy being cancelled in its window */
   const [cancelPolicyId, setCancelPolicyId] = useState<string | null>(null)
+  /** Cancelled policy being put back in force */
+  const [putBackId, setPutBackId] = useState<string | null>(null)
 
   // Add/edit form state
   const [formTypeId, setFormTypeId] = useState('')
@@ -4975,13 +5021,18 @@ function DynamicPoliciesView({
       title: 'Delete Policy',
       message: linked
         ? `This record follows policy ${linked.linkedPolicyNumber || ''}. Deleting it here does not delete the policy, and the policy no longer updates this vessel. To undo a conversion, delete the policy on its page instead. Delete this record anyway?`
-        : 'Delete this policy? This cannot be undone.',
+        : 'Delete this policy? It can be restored from Deleted, beside the types of policy.',
       isDangerous: true,
       onConfirm: async () => {
         setConfirmation((prev) => ({ ...prev, show: false }))
         await window.api.deleteVesselDynamicPolicy(id)
-        showSuccess('Policy deleted')
         onReload()
+        const [last] = asArray<DeletedPolicy>(await window.api.policyUndoDeleted(vesselId))
+        if (!last) return showSuccess('Policy deleted')
+        showUndo('Policy deleted', async () => {
+          await window.api.policyUndoRestoreDeleted(last.id)
+          onReload()
+        })
       }
     })
   }
@@ -5264,6 +5315,9 @@ function DynamicPoliciesView({
             </button>
           )
         })}
+        {hasPermission('policies:manage') && (
+          <DeletedPolicies vesselId={vesselId} version={dynamicPolicies} onRestored={onReload} />
+        )}
       </div>
 
       {/* Dynamic policies */}
@@ -5639,7 +5693,7 @@ function DynamicPoliciesView({
                       {p.status === 'cancelled' &&
                         !linkedOf(p) &&
                         hasRealPolicyNumber(p.policyNumber) &&
-                        !(p.endorsements || []).some((e) => /cancel/i.test(e.subject || '')) &&
+                        !openCancellation(p.endorsements || []) &&
                         hasPermission('policies:manage') && (
                           <button
                             onClick={() =>
@@ -5667,6 +5721,38 @@ function DynamicPoliciesView({
                             style={{ fontSize: '0.8rem', padding: '4px 12px' }}
                           >
                             <FileText size={14} /> Cancellation endorsement
+                          </button>
+                        )}
+                      {p.status === 'cancelled' && hasPermission('policies:manage') && (
+                        <button
+                          onClick={() => setPutBackId(p.id)}
+                          className="btn-secondary"
+                          title="Cancelled by mistake, or the cancellation is withdrawn"
+                          style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                        >
+                          <RotateCcw size={14} /> Put back in force
+                        </button>
+                      )}
+                      {/* Put back after its cancellation was sent, the paper not written yet */}
+                      {p.status === 'active' &&
+                        openCancellation(p.endorsements || []) &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() =>
+                              onEndorse({
+                                policyId: p.id,
+                                date: openCancellation(p.endorsements || [])?.date || undefined,
+                                reinstate: {
+                                  time: timeInNotes(p.notes),
+                                  charges: { [p.id]: creditInNotes(p.notes) }
+                                }
+                              })
+                            }
+                            className="btn-secondary"
+                            title="Write the endorsement that withdraws the cancellation as a Word file"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <FileText size={14} /> Reinstatement endorsement
                           </button>
                         )}
                       {/* An app policy has them on its own page */}
@@ -5757,6 +5843,17 @@ function DynamicPoliciesView({
         </div>
       )}
 
+      {putBackId && (
+        <PutBack
+          target={{ recordId: putBackId }}
+          onClose={() => setPutBackId(null)}
+          onDone={() => {
+            setPutBackId(null)
+            onReload()
+          }}
+        />
+      )}
+
       {cancelPolicyId && (
         <CancelVesselPolicy
           policyId={cancelPolicyId}
@@ -5843,6 +5940,7 @@ function DynamicPoliciesView({
               <Field label="Status">
                 <select
                   value={formStatus}
+                  disabled={editingPolicy?.status === 'cancelled'}
                   onChange={(e) => setFormStatus(e.target.value as typeof formStatus)}
                 >
                   <option value="active">Active</option>
@@ -5850,6 +5948,11 @@ function DynamicPoliciesView({
                   <option value="cancelled">Cancelled</option>
                   <option value="inactive">Inactive</option>
                 </select>
+                {editingPolicy?.status === 'cancelled' && (
+                  <span className="field-hint">
+                    To undo the cancellation, use Put back in force on the policy.
+                  </span>
+                )}
                 {formCancels && (
                   <span className="field-hint">
                     The cancellation window opens after this: date, reason and return premium.

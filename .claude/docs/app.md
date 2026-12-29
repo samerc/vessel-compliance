@@ -72,7 +72,7 @@ The first page (tab id still `dashboard`, menu label "Home"; `components/HomePag
 
 ### Undo and lost typing (2026-12-25)
 - Dialogs with fields ask on Escape / X when something typed would be lost (`ui/Modal` `guard`).
-- `showUndo` (ToastContext): policy status (one or several), cancelling a hand-filled policy, a value changed on the policy card, deleting a quotation (to the recycle bin). `utils/usePolicyStatus.ts` holds the policy status part.
+- `showUndo` (ToastContext): policy status (one or several), cancelling a hand-filled policy, a value changed on the policy card, deleting a quotation (to the recycle bin). `utils/usePolicyStatus.ts` holds the policy status part. Undo of a cancellation or of a deleted policy goes through `policy_undo` (policies.md, Mistakes).
 - Several at once: Home "Late" > Bulk select > Not renewed (sets them Expired), and tick boxes on Renewals > Expired.
 
 ### Right-click Menu

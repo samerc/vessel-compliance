@@ -89,6 +89,8 @@ export default function VesselSoldModal({
   const [rows, setRows] = useState<NewOwnerRow[]>([newRow('Registered Owners'), newRow('Managers')])
   const [write, setWrite] = useState(true)
   const [saving, setSaving] = useState(false)
+  /** The last look before it is recorded */
+  const [checking, setChecking] = useState(false)
   /** The client who cancels ('' = not chosen yet): the policies of the others wait for theirs */
   const [askedBy, setAskedBy] = useState('')
 
@@ -220,20 +222,53 @@ export default function VesselSoldModal({
     toCancel.length === 0 &&
     waiting.length === 0
 
+  /** What is stopped before the last look */
+  const problem = (): string =>
+    noCommission.length > 0
+      ? `Enter the broker's commission for ${noCommission.map((p) => p.policyNumber || p.typeName).join(', ')}`
+      : blocked.length > 0
+        ? `No return premium for ${blocked.map((p) => p.policyNumber || p.typeName).join(', ')}: check its premium and dates, or cancel it without DA/CA`
+        : ''
+  const labelOf = (p: SalePolicy): string => `${p.typeName || 'Policy'} ${p.policyNumber}`.trim()
+  const summary = (): { title: string; lines: string[] }[] => {
+    const leaving = current.filter((a) => ending.has(a.id))
+    const left = policies.filter((p) => !toCancel.includes(p) && !waiting.includes(p))
+    return [
+      {
+        title: 'Vessel',
+        lines: [
+          name.trim() === vesselName
+            ? `The name stays ${vesselName}`
+            : `${vesselName} becomes ${name.trim()}`,
+          ...(filled.length ? [] : [waiting.length ? 'Active while a policy waits' : 'Inactive'])
+        ]
+      },
+      { title: 'Leave', lines: leaving.map((a) => `${a.entityName} (${a.role})`) },
+      { title: 'Come', lines: filled.map((r) => `${r.text.trim()} (${r.role.trim()})`) },
+      {
+        title: `Cancelled from ${formatDate(date)} ${time}`,
+        lines: toCancel.map((p) => {
+          const back = resultOf(p)?.returnPremium
+          return `${labelOf(p)}: ${
+            choices[keyOf(p)]?.action === 'plain'
+              ? 'without calculation'
+              : back
+                ? `return premium ${p.currency || 'USD'} ${money(back)}`
+                : 'no return premium'
+          }`
+        })
+      },
+      {
+        title: 'Stay active, waiting for their broker or client',
+        lines: waiting.map((p) => `${labelOf(p)}${p.brokerName ? ` (${p.brokerName})` : ''}`)
+      },
+      { title: 'Not touched', lines: left.map(labelOf) }
+    ].filter((g) => g.lines.length > 0)
+  }
+
   const submit = async (): Promise<void> => {
     if (!date || !time || !name.trim() || nothing || (mustAsk && !askedBy)) return
-    if (noCommission.length > 0) {
-      onError(
-        `Enter the broker's commission for ${noCommission.map((p) => p.policyNumber || p.typeName).join(', ')}`
-      )
-      return
-    }
-    if (blocked.length > 0) {
-      onError(
-        `No return premium for ${blocked.map((p) => p.policyNumber || p.typeName).join(', ')}: check its premium and dates, or cancel it without DA/CA`
-      )
-      return
-    }
+    if (problem()) return onError(problem())
     setSaving(true)
     try {
       // A new owner is usually a new company: created as in Add Assured, with its sanctions check
@@ -330,20 +365,43 @@ export default function VesselSoldModal({
       closeOnOverlay={false}
       footer={
         <>
-          <button className="btn-secondary" onClick={onClose} disabled={saving}>
-            Cancel
+          <button
+            className="btn-secondary"
+            onClick={checking ? () => setChecking(false) : onClose}
+            disabled={saving}
+          >
+            {checking ? 'Back' : 'Cancel'}
           </button>
           <button
             className="btn-primary"
-            onClick={submit}
+            onClick={() => {
+              if (checking) return void submit()
+              if (problem()) return onError(problem())
+              setChecking(true)
+            }}
             disabled={saving || !date || !time || !name.trim() || nothing || (mustAsk && !askedBy)}
           >
-            Record sale
+            {checking ? 'Record sale' : 'Check and record'}
           </button>
         </>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {checking && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '0.88rem' }}>
+          {summary().map((g) => (
+            <div key={g.title}>
+              <b>{g.title}</b>
+              {g.lines.map((l, i) => (
+                <div key={i}>{l}</div>
+              ))}
+            </div>
+          ))}
+          <p className="muted" style={{ margin: 0 }}>
+            It can be undone from the Actions menu of the vessel.
+          </p>
+        </div>
+      )}
+      <div style={{ display: checking ? 'none' : 'flex', flexDirection: 'column', gap: '16px' }}>
         <div className="form-grid cols-3">
           <Field label="Date of sale" required>
             <DateInput value={date} onChange={(e) => setDate(e.target.value)} />

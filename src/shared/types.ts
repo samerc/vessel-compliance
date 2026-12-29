@@ -272,7 +272,7 @@ export interface ReinsurerNotice {
   policyId: string
   policyNumber: string | null
   policyDocumentId: string | null
-  kind: 'cancelled' | 'endorsement'
+  kind: 'cancelled' | 'endorsement' | 'reinstated'
   /** Number of the endorsement */
   ref: string
   /** Its subject, or the reason of the cancellation */
@@ -2710,8 +2710,6 @@ export interface PolicyStatusChange {
   id: string
   from: string
   to: string
-  /** Undoing a cancellation: the line it added to the notes */
-  removeNote?: string
 }
 
 /** One line of Home's to-do list */
@@ -3365,6 +3363,8 @@ export interface PolicyCancelOptions {
   reason?: string
   /** Kept on the policy, not printed */
   note?: string
+  /** Records of the vessel's other policies that wait for their own broker or client */
+  waiting?: string[]
   /** only used to name the policy in the activity log */
   policyNumber?: string
 }
