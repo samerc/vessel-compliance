@@ -818,10 +818,7 @@ export default function QuotationEditor({
 
   const isDraft = q.status === 'draft'
 
-  const validateBeforeExport = async (
-    quotation: Quotation,
-    trigger: 'quotation' | 'approval' = 'quotation'
-  ): Promise<string[]> => {
+  const validateBeforeExport = async (quotation: Quotation): Promise<string[]> => {
     const warnings: string[] = []
     const typeCode = quotation.quotationTypeCode
 
@@ -975,7 +972,7 @@ export default function QuotationEditor({
       warnings.push('UPCC is ticked but has no wording (Premium tab)')
 
     warnings.push(...(await quotationMissing(quotation).catch(() => [])))
-    warnings.push(...(await sanctionsWarnings(quotation.id, trigger)))
+    warnings.push(...(await sanctionsWarnings(quotation.id)))
 
     return warnings
   }
@@ -983,15 +980,12 @@ export default function QuotationEditor({
   /**
    * Sanctions screening of the quotation's vessels, assureds (typed ones by name) and customer.
    * Runs with the warning dots (on opening and on every section change): parties checked clear
-   * in the last 30 days are not searched again, a new party is. Approving records the check.
+   * in the last 30 days are not searched again, a new party is. The main process records the check of an approval.
    */
-  const sanctionsWarnings = async (
-    quotationId: string,
-    trigger: 'quotation' | 'approval'
-  ): Promise<string[]> => {
+  const sanctionsWarnings = async (quotationId: string): Promise<string[]> => {
     try {
       const s = await window.api.screeningCreate({
-        trigger,
+        trigger: 'quotation',
         contextType: 'quotation',
         contextId: quotationId
       })
@@ -1117,10 +1111,7 @@ export default function QuotationEditor({
         /* the export goes on; the subjectivities can still be added in the tab */
       }
     }
-    const warnings = await validateBeforeExport(
-      quotation,
-      action === 'approve' ? 'approval' : 'quotation'
-    )
+    const warnings = await validateBeforeExport(quotation)
     if (warnings.length > 0) {
       setExportWarnings({ warnings, format, action })
       return false

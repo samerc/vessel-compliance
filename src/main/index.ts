@@ -9692,6 +9692,24 @@ app.whenReady().then(() => {
     }
   )
 
+  // The sanctions check kept with an approval. Only a real approval is recorded as one (user
+  // 2026-12-29: Export then Cancel left an "Approval" in the list). Never blocks the approval
+  const recordApprovalScreening = async (quotationId: string, username: string): Promise<void> => {
+    try {
+      const r = await db.getQuotationScreeningParties(quotationId)
+      await screenParties({
+        input: r.parties,
+        trigger: 'approval',
+        contextType: 'quotation',
+        contextId: quotationId,
+        contextLabel: r.label,
+        user: username
+      })
+    } catch (e) {
+      console.error('[screening] approval:', e)
+    }
+  }
+
   const moveQuotationLocked = async (
     user: ReturnType<typeof requireSession>,
     quotationId: string,
@@ -9784,6 +9802,7 @@ app.whenReady().then(() => {
     }
     // A revision that took over the policies of its quotation is converted once approved
     if (toApproved) await db.markQuotationConvertedIfCovered(quotationId)
+    if (toApproved) void recordApprovalScreening(quotationId, user.username)
 
     db.logActivity({
       userId: user.id,
