@@ -172,7 +172,7 @@ export default function IssueEndorsement({
     loadEndorsementContext(
       vesselId,
       [start.policyId || '', ...(start.policyIds || [])].filter(Boolean),
-      start.cancel && start.date
+      start.cancel && (start.before?.day || start.date)
     )
       .then((c) => {
         if (!live) return

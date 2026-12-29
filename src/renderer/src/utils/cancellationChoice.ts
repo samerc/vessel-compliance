@@ -21,7 +21,8 @@ export interface CancelReturn {
 
 /** What the user chose for one policy being cancelled (Vessel sold, Cancel policy on a vessel) */
 /** 'plain' = cancelled without working out a return premium */
-export type SaleAction = 'advice' | 'quiet' | 'plain' | 'leave'
+/** 'wait' = stays active until its own broker or client cancels */
+export type SaleAction = 'advice' | 'quiet' | 'plain' | 'wait' | 'leave'
 export const NOT_CALCULATED = ' Return premium not calculated.'
 export interface DiscountField {
   type: GivenDiscount['type']

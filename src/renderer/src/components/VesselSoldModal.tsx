@@ -51,6 +51,12 @@ const newRow = (role: string): NewOwnerRow => ({
 })
 
 const keyOf = (p: SalePolicy): string => p.vesselPolicyId || p.policyDocId || ''
+const ALL = '*'
+const clientName = (p: SalePolicy): string => p.brokerName || ''
+const cancelAction = (p: SalePolicy): SaleAction => (p.policyDocId ? 'advice' : 'quiet')
+/** A policy that had already ended (still marked active) is left as it is by default */
+const hadEnded = (p: SalePolicy): boolean =>
+  !!p.expiryDate && atTime(p.expiryDate, p.expiryTime) <= atTime(todayIso(), '12:00')
 
 /**
  * A sale in one step: date and time, new name, who ends, who comes on, and the vessel's active
@@ -83,6 +89,8 @@ export default function VesselSoldModal({
   const [rows, setRows] = useState<NewOwnerRow[]>([newRow('Registered Owners'), newRow('Managers')])
   const [write, setWrite] = useState(true)
   const [saving, setSaving] = useState(false)
+  /** The client who cancels ('' = not chosen yet): the policies of the others wait for theirs */
+  const [askedBy, setAskedBy] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -130,11 +138,8 @@ export default function VesselSoldModal({
             /* the policy's own values stay */
           }
         }
-        // A policy that had already ended (still marked active) is left as it is by default
-        const ended =
-          !!pol.expiryDate && atTime(pol.expiryDate, pol.expiryTime) <= atTime(todayIso(), '12:00')
         next[keyOf(pol)] = {
-          action: ended ? 'leave' : pol.policyDocId ? 'advice' : 'quiet',
+          action: hadEnded(pol) ? 'leave' : cancelAction(pol),
           reclaim: false,
           refundNR: false,
           reclaimBasis: 'onRisk',
@@ -159,15 +164,37 @@ export default function VesselSoldModal({
 
   const resultOf = (p: SalePolicy): CancellationResult | null => {
     const c = choices[keyOf(p)]
-    if (!c || c.action === 'plain') return null
+    if (!c || c.action === 'plain' || c.action === 'wait') return null
     return returnFor(p, c, date, time)
+  }
+
+  const clients = [...new Set(policies.filter((p) => !hadEnded(p)).map(clientName))]
+  const mustAsk = clients.length > 1
+  const chooseClient = (client: string): void => {
+    setAskedBy(client)
+    if (client)
+      setChoices((all) => {
+        const next = { ...all }
+        for (const p of policies) {
+          const c = next[keyOf(p)]
+          if (!c || hadEnded(p)) continue
+          const cancels = client === ALL || client === `c:${clientName(p)}`
+          // One made in the app without a record on the vessel cannot wait: it is left
+          next[keyOf(p)] = {
+            ...c,
+            action: cancels ? cancelAction(p) : p.vesselPolicyId ? 'wait' : 'leave'
+          }
+        }
+        return next
+      })
   }
 
   const filled = rows.filter((r) => r.text.trim() && r.role.trim())
   const toCancel = policies.filter((p) => {
     const a = choices[keyOf(p)]?.action
-    return !!a && a !== 'leave'
+    return !!a && a !== 'leave' && a !== 'wait'
   })
+  const waiting = policies.filter((p) => choices[keyOf(p)]?.action === 'wait')
   // Those typed in Word have their cancellation endorsement written next
   const typed = toCancel.filter(
     (p) => !p.policyDocId && p.vesselPolicyId && hasRealPolicyNumber(p.policyNumber || '')
@@ -187,10 +214,14 @@ export default function VesselSoldModal({
       !(parseFloat(choices[keyOf(p)]?.commission || '') > 0)
   )
   const nothing =
-    ending.size === 0 && filled.length === 0 && name.trim() === vesselName && toCancel.length === 0
+    ending.size === 0 &&
+    filled.length === 0 &&
+    name.trim() === vesselName &&
+    toCancel.length === 0 &&
+    waiting.length === 0
 
   const submit = async (): Promise<void> => {
-    if (!date || !time || !name.trim() || nothing) return
+    if (!date || !time || !name.trim() || nothing || (mustAsk && !askedBy)) return
     if (noCommission.length > 0) {
       onError(
         `Enter the broker's commission for ${noCommission.map((p) => p.policyNumber || p.typeName).join(', ')}`
@@ -261,7 +292,9 @@ export default function VesselSoldModal({
         newAssureds,
         policyIds: [],
         cancellations,
-        deactivateVessel: newAssureds.length === 0
+        waiting: waiting.map((p) => String(p.vesselPolicyId)),
+        // A vessel with a policy still running stays active
+        deactivateVessel: newAssureds.length === 0 && waiting.length === 0
       })
       onDone(
         write && typed.length
@@ -303,7 +336,7 @@ export default function VesselSoldModal({
           <button
             className="btn-primary"
             onClick={submit}
-            disabled={saving || !date || !time || !name.trim() || nothing}
+            disabled={saving || !date || !time || !name.trim() || nothing || (mustAsk && !askedBy)}
           >
             Record sale
           </button>
@@ -416,7 +449,9 @@ export default function VesselSoldModal({
           </button>
           {filled.length === 0 && (
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '6px' }}>
-              No new assured: the vessel will be set to inactive.
+              {waiting.length
+                ? 'No new assured: the vessel becomes inactive when its last policy is cancelled.'
+                : 'No new assured: the vessel will be set to inactive.'}
             </div>
           )}
         </div>
@@ -430,7 +465,31 @@ export default function VesselSoldModal({
               Cancelled from {formatDate(date)} {time}. The return premium is pro-rata over the
               policy&apos;s own period, to the hour: the time of sale counts.
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {mustAsk && (
+              <Field
+                label="Who cancels?"
+                required
+                hint="The policies of the others stay active until they cancel too, from the day they give"
+              >
+                <select value={askedBy} onChange={(e) => chooseClient(e.target.value)}>
+                  <option value="">Choose...</option>
+                  {clients.map((c) => (
+                    <option key={c} value={`c:${c}`}>
+                      {c || 'The client of the policy without a name'}
+                    </option>
+                  ))}
+                  <option value={ALL}>All of them</option>
+                </select>
+              </Field>
+            )}
+            <div
+              style={{
+                display: mustAsk && !askedBy ? 'none' : 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                marginTop: mustAsk ? '10px' : 0
+              }}
+            >
               {policies.map((p) => (
                 <SalePolicyCard
                   key={keyOf(p)}
@@ -442,7 +501,7 @@ export default function VesselSoldModal({
                 />
               ))}
             </div>
-            {typed.length > 0 && (
+            {typed.length > 0 && !(mustAsk && !askedBy) && (
               <label className="end-check" style={{ marginTop: '10px' }}>
                 <input
                   type="checkbox"
@@ -509,6 +568,7 @@ function SalePolicyCard({
             {' · '}
             {p.premium ? `annual premium ${cur} ${money(Number(p.premium))}` : 'no premium'}
             {p.policyDocId ? '' : ' · entered on the vessel'}
+            {p.brokerName && ` · ${p.brokerName}`}
           </div>
           {ended && (
             <div style={{ fontSize: '0.8rem', color: 'var(--warning, var(--text-secondary))' }}>
@@ -525,12 +585,17 @@ function SalePolicyCard({
           {p.policyDocId && <option value="advice">Cancel and issue DA/CA</option>}
           <option value="quiet">{p.policyDocId ? 'Cancel without DA/CA' : 'Cancel'}</option>
           <option value="plain">Cancel without calculation</option>
+          {p.vesselPolicyId && <option value="wait">Wait for its broker or client</option>}
           <option value="leave">Leave as is</option>
         </select>
       </div>
       {c && c.action !== 'leave' && (
         <div style={{ marginTop: '8px', fontSize: '0.84rem' }}>
-          {c.action === 'plain' ? (
+          {c.action === 'wait' ? (
+            <span className="muted">
+              Stays active, with a reminder, until {p.brokerName || 'its broker or client'} cancels.
+            </span>
+          ) : c.action === 'plain' ? (
             <span className="muted">
               No return premium: the policy&apos;s notes say it was not calculated.
             </span>

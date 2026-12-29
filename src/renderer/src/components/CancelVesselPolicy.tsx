@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SalePolicy } from '../../../shared/types'
+import type { SalePolicy, VesselDynamicPolicy, VesselNameHistory } from '../../../shared/types'
 import { DateInput, Field, Modal, Spinner } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
-import { ok } from '../utils/ipc'
+import { asArray, ok } from '../utils/ipc'
 import { usePolicyStatus } from '../utils/usePolicyStatus'
-import { todayIso } from '../utils/policyAssureds'
+import { othersRunning } from '../utils/doubleCover'
+import { beforeCancelled, todayIso } from '../utils/policyAssureds'
 import { parseGivenText } from '../utils/cancellationCalc'
 import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import {
@@ -21,6 +22,7 @@ import {
 } from '../utils/cancellationChoice'
 import CancelReason from './CancelReason'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
+import OtherPolicies from './OtherPolicies'
 import ReturnPremium from './ReturnPremium'
 
 /**
@@ -62,6 +64,8 @@ export default function CancelVesselPolicy({
   const [write, setWrite] = useState(true)
   const [endorse, setEndorse] = useState<EndorsementStart | null>(null)
   const [saving, setSaving] = useState(false)
+  const [records, setRecords] = useState<VesselDynamicPolicy[]>([])
+  const [noReminder, setNoReminder] = useState<string[]>([])
 
   useEffect(() => {
     let alive = true
@@ -71,6 +75,11 @@ export default function CancelVesselPolicy({
       .then((p) => {
         if (!alive) return
         setPolicy(p)
+        // The vessel was sold and its client cancels only now: often from that day, not always
+        if (p.waitingSince) {
+          setDate(p.waitingSince)
+          setReason(p.waitingReason || '')
+        }
         setChoice({
           action: 'quiet',
           reclaim: false,
@@ -90,6 +99,10 @@ export default function CancelVesselPolicy({
         showError((e instanceof Error && e.message) || 'Could not read the policy')
         onClose()
       })
+    window.api
+      .getVesselDynamicPolicies(vesselId)
+      .then((l) => alive && setRecords(asArray<VesselDynamicPolicy>(l)))
+      .catch(() => {})
     return () => {
       alive = false
     }
@@ -112,6 +125,12 @@ export default function CancelVesselPolicy({
   // The endorsement refers to the number of the policy
   const numbered = hasRealPolicyNumber(policy?.policyNumber || '')
 
+  // One that waited itself: the others were settled when the vessel was sold
+  const others =
+    policy && !policy.waitingSince
+      ? othersRunning(records, (p) => p.id === policyId, reason, date)
+      : []
+
   const submit = async (): Promise<void> => {
     if (!policy || !choice || !date) return
     setSaving(true)
@@ -126,12 +145,33 @@ export default function CancelVesselPolicy({
         reason: why,
         note: line
       })
-      cancelled(policyId, was, line)
+      const remind = others.map((p) => p.id).filter((id) => !noReminder.includes(id))
+      if (remind.length)
+        await window.api
+          .setPoliciesWaiting(remind, { since: date, reason: why })
+          .catch(() => showError('The reminder of the other policies was not saved'))
+      cancelled(
+        policyId,
+        was,
+        line,
+        remind.length ? () => window.api.setPoliciesWaiting(remind, null) : undefined
+      )
       if (!write || !numbered) return onDone()
+      const before = policy.waitingSince
+        ? beforeCancelled(
+            date,
+            policy.waitingSince,
+            asArray<VesselNameHistory>(
+              await window.api.getVesselNameHistory(vesselId).catch(() => [])
+            ),
+            vesselName
+          )
+        : undefined
       writing.current = true
       setEndorse({
         policyId,
         date,
+        before,
         cancel: {
           reason: why,
           time,
@@ -192,6 +232,12 @@ export default function CancelVesselPolicy({
               {policy.premium ? `premium ${cur} ${money(Number(policy.premium))}` : 'no premium'}
             </div>
           </div>
+          {policy.waitingSince && (
+            <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+              {policy.waitingReason || 'Vessel changed'} {formatDate(policy.waitingSince)}. Change
+              the date if {policy.brokerName || 'the client'} cancels from another day.
+            </p>
+          )}
           <div className="form-grid cols-2">
             <Field label="Cancelled from" required>
               <DateInput value={date} onChange={(e) => setDate(e.target.value)} />
@@ -249,6 +295,7 @@ export default function CancelVesselPolicy({
               )}
             </div>
           </div>
+          <OtherPolicies policies={others} off={noReminder} onChange={setNoReminder} />
           {numbered ? (
             <label className="end-check" style={{ fontSize: '0.84rem' }}>
               <input type="checkbox" checked={write} onChange={(e) => setWrite(e.target.checked)} />

@@ -61,6 +61,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Policies of one vessel with different brokers: when the vessel is sold, choose who cancels. The other policies stay active, with a reminder on the vessel and on Home, until their own broker or client cancels, from the same date or another.'
+      },
+      {
+        tag: 'New',
         text: 'Tell the reinsurer: when a war policy is cancelled or endorsed, a reminder stays on the vessel and on Home until you mark the reinsurer as told.'
       },
       {

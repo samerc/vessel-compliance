@@ -54,6 +54,7 @@ import {
   SurveyImportFile,
   SurveyImportResult,
   PolicyStatusChange,
+  PolicyWaiting,
   SalePolicy,
   ReinsurerNotice,
   LossRecordLookup,
@@ -1442,6 +1443,8 @@ export interface Api {
   /** Reasons typed for earlier cancellations */
   getCancelReasons: () => Promise<string[]>
   /** What the reinsurer still has to be told of the vessel's war policies */
+  /** null = no longer waiting: they stay in force */
+  setPoliciesWaiting: (ids: string[], waiting: PolicyWaiting | null, note?: string) => Promise<void>
   reinsurerNotices: (vesselId: string) => Promise<ReinsurerNotice[]>
   reinsurerNoticeTold: (id: string, on: string | null) => Promise<void>
   cancelVesselPolicy: (

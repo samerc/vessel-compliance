@@ -213,8 +213,16 @@ export interface VesselSale {
   time?: string
   /** Policies cancelled by the sale */
   cancellations?: SaleCancellation[]
+  /** Records that stay active until their own broker or client cancels */
+  waiting?: string[]
   /** Set the vessel inactive (no new assured); otherwise it stays active */
   deactivateVessel?: boolean
+}
+
+export interface PolicyWaiting {
+  /** yyyy-mm-dd */
+  since: string
+  reason: string
 }
 
 /** An active policy of a vessel, as Vessel sold needs it to work out the cancellation */
@@ -246,6 +254,8 @@ export interface SalePolicy {
   /** Placed through a broker: the commission is needed to work out the credit advice */
   viaBroker: boolean
   brokerName: string | null
+  waitingSince?: string | null
+  waitingReason?: string | null
   /** The commission rates set for this cover, offered as quick picks */
   commissionRates: number[]
   /** A policy made in the app: its non-refundable rule (instalments say which are marked) */
@@ -1948,6 +1958,10 @@ export interface VesselDynamicPolicy {
   /** yyyy-mm-dd and why, since 2026-12-29 */
   cancelledOn?: string | null
   cancelReason?: string | null
+  /** Left active after the vessel was sold: the day of it and why, until its own broker or client
+   *  cancels. Stays on it once cancelled */
+  waitingSince?: string | null
+  waitingReason?: string | null
   currency: string
   brokerEntityId?: string
   brokerName?: string

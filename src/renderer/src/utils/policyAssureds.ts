@@ -31,3 +31,19 @@ export function vesselNameAt(
     .sort((a, b) => String(a.changedAt).localeCompare(String(b.changedAt)))
   return later[0]?.previousName || currentName
 }
+
+/** The day whose name and companies a cancellation endorsement shows are those before: the
+ *  cancellation, or the sale when its broker cancelled later */
+const changedDay = (cancelledOn: string, waitingSince?: string | null): string =>
+  waitingSince && waitingSince < cancelledOn ? waitingSince : cancelledOn
+
+/** What the endorsement of a cancelled policy says the vessel was */
+export const beforeCancelled = (
+  cancelledOn: string,
+  waitingSince: string | null | undefined,
+  history: { previousName: string; changedAt: string }[],
+  currentName: string
+): { name: string; day: string } => {
+  const day = changedDay(cancelledOn, waitingSince)
+  return { name: vesselNameAt(dayBefore(day), history, currentName), day }
+}

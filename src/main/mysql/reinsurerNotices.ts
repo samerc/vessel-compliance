@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise'
 import type { HomeTodoItem, ReinsurerNotice } from '../../shared/types'
+import { followWaiting } from './waitingPolicies'
 
 // What the reinsurer of a war policy still has to be told (user 2026-12-29): it was cancelled, or
 // an endorsement changed it. Written when it happens, never for what is older, and for every war
@@ -21,6 +22,7 @@ export async function syncCancellation(db: Db, recordId: string): Promise<void> 
   )
   if (!p) return
   const off = p.status === 'cancelled'
+  await followWaiting(db, recordId, off)
   await db.query(
     'UPDATE policy_blue_cards SET status = ? WHERE vessel_policy_id = ? AND policy_doc_id IS NULL AND status = ?',
     off ? ['cancelled', recordId, 'active'] : ['active', recordId, 'cancelled']

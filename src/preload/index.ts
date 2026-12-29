@@ -1013,6 +1013,8 @@ const api: Api = {
     ipcRenderer.invoke('vessels:updateDynamicPolicy', id, updates),
   getVesselPolicyForCancel: (id: string) => ipcRenderer.invoke('vessels:getPolicyForCancel', id),
   getCancelReasons: () => ipcRenderer.invoke('policies:getCancelReasons'),
+  setPoliciesWaiting: (ids: string[], waiting: unknown, note?: string) =>
+    ipcRenderer.invoke('vessels:setPoliciesWaiting', ids, waiting, note),
   reinsurerNotices: (vesselId: string) => ipcRenderer.invoke('reinsurerNotice:list', vesselId),
   reinsurerNoticeTold: (id: string, on: string | null) =>
     ipcRenderer.invoke('reinsurerNotice:setTold', id, on),

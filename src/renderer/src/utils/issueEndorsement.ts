@@ -85,6 +85,8 @@ export interface EndorsementContext {
 /** The vessel's own values before the change that is being endorsed */
 export interface BeforeChange {
   name?: string
+  /** The day it changed, when the policy was cancelled later */
+  day?: string
   fields?: Partial<Record<EndorsedField, string>>
   /** Companies the vessel and its policies have changed already */
   ends?: EndorsedCompany[]

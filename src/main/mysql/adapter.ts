@@ -282,6 +282,7 @@ import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
 import { dropEndorsementNotice, noticeEndorsement, syncCancellation } from './reinsurerNotices'
+import { markWaiting } from './waitingPolicies'
 import { SOLD_REASON } from '../../shared/cancellation'
 import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
 import { purgeUnusedCover, remapCovers, remapSectionOrder } from './policyCover'
@@ -2129,6 +2130,17 @@ export class MySQLAdapter {
           if (!canCols.some((c) => c.Field === col))
             await this.pool.query(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`)
       }
+
+      // Migration: a policy left active after the vessel was sold (mysql/waitingPolicies.ts)
+      const [waitCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM vessel_dynamic_policies LIKE 'waiting%'"
+      )
+      for (const [col, def] of [
+        ['waiting_since', 'DATE NULL'],
+        ['waiting_reason', 'VARCHAR(255) NULL']
+      ])
+        if (!waitCols.some((c) => c.Field === col))
+          await this.pool.query(`ALTER TABLE vessel_dynamic_policies ADD COLUMN ${col} ${def}`)
 
       // Migration: what became of a quotation. The link holds a quotation id: same collation as
       // that column, whatever the tables were created with
@@ -9970,8 +9982,10 @@ export class MySQLAdapter {
     const [vdp] = (await this.pool.query(
       `SELECT vdp.id, vdp.policy_type_id AS typeId, pt.code AS typeCode, pt.name AS typeName,
               vdp.policy_number AS policyNumber, vdp.currency, vdp.policy_document_id AS docId,
-              vdp.customer_type AS customerType, COALESCE(b.name, c.name) AS brokerName,
-              vdp.premium_before_discount AS beforeDiscount, vdp.signed_info AS info
+              vdp.customer_type AS customerType, COALESCE(c.name, b.name) AS brokerName,
+              vdp.premium_before_discount AS beforeDiscount, vdp.signed_info AS info,
+              DATE_FORMAT(vdp.waiting_since, '%Y-%m-%d') AS waitingSince,
+              vdp.waiting_reason AS waitingReason
          FROM vessel_dynamic_policies vdp LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
          LEFT JOIN entities b ON b.id = vdp.broker_entity_id
          LEFT JOIN entities c ON c.id = vdp.customer_entity_id
@@ -10067,6 +10081,8 @@ export class MySQLAdapter {
         nonRefundablePercent: doc ? num(doc.nonRefundablePercent) : null,
         viaBroker: (doc?.customerType || r.customerType) === 'broker',
         brokerName: r.brokerName || doc?.brokerName || null,
+        waitingSince: r.waitingSince,
+        waitingReason: r.waitingReason,
         commissionRates: ratesOf(r.typeId || doc?.typeId)
       })
     }
@@ -10310,6 +10326,7 @@ export class MySQLAdapter {
     for (const id of sale.endAssuredIds)
       await this.assertAssuredCanEnd(id, sale.date, sale.policyIds)
     for (const c of sale.cancellations || []) await this.cancelPolicyForSale(c, userId || '')
+    await markWaiting(this.pool, sale.waiting || [], { since: sale.date, reason: SOLD_REASON })
     for (const id of sale.endAssuredIds)
       await this.removeVesselAssuredWithHistory(
         id,
@@ -21706,6 +21723,8 @@ export class MySQLAdapter {
                     vdp.status, vdp.currency, vdp.broker_entity_id as brokerEntityId,
                     DATE_FORMAT(vdp.cancelled_on, '%Y-%m-%d') as cancelledOn,
                     vdp.cancel_reason as cancelReason,
+                    DATE_FORMAT(vdp.waiting_since, '%Y-%m-%d') as waitingSince,
+                    vdp.waiting_reason as waitingReason,
                     e.name as brokerName,
                     vdp.customer_entity_id as customerEntityId, vdp.customer_type as customerType,
                     ce.name as customerName,

@@ -72,6 +72,7 @@ import {
 } from '../utils/cancellationCalc'
 import type {
   Entity,
+  VesselDynamicPolicy,
   FlagState,
   FlagStatePort,
   PIClause,
@@ -104,6 +105,7 @@ import {
   type PremiumBreakdown
 } from '../../../shared/premium'
 import { ok, asArray } from '../utils/ipc'
+import { othersRunning } from '../utils/doubleCover'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
@@ -114,6 +116,8 @@ import ChangeCover from './ChangeCover'
 import CancelReason from './CancelReason'
 import PolicyWarDeclaration from './PolicyWarDeclaration'
 import ReinsurerNotices from './ReinsurerNotices'
+import OtherPolicies from './OtherPolicies'
+import WaitingPolicies from './WaitingPolicies'
 import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
@@ -412,6 +416,9 @@ export default function PolicyDetail({
   const [cancelReason, setCancelReason] = useState('')
   const [cancelNote, setCancelNote] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  // The vessel's records: is this one waiting for its client, and which others are active
+  const [vesselRecords, setVesselRecords] = useState<VesselDynamicPolicy[]>([])
+  const [noReminder, setNoReminder] = useState<string[]>([])
   // Cancel on date: the NCB/UPCC given can be reclaimed (taken off the return premium). Filled
   // from the quotation when the dialog opens; off by default (only some cancellations)
   const [cancelReclaim, setCancelReclaim] = useState(false)
@@ -634,6 +641,36 @@ export default function PolicyDetail({
     },
     [showError]
   )
+
+  const recordsOf = policy?.vesselId
+  const loadRecords = useCallback(
+    (): Promise<void> =>
+      recordsOf
+        ? window.api
+            .getVesselDynamicPolicies(recordsOf)
+            .then((l) => setVesselRecords(asArray<VesselDynamicPolicy>(l)))
+            .catch(() => {})
+        : Promise.resolve(),
+    [recordsOf]
+  )
+  useEffect(() => {
+    void loadRecords()
+  }, [loadRecords, policy])
+  const ownRecord = vesselRecords.find((r) => !!policy && r.policyDocumentId === policy.id)
+  const openCancel = (): void => {
+    setCancelRefundNR(false)
+    setCancelReason('')
+    setCancelTime((policy?.inceptionTime || '12:00').slice(0, 5))
+    setCancelNote('')
+    setNoReminder([])
+    // The vessel was sold and its client cancels only now: often from that day, not always
+    if (ownRecord?.waitingSince) {
+      setCancelMode('date')
+      setCancelDate(ownRecord.waitingSince)
+      setCancelReason(ownRecord.waitingReason || '')
+    }
+    setShowCancelModal(true)
+  }
 
   // Reload after a change (save, sign, export...)
   const loadData = useCallback(async (): Promise<void> => {
@@ -2568,11 +2605,7 @@ export default function PolicyDetail({
                       <button
                         onClick={() => {
                           setShowActionsMenu(false)
-                          setCancelRefundNR(false)
-                          setCancelReason('')
-                          setCancelTime((policy.inceptionTime || '12:00').slice(0, 5))
-                          setCancelNote('')
-                          setShowCancelModal(true)
+                          openCancel()
                         }}
                         style={{ ...actionItemStyle, color: 'var(--danger)' }}
                         className="hover-effect"
@@ -4328,6 +4361,12 @@ export default function PolicyDetail({
               </div>
             </div>
           )}
+          <WaitingPolicies
+            records={vesselRecords}
+            policyDocId={policy.id}
+            onCancel={openCancel}
+            onChanged={() => void loadRecords()}
+          />
           {policy.quotationTypeCode === 'W' && (
             <>
               <ReinsurerNotices
@@ -6129,6 +6168,15 @@ export default function PolicyDetail({
                 : policy.inceptionDate?.slice(0, 10) || ''
               : cancelDate
 
+          const others = ownRecord?.waitingSince
+            ? []
+            : othersRunning(
+                vesselRecords,
+                (p) => p.policyDocumentId === policy.id,
+                cancelReason,
+                effectiveDate
+              )
+
           const confirmCancel = async (): Promise<void> => {
             if (cancelMode === 'none' && !cancelDate) {
               showError('Enter the date of the cancellation')
@@ -6163,6 +6211,11 @@ export default function PolicyDetail({
                     .join(' ') || undefined,
                 policyNumber: policy.policyNumber
               })
+              const remind = others.map((p) => p.id).filter((id) => !noReminder.includes(id))
+              if (remind.length)
+                await window.api
+                  .setPoliciesWaiting(remind, { since: effectiveDate, reason: cancelReason.trim() })
+                  .catch(() => showError('The reminder of the other policies was not saved'))
               showSuccess('Policy cancelled')
               setShowCancelModal(false)
               // Reload to reflect cancelled status
@@ -6215,6 +6268,12 @@ export default function PolicyDetail({
                   />
                 </Field>
               </div>
+
+              {others.length > 0 && (
+                <div style={{ marginBottom: '16px' }}>
+                  <OtherPolicies policies={others} off={noReminder} onChange={setNoReminder} />
+                </div>
+              )}
 
               {/* Mode selector */}
               <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>

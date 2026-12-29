@@ -7,15 +7,17 @@ const count = (n: number): string => `${n} ${n === 1 ? 'policy' : 'policies'}`
 export function usePolicyStatus(onChanged: () => void): {
   /** Resolves true when at least one changed */
   change: (changes: PolicyStatusChange[]) => Promise<boolean>
-  /** The message after a cancellation (its window wrote `note` in the notes) */
-  cancelled: (id: string, previousStatus: string, note: string) => void
+  /** The message after a cancellation (its window wrote `note` in the notes). `also` = what else
+   *  is taken back with it */
+  cancelled: (id: string, previousStatus: string, note: string, also?: () => Promise<void>) => void
 } {
   const { showError, showUndo } = useToast()
 
   const undoOf =
-    (back: PolicyStatusChange[]): (() => Promise<void>) =>
+    (back: PolicyStatusChange[], also?: () => Promise<void>): (() => Promise<void>) =>
     async () => {
       const ids = await window.api.changeVesselPolicyStatuses(back, true)
+      if (ids.length) await also?.()
       onChanged()
       if (ids.length < back.length)
         throw new Error(
@@ -45,10 +47,10 @@ export function usePolicyStatus(onChanged: () => void): {
         return false
       }
     },
-    cancelled: (id, previousStatus, note) =>
+    cancelled: (id, previousStatus, note, also) =>
       showUndo(
         'Policy cancelled',
-        undoOf([{ id, from: 'cancelled', to: previousStatus, removeNote: note }])
+        undoOf([{ id, from: 'cancelled', to: previousStatus, removeNote: note }], also)
       )
   }
 }

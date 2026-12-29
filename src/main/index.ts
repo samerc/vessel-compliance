@@ -48,6 +48,7 @@ import type {
   VesselNameChange,
   VesselSale,
   PolicyStatusChange,
+  PolicyWaiting,
   SurveyImportFile,
   VesselClassification,
   VesselCustomDocType,
@@ -145,6 +146,13 @@ import {
   openNotices,
   setNoticeTold
 } from './mysql/reinsurerNotices'
+import {
+  clearWaiting,
+  labelsOf,
+  markWaiting,
+  takeNoteOut,
+  waitingTodo
+} from './mysql/waitingPolicies'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -6856,6 +6864,31 @@ app.whenReady().then(() => {
       user.username
     ).catch(() => {})
   })
+  // Left active until their own broker or client cancels; null = they stay in force. `note` is
+  // added to their notes, or taken out again when they wait after all (Undo)
+  safeHandle(
+    'vessels:setPoliciesWaiting',
+    async (event, ids: string[], waiting: PolicyWaiting | null, note?: string) => {
+      const user = await requirePermission(event, 'policies:manage')
+      const list = (Array.isArray(ids) ? ids : []).map(String)
+      if (waiting && !/^\d{4}-\d\d-\d\d$/.test(waiting.since || ''))
+        throw new Error('Enter the date')
+      if (waiting) {
+        await markWaiting(db.pool!, list, { ...waiting, reason: String(waiting.reason || '') })
+        if (note) await takeNoteOut(db.pool!, list, note)
+      } else await clearWaiting(db.pool!, list, note)
+      for (const p of await labelsOf(db.pool!, list))
+        db.addVesselAuditEntry(
+          p.vesselId,
+          'Policy',
+          null,
+          waiting
+            ? `${p.label}: stays active until its broker or client cancels (${waiting.reason})`
+            : `${p.label}: ${note || 'no longer waiting for its broker or client'}`,
+          user.username
+        ).catch(() => {})
+    }
+  )
   safeHandle('vessels:getPolicyForCancel', async (event, id: string) => {
     await requirePermission(event, 'policies:manage')
     const [policy] = await db.getVesselSalePolicies('', id)
@@ -7995,6 +8028,7 @@ app.whenReady().then(() => {
       }),
       part('signed policies', 'policies:manage', async () => add(await unsignedTodo(pool))),
       part('reinsurer', 'policies:manage', async () => add(await noticesTodo(pool))),
+      part('waiting policies', 'policies:manage', async () => add(await waitingTodo(pool))),
       part('surveys', 'surveys:view', async () => {
         add(await surveysTodo(pool))
         out.lateWarranties = await lateWarranties(pool)

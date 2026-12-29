@@ -72,7 +72,7 @@ const documentsText = (i: VesselDocIssues | undefined): string => {
 function whenText(item: HomeTodoItem, today: Date): string {
   const days = Math.round((dayOf(item.date).getTime() - today.getTime()) / DAY)
   if (item.approval) return days === 0 ? 'Today' : days === -1 ? 'Yesterday' : `${-days} days ago`
-  if (item.sent) return `${-days} days ago`
+  if (item.sent && days < 0) return days === -1 ? 'Yesterday' : `${-days} days ago`
   if (days === 0) return 'Today'
   if (days === 1) return 'Tomorrow'
   if (days < 0) return `${-days} day${days === -1 ? '' : 's'} late`
@@ -312,8 +312,14 @@ export default function HomePage({
       waiting: items
         .filter(waits)
         .filter((i) => !i.sent || !i.quotations?.some((q) => onRenewal.has(q.group)))
-        // Renewals by their end date, then the quotations longest without an answer
-        .sort((a, b) => Number(!!a.sent) - Number(!!b.sent) || soonest(a, b))
+        // Policies waiting for their broker, renewals by their end date, then the quotations
+        // longest without an answer
+        .sort(
+          (a, b) =>
+            Number(b.kind === 'policy') - Number(a.kind === 'policy') ||
+            Number(!!a.sent) - Number(!!b.sent) ||
+            soonest(a, b)
+        )
     }
   }, [todo, issues, names, today])
 
@@ -327,7 +333,11 @@ export default function HomePage({
 
   const mine = groups.waiting.filter((i) => i.mine)
   const show = scope || (mine.length ? 'mine' : 'all')
-  const waiting = show === 'mine' ? mine : groups.waiting
+  // A policy waiting for its broker is nobody's own: always shown
+  const waiting =
+    show === 'mine'
+      ? groups.waiting.filter((i) => i.mine || i.key.startsWith('waiting:'))
+      : groups.waiting
 
   const recordOf = (item: HomeTodoItem): TrailItem | null => {
     const list = item.quotations || []

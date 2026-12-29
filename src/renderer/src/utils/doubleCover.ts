@@ -1,5 +1,6 @@
 import type { VesselDynamicPolicy } from '../../../shared/types'
 import { overlapping, type CoverPeriod, type CoverRow } from '../../../shared/policyOverlap'
+import { isVesselReason } from '../../../shared/waitingPolicies'
 import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import { confirmDialog } from '../components/DialogHost'
 import { formatDate } from './dateUtils'
@@ -77,3 +78,18 @@ export async function confirmDoubleCover(
     })
   )
 }
+
+/** The other active policies of a vessel still running on the day one is cancelled because of the
+ *  vessel, not reminded of yet */
+export const othersRunning = (
+  records: VesselDynamicPolicy[],
+  isOwn: (p: VesselDynamicPolicy) => boolean,
+  reason: string,
+  day: string
+): VesselDynamicPolicy[] =>
+  isVesselReason(reason)
+    ? records.filter((p) => {
+        const end = recordDate(p, 'end')
+        return p.status === 'active' && !isOwn(p) && !p.waitingSince && (!end || end > day)
+      })
+    : []

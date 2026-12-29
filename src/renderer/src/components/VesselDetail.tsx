@@ -100,10 +100,11 @@ import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import CancelVesselPolicy from './CancelVesselPolicy'
 import ReinsurerNotices from './ReinsurerNotices'
+import WaitingPolicies from './WaitingPolicies'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { confirmDoubleCover } from '../utils/doubleCover'
 import { recordDate } from '../utils/scanPolicyForm'
-import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
+import { beforeCancelled, invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
 import VesselSidePanel from './VesselSidePanel'
@@ -826,6 +827,16 @@ export default function VesselDetail({
       /* ignore */
     }
   }, [vessel.id])
+
+  /** Name and active / inactive follow a sale, and the cancellation of its last policy */
+  const refreshVessel = useCallback(async (): Promise<void> => {
+    const list = await window.api.getVessels([vessel.id]).catch(() => [])
+    const fresh = asArray<Vessel>(list).find((v) => v.id === vessel.id)
+    if (!fresh) return
+    setVessel((v) => ({ ...v, name: fresh.name, isActive: fresh.isActive }))
+    // A name being typed stays, unless the vessel was renamed
+    if (fresh.name !== vessel.name) setEditName(fresh.name)
+  }, [vessel.id, vessel.name])
 
   useEffect(() => {
     void loadData()
@@ -3799,17 +3810,10 @@ export default function VesselDetail({
                 if (next) setEndorse(next)
                 setAssuredKey((k) => k + 1)
                 loadDynamicPolicies()
-                void Promise.all([
-                  window.api.getVessels(),
-                  window.api.getVesselNameHistory(vessel.id)
-                ]).then(([all, h]) => {
-                  const fresh = asArray<Vessel>(all).find((v) => v.id === vessel.id)
-                  if (fresh) {
-                    setVessel((v) => ({ ...v, name: fresh.name }))
-                    setEditName(fresh.name)
-                  }
-                  setNameHistory(asArray<VesselNameHistory>(h))
-                })
+                void refreshVessel()
+                void window.api
+                  .getVesselNameHistory(vessel.id)
+                  .then((h) => setNameHistory(asArray<VesselNameHistory>(h)))
               }}
             />
           )}
@@ -3823,7 +3827,10 @@ export default function VesselDetail({
                 nameHistory={nameHistory}
                 dynamicPolicies={dynamicPolicies}
                 isLight={isLight}
-                onReload={loadDynamicPolicies}
+                onReload={() => {
+                  void loadDynamicPolicies()
+                  void refreshVessel()
+                }}
                 onEndorse={setEndorse}
                 onVesselChanged={() => void refreshParticulars()}
                 showSuccess={showSuccess}
@@ -4444,12 +4451,6 @@ const SignedScanEmail = lazy(() => import('./SignedScanEmail'))
 const WordPolicyCheck = lazy(() => import('./WordPolicyCheck'))
 
 type PolicyFormValue = string | number | boolean | null | undefined
-
-const dayBefore = (iso: string): string => {
-  const d = new Date(`${iso}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - 1)
-  return d.toISOString().slice(0, 10)
-}
 
 function DynamicPoliciesView({
   vesselId,
@@ -5164,6 +5165,11 @@ function DynamicPoliciesView({
   return (
     <div>
       <ReinsurerNotices vesselId={vesselId} version={dynamicPolicies} />
+      <WaitingPolicies
+        records={dynamicPolicies}
+        onCancel={(p) => setCancelPolicyId(p.id)}
+        onChanged={onReload}
+      />
       {/* Controls */}
       <div
         style={{
@@ -5642,13 +5648,12 @@ function DynamicPoliciesView({
                                 date: p.cancelledOn || undefined,
                                 // Renamed that day by its sale: the page shows the name before
                                 before: p.cancelledOn
-                                  ? {
-                                      name: vesselNameAt(
-                                        dayBefore(p.cancelledOn),
-                                        nameHistory,
-                                        vesselName
-                                      )
-                                    }
+                                  ? beforeCancelled(
+                                      p.cancelledOn,
+                                      p.waitingSince,
+                                      nameHistory,
+                                      vesselName
+                                    )
                                   : undefined,
                                 cancel: {
                                   reason: p.cancelReason || '',
