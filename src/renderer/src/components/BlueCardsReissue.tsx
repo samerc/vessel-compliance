@@ -16,6 +16,7 @@ import {
   type BlueCardVessel
 } from '../../../shared/blueCards'
 import { localTodayISO } from '../../../shared/renewal'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import {
   cardChanges,
@@ -25,12 +26,12 @@ import {
   hasLeft,
   hasRatified,
   needsAuthority,
-  newOwnersCleared,
   placeOfNewCard,
   type CardOwner
 } from '../utils/blueCards'
 import { formatDate } from '../utils/dateUtils'
 import { asArray, ok } from '../utils/ipc'
+import { useOwnerCheck } from './useOwnerCheck'
 import { Combobox, DateInput, Field, Modal, Spinner } from './ui'
 
 interface Row {
@@ -78,11 +79,14 @@ export default function BlueCardsReissue({
   onClose: () => void
 }): React.JSX.Element {
   const { showError, showSuccess } = useToast()
+  const { hasPermission } = useAuth()
   const [data, setData] = useState<Loaded | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [date, setDate] = useState(from || '')
   const [port, setPort] = useState('')
+  const [callSign, setCallSign] = useState('')
   const [saving, setSaving] = useState(false)
+  const check = useOwnerCheck(policyId)
 
   useEffect(() => {
     let live = true
@@ -115,7 +119,7 @@ export default function BlueCardsReissue({
       const flag = flags.find((f) => f.id === policy.flagStateId)
       const changes = asArray<PolicyEndorsement>(endorsements)
       const active = all.filter((c) => c.status === 'active')
-      const now = { name: policy.vesselName, flag: policy.flagStateName }
+      const now = { name: policy.vesselName, flag: policy.flagStateName, callSign: policy.callSign }
       const day = from || dateOfChange(active, now, changes)
       // Nothing changed on the vessel: the user ticks the ones to replace
       const changed = !!day || active.some((c) => cardChanges(c, now).length > 0)
@@ -148,6 +152,7 @@ export default function BlueCardsReissue({
           : defaultPort(ports)
       )
       setDate(day || localTodayISO())
+      setCallSign(policy.callSign || '')
     }
     load().catch((e) => {
       if (!live) return
@@ -168,7 +173,8 @@ export default function BlueCardsReissue({
   const setOwner = (row: Row, owner: CardOwner | null): void =>
     setRows((l) =>
       l.map((r) =>
-        r === row || (isMlc(row) && isMlc(r) && r.card.ownerName === row.card.ownerName)
+        r.card.id === row.card.id ||
+        (isMlc(row) && isMlc(r) && r.card.ownerName === row.card.ownerName)
           ? { ...r, owner }
           : r
       )
@@ -217,12 +223,16 @@ export default function BlueCardsReissue({
     setSaving(true)
     try {
       const strangers = ticked.flatMap(({ owner }) =>
-        owner && !data.owners.some((o) => o.id === owner.id) ? [owner.name] : []
+        owner && !data.owners.some((o) => o.id === owner.id) ? [owner] : []
       )
-      if (!(await newOwnersCleared(strangers))) {
+      if (!(await check.cleared(strangers))) {
         setSaving(false)
         return
       }
+      // The cards print the vessel's own
+      const sign = callSign.trim().toUpperCase()
+      if (sign && sign !== (data.policy.callSign || ''))
+        ok(await window.api.updateVessel(data.policy.vesselId, { callSign: sign }))
       const numbers = await window.api.policyIssueBlueCards(
         policyId,
         ticked.map(({ card, owner, flagId, inception }) => {
@@ -263,6 +273,17 @@ export default function BlueCardsReissue({
 
   const flagName = data?.policy.flagStateName || ''
   const flag = data?.flags.find((f) => f.id === data.policy.flagStateId)
+  // A new flag gives a new call sign, often some days later
+  const oldSign =
+    !!data &&
+    rows.some(({ card }) => {
+      const was = card.issuedVessel || before
+      return (
+        !!was?.flag &&
+        was.flag !== flagName &&
+        (was.callSign || '') === callSign.trim().toUpperCase()
+      )
+    })
 
   return (
     <Modal
@@ -320,7 +341,23 @@ export default function BlueCardsReissue({
                 />
               )}
             </Field>
+            <Field
+              label="Call sign"
+              hint={
+                oldSign
+                  ? 'Still the one of the old flag. Correct it if the new one is known.'
+                  : 'Kept on the vessel too'
+              }
+            >
+              <input
+                aria-label="Call sign"
+                value={callSign}
+                disabled={!hasPermission('vessels:edit')}
+                onChange={(e) => setCallSign(e.target.value.toUpperCase())}
+              />
+            </Field>
           </div>
+          {check.panel}
           {rows.map((row, i) => {
             const { card, on, owner, flagId } = row
             return (

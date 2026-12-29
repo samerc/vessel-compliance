@@ -43,6 +43,7 @@ import { formatDate } from '../utils/dateUtils'
 import type { DeclarationFields, BlueCardData } from '../services/PolicyExportService'
 import BlueCardPeriod from './BlueCardPeriod'
 import BlueCardsReissue from './BlueCardsReissue'
+import { useOwnerCheck } from './useOwnerCheck'
 import { blueCardRef, blueCardReplaces } from '../../../shared/blueCards'
 import { localTodayISO } from '../../../shared/renewal'
 import { hasRealPolicyNumber } from '../../../shared/signedScan'
@@ -52,7 +53,6 @@ import {
   defaultPort,
   hasRatified,
   needsAuthority,
-  newOwnersCleared,
   placeOfNewCard
 } from '../utils/blueCards'
 import { getReportSettings } from '../services/ReportSettingsService'
@@ -579,6 +579,7 @@ export default function PolicyDetail({
   })
   const [bcSaving, setBcSaving] = useState(false)
   const [bcRenewing, setBcRenewing] = useState(false)
+  const bcCheck = useOwnerCheck(policyId)
   const [bcForm, setBcForm] = useState<BlueCardFormData>({
     cardType: 'BBC',
     inceptionDate: '',
@@ -1348,7 +1349,11 @@ export default function PolicyDetail({
             blueCards
               .filter((c) => c.status === 'active')
               .flatMap((c) =>
-                cardChanges(c, { name: policy.vesselName, flag: policy.flagStateName })
+                cardChanges(c, {
+                  name: policy.vesselName,
+                  flag: policy.flagStateName,
+                  callSign: policy.callSign
+                })
               )
           )
         ]
@@ -1455,6 +1460,7 @@ export default function PolicyDetail({
     setBcEditId(null)
     setBcReissueSource(null)
     setBcAddingFlag(false)
+    bcCheck.reset()
     setBcModalOpen(true)
   }
 
@@ -1490,6 +1496,7 @@ export default function PolicyDetail({
     setBcEditId(null)
     setBcReissueSource(card)
     setBcAddingFlag(false)
+    bcCheck.reset()
     setBcModalOpen(true)
   }
 
@@ -1515,6 +1522,7 @@ export default function PolicyDetail({
     setBcEditId(card.id)
     setBcReissueSource(null)
     setBcAddingFlag(false)
+    bcCheck.reset()
     setBcModalOpen(true)
   }
 
@@ -1578,6 +1586,18 @@ export default function PolicyDetail({
     }
     setBcSaving(true)
     try {
+      // Companies neither the card nor the vessel had
+      const before = blueCards.find((c) => c.id === (bcEditId || bcReissueSource?.id))
+      const known = [
+        before?.ownerName,
+        ...(before?.additionalOwners || []).map((o) => o.name),
+        ...ownerOptions.map((o) => o.name)
+      ]
+      const named = [
+        { id: bcForm.ownerEntityId, name: bcForm.ownerName },
+        ...bcForm.additionalOwners.map((o) => ({ id: o.entityId, name: o.name }))
+      ]
+      if (!(await bcCheck.cleared(named.filter((o) => !known.includes(o.name))))) return
       if (bcModalMode === 'edit' && bcEditId) {
         // Update existing card
         await window.api.policyUpdateBlueCard(bcEditId, {
@@ -1595,10 +1615,6 @@ export default function PolicyDetail({
         })
         showSuccess('Blue card updated')
       } else {
-        // A company the vessel's policy does not have yet
-        const known = [bcReissueSource?.ownerName, ...ownerOptions.map((o) => o.name)]
-        const named = [bcForm.ownerName, ...bcForm.additionalOwners.map((o) => o.name)]
-        if (!(await newOwnersCleared(named.filter((n) => !known.includes(n))))) return
         const replaced = !bcForm.cancelReplace
           ? null
           : bcModalMode === 'reissue'
@@ -5263,6 +5279,7 @@ export default function PolicyDetail({
                 </>
               }
             >
+              {bcCheck.panel}
               {/* Card Type */}
               <div className="field" style={{ marginBottom: '14px' }}>
                 <label className="field-label">Card type</label>

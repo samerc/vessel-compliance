@@ -22687,8 +22687,15 @@ export class MySQLAdapter {
         'DELETE FROM policy_export_files WHERE policy_doc_id = ? AND doc_key = ?',
         [card.policyId, blueCardFileKey(card.number, card.policyNumber, card.type)]
       )
-    if (card && !card.signedAt)
-      await this.stampBlueCards(this.pool, "bc.id = ? AND bc.status = 'active'", [id])
+    // A signed card takes a corrected call sign or tonnage, never another flag or name
+    if (card)
+      await this.stampBlueCards(
+        this.pool,
+        `bc.id = ? AND bc.status = 'active' AND (pd.signed_at IS NULL OR
+         (JSON_VALUE(bc.issued_vessel, '$.name') = v.name AND
+          JSON_VALUE(bc.issued_vessel, '$.flag') = fs.name))`,
+        [id]
+      )
   }
 
   async updatePolicyDocument(

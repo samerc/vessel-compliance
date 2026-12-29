@@ -7,8 +7,6 @@ import type {
   VesselAssured
 } from '../../../shared/types'
 import type { BlueCardVessel } from '../../../shared/blueCards'
-import { confirmDialog } from '../components/DialogHost'
-import { OfacService } from '../services/OfacService'
 
 /** An assured of the vessel that can be the owner on a card */
 export interface CardOwner {
@@ -101,7 +99,10 @@ export function cardChanges(card: PolicyBlueCard, now: BlueCardVessel): string[]
   const was = card.issuedVessel
   return [
     ...(differs(was?.name, now.name) ? [`Name: ${was?.name}, now ${now.name}`] : []),
-    ...(differs(was?.flag, now.flag) ? [`Flag: ${was?.flag}, now ${now.flag}`] : [])
+    ...(differs(was?.flag, now.flag) ? [`Flag: ${was?.flag}, now ${now.flag}`] : []),
+    ...(differs(was?.callSign, now.callSign)
+      ? [`Call sign: ${was?.callSign}, now ${now.callSign}`]
+      : [])
   ]
 }
 
@@ -144,20 +145,4 @@ export function dateOfChange(
     if (about) return (page.dates.find((d) => about.test(d.about)) || page.dates[0])?.date || ''
   }
   return ''
-}
-
-/** Companies new to the policy are checked against the sanctions lists before a card names them */
-export async function newOwnersCleared(names: (string | null | undefined)[]): Promise<boolean> {
-  for (const name of new Set(names.map((n) => n?.trim()).filter((n): n is string => !!n))) {
-    const { result, warning } = await OfacService.checkNewRecord(name)
-    if (result && !result.matchFound) continue
-    const go = await confirmDialog(
-      warning
-        ? `The sanctions check of ${name} could not be made. Issue the blue card anyway?`
-        : `Possible sanctions match for ${name}. Issue the blue card anyway?`,
-      { title: 'Sanctions check', confirmLabel: 'Issue anyway' }
-    )
-    if (!go) return false
-  }
-  return true
 }
