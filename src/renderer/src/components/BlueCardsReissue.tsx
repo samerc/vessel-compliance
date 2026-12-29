@@ -60,7 +60,8 @@ const isFirst = (r: Row): boolean => r.source !== 'app' && !r.suffix
 
 /**
  * New blue cards from a day on, each cancelling and replacing the one before: the vessel changed
- * (flag, name, owner), or some of them are to name another company. They end when the old ones did.
+ * (flag, name, owner), or some of them are to name another company. They end when the old ones did,
+ * unless another end is given (short cards made longer).
  * For a policy typed in Word (`record`) the old cards are read from the vessel's folder, and the
  * new ones are Word files beside them.
  */
@@ -87,6 +88,8 @@ export default function BlueCardsReissue({
   const [data, setData] = useState<CardsToRenew | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [date, setDate] = useState(from || '')
+  /** One end for all the new cards; null = each keeps its own */
+  const [end, setEnd] = useState<string | null>(null)
   const [port, setPort] = useState('')
   const [callSign, setCallSign] = useState('')
   const [saving, setSaving] = useState(false)
@@ -178,19 +181,32 @@ export default function BlueCardsReissue({
       const start = isFirst(r) ? data.from : r.card.inceptionDate
       const inception = isFirst(r) ? data.from || date : date > start ? date : start
       // The old one ends before: this is the next period, and replaces nothing
-      const follows = !!record && !isFirst(r) && inception >= r.card.expiryDate
+      const later = rows.some(
+        (o) => o.key !== r.key && o.card.cardType === type && o.card.expiryDate > r.card.expiryDate
+      )
+      const follows = !isFirst(r) && !later && inception >= r.card.expiryDate
       return {
         ref: blueCardRef(blueCardNumber(data.number, last + 1, type), data.number, type),
         inception,
         follows,
-        expiry: r.end || (follows ? data.to : r.card.expiryDate)
+        expiry: r.end || end || (follows ? data.to : r.card.expiryDate).slice(0, 10)
       }
     })
-  }, [data, rows, date, record])
+  }, [data, rows, date, end])
+
+  const policyEnd = (data?.to || '').slice(0, 10)
+  const ends = [...new Set(news.filter((_, i) => rows[i].on).map((n) => n.expiry))]
+  const allEnds = ends.length ? ends : [...new Set(news.map((n) => n.expiry))]
+  const endShown = end === '' ? '' : allEnds.length === 1 ? allEnds[0] : ''
+  const endAll = (value: string): void => {
+    setEnd(value)
+    setRows((l) => l.map((r) => ({ ...r, end: '' })))
+  }
 
   const problemOf = (ticked: (Row & { inception: string; expiry: string })[]): string => {
     if (!ticked.length) return 'Tick the cards to issue'
     if (!date) return 'Enter the date the new cards start on'
+    if (end === '' && ticked.some((r) => !r.end)) return 'Enter the date the new cards end on'
     for (const r of ticked) {
       const type = r.card.cardType
       if (r.source !== 'app' && r.suffix === null)
@@ -199,7 +215,7 @@ export default function BlueCardsReissue({
         return `Enter the date the ${type} card it replaces was issued on`
       if (!r.expiry) return 'Enter the period on the vessel policy first'
       if (r.inception >= r.expiry)
-        return record
+        return record || end
           ? `The ${type} card would end on ${formatDate(r.expiry)}, before it starts: correct its end`
           : `The ${type} card ends on ${formatDate(r.expiry)}, before the new one starts: untick it`
       if (!(r.owner ? r.owner.name : r.card.ownerName || '').trim() && (r.owner || record))
@@ -346,8 +362,8 @@ export default function BlueCardsReissue({
         <>
           <p style={{ margin: '0 0 12px' }}>
             {[data.now.name, flagName].filter(Boolean).join(', ')}. Tick the cards to{' '}
-            {record ? 'issue' : 'replace'}. The new ones start on this date, end when the old ones
-            did, and cancel and replace them.
+            {record ? 'issue' : 'replace'}. The new ones cancel and replace the old ones. They end
+            when the old ones did, unless you change it.
           </p>
           {data.notice && (
             <p className="scan-warning" role="alert">
@@ -362,6 +378,32 @@ export default function BlueCardsReissue({
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
               />
+            </Field>
+            <Field
+              label="New cards end on"
+              required
+              hint={
+                policyEnd && allEnds.some((e) => e > policyEnd)
+                  ? `After the end of the policy (${formatDate(policyEnd)})`
+                  : end === null && allEnds.length > 1
+                    ? 'Each one ends when the old one did'
+                    : undefined
+              }
+            >
+              <DateInput
+                aria-label="New cards end on"
+                value={endShown}
+                onChange={(e) => endAll(e.target.value)}
+              />
+              {policyEnd && endShown !== policyEnd && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => endAll(policyEnd)}
+                >
+                  Until the end of the policy ({formatDate(policyEnd)})
+                </button>
+              )}
             </Field>
             <Field label="Port of registry">
               {data.ports.length > 1 ? (
