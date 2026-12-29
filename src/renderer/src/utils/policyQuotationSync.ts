@@ -21,7 +21,7 @@ import { isPiLike } from '../../../shared/quotationTypes'
 import { policyCoverId } from '../../../shared/policyCover'
 import { quotedAddress } from '../../../shared/assuredAddress'
 import { particularsBefore } from '../../../shared/endorsementPage'
-import { resolvePolicySurveyWarranty } from './surveyWarrantyText'
+import { ADDED_WARRANTY_PREFIX, resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
 
 export interface QuotationBaseline {
@@ -424,7 +424,15 @@ export async function applyQuotationChanges(
       .map((s) => s.id)
     fields.selectedSubjectivityIds = [...new Set([...policy.selectedSubjectivityIds, ...added])]
   }
-  if (keys.includes('surveyWarranties')) fields.surveyWarrantyTexts = null
+  if (keys.includes('surveyWarranties')) {
+    // The quotation's wording comes back; points added in the converter stay
+    const added = (policy.surveyWarrantyTexts || []).filter((w) =>
+      w.id.startsWith(ADDED_WARRANTY_PREFIX)
+    )
+    fields.surveyWarrantyTexts = added.length
+      ? [...now.surveyWarranties.map((text, i) => ({ id: `quotation-${i}`, text })), ...added]
+      : null
+  }
   fields.quotationBaseline = JSON.stringify(now)
   ok(await window.api.policyUpdate(policy.id, fields))
 

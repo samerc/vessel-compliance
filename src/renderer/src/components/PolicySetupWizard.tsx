@@ -68,7 +68,7 @@ import {
 } from '../utils/coverPeriod'
 import { parsePeriodStart } from '../../../shared/periodText'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
-import { resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
+import { ADDED_WARRANTY_PREFIX, resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
 import { captureQuotationBaseline } from '../utils/policyQuotationSync'
 import { formatDate } from '../utils/dateUtils'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
@@ -184,7 +184,8 @@ interface WizardData {
   // Subjectivity compliance days printed on the policy (0 = prior inception)
   subjectivityDays: number
   // Survey warranty wording per vessel (converter vessel id -> warranty id -> text);
-  // a missing entry uses the quotation's wording, '' removes the warranty
+  // a missing entry uses the quotation's wording, '' removes the warranty. Points added in the
+  // converter are kept here too, under an ADDED_WARRANTY_PREFIX id
   surveyWarrantyEdits: Record<string, Record<string, string>>
   // Vessel folder per converter vessel id: the policy's exports go to a year folder inside it
   policyFolders: Record<string, string>
@@ -1785,9 +1786,13 @@ export default function PolicySetupWizard({
         // otherwise null keeps legacy behavior (no subjectivities section).
         selectedSubjectivityIds: subjectivityItems.length > 0 ? data.selectedSubjectivityIds : null,
         subjectivityDays: data.subjectivityDays,
-        // Final survey warranty wording per vessel (only when the quotation has any)
+        // Final survey warranty wording per vessel (only when the quotation has any or points
+        // were added here)
         surveyWarrantyTexts:
-          surveyItems.length > 0
+          surveyItems.length > 0 ||
+          data.selectedVesselIds.some((vid) =>
+            addedWarranties(data.surveyWarrantyEdits[vid]).some((w) => w.text.trim())
+          )
             ? Object.fromEntries(
                 data.selectedVesselIds.map((vid) => [
                   vid,
@@ -1796,6 +1801,7 @@ export default function PolicySetupWizard({
                       id: sw.id,
                       text: data.surveyWarrantyEdits[vid]?.[sw.id] ?? sw.text
                     }))
+                    .concat(addedWarranties(data.surveyWarrantyEdits[vid]))
                     .filter((w) => w.text.trim())
                 ])
               )
@@ -2289,10 +2295,10 @@ export default function PolicySetupWizard({
               />
             )}
 
-            {currentStep === 6 && subjectivityItems.length > 0 && surveyItems.length > 0 && (
+            {currentStep === 6 && subjectivityItems.length > 0 && !isWar && (
               <hr style={stepDivider} />
             )}
-            {currentStep === 6 && surveyItems.length > 0 && (
+            {currentStep === 6 && !isWar && (
               <StepSurveyWarranties
                 items={surveyItems}
                 qVessels={qVessels}
@@ -4423,6 +4429,24 @@ function surveyItemsForVessel(
   )
 }
 
+/** Points added in the converter for one vessel, in the order they were added */
+function addedWarranties(
+  edits: Record<string, string> | undefined
+): { id: string; text: string }[] {
+  return Object.entries(edits || {})
+    .filter(([id]) => id.startsWith(ADDED_WARRANTY_PREFIX))
+    .map(([id, text]) => ({ id, text }))
+}
+
+const warrantyRows = (text: string): number =>
+  Math.min(
+    12,
+    Math.max(
+      2,
+      text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0)
+    )
+  )
+
 function StepSurveyWarranties({
   items,
   qVessels,
@@ -4452,15 +4476,23 @@ function StepSurveyWarranties({
     const qv = qVessels.find((v) => (v.vesselId || v.id) === vid)
     return (qv?.name || qv?.vesselLabel || 'Vessel').toUpperCase()
   }
+  // The box just added takes the cursor
+  const [newId, setNewId] = useState('')
+  const addPoint = (vid: string): void => {
+    const id = `${ADDED_WARRANTY_PREFIX}${crypto.randomUUID()}`
+    setNewId(id)
+    setText(vid, id, '')
+  }
   return (
     <div>
       <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem' }}>Survey Warranties</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 16px' }}>
-        The wording printed on the policy. Edit it as needed; clearing a box removes that warranty
-        from this policy. The quotation is not changed.
+        The wording printed on the policy. Each box is one bullet point. Edit it as needed; clearing
+        a box removes that point from this policy. The quotation is not changed.
       </p>
       {selectedVesselIds.map((vid) => {
         const list = surveyItemsForVessel(items, qVessels, vid, altIdFor ? altIdFor(vid) : altId)
+        const added = addedWarranties(edits[vid])
         return (
           <div key={vid} style={{ marginBottom: '18px' }}>
             {selectedVesselIds.length > 1 && (
@@ -4468,7 +4500,7 @@ function StepSurveyWarranties({
                 M/V {nameOf(vid)}
               </div>
             )}
-            {list.length === 0 ? (
+            {list.length === 0 && added.length === 0 ? (
               <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0 }}>
                 No survey warranties for this vessel.
               </p>
@@ -4481,7 +4513,7 @@ function StepSurveyWarranties({
                     <div key={sw.id}>
                       <textarea
                         value={value}
-                        rows={Math.min(6, Math.max(2, Math.ceil(value.length / 90)))}
+                        rows={warrantyRows(value)}
                         onChange={(e) => setText(vid, sw.id, e.target.value)}
                         style={{
                           width: '100%',
@@ -4512,8 +4544,42 @@ function StepSurveyWarranties({
                     </div>
                   )
                 })}
+                {added.map((w) => (
+                  <div key={w.id} style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
+                    <textarea
+                      value={w.text}
+                      rows={warrantyRows(w.text)}
+                      autoFocus={w.id === newId}
+                      aria-label="Added bullet point"
+                      placeholder="New bullet point"
+                      onChange={(e) => setText(vid, w.id, e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        resize: 'vertical',
+                        fontFamily: 'inherit',
+                        fontSize: '0.85rem'
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => resetText(vid, w.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              style={{ marginTop: '10px' }}
+              onClick={() => addPoint(vid)}
+            >
+              Add bullet point
+            </button>
           </div>
         )
       })}
