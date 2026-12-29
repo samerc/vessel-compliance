@@ -19,7 +19,9 @@ import {
   type EndorsedCompany,
   type EndorsementFolder,
   type EndorsementPage,
+  type EndorsementPremium,
   type EndorsementToSave,
+  type EndorsementWritten,
   type WordingCase
 } from '../../../shared/endorsementPage'
 import { addressForRole } from '../../../shared/assuredAddress'
@@ -30,6 +32,13 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
 import { planEndorsements, type EndorsementPlan } from '../utils/endorsementChanges'
+import {
+  daysLeft,
+  newPremium,
+  premiumDraftOf,
+  premiumOf,
+  type PremiumDraft
+} from '../utils/endorsementPremium'
 import { asArray, ok } from '../utils/ipc'
 import {
   draftOf,
@@ -38,6 +47,7 @@ import {
   headingFor,
   loadEndorsementContext,
   pageFor,
+  premiumWording,
   wordingsOf,
   type BeforeChange,
   type EndorsablePolicy,
@@ -47,6 +57,7 @@ import {
 } from '../utils/issueEndorsement'
 import { confirmDialog, promptDialog } from './DialogHost'
 import EndorsementChanges from './EndorsementChanges'
+import EndorsementPremiumForm from './EndorsementPremiumForm'
 import { PageViewer } from './PdfPages'
 import RichTextEditor from './RichTextEditor'
 import { ScreeningPanel } from './ScreeningPanel'
@@ -87,8 +98,9 @@ interface Row {
   heading: Partial<EndorsementHeading>
   /** Subject and date of earlier ones the app does not have */
   earlier: Record<number, { subject: string; date: string }>
-  /** Its Word file is written */
-  done: string | null
+  premium: PremiumDraft | null
+  /** Its Word files are written */
+  done: EndorsementWritten | null
 }
 
 const CHIPS: { key: EndorsedField; label: string }[] = [
@@ -99,6 +111,9 @@ const CHIPS: { key: EndorsedField; label: string }[] = [
   { key: 'grossTonnage', label: 'Tonnage' },
   { key: 'callSign', label: 'Call sign' }
 ]
+
+const premiumCase = (p: EndorsementPage): WordingCase =>
+  p.premium?.isReturn ? 'end_return' : 'end_premium'
 
 const inQuotes = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}...` : s)
 
@@ -175,6 +190,12 @@ export default function IssueEndorsement({
             // The heading stays as it was written: the vessel may have changed since
             heading: edit?.page || {},
             earlier: {},
+            premium: edit?.page?.premium
+              ? premiumDraftOf(
+                  edit.page.premium,
+                  daysLeft(edit.page.from, edit.page.dates[0].date, edit.page.to)
+                )
+              : null,
             done: null
           }))
         )
@@ -187,12 +208,18 @@ export default function IssueEndorsement({
           ...(start.date && { dates: [{ ...base.dates[0], date: start.date }] })
         }
         setDraft(d)
-        setSubject(edit?.subject || null)
+        // The usual subject keeps following the changes; one typed by hand stays
+        setSubject(
+          edit?.page && edit.subject === endorsementSubject(edit.page)
+            ? null
+            : edit?.subject || null
+        )
         setOpen(
           new Set([
             ...Object.keys(d.fields).filter((k) => d.fields[k as EndorsedField]),
             ...(d.ends.length || d.starts.length ? ['companies'] : []),
-            ...(d.paragraphs.length || d.extra ? ['text'] : [])
+            ...(d.paragraphs.length || d.extra ? ['text'] : []),
+            ...(edit?.page?.premium ? ['premium'] : [])
           ])
         )
       })
@@ -213,7 +240,14 @@ export default function IssueEndorsement({
     ...(editing ? r.policy.heading : headingFor(r.policy, r.number, before)),
     ...r.heading
   })
-  const pageOf = (r: Row): EndorsementPage => pageFor(draft, headingOf(r), r.number, wordings)
+  const daysOf = (r: Row): ReturnType<typeof daysLeft> => {
+    const h = headingOf(r)
+    return daysLeft(h.from, draft.dates[0].date, h.to)
+  }
+  const premiumFor = (r: Row): EndorsementPremium | null =>
+    r.premium && premiumOf(r.premium, daysOf(r), premiumWording(draft, wordings, r.premium))
+  const pageOf = (r: Row): EndorsementPage =>
+    pageFor(draft, headingOf(r), r.number, wordings, premiumFor(r))
   const active = rows.filter((r) => r.on)
   const pages = active.map(pageOf)
   const autoSubject = pages[0] ? endorsementSubject({ ...pages[0], ends: draft.ends }) : ''
@@ -243,15 +277,21 @@ export default function IssueEndorsement({
     dirty.current = true
     setRows((l) => l.map((r) => (r.policy.record.id === id ? { ...r, done: null, ...patch } : r)))
   }
+  const setPremiums = (of: (r: Row) => PremiumDraft | null): void => {
+    dirty.current = true
+    setRows((l) => l.map((r) => ({ ...r, done: null, premium: of(r) })))
+  }
   const toggle = (key: string): void => {
     const next = new Set(open)
     if (next.delete(key)) {
       if (key === 'companies') change({ ends: [], starts: [] })
       else if (key === 'text') change({ paragraphs: [], extra: '' })
+      else if (key === 'premium') setPremiums(() => null)
       else change({ fields: { ...draft.fields, [key]: '' } })
     } else {
       next.add(key)
       if (key === 'companies' && !draft.ends.length && !draft.starts.length) change({ starts: [] })
+      if (key === 'premium') setPremiums((r) => (r.on ? newPremium(r.policy.premium) : null))
     }
     setOpen(next)
   }
@@ -261,6 +301,8 @@ export default function IssueEndorsement({
     for (const k of CHIPS)
       if (open.has(k.key) && !draft.fields[k.key]?.trim())
         return `Enter the new ${k.label.toLowerCase()}, or click ${k.label} again to take it out`
+    if (open.has('premium') && !active.some((r) => r.premium))
+      return 'Enter the premium, or click Premium again to take it out'
     for (const [i, page] of pages.entries()) {
       const r = active[i]
       if (!(r.number > 0)) return `Enter the endorsement number of ${r.policy.label}`
@@ -364,7 +406,7 @@ export default function IssueEndorsement({
     try {
       setBusy('Saving...')
       const saved = await save()
-      const { endorsementWordFile } = await import('../services/PolicyExportService')
+      const { endorsementWordFiles } = await import('../services/PolicyExportService')
       for (const [i, r] of saved.entries()) {
         // Written before a check stopped the others
         if (r.done) continue
@@ -376,15 +418,14 @@ export default function IssueEndorsement({
           return
         }
         setBusy(`Writing endorsement No. ${r.number}...`)
-        const word = await endorsementWordFile(pages[i], r.number)
-        const path = await window.api.endorsementWriteFile(
+        const written = await window.api.endorsementWriteFile(
           id,
-          new Uint8Array(await word.arrayBuffer()),
+          await endorsementWordFiles(pages[i], r.number),
           chosen,
           { years }
         )
         const done = r.policy.record.id
-        setRows((l) => l.map((x) => (x.policy.record.id === done ? { ...x, done: path } : x)))
+        setRows((l) => l.map((x) => (x.policy.record.id === done ? { ...x, done: written } : x)))
       }
       onChanged()
       // The vessel's record gets what they change, when it does not have it yet
@@ -452,9 +493,10 @@ export default function IssueEndorsement({
     }
   }
 
-  const openFile = async (id: string): Promise<void> => {
+  const openFile = async (id: string, title: string): Promise<void> => {
     try {
-      if (!ok(await window.api.endorsementOpenFile(id))) showError('The file is no longer there')
+      if (!ok(await window.api.endorsementOpenFile(id, title)))
+        showError('The file is no longer there')
     } catch (e) {
       showError(messageOf(e, 'The file could not be opened'))
     }
@@ -492,14 +534,19 @@ export default function IssueEndorsement({
       >
         <p style={{ marginTop: 0 }}>Print, sign and scan as usual. The Word files are saved:</p>
         <ul className="end-done">
-          {written.map((r) => (
-            <li key={r.policy.record.id}>
-              <span title={r.done || ''}>{(r.done || '').split(/[\\/]/).pop()}</span>
-              <button className="btn-secondary btn-sm" onClick={() => void openFile(String(r.id))}>
-                <FileText size={14} /> Open
-              </button>
-            </li>
-          ))}
+          {written.flatMap((r) =>
+            (r.done || []).map((f) => (
+              <li key={f.path}>
+                <span title={f.path}>{f.path.split(/[\\/]/).pop()}</span>
+                <button
+                  className="btn-secondary btn-sm"
+                  onClick={() => void openFile(String(r.id), f.title)}
+                >
+                  <FileText size={14} /> Open
+                </button>
+              </li>
+            ))
+          )}
         </ul>
         {plan && (
           <p className="muted" style={{ marginBottom: 0 }}>
@@ -514,6 +561,7 @@ export default function IssueEndorsement({
     ...new Set<WordingCase>([
       ...pages.flatMap((p) => leadCase(p) || []),
       ...(draft.fields.classification?.trim() ? (['end_class'] as const) : []),
+      ...pages.flatMap((p) => (p.premium ? [premiumCase(p)] : [])),
       'end_closing'
     ])
   ]
@@ -522,11 +570,13 @@ export default function IssueEndorsement({
     const page =
       kind === 'end_closing'
         ? pages.find((p) => p.earlier.length) || pages[0]
-        : pages.find((p) => leadCase(p) === kind) || pages[0]
+        : pages.find((p) => leadCase(p) === kind || (p.premium && premiumCase(p) === kind)) ||
+          pages[0]
     if (!page) return null
     const values = wordingValues(page)
     const list = wordingsOf(wordings, kind)
-    const text = draft.texts[kind] ?? list[0]?.text ?? ''
+    const ofPremium = page.premium && premiumCase(page) === kind ? page.premium.text : null
+    const text = ofPremium ?? draft.texts[kind] ?? list[0]?.text ?? ''
     const known = list.findIndex((w) => w.text === text)
     const shown = text.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m)
     const setText = (t: string): void => change({ texts: { ...draft.texts, [kind]: t } })
@@ -627,7 +677,15 @@ export default function IssueEndorsement({
                         type="checkbox"
                         checked={r.on}
                         disabled={editing}
-                        onChange={(e) => patchRow(id, { on: e.target.checked })}
+                        onChange={(e) =>
+                          patchRow(id, {
+                            on: e.target.checked,
+                            premium:
+                              e.target.checked && open.has('premium')
+                                ? r.premium || newPremium(r.policy.premium)
+                                : r.premium
+                          })
+                        }
                       />
                       <span>
                         {r.policy.label}
@@ -690,6 +748,7 @@ export default function IssueEndorsement({
                 {[
                   ...CHIPS,
                   { key: 'companies', label: 'Owners, managers...' },
+                  { key: 'premium', label: 'Premium' },
                   { key: 'text', label: 'Other text' }
                 ].map((c) => (
                   <button
@@ -957,6 +1016,42 @@ export default function IssueEndorsement({
                 </p>
               ))}
             </div>
+
+            {open.has('premium') && active.length > 0 && (
+              <div className="form-section">
+                <h4 className="form-section-title">Premium</h4>
+                {active.map((r) => {
+                  const id = r.policy.record.id
+                  const result = premiumFor(r)
+                  return r.premium && result ? (
+                    <EndorsementPremiumForm
+                      key={id}
+                      label={r.policy.label}
+                      value={r.premium}
+                      result={result}
+                      days={daysOf(r)}
+                      banks={ctx.banks}
+                      direct={r.policy.premium.direct}
+                      onChange={(premium) => patchRow(id, { premium })}
+                      onRemove={() =>
+                        active.filter((x) => x.premium).length > 1
+                          ? patchRow(id, { premium: null })
+                          : toggle('premium')
+                      }
+                    />
+                  ) : (
+                    <button
+                      key={id}
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={() => patchRow(id, { premium: newPremium(r.policy.premium) })}
+                    >
+                      <Plus size={14} /> Premium of {r.policy.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
             {body && (
               <div className="form-section">

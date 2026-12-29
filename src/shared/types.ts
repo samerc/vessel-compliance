@@ -1,6 +1,6 @@
 import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
-import type { EndorsementPage } from './endorsementPage'
+import type { AdviceFile, EndorsementPage } from './endorsementPage'
 import type { SignedEndorsement } from './signedScan'
 export interface FileNode {
   name: string
@@ -2200,6 +2200,8 @@ export interface PolicyEndorsement {
   page: EndorsementPage | null
   /** Its Word file */
   filePath: string | null
+  /** The Debit and Credit Advice made with it */
+  adviceFiles?: AdviceFile[]
   endorsementNumber: number
   effectiveDate: string
   affectsDebitAdvice: boolean

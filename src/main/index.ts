@@ -209,9 +209,13 @@ import type {
 } from '../shared/signedScan'
 import { plainNumber } from '../shared/scanPolicies'
 import {
+  advicesOf,
   endorsementProblem,
+  type AdviceFile,
+  type EndorsementFiles,
   type EndorsementFolder,
-  type EndorsementToSave
+  type EndorsementToSave,
+  type EndorsementWritten
 } from '../shared/endorsementPage'
 import {
   findExpiryDate,
@@ -10860,15 +10864,26 @@ app.whenReady().then(() => {
     async (
       event,
       id: string,
-      data: Uint8Array,
+      files: EndorsementFiles,
       chosenFolder?: string | null,
       when?: SignedScanWhen
-    ): Promise<string> => {
+    ): Promise<EndorsementWritten> => {
       const user = await requirePermission(event, 'policies:manage')
-      if (!(data instanceof Uint8Array) || !data.length || data.length > 20 * 1024 * 1024)
-        throw new Error('Invalid file')
       const e = await db.getEndorsement(String(id))
       if (!e?.vesselPolicyId || !e.page) throw new Error('Endorsement not found')
+      const titles = advicesOf(e.page.premium)
+      const wanted = [
+        { title: '', data: files?.endorsement },
+        ...(titles.premium ? [{ title: titles.premium, data: files?.premium }] : []),
+        ...(titles.commission ? [{ title: titles.commission, data: files?.commission }] : [])
+      ]
+      if (
+        wanted.some(
+          ({ data }) =>
+            !(data instanceof Uint8Array) || !data.length || data.length > 20 * 1024 * 1024
+        )
+      )
+        throw new Error('Invalid file')
       if (e.signedAt) throw new Error('This endorsement is signed')
       await assertEndorsementScreened(e)
       const place = await endorsementPlace(e.vesselPolicyId, chosenFolder, when)
@@ -10879,16 +10894,32 @@ app.whenReady().then(() => {
       const type =
         settings.types.find((t) => t.kind === 'endorsement') ||
         DEFAULT_SIGNED_SCAN_SETTINGS.types.find((t) => t.kind === 'endorsement')!
-      const name = signedScanFileName(
-        settings,
-        type,
-        { ...record, vesselName: e.page.vesselName },
-        { endorsementNumber: String(e.endorsementNumber), subject: e.subject || '' },
-        'docx'
-      )
+      const vesselName = e.page.vesselName
       if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
-      const path = writeIntoFolder(place.folder, name, data)
-      await db.setEndorsementFile(e.id, canonicalizeFilePath(path))
+      // All of them or none: one left alone would be there twice after the next try
+      const written: AdviceFile[] = []
+      try {
+        for (const { title, data } of wanted) {
+          const name = signedScanFileName(
+            settings,
+            type,
+            { ...record, vesselName },
+            { endorsementNumber: String(e.endorsementNumber), subject: title || e.subject || '' },
+            'docx'
+          )
+          written.push({ title, path: writeIntoFolder(place.folder, name, data as Uint8Array) })
+        }
+        const [own, ...advices] = written.map((f) => ({ ...f, path: canonicalizeFilePath(f.path) }))
+        await db.setEndorsementFile(e.id, own.path, advices)
+      } catch (err) {
+        for (const f of written)
+          try {
+            unlinkSync(f.path)
+          } catch {
+            /* open in Word already: it stays */
+          }
+        throw err
+      }
       if (place.base && !record.vesselFolder)
         await db.setVesselPolicyFolder(record.vesselId, canonicalizeFilePath(place.base))
       db.addVesselAuditEntry(
@@ -10898,13 +10929,15 @@ app.whenReady().then(() => {
         `${record.policyNumber}: No. ${e.endorsementNumber} ${e.subject || ''} issued`,
         user.username
       ).catch(() => {})
-      return path
+      return written
     }
   )
-  safeHandle('endorsement:openFile', async (event, id: string): Promise<boolean> => {
+  // `title` = one of its advices
+  safeHandle('endorsement:openFile', async (event, id: string, title?: string) => {
     requireSession(event)
     const e = await db.getEndorsement(String(id))
-    const path = e?.filePath && normalize(resolveFilePath(e.filePath))
+    const stored = title ? e?.adviceFiles?.find((f) => f.title === title)?.path : e?.filePath
+    const path = stored && normalize(resolveFilePath(stored))
     if (!path || !existsSync(path)) return false
     const err = await shell.openPath(path)
     if (err) throw new Error(err)

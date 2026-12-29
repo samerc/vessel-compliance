@@ -1538,9 +1538,10 @@ const api: Api = {
   endorsementFolder: (vesselPolicyId: string, chosenFolder?: string | null, when?) =>
     ipcRenderer.invoke('endorsement:folder', vesselPolicyId, chosenFolder, when),
   endorsementSaveAll: (list) => ipcRenderer.invoke('endorsement:saveAll', list),
-  endorsementWriteFile: (id: string, data: Uint8Array, chosenFolder?: string | null, when?) =>
-    ipcRenderer.invoke('endorsement:writeFile', id, data, chosenFolder, when),
-  endorsementOpenFile: (id: string) => ipcRenderer.invoke('endorsement:openFile', id),
+  endorsementWriteFile: (id: string, files, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('endorsement:writeFile', id, files, chosenFolder, when),
+  endorsementOpenFile: (id: string, title?: string) =>
+    ipcRenderer.invoke('endorsement:openFile', id, title),
   endorsementList: (policyDocId: string) => ipcRenderer.invoke('endorsement:list', policyDocId),
   endorsementGet: (id: string) => ipcRenderer.invoke('endorsement:get', id),
   endorsementNextNumber: (policyDocId: string) =>

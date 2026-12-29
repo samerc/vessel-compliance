@@ -59,6 +59,34 @@ export interface EndorsementPage {
   city: string
   /** yyyy-mm-dd: "Drawn up in Duplicate, in Beirut on" */
   issuedOn: string
+  /** What it costs or gives back; not on pages written before 2026-12-29 */
+  premium?: EndorsementPremium | null
+}
+
+/** Kept as printed, like the heading: the advices are made from it and nothing else */
+export interface EndorsementPremium {
+  /** It goes back to the client: a Credit Advice, and a Debit Advice for the commission */
+  isReturn: boolean
+  currency: string
+  /** For a full year, before the NCB; null = only the amount was entered */
+  annual: number | null
+  /** %, null = none */
+  ncb: number | null
+  /** From the effective date to the end of the policy */
+  proRata: boolean
+  /** Payable: after the NCB and the pro-rata. Never negative */
+  amount: number
+  /** false = nothing is due now (adjusted at expiry): no advice is made */
+  advice: boolean
+  instalments: { date: string; amount: number; commission?: number }[]
+  /** % */
+  commission: number
+  broker: { name: string; address: string } | null
+  bankId: string | null
+  /** As printed at the bottom of the Debit Advice */
+  bank: string
+  /** The wording on the endorsement, with its {placeholders} */
+  text: string
 }
 
 export type EndorsementBlock =
@@ -80,7 +108,15 @@ export const DEFAULT_COVER_TITLES: Record<string, string> = {
 // The same case is worded in several ways (user 2026-12-29): each case has its list of wordings,
 // kept with the endorsement templates; the first of a list is what a new endorsement starts with.
 export type WordingCase =
-  'end_one' | 'end_many' | 'end_add' | 'end_remove' | 'end_class' | 'end_paragraph' | 'end_closing'
+  | 'end_one'
+  | 'end_many'
+  | 'end_add'
+  | 'end_remove'
+  | 'end_class'
+  | 'end_premium'
+  | 'end_return'
+  | 'end_paragraph'
+  | 'end_closing'
 
 export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] = [
   { key: 'end_one', label: 'One change', hint: '{when} {what} {value}' },
@@ -88,11 +124,32 @@ export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] 
   { key: 'end_add', label: 'Company added', hint: '{when}' },
   { key: 'end_remove', label: 'Company removed', hint: '{when} {companies}' },
   { key: 'end_class', label: 'Class line', hint: '{class}' },
+  {
+    key: 'end_premium',
+    label: 'Additional premium',
+    hint: '{amount} {detail} {payable}'
+  },
+  { key: 'end_return', label: 'Return premium', hint: '{amount} {detail}' },
   { key: 'end_paragraph', label: 'Extra paragraph', hint: '' },
   { key: 'end_closing', label: 'Closing', hint: '{including}' }
 ]
 
 export const DEFAULT_WORDINGS: { case: WordingCase; name: string; text: string }[] = [
+  {
+    case: 'end_premium',
+    name: 'Payable on its dates',
+    text: 'Additional Premium of {amount}{detail} shall be payable {payable}, time being of the essence.'
+  },
+  {
+    case: 'end_premium',
+    name: 'Adjusted at expiry',
+    text: 'Additional Premium of {amount}{detail} to be adjusted pro-rata at expiry of the policy.'
+  },
+  {
+    case: 'end_return',
+    name: 'As per the Credit Advice',
+    text: 'Return Premium of {amount}{detail}, as per the relative Credit Advice.'
+  },
   {
     case: 'end_one',
     name: 'Noted and agreed, changed to',
@@ -286,7 +343,8 @@ export function inOrder(list: EndorsedCompany[], insured: EndorsedCompany[]): En
 export function leadCase(page: EndorsementPage): WordingCase | null {
   const fields = fieldsOf(page).length
   const { ends, starts } = page
-  if (!fields && !ends.length && !starts.length) return null
+  // A premium alone, or with free text: "the cover has been amended as follows:"
+  if (!fields && !ends.length && !starts.length) return page.premium ? 'end_many' : null
   if (!fields && !ends.length) return 'end_add'
   if (!fields && !starts.length && !staysElsewhere(page)) return 'end_remove'
   const classRow = !!page.fields.classification?.trim() && /[^{}]{8}/.test(page.classLine)
@@ -305,8 +363,132 @@ export function wordingValues(page: EndorsementPage): Record<string, string> {
       companies: `${words(names, ' and ')} ${names.length > 1 ? 'are' : 'is'}`
     }),
     class: page.fields.classification?.trim() || '',
+    ...premiumValues(page.premium),
     including: includingText(page.earlier)
   }
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100
+
+/** "USD 175,000"; the pages print the currency as the design says */
+export const moneyText = (amount: number, currency: string): string =>
+  `${currency || 'USD'} ${round2(amount).toLocaleString('en-US', {
+    minimumFractionDigits: Number.isInteger(round2(amount)) ? 0 : 2,
+    maximumFractionDigits: 2
+  })}`
+
+const COUNTS = 'one two three four five six seven eight nine ten eleven twelve'.split(' ')
+const MONTHS =
+  'January February March April May June July August September October November December'.split(' ')
+const longDate = (d: string): string =>
+  d ? `${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}, ${d.slice(0, 4)}` : ''
+
+/** What stands for the {placeholders} of the premium's wording */
+function premiumValues(p: EndorsementPremium | null | undefined): Record<string, string> {
+  if (!p) return {}
+  const ncb = p.ncb ? `with ${p.ncb}% NCB` : ''
+  const detail = !p.annual
+    ? ncb
+    : p.proRata
+      ? `pro-rata of ${moneyText(p.annual, p.currency)} per annum${ncb && ` ${ncb}`}`
+      : ncb && `${moneyText(p.annual, p.currency)} ${ncb}`
+  const n = p.instalments.length
+  return {
+    amount: moneyText(p.amount, p.currency),
+    detail: detail ? ` (${detail})` : '',
+    ...(p.advice &&
+      n > 0 && {
+        payable:
+          n === 1
+            ? `on ${longDate(p.instalments[0].date)}`
+            : `in ${COUNTS[n - 1] || n} Instalments as per the relative Debit Advice`
+      })
+  }
+}
+
+/** The premium payable: a yearly one less its NCB, for the days that are left */
+export function premiumPayable(
+  annual: number,
+  ncb: number | null,
+  days: { left: number; total: number } | null
+): number {
+  const net = annual * (1 - (ncb || 0) / 100)
+  return round2(days && days.total > 0 ? (net * days.left) / days.total : net)
+}
+
+/** An amount in n payments; the cents left over go on the first */
+export function splitAmount(amount: number, n: number): number[] {
+  const each = Math.floor((amount * 100) / n) / 100
+  return Array.from({ length: n }, (_, i) => (i ? each : round2(amount - each * (n - 1))))
+}
+
+/** The commission, and its part of each payment (they add up to it) */
+export function commissionOf(p: EndorsementPremium): { total: number; parts: number[] } {
+  const total = round2((p.amount * p.commission) / 100)
+  const kept = p.instalments.map((i) => i.commission)
+  if (kept.length && kept.every((c) => c != null))
+    return {
+      total: round2(kept.reduce<number>((s, c) => s + (c || 0), 0)),
+      parts: kept.map(Number)
+    }
+  const later = p.instalments.slice(1).map((i) => round2((i.amount * p.commission) / 100))
+  return {
+    total,
+    parts: p.instalments.length ? [round2(total - later.reduce((s, c) => s + c, 0)), ...later] : []
+  }
+}
+
+/** The advices of a premium, by the name of their file and of their title */
+export type AdviceKind = 'premium' | 'commission'
+export function advicesOf(p: EndorsementPremium | null | undefined): Record<AdviceKind, string> {
+  if (!p?.advice || !(p.amount > 0)) return { premium: '', commission: '' }
+  return {
+    premium: p.isReturn ? 'Credit Advice' : 'Debit Advice',
+    commission: p.commission > 0 ? `${p.isReturn ? 'Debit' : 'Credit'} Advice Commission` : ''
+  }
+}
+
+/** A Word file made with the endorsement */
+export interface AdviceFile {
+  /** "Debit Advice" */
+  title: string
+  path: string
+}
+/** The Word files of one endorsement, as the window sends them */
+export interface EndorsementFiles {
+  endorsement: Uint8Array
+  premium?: Uint8Array
+  commission?: Uint8Array
+}
+/** Where they were saved: the endorsement (no title) first */
+export type EndorsementWritten = AdviceFile[]
+export function parseAdviceFiles(raw: unknown): AdviceFile[] {
+  try {
+    const list = typeof raw === 'string' && raw ? JSON.parse(raw) : []
+    return Array.isArray(list) ? list.filter((f) => f?.title && f?.path) : []
+  } catch {
+    return []
+  }
+}
+
+export function premiumProblem(p: EndorsementPremium): string {
+  const label = p.isReturn ? 'return premium' : 'additional premium'
+  if (!(p.amount > 0)) return `Enter the ${label}`
+  if (!(p.commission >= 0 && p.commission <= 100)) return 'The commission is between 0 and 100%'
+  if (p.ncb != null && !(p.ncb >= 0 && p.ncb < 100)) return 'The NCB is between 0 and 100%'
+  if (!p.advice) return ''
+  if (p.instalments.length > 12) return 'At most 12 payments'
+  if (p.instalments.some((i) => !/^\d{4}-\d\d-\d\d$/.test(i.date)))
+    return `Enter the payment date${p.instalments.length > 1 ? 's' : ''} of the ${label}`
+  if (p.instalments.some((i) => !(i.amount > 0))) return 'Each payment needs its amount'
+  const sum = round2(p.instalments.reduce((s, i) => s + i.amount, 0))
+  if (p.instalments.length && sum !== round2(p.amount))
+    return `The payments add up to ${moneyText(sum, p.currency)}, not ${moneyText(p.amount, p.currency)}`
+  if (!p.isReturn) {
+    if (!p.instalments.length) return `Enter the payment date of the ${label}`
+    if (!p.bank.trim()) return 'Choose the bank: it is on the Debit Advice'
+  }
+  return ''
 }
 
 /** Only the {placeholders} of this case: the class is {value} in a sentence, {class} in its line */
@@ -358,6 +540,17 @@ export function endorsementBody(page: EndorsementPage): {
   }
   for (const text of page.paragraphs) if (text.trim()) blocks.push({ kind: 'text', text })
   if (page.extra.replace(/<[^>]*>|&nbsp;|\s/g, '')) blocks.push({ kind: 'html', html: page.extra })
+  const p = page.premium
+  if (p)
+    blocks.push({
+      kind: 'row',
+      title: p.isReturn
+        ? 'RETURN PREMIUM'
+        : p.advice
+          ? 'ADDITIONAL PREMIUM PAYMENT CONDITION PRECEDENT'
+          : 'ADDITIONAL PREMIUM',
+      lines: [fill(p.text.trim() || firstOf(p.isReturn ? 'end_return' : 'end_premium'), values)]
+    })
   return { lead: kind ? fill(page.lead.trim() || firstOf(kind), values) : '', blocks }
 }
 
@@ -381,14 +574,16 @@ export const closingText = (page: Pick<EndorsementPage, 'closing' | 'earlier'>):
 
 /** The subject in the office's words: "Managers, Flag & Class" */
 export function endorsementSubject(
-  page: Pick<EndorsementPage, 'insured' | 'fields' | 'ends' | 'starts'>
+  page: Pick<EndorsementPage, 'insured' | 'fields' | 'ends' | 'starts' | 'premium'>
 ): string {
   const roles: string[] = []
   for (const c of inOrder([...page.ends, ...page.starts], page.insured))
     if (c.role && !roles.some((r) => sameRoleName(r, c.role))) roles.push(c.role)
-  return words(
-    [...(roles.length > 3 ? ['Insured'] : roles), ...fieldsOf(page).map((f) => f.subject)],
-    ' & '
+  return (
+    words(
+      [...(roles.length > 3 ? ['Insured'] : roles), ...fieldsOf(page).map((f) => f.subject)],
+      ' & '
+    ) || (page.premium ? `${page.premium.isReturn ? 'Return' : 'Additional'} Premium` : '')
   )
 }
 
@@ -418,7 +613,7 @@ export function endorsementProblem(page: EndorsementPage): string {
   if (open) return `The wording has ${open[0]}, which this change does not fill: correct the text`
   if (!page.vesselName.trim()) return 'The vessel name of the heading is empty'
   if (!page.cover.trim()) return 'The name of the cover is empty'
-  return ''
+  return page.premium ? premiumProblem(page.premium) : ''
 }
 
 export function parseEndorsementPage(raw: string | null | undefined): EndorsementPage | null {

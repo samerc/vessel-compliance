@@ -76,6 +76,15 @@ export default function PolicyEndorsements({
       },
       'Could not open the endorsement'
     )
+  const openAdvice = (id: string, title: string): Promise<void> =>
+    run(
+      `${id}${title}`,
+      async () => {
+        if (!ok(await window.api.endorsementOpenFile(id, title)))
+          await alertDialog(`The ${title} is no longer in its folder.`)
+      },
+      `Could not open the ${title}`
+    )
   const remove = async (e: SignedEndorsement): Promise<void> => {
     if (
       await confirmDialog(
@@ -119,6 +128,18 @@ export default function PolicyEndorsements({
               )}
               {e.date && <span className="muted"> from {formatDate(e.date)}</span>}
               {e.state && STATES[e.state] && <span className="muted">, {STATES[e.state]}</span>}
+              {(e.advices || []).map((title) => (
+                <button
+                  key={title}
+                  type="button"
+                  className="link-btn end-advice"
+                  disabled={!!opening}
+                  title={`Open the ${title}`}
+                  onClick={() => void openAdvice(String(e.id), title)}
+                >
+                  {title}
+                </button>
+              ))}
               {own && e.own && (
                 <button
                   type="button"

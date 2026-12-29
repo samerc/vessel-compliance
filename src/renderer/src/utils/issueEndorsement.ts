@@ -17,6 +17,7 @@ import {
   type EndorsedCompany,
   type EndorsementDate,
   type EndorsementPage,
+  type EndorsementPremium,
   type WordingCase
 } from '../../../shared/endorsementPage'
 import { localTodayISO } from '../../../shared/renewal'
@@ -24,6 +25,7 @@ import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import { sameAssured, type EndorsedField } from '../../../shared/scanEndorsement'
 import { loadAssuredLists, type AssuredLists } from './assuredDraft'
 import type { FiledEndorsement } from './endorsementChanges'
+import type { PremiumStart } from './endorsementPremium'
 import { asArray, ok } from './ipc'
 import { isCareOfRole } from './policyAssureds'
 import { recordDate } from './scanPolicyForm'
@@ -57,6 +59,7 @@ export interface EndorsablePolicy {
   endorsements: PolicyEndorsement[]
   /** Before any endorsement of the app is counted in */
   heading: EndorsementHeading
+  premium: PremiumStart
 }
 
 export interface EndorsementContext {
@@ -64,6 +67,7 @@ export interface EndorsementContext {
   lists: AssuredLists
   policies: EndorsablePolicy[]
   wordings: EndorsementTemplate[]
+  banks: { id: string; name: string; details: string }[]
 }
 
 /** The vessel's own values before the change that is being endorsed */
@@ -98,17 +102,19 @@ export async function loadEndorsementContext(
   /** Listed also when it is not in force */
   policyId?: string
 ): Promise<EndorsementContext> {
-  const [vessel, lists, links, all, types, templates, zones, settings, texts] = await Promise.all([
-    loadVesselRecord(vesselId),
-    loadAssuredLists(),
-    window.api.getVesselAssureds(vesselId),
-    window.api.getVesselDynamicPolicies(vesselId),
-    window.api.getPolicyTypes(),
-    window.api.endorsementGetTemplates(),
-    window.api.getSetting('policy_timezones'),
-    window.api.getSetting('policyExportSettings'),
-    window.api.piGetSectionTexts()
-  ])
+  const [vessel, lists, links, all, types, templates, zones, settings, texts, banks] =
+    await Promise.all([
+      loadVesselRecord(vesselId),
+      loadAssuredLists(),
+      window.api.getVesselAssureds(vesselId),
+      window.api.getVesselDynamicPolicies(vesselId),
+      window.api.getPolicyTypes(),
+      window.api.endorsementGetTemplates(),
+      window.api.getSetting('policy_timezones'),
+      window.api.getSetting('policyExportSettings'),
+      window.api.piGetSectionTexts(),
+      window.api.bankGetAll()
+    ])
   if (!vessel || !Array.isArray(links) || !Array.isArray(all) || !Array.isArray(templates))
     throw new Error('The vessel could not be loaded')
   const zone = parsed<string[]>(zones, [])[0] || 'Lebanon Local Standard Time'
@@ -128,6 +134,31 @@ export async function loadEndorsementContext(
     }))
   const broker = links.find((a) => isCareOfRole(a.role))?.entityName
 
+  const bankList = asArray<EndorsementContext['banks'][number]>(banks)
+  /** The policy's own; else the only one there is for the currency */
+  const bankFor = (
+    id: string | null | undefined,
+    currency: string | null | undefined
+  ): EndorsementContext['banks'][number] | undefined => {
+    const own = bankList.find((b) => b.id === id)
+    const same = bankList.filter((b) => new RegExp(`\\b${currency || 'USD'}\\b`).test(b.name))
+    return own || (same.length === 1 ? same[0] : undefined)
+  }
+  const brokerOf = (p: VesselDynamicPolicy): EndorsementPremium['broker'] => {
+    const e = lists.entities.find((x) => x.id === p.customerEntityId)
+    const a = lists.addresses.find((x) => x.entityId === p.customerEntityId)
+    return {
+      name: e?.name || p.customerName || '',
+      address: [
+        a?.addressLine1,
+        [a?.city, a?.country].filter(Boolean).join(', '),
+        e?.phone && `Phone: ${e.phone}`
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+  }
+
   const policies = await Promise.all(
     (all as VesselDynamicPolicy[])
       .filter(
@@ -136,10 +167,12 @@ export async function loadEndorsementContext(
           (p.status === 'active' || p.id === policyId)
       )
       .map(async (p): Promise<EndorsablePolicy> => {
-        const [own, doc, printed] = await Promise.all([
+        const isBroker = p.customerType === 'broker' && !!p.customerEntityId
+        const [own, doc, printed, usual] = await Promise.all([
           window.api.endorsementOfRecord(p.id),
           p.policyDocumentId ? window.api.policyGetById(p.policyDocumentId) : null,
-          p.policyDocumentId ? window.api.policyGetAddresses(p.policyDocumentId) : []
+          p.policyDocumentId ? window.api.policyGetAddresses(p.policyDocumentId) : [],
+          isBroker ? window.api.commissionResolve(p.customerEntityId || null, p.policyTypeId) : 0
         ])
         const endorsements = ok(own)
         const open = (p.assureds || []).filter((a) => !a.toDate)
@@ -190,6 +223,14 @@ export async function loadEndorsementContext(
             toTime: timeText(doc?.expiryTime, doc?.timezone || zone),
             withAdvice: true,
             city: doc?.closingCity || 'Beirut'
+          },
+          premium: {
+            currency: p.currency || 'USD',
+            commission: Number(doc?.commissionPercent ?? (typeof usual === 'number' ? usual : 0)),
+            broker: isBroker ? brokerOf(p) : null,
+            direct: p.customerType === 'direct',
+            bankId: bankFor(doc?.bankId, p.currency)?.id || null,
+            bank: bankFor(doc?.bankId, p.currency)?.details || ''
           }
         }
       })
@@ -198,6 +239,7 @@ export async function loadEndorsementContext(
     vessel,
     lists,
     policies,
+    banks: bankList,
     wordings: templates
       .filter((t) => t.sectionKey.startsWith('end_'))
       .sort((a, b) => a.orderIndex - b.orderIndex)
@@ -213,6 +255,20 @@ export const wordingsOf = (
   return own.length
     ? own.map((w) => ({ name: w.name, text: w.content }))
     : DEFAULT_WORDINGS.filter((w) => w.case === kind)
+}
+
+/** The premium's wording: one that names the payment dates only when there are some */
+export const premiumWording = (
+  draft: Pick<EndorsementDraft, 'texts'>,
+  wordings: EndorsementTemplate[],
+  p: { isReturn: boolean; advice: boolean }
+): string => {
+  const kind: WordingCase = p.isReturn ? 'end_return' : 'end_premium'
+  const list = wordingsOf(wordings, kind)
+  const dated = (t: string): boolean => t.includes('{payable}')
+  const chosen = draft.texts[kind]
+  if (chosen && (p.advice || !dated(chosen))) return chosen
+  return (p.isReturn || p.advice ? list[0] : list.find((w) => !dated(w.text)))?.text || ''
 }
 
 /** What the window holds of the change itself, the same for each policy */
@@ -268,7 +324,8 @@ export function pageFor(
   draft: EndorsementDraft,
   heading: EndorsementHeading,
   number: number,
-  wordings: EndorsementTemplate[]
+  wordings: EndorsementTemplate[],
+  premium: EndorsementPremium | null = null
 ): EndorsementPage {
   const textFor = (kind: WordingCase): string =>
     draft.texts[kind] ?? wordingsOf(wordings, kind)[0]?.text ?? ''
@@ -287,7 +344,8 @@ export function pageFor(
     closing: textFor('end_closing'),
     // Those the app does not have were issued too
     earlier: Array.from({ length: Math.max(0, Math.min(number, 1000) - 1) }, (_, i) => i + 1),
-    issuedOn: draft.issuedOn
+    issuedOn: draft.issuedOn,
+    premium
   }
   const kind = leadCase(page)
   return kind ? { ...page, lead: textFor(kind) } : page
@@ -304,7 +362,10 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
     texts: {
       ...(kind && page.lead && { [kind]: page.lead }),
       ...(page.classLine && { end_class: page.classLine }),
-      ...(page.closing && { end_closing: page.closing })
+      ...(page.closing && { end_closing: page.closing }),
+      ...(page.premium?.text && {
+        [page.premium.isReturn ? 'end_return' : 'end_premium']: page.premium.text
+      })
     },
     paragraphs: page.paragraphs,
     extra: page.extra,

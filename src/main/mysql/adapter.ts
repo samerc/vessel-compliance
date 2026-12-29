@@ -258,10 +258,13 @@ import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
 import { endorsementsOf, parseSignedScanInfo, withIssued } from '../../shared/signedScan'
 import {
+  commissionOf,
   DEFAULT_WORDINGS,
   endorsementNumberOf,
   nextEndorsementNumber,
+  parseAdviceFiles,
   parseEndorsementPage,
+  type AdviceFile,
   type EndorsementToSave
 } from '../../shared/endorsementPage'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
@@ -433,7 +436,7 @@ export const QUOTATION_CONTENT_COLS = [
 
 const ENDORSEMENT_COLUMNS = `id, policy_doc_id AS policyDocId, vessel_policy_id AS vesselPolicyId,
   endorsement_number AS endorsementNumber, effective_date AS effectiveDate, subject, page,
-  file_path AS filePath, affects_debit_advice AS affectsDebitAdvice, is_pro_rata AS isProRata,
+  file_path AS filePath, advice_files AS adviceFiles, affects_debit_advice AS affectsDebitAdvice, is_pro_rata AS isProRata,
   is_cancellation AS isCancellation, annual_premium AS annualPremium,
   premium_amount AS premiumAmount, premium_currency AS premiumCurrency,
   commission_percent AS commissionPercent, status, exported_at AS exportedAt,
@@ -6144,7 +6147,15 @@ export class MySQLAdapter {
             [uuidv4(), w.name, w.case, w.text, 1000 + i]
           )
         await this.setSetting('endorsement_wordings_added', '1')
+      } else if ((await this.getSetting('endorsement_premium_wordings_added')) !== '1') {
+        const own = DEFAULT_WORDINGS.filter((w) => /^end_(premium|return)$/.test(w.case))
+        for (const [i, w] of own.entries())
+          await this.pool.query(
+            'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
+            [uuidv4(), w.name, w.case, w.text, 1100 + i]
+          )
       }
+      await this.setSetting('endorsement_premium_wordings_added', '1')
 
       // Migration: add is_full_width to endorsement_sections
       try {
@@ -6534,6 +6545,12 @@ export class MySQLAdapter {
                ADD COLUMN file_path VARCHAR(1024) NULL,
                ADD UNIQUE KEY uq_vessel_policy_endorsement (vessel_policy_id, endorsement_number)`
           )
+        // Its Debit and Credit Advice (2026-12-29)
+        const [peAdvice] = await this.pool.query(
+          "SHOW COLUMNS FROM policy_endorsements LIKE 'advice_files'"
+        )
+        if ((peAdvice as RowDataPacket[]).length === 0)
+          await this.pool.query('ALTER TABLE policy_endorsements ADD COLUMN advice_files TEXT NULL')
       }
       // A Compliance group (may override sanctions blocks), made once; the admin adds members
       if ((await this.getSetting('migration_compliance_group_v1')) !== '1') {
@@ -21377,7 +21394,7 @@ export class MySQLAdapter {
       `SELECT id, vessel_policy_id AS vesselPolicyId, policy_doc_id AS policyDocId,
               endorsement_number AS number, COALESCE(subject, '') AS subject, status,
               is_cancellation AS cancels, signed_at IS NOT NULL AS signed,
-              page IS NOT NULL AS own, file_path IS NOT NULL AS filed,
+              page IS NOT NULL AS own, file_path IS NOT NULL AS filed, advice_files AS advices,
               DATE_FORMAT(effective_date, '%Y-%m-%d') AS date
          FROM policy_endorsements WHERE vessel_policy_id IN (?) OR policy_doc_id IN (?)`,
       [policies.map((p) => p.id), docIds.length ? docIds : ['']]
@@ -21400,7 +21417,8 @@ export class MySQLAdapter {
             status: e.status || 'draft',
             signed: !!Number(e.signed),
             own: !!Number(e.own),
-            file: !!Number(e.filed)
+            file: !!Number(e.filed),
+            advices: parseAdviceFiles(e.advices).map((f) => f.title)
           }))
       )
 
@@ -30174,7 +30192,12 @@ export class MySQLAdapter {
     } catch {
       /* unreadable: none */
     }
-    return { ...(r as PolicyEndorsement), page: parseEndorsementPage(r.page), screenParties }
+    return {
+      ...(r as PolicyEndorsement),
+      page: parseEndorsementPage(r.page),
+      adviceFiles: parseAdviceFiles(r.adviceFiles),
+      screenParties
+    }
   }
 
   async getEndorsement(id: string): Promise<PolicyEndorsement | null> {
@@ -30273,6 +30296,7 @@ export class MySQLAdapter {
     await this.inTransaction(async (conn) => {
       for (const { item, docId } of ready) {
         const { page } = item
+        const premium = page.premium || null
         const parties: ScreeningPartyInput[] = [
           ...(page.fields.name?.trim()
             ? [{ kind: 'name' as const, id: null, name: page.fields.name.trim(), role: 'Vessel' }]
@@ -30289,7 +30313,14 @@ export class MySQLAdapter {
           effective_date: page.dates[0].date,
           subject: item.subject.slice(0, 255),
           page: JSON.stringify(page),
-          affects_debit_advice: 0,
+          affects_debit_advice: premium?.advice ? 1 : 0,
+          is_pro_rata: premium?.proRata ? 1 : 0,
+          annual_premium: premium?.annual ?? null,
+          // As in the premium form: what goes back to the client is negative
+          premium_amount: premium ? (premium.isReturn ? -premium.amount : premium.amount) : null,
+          premium_currency: premium?.currency || null,
+          commission_percent: premium?.commission ?? null,
+          advice_files: null,
           screen_parties: parties.length ? JSON.stringify(parties) : null
         }
         const id = item.id || uuidv4()
@@ -30310,6 +30341,20 @@ export class MySQLAdapter {
               ...values
             }
           ])
+        await conn.query('DELETE FROM endorsement_instalments WHERE endorsement_id = ?', [id])
+        const parts = premium ? commissionOf(premium).parts : []
+        for (const [i, p] of (premium?.instalments || []).entries())
+          if (p.date)
+            await conn.query('INSERT INTO endorsement_instalments SET ?', [
+              {
+                id: uuidv4(),
+                endorsement_id: id,
+                instalment_number: i + 1,
+                due_date: p.date,
+                premium_amount: p.amount,
+                commission_amount: parts[i] || 0
+              }
+            ])
         for (const e of item.earlier)
           await conn.query('INSERT INTO policy_endorsements SET ?', [
             {
@@ -30329,13 +30374,13 @@ export class MySQLAdapter {
     return ids
   }
 
-  async setEndorsementFile(id: string, filePath: string): Promise<void> {
+  async setEndorsementFile(id: string, filePath: string, advices: AdviceFile[]): Promise<void> {
     if (!this.pool) throw new Error('DB not connected')
     // updated_at stays: writing the file is not a change that needs a new sanctions check
     await this.pool.execute(
       `UPDATE policy_endorsements SET status = 'exported', exported_at = NOW(), file_path = ?,
-              updated_at = updated_at WHERE id = ?`,
-      [filePath, id]
+              advice_files = ?, updated_at = updated_at WHERE id = ?`,
+      [filePath, advices.length ? JSON.stringify(advices) : null, id]
     )
   }
 

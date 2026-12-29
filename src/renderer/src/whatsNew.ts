@@ -35,6 +35,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Additional or return premium on an endorsement, for any policy: enter the annual premium, the app works out the pro-rata, the NCB and the payments, and makes the debit and credit advices with it.'
+      },
+      {
+        tag: 'New',
         text: 'Each case of an endorsement has a list of wordings to choose from. Edit the text and save it as a new wording, or change the lists in Policy Settings, Document texts, Endorsements.',
         featureId: 'policy-settings'
       },

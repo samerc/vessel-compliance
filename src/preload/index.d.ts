@@ -8,7 +8,12 @@ import type {
   SignedScanTarget,
   SignedScanWhen
 } from '../shared/signedScan'
-import type { EndorsementFolder, EndorsementToSave } from '../shared/endorsementPage'
+import type {
+  EndorsementFiles,
+  EndorsementFolder,
+  EndorsementToSave,
+  EndorsementWritten
+} from '../shared/endorsementPage'
 import {
   ConversionVesselOverrides,
   RenewalPlan,
@@ -2395,12 +2400,13 @@ export interface Api {
   /** Its path. Refused until the parties it names passed the sanctions check */
   endorsementWriteFile: (
     id: string,
-    data: Uint8Array,
+    /** The endorsement and the advices its premium asks for, saved together */
+    files: EndorsementFiles,
     chosenFolder?: string | null,
     when?: SignedScanWhen
-  ) => Promise<string>
-  /** false = the file is gone */
-  endorsementOpenFile: (id: string) => Promise<boolean>
+  ) => Promise<EndorsementWritten>
+  /** false = the file is gone. `title` = one of its advices, "Debit Advice" */
+  endorsementOpenFile: (id: string, title?: string) => Promise<boolean>
   endorsementList: (policyDocId: string) => Promise<PolicyEndorsement[]>
   endorsementGet: (id: string) => Promise<PolicyEndorsement | null>
   endorsementNextNumber: (policyDocId: string) => Promise<number>

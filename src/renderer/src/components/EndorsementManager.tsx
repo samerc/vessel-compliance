@@ -569,7 +569,7 @@ export default function EndorsementManager({
     try {
       const { exportEndorsementDADocx } = await import('../services/PolicyExportService')
       await exportEndorsementDADocx(policyDocId, endorsement.id)
-      showSuccess('Debit Advice exported')
+      showSuccess(`${Number(endorsement.premiumAmount) < 0 ? 'Credit' : 'Debit'} Advice exported`)
     } catch (err) {
       showError((err instanceof Error ? err.message : '') || 'DA export failed')
     }
@@ -582,7 +582,7 @@ export default function EndorsementManager({
     try {
       const { exportEndorsementCADocx } = await import('../services/PolicyExportService')
       await exportEndorsementCADocx(policyDocId, endorsement.id)
-      showSuccess('Credit Advice exported')
+      showSuccess('Commission advice exported')
     } catch (err) {
       showError((err instanceof Error ? err.message : '') || 'CA export failed')
     }
@@ -1693,11 +1693,11 @@ export default function EndorsementManager({
                     )}
                   </button>
                 )}
-                {end.premiumAmount != null && Number(end.premiumAmount) !== 0 && (
+                {!!Number(end.premiumAmount) && end.page?.premium?.advice !== false && (
                   <>
                     <button
                       onClick={() => handleExportDA(end)}
-                      title="Export DA"
+                      title={`Export ${Number(end.premiumAmount) < 0 ? 'Credit Advice (return premium)' : 'Debit Advice'}`}
                       disabled={exporting === end.id + '_da'}
                       style={{
                         background: 'transparent',
@@ -1716,7 +1716,7 @@ export default function EndorsementManager({
                     {end.commissionPercent != null && Number(end.commissionPercent) > 0 && (
                       <button
                         onClick={() => handleExportCA(end)}
-                        title="Export CA"
+                        title={`Export ${Number(end.premiumAmount) < 0 ? 'Debit' : 'Credit'} Advice (commission)`}
                         disabled={exporting === end.id + '_ca'}
                         style={{
                           background: 'transparent',

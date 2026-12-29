@@ -401,6 +401,8 @@ export interface SignedEndorsement {
   own?: boolean
   /** Its Word file was made */
   file?: boolean
+  /** Titles of the advices made with it: "Debit Advice" */
+  advices?: string[]
   number: string
   subject: string
   /** Effective date (yyyy-mm-dd), '' = not known */
@@ -431,6 +433,7 @@ export function withIssued(
     signed: boolean
     own: boolean
     file: boolean
+    advices?: string[]
   }[]
 ): SignedEndorsement[] {
   const byNumber = new Map(issued.map((e) => [e.number, e]))
@@ -449,6 +452,7 @@ export function withIssued(
       date: e.date,
       own: e.own,
       file: e.file,
+      advices: e.advices,
       state: e.signed
         ? 'signed'
         : e.status === 'earlier'

@@ -2603,6 +2603,47 @@ fieldset {
 .end-wording textarea {
   width: 100%;
 }
+.end-premium {
+  padding: 12px 0;
+}
+.end-premium + .end-premium {
+  border-top: 1px solid var(--glass-border-color);
+}
+.end-premium-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.end-premium-top select {
+  width: auto;
+}
+.end-premium .end-check {
+  margin: 10px 0;
+}
+.end-payment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.end-payment > span:first-child {
+  flex: 0 0 170px;
+  font-size: 0.85rem;
+}
+.end-payment > :not(span:first-child) {
+  flex: 0 1 180px;
+  min-width: 0;
+}
+.end-premium-note {
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+}
+.end-advice {
+  margin-left: 8px;
+}
 .end-saved {
   display: flex;
   align-items: flex-start;

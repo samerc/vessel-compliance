@@ -99,12 +99,17 @@ import {
   addressLines,
   closingText,
   DEFAULT_COVER_TITLES,
+  advicesOf,
+  commissionOf,
   endorsementBody,
   escapeHtml,
   headingAfter,
   type EndorsedCompany,
   type EndorsementBlock,
-  type EndorsementPage
+  type AdviceKind,
+  type EndorsementFiles,
+  type EndorsementPage,
+  type EndorsementPremium
 } from '../../../shared/endorsementPage'
 // formatDate not needed — blue cards use bcFormatDate, policies use polFormatDateUS
 
@@ -2122,8 +2127,10 @@ function polBp(text: string): Paragraph {
 // "Noon Lebanon LST") — intentionally NOT the policy's own inception time/timezone,
 // which is only shown in the PERIOD section.
 function polPremiumPaymentTime(data: PolicyExportData): string {
+  return polPaymentTime(data.frozen?.exportSettings)
+}
+function polPaymentTime(es: PolicyExportSettings | null | undefined): string {
   try {
-    const es = data.frozen?.exportSettings
     if (es && typeof es.premiumPaymentTime === 'string' && es.premiumPaymentTime.trim()) {
       return es.premiumPaymentTime.trim()
     }
@@ -2388,8 +2395,9 @@ async function polPack(
   document: Document,
   draft = false,
   tcExtraPages?: number,
-  /** The document follows the design; an advice has its own gap between its parts */
-  look?: 'policy' | 'advice'
+  /** The document follows the design; an advice has its own gap between its parts, and an
+   *  endorsement only its way of writing an amount and a date */
+  look?: 'policy' | 'advice' | 'text'
 ): Promise<Blob> {
   const blob = await Packer.toBlob(document)
   const zip = await JSZip.loadAsync(blob)
@@ -2424,7 +2432,8 @@ async function polPack(
   // Where the document itself ends: a T&C of the wording editor follows it as a section of its own
   const ownEnd = xml.indexOf('<w:sectPr')
   // The gap under a section is the design's: its last paragraph adds none
-  if (look && !DESIGN.blankLines)
+  const gaps = !!look && look !== 'text' && !DESIGN.blankLines
+  if (gaps)
     paras.forEach((m, i) => {
       if (m.index! >= ownEnd) return
       if (xml.startsWith('</w:tc>', m.index! + m[0].length)) out[i] = zero(out[i], 'after')
@@ -2433,7 +2442,7 @@ async function polPack(
     if (!isBlankLine(m[0])) return
     changed = true
     out[i] = zero(out[i], 'after')
-    if (look && !DESIGN.blankLines && m.index! < ownEnd) {
+    if (gaps && m.index! < ownEnd) {
       // A gap of the design's height instead of an empty line
       const pt = look === 'advice' ? DESIGN.adviceSectionGap : DESIGN.sectionGap
       const line = Math.max(20, Math.round((inTable(m.index!) ? DESIGN.paragraphGap : pt) * 20))
@@ -3290,52 +3299,6 @@ function polBuildPeriodParagraphs(data: PolicyExportData): (Paragraph | Table)[]
             pCell('From', labelW),
             pCell(polFormatDateUS(inceptionDate), dateW),
             pCell(`${polFormatTime(inceptionTime)} ${timezone || ''}`.trim(), timeW)
-          ]
-        }),
-        new TableRow({
-          children: [
-            pCell('To', labelW),
-            pCell(polFormatDateUS(expiryDate), dateW),
-            pCell(`${polFormatTime(expiryTime)} ${timezone || ''}`.trim(), timeW)
-          ]
-        })
-      ]
-    })
-  ]
-}
-
-/** Period for endorsement DA/CA: from endorsement effective date to policy expiry */
-function polBuildEndorsementPeriod(
-  effectiveDate: string,
-  data: PolicyExportData
-): (Paragraph | Table)[] {
-  const { expiryDate, expiryTime, timezone } = data.policy
-  const labelW = Math.round(POL_BODY_INNER_W * 0.08)
-  const dateW = Math.round(POL_BODY_INNER_W * 0.33)
-  const timeW = POL_BODY_INNER_W - labelW - dateW
-  const pCell = (text: string, w: number): TableCell =>
-    new TableCell({
-      width: { size: w, type: WidthType.DXA },
-      borders: polNoBorders(),
-      children: [
-        new Paragraph({
-          spacing: { after: 0, line: 240, lineRule: 'auto' as const },
-          children: [new TextRun({ text, size: POL_FONT_SIZE, font: 'Arial', color: '000000' })]
-        })
-      ]
-    })
-  return [
-    new Table({
-      width: { size: POL_BODY_INNER_W, type: WidthType.DXA },
-      margins: POL_TABLE_MARGINS,
-      layout: TableLayoutType.FIXED,
-      columnWidths: [labelW, dateW, timeW],
-      rows: [
-        new TableRow({
-          children: [
-            pCell('From', labelW),
-            pCell(polFormatDateUS(effectiveDate), dateW),
-            pCell(`${polFormatTime(data.policy.inceptionTime)} ${timezone || ''}`.trim(), timeW)
           ]
         }),
         new TableRow({
@@ -6467,7 +6430,10 @@ async function polBuildAdviceFooter(
 
 /** Build the closing block for DA/CA — subject line, city/date, company name + signature (right-aligned) */
 function polBuildAdviceClosing(
-  data: PolicyExportData,
+  data: {
+    companyName: string
+    policy: { closingCity?: string | null; createdAt?: string | null }
+  },
   signatureImageRun: ImageRun | null,
   omitSubjectLine = false
 ): (Paragraph | Table)[] {
@@ -8112,6 +8078,18 @@ interface EndorsementLook {
   signature?: Uint8Array | null
 }
 
+const polLetterhead = (look: EndorsementLook): Paragraph[] =>
+  look.header
+    ? parseHtmlToParagraphs(look.header, {
+        size: 18,
+        font: 'Times New Roman',
+        color: polInk('666666'),
+        overhang: 200,
+        lineSpacing: look.headerSpacing || 220,
+        spacingAfter: 0
+      })
+    : [polEmptyP()]
+
 /** The page of an endorsement as the office writes it, for any policy. The design is set already */
 async function polEndorsementBlob(
   page: EndorsementPage,
@@ -8321,28 +8299,18 @@ async function polEndorsementBlob(
     ])
   )
 
-  const header = look.header
-    ? parseHtmlToParagraphs(look.header, {
-        size: 18,
-        font: 'Times New Roman',
-        color: polInk('666666'),
-        overhang: 200,
-        lineSpacing: look.headerSpacing || 220,
-        spacingAfter: 0
-      })
-    : [polEmptyP()]
   const document = new Document({
     numbering: polMakeDocxNumbering(),
     sections: [
       {
         properties: polMakePageProperties(),
-        headers: { default: new Header({ children: header }) },
+        headers: { default: new Header({ children: polLetterhead(look) }) },
         footers: { default: await polBuildAdviceFooter(null, look.settings) },
         children
       }
     ]
   })
-  return polPack(document, polIsDraftNumber(page.policyNumber))
+  return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'text')
 }
 
 /** What an endorsement page takes from the settings, whatever its policy */
@@ -8361,416 +8329,332 @@ async function endorsementLook(): Promise<EndorsementLook> {
   return { header: st?.docHeader || '', headerSpacing: st?.docHeaderSpacing, settings }
 }
 
-/** The Word file of an endorsement written in the endorsement window */
-export function endorsementWordFile(page: EndorsementPage, number: number): Promise<Blob> {
-  return polInTurn(async () =>
-    polEndorsementBlob(page, number, endorsementBody(page), await endorsementLook())
-  )
-}
-
-/** The same page as a PDF, to read before it is made */
+/** The page as a PDF, its advices after it, to read before they are made */
 export async function previewEndorsement(
   page: EndorsementPage,
   number: number
 ): Promise<Uint8Array> {
-  const file = await endorsementWordFile(page, number)
-  const { blob } = await docxToPdf(await file.arrayBuffer(), 'preview')
-  return new Uint8Array(await blob.arrayBuffer())
+  const files = await endorsementWordFiles(page, number)
+  const { PDFDocument } = await import('pdf-lib')
+  const out = await PDFDocument.create()
+  for (const file of [files.endorsement, files.premium, files.commission]) {
+    if (!file) continue
+    const { blob } = await docxToPdf(new Uint8Array(file).buffer, 'preview')
+    const doc = await PDFDocument.load(await blob.arrayBuffer())
+    for (const p of await out.copyPages(doc, doc.getPageIndices())) out.addPage(p)
+  }
+  return out.save()
 }
 
-export function exportEndorsementDADocx(policyId: string, endorsementId: string): Promise<void> {
-  return polInTurn(() => buildEndorsementDADocx(policyId, endorsementId))
+const polCompanyName = async (): Promise<string> =>
+  (await getReportSettings()).companyName || 'Insurance Company'
+
+/** What the advices of an endorsement are made from: its own page, and the settings */
+interface AdviceSource {
+  page: EndorsementPage
+  number: number
+  premium: EndorsementPremium
+  look: EndorsementLook
+  companyName: string
 }
 
-async function buildEndorsementDADocx(policyId: string, endorsementId: string): Promise<void> {
-  // A signed endorsement re-exports its stored file (see polFrozenFile)
-  const storedEnd = await polStoredFile(policyId, `end-da:${endorsementId}`)
-  if (storedEnd) {
-    await polDownloadBlob(storedEnd.blob, storedEnd.fileName, policyId)
-    return
-  }
-  await loadBlueCardFontSize()
-  const { data, endorsement, instalments } = await loadEndorsementExportData(
-    policyId,
-    endorsementId
-  )
-  polApplyDesign(data)
-  const typeCode = data.quotation.quotationTypeCode || 'P'
-  const currency = endorsement.premiumCurrency || data.quotation.premiumCurrency || 'USD'
-
-  let headerTitles: Record<string, string> = {
-    P: 'Protection and Indemnity Certificate',
-    H: 'Hull Cover',
-    W: 'War Risk Certificate',
-    F: 'Freight, Demurrage and Defence Certificate'
-  }
-  try {
-    const settings = data.frozen?.exportSettings ? JSON.stringify(data.frozen.exportSettings) : null
-    if (settings) {
-      const parsed = JSON.parse(settings)
-      if (parsed.headerTitles) headerTitles = { ...headerTitles, ...parsed.headerTitles }
-    }
-  } catch {
-    /* ignore */
-  }
-  const headerTitle = (headerTitles[typeCode] || 'Certificate').toUpperCase()
-
-  const { signatureImageRun } = await polLoadSignature(policyId, data.signatureSnapshot)
-
-  const hdrParas: Paragraph[] = []
-  const hdrHtml = polSt(data, 'docHeader')
-  const hdrSpacing = data.sectionTexts.docHeaderSpacing || 220
-  if (hdrHtml) {
-    hdrParas.push(
-      ...parseHtmlToParagraphs(hdrHtml, {
-        size: 18,
-        font: 'Times New Roman',
-        color: polInk('666666'),
-        overhang: 200,
-        lineSpacing: hdrSpacing,
-        spacingAfter: 0
-      })
-    )
-  }
-  const bankAtBottom = DESIGN.bankPosition === 'bottom' && !!data.bank?.details.trim()
-  const adviceFooter = await polBuildAdviceFooter(
-    null,
-    data.frozen?.exportSettings,
-    bankAtBottom ? { details: data.bank!.details, currency } : null
-  )
-
-  const children: (Paragraph | Table)[] = []
-
-  // Title block — matches screenshot layout
-  children.push(
+/** The Debit and Credit Advices of an endorsement look like those of its policy (user 2026-04-29) */
+async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Promise<Blob> {
+  const { page, number, premium, look } = source
+  const { currency, isReturn } = premium
+  const commission = commissionOf(premium)
+  // What goes back to the client is credited, and its commission taken back from the broker
+  const debit = (kind === 'premium') !== isReturn
+  const title = debit ? 'DEBIT ADVICE' : 'CREDIT ADVICE'
+  const cover = `${page.cover} ${page.policyNumber}`
+  const run = (text: string, bold = false, underline = false): TextRun =>
+    new TextRun({
+      text,
+      size: POL_FONT_SIZE,
+      font: 'Arial',
+      color: '000000',
+      bold,
+      ...(underline && { underline: {} })
+    })
+  const line = (text: string, bold = false, after = 0): Paragraph =>
+    new Paragraph({
+      spacing: { before: 0, after, line: 240, lineRule: 'auto' as const },
+      children: [run(text, bold)]
+    })
+  const centred = (
+    text: string,
+    o: { bold?: boolean; under?: boolean; after?: number }
+  ): Paragraph =>
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 20, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: 'DEBIT ADVICE',
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true,
-          underline: {}
-        })
-      ]
+      spacing: { before: 0, after: o.after || 0, line: 240, lineRule: 'auto' as const },
+      children: [run(text, o.bold, o.under)]
     })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: 'In connection with',
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `Endorsement N° ${endorsement.endorsementNumber}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `${headerTitle} ${data.policy.policyNumber}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 240, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `M/V ${data.vesselInfo.name.toUpperCase()}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true
-        })
-      ]
-    })
-  )
-
-  // Preamble
-  children.push(
-    new Paragraph({
-      spacing: { before: 0, after: 120, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `This Debit Advice shall be deemed to be attached to and forming an integral part of Endorsement N° ${endorsement.endorsementNumber} - ${headerTitle} ${data.policy.policyNumber}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-
-  const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
-  const thinBorders = (): ITableCellBorders => ({
-    top: noBorder,
-    bottom: noBorder,
-    left: noBorder,
-    right: noBorder
-  })
-
-  function makeRow(title: string, content: (Paragraph | Table)[]): TableRow {
-    return new TableRow({
-      // The section content may flow across pages, but the multi-line title must never split
-      // across a page boundary — keepLines holds all its lines together on one page.
-      children: [
-        new TableCell({
-          width: { size: POL_TITLE_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(true),
-          children: [
-            new Paragraph({
-              keepLines: true,
-              spacing: { before: 0, after: 0 },
-              children: [
-                new TextRun({
-                  text: title,
-                  bold: true,
-                  size: POL_FONT_SIZE,
-                  font: 'Arial',
-                  color: '000000'
+  const table = (rows: (Paragraph | Table)[][][], widths: number[], margins?: boolean): Table =>
+    new Table({
+      width: { size: widths.reduce((a, b) => a + b, 0), type: WidthType.DXA },
+      ...(!margins && { margins: POL_TABLE_MARGINS }),
+      columnWidths: widths,
+      layout: TableLayoutType.FIXED,
+      rows: rows.map(
+        (cells) =>
+          new TableRow({
+            children: cells.map(
+              (content, i) =>
+                new TableCell({
+                  width: { size: widths[i], type: WidthType.DXA },
+                  borders: polNoBorders(),
+                  verticalAlign: VerticalAlign.TOP,
+                  ...(margins && { margins: polRowMargins(true) }),
+                  children: content.length ? content : [polEmptyP()]
                 })
-              ]
-            })
-          ]
-        }),
-        new TableCell({
-          width: { size: POL_BODY_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(true),
-          children: content.length > 0 ? content : [polEmptyP()]
-        })
-      ]
+            )
+          })
+      )
     })
+  const share = (part: number): number[] => {
+    const first = Math.round(POL_BODY_INNER_W * part)
+    return [first, POL_BODY_INNER_W - first]
   }
-
-  const rows: TableRow[] = []
-
-  // INSURED — same as policy DA
-  const insuredContent = polBuildInsuredSection(data)
-  if (insuredContent.length > 0) rows.push(makeRow('INSURED', insuredContent))
-
-  // ADDITIONAL PREMIUM / CREDIT PREMIUM — amount bold + words
-  const premiumAmt = Number(endorsement.premiumAmount) || 0
-  const absPremium = Math.abs(premiumAmt)
-  const premLabel = premiumAmt < 0 ? 'CREDIT PREMIUM' : 'ADDITIONAL PREMIUM'
-  const premiumContent: (Paragraph | Table)[] = [
+  const amount = (value: number): Paragraph =>
     new Paragraph({
       spacing: { after: 40, line: 240, lineRule: 'auto' as const },
       children: [
-        new TextRun({
-          text: polFormatCurrency(absPremium, currency),
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true
-        }),
-        new TextRun({
-          text: ` (${polWords(absPremium, currency)})`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
+        run(polFormatCurrency(value, currency), true),
+        run(` (${polWords(value, currency)})`)
       ]
     })
-  ]
-  // Pro-rata line if endorsement is pro-rata
-  if (endorsement.isProRata && endorsement.annualPremium) {
-    premiumContent.push(
-      polNp(`Pro-rata ${polFormatCurrency(Number(endorsement.annualPremium), currency)} per annum`)
+  const due = premium.instalments.map((x, i) => ({ ...x, commission: commission.parts[i] || 0 }))
+  const schedule = (value: (x: (typeof due)[number]) => number): Table =>
+    table(
+      due.map((x, i) => [
+        [line(`${polOrdinal(i + 1)} Instalment due ${polFormatDateUS(x.date)}`)],
+        [line(polFormatCurrency(value(x), currency))]
+      ]),
+      share(0.55)
     )
-  }
-  rows.push(makeRow(premLabel, premiumContent))
 
-  // ADDITIONAL PREMIUM PAYMENT CONDITION PRECEDENT
-  const ppcpContent: (Paragraph | Table)[] = []
-  const ppTime = polPremiumPaymentTime(data)
+  const rows: { title: string; content: (Paragraph | Table)[] }[] = []
+  const insured: (Paragraph | Table)[] = page.insured.length
+    ? [
+        table(
+          page.insured.map((c) => [
+            [line(c.name), ...addressLines(c.address).map((l) => line(l))],
+            [line(c.role ? `\u201cas ${c.role}\u201d` : '')]
+          ]),
+          share(0.62)
+        ),
+        ...addressLines(page.insuredNote).map((l) => line(l))
+      ]
+    : []
+  // The commission advice names the broker at the top
+  if (kind === 'premium' && page.careOf.trim()) insured.push(line(`c/o ${page.careOf.trim()}`))
+  if (insured.length) rows.push({ title: 'INSURED', content: insured })
 
-  if (instalments.length === 1) {
-    ppcpContent.push(
-      polNp(
-        `Additional Premium shall be payable on ${polFormatDateUS(instalments[0].dueDate)} at ${ppTime}, time being of the essence.`
+  const name = isReturn ? 'Return Premium' : 'Additional Premium'
+  if (kind === 'premium') {
+    const content = [amount(premium.amount)]
+    if (premium.annual && premium.proRata)
+      content.push(polNpTight(`Pro-rata ${polFormatCurrency(premium.annual, currency)} per annum`))
+    if (premium.ncb)
+      content.push(
+        polNpTight(
+          premium.annual && !premium.proRata
+            ? `${polFormatCurrency(premium.annual, currency)} with ${polFmtPct(premium.ncb)}% NCB`
+            : `With ${polFmtPct(premium.ncb)}% NCB`
+        )
       )
-    )
-  } else if (instalments.length > 1) {
-    ppcpContent.push(
-      polNp(
-        `Additional Premium ${polFormatCurrency(absPremium, currency)} shall be payable in ${instalments.length} Instalments on the following dates, at ${ppTime}, time being of the essence:`
-      )
-    )
-    ppcpContent.push(polEmptyP())
-
-    // Instalment table — same pattern as policy DA
-    const instDescW = Math.round(POL_BODY_INNER_W * 0.55)
-    const instAmtW = POL_BODY_INNER_W - instDescW
-    const instRows = instalments.map((inst) => {
-      const label = `${polOrdinal(inst.instalmentNumber)} Instalment due ${polFormatDateUS(inst.dueDate)}`
-      const amtText = polFormatCurrency(Number(inst.premiumAmount) || 0, currency)
-      return new TableRow({
-        children: [
-          new TableCell({
-            width: { size: instDescW, type: WidthType.DXA },
-            borders: polNoBorders(),
-            children: [
-              new Paragraph({
-                spacing: { after: 0, line: 240, lineRule: 'auto' as const },
-                children: [
-                  new TextRun({ text: label, size: POL_FONT_SIZE, font: 'Arial', color: '000000' })
-                ]
-              })
-            ]
-          }),
-          new TableCell({
-            width: { size: instAmtW, type: WidthType.DXA },
-            borders: polNoBorders(),
-            children: [
-              new Paragraph({
-                spacing: { after: 0, line: 240, lineRule: 'auto' as const },
-                children: [
-                  new TextRun({
-                    text: amtText,
-                    size: POL_FONT_SIZE,
-                    font: 'Arial',
-                    color: '000000'
-                  })
-                ]
-              })
-            ]
-          })
+    rows.push({ title: name.toUpperCase(), content })
+    if (isReturn && due.length)
+      rows.push({
+        title: 'INSTALMENTS',
+        content: [
+          polNpTight('The Return Premium is credited against the following instalments:'),
+          polSpacerPts(3),
+          schedule((x) => x.amount)
         ]
       })
-    })
-    ppcpContent.push(
-      new Table({
-        width: { size: POL_BODY_INNER_W, type: WidthType.DXA },
-        margins: POL_TABLE_MARGINS,
-        layout: TableLayoutType.FIXED,
-        columnWidths: [instDescW, instAmtW],
-        rows: instRows
+    else if (due.length) {
+      const at = `at ${polPaymentTime(look.settings)}, time being of the essence`
+      rows.push({
+        title: 'ADDITIONAL PREMIUM PAYMENT CONDITION PRECEDENT',
+        content:
+          due.length === 1
+            ? [polNpTight(`${name} shall be payable on ${polFormatDateUS(due[0].date)} ${at}.`)]
+            : [
+                polNpTight(
+                  `${name} shall be payable in ${polCountWord(due.length)} Instalments on the following dates, ${at}:`
+                ),
+                polSpacerPts(3),
+                schedule((x) => x.amount)
+              ]
       })
-    )
-    ppcpContent.push(polEmptyP())
-  }
-
-  if (ppcpContent.length > 0) {
-    rows.push(makeRow(`Additional\nPremium Payment\nCondition\nPrecedent`, ppcpContent))
-  }
-
-  // PERIOD — from endorsement effective date to policy expiry
-  rows.push(makeRow('Period', polBuildEndorsementPeriod(endorsement.effectiveDate, data)))
-
-  // BANK DETAILS
-  if (data.bank && !bankAtBottom) {
-    const bankContent: (Paragraph | Table)[] = []
-    for (const line of data.bank.details.split('\n')) {
-      if (line.trim())
-        bankContent.push(
-          new Paragraph({
-            spacing: { after: 0, line: 240, lineRule: 'auto' as const },
-            children: [
-              new TextRun({
-                text: line.trim(),
-                size: POL_FONT_SIZE,
-                font: 'Arial',
-                color: '000000'
-              })
-            ]
-          })
-        )
     }
-    rows.push(makeRow('Bank Details', bankContent))
+  } else {
+    rows.push({
+      title: `${debit ? 'DEBIT' : 'CREDIT'} AMOUNT`,
+      content: [amount(commission.total)]
+    })
+    const details: (Paragraph | Table)[] = [
+      line(
+        `Being ${polFmtPct(premium.commission)}% commission on ${name.toLowerCase()} ${polFormatCurrency(premium.amount, currency)}.`
+      )
+    ]
+    if (!isReturn && due.length === 1)
+      details.push(
+        line(
+          policyIntro(look.settings, 'creditAdviceCommissionSingleText')
+            .replace('{date}', polFormatDateUS(due[0].date))
+            .replace('{instalments}', '1')
+        )
+      )
+    else if (!isReturn && due.length)
+      details.push(
+        line(
+          policyIntro(look.settings, 'creditAdviceCommissionText').replace(
+            '{instalments}',
+            polCountWord(due.length)
+          )
+        ),
+        polSpacerPts(3),
+        schedule((x) => x.commission)
+      )
+    rows.push({ title: 'DETAILS', content: details })
   }
 
-  children.push(
-    new Table({
-      width: { size: POL_CONTENT_W, type: WidthType.DXA },
-      columnWidths: [POL_TITLE_W, POL_BODY_W],
-      layout: TableLayoutType.FIXED,
-      borders: {
-        top: noBorder,
-        bottom: noBorder,
-        left: noBorder,
-        right: noBorder,
-        insideHorizontal: noBorder,
-        insideVertical: noBorder
-      },
-      rows
+  const period = [0.08, 0.33].map((w) => Math.round(POL_BODY_INNER_W * w))
+  const from = page.dates[0]
+  if (page.to)
+    rows.push({
+      title: 'PERIOD',
+      content: [
+        table(
+          [
+            [[line('From')], [line(polFormatDateUS(from.date))], [line(from.time)]],
+            [[line('To')], [line(polFormatDateUS(page.to))], [line(page.toTime)]]
+          ],
+          [...period, POL_BODY_INNER_W - period[0] - period[1]]
+        )
+      ]
     })
-  )
+  // Only what is paid to us needs the bank
+  const bank = kind === 'premium' && !isReturn ? premium.bank.trim() : ''
+  const bankAtBottom = !!bank && DESIGN.bankPosition === 'bottom'
+  if (bank && !bankAtBottom)
+    rows.push({ title: 'BANK DETAILS', content: addressLines(bank).map((l) => line(l)) })
 
-  // Closing
-  children.push(...polBuildAdviceClosing(data, signatureImageRun))
-
+  const signature = look.signature
+    ? new ImageRun({
+        data: look.signature,
+        transformation: { width: 150, height: 75 },
+        type: 'png'
+      })
+    : null
+  const children: (Paragraph | Table)[] = [
+    ...(kind === 'commission' && premium.broker
+      ? [
+          line(premium.broker.name),
+          ...addressLines(premium.broker.address).map((l) => line(l)),
+          polEmptyP()
+        ]
+      : []),
+    centred(title, { bold: true, under: true, after: 20 }),
+    centred('In connection with', {}),
+    centred(`Endorsement N\u00b0 ${number}`, {}),
+    centred(cover, {}),
+    centred(`M/V ${page.vesselName.toUpperCase()}`, { bold: true, after: 240 }),
+    ...(kind === 'premium'
+      ? [
+          polNp(
+            `This ${debit ? 'Debit' : 'Credit'} Advice shall be deemed to be attached to and forming an integral part of Endorsement N\u00b0 ${number} - ${cover}`
+          ),
+          polEmptyP()
+        ]
+      : []),
+    table(
+      rows.map((r) => [
+        [
+          new Paragraph({
+            keepLines: true,
+            spacing: { before: 0, after: 0 },
+            children: [run(r.title, true)]
+          })
+        ],
+        r.content
+      ]),
+      [POL_TITLE_W, POL_BODY_W],
+      true
+    ),
+    ...polBuildAdviceClosing(
+      {
+        companyName: source.companyName,
+        policy: { closingCity: page.city, createdAt: page.issuedOn }
+      },
+      signature,
+      kind === 'commission' && !DESIGN.caSubjectLine
+    )
+  ]
   const document = new Document({
     numbering: polMakeDocxNumbering(),
     sections: [
       {
         properties: polMakePageProperties(),
-        headers: {
-          default: new Header({ children: hdrParas.length > 0 ? hdrParas : [polEmptyP()] })
+        headers: { default: new Header({ children: polLetterhead(look) }) },
+        footers: {
+          default: await polBuildAdviceFooter(
+            null,
+            look.settings,
+            bankAtBottom ? { details: bank, currency } : null
+          )
         },
-        footers: { default: adviceFooter },
         children
       }
     ]
   })
-
-  const blob = await polPack(
-    document,
-    polIsDraftNumber(data.policy.policyNumber),
-    undefined,
-    'advice'
-  )
-  const vName = data.vesselInfo?.name || ''
-  const endFile = {
-    blob,
-    fileName: `${data.policy.policyNumber} - ${vName} (Endorsement ${endorsement.endorsementNumber} DA).docx`
-  }
-  await polStoreFile(policyId, `end-da:${endorsementId}`, endFile)
-  await polDownloadBlob(endFile.blob, endFile.fileName, policyId)
+  return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'advice')
 }
 
+/** The Word files of an endorsement written in the window: its own, and those of its premium */
+export function endorsementWordFiles(
+  page: EndorsementPage,
+  number: number
+): Promise<EndorsementFiles> {
+  return polInTurn(async () => {
+    const look = await endorsementLook()
+    const bytes = async (blob: Blob): Promise<Uint8Array> =>
+      new Uint8Array(await blob.arrayBuffer())
+    const files: EndorsementFiles = {
+      endorsement: await bytes(await polEndorsementBlob(page, number, endorsementBody(page), look))
+    }
+    const { premium } = page
+    const titles = advicesOf(premium)
+    if (!premium || !titles.premium) return files
+    const source = { page, number, premium, look, companyName: await polCompanyName() }
+    files.premium = await bytes(await polEndorsementAdvice(source, 'premium'))
+    if (titles.commission)
+      files.commission = await bytes(await polEndorsementAdvice(source, 'commission'))
+    return files
+  })
+}
+
+export function exportEndorsementDADocx(policyId: string, endorsementId: string): Promise<void> {
+  return polInTurn(() => buildEndorsementAdvice(policyId, endorsementId, 'premium'))
+}
 export function exportEndorsementCADocx(policyId: string, endorsementId: string): Promise<void> {
-  return polInTurn(() => buildEndorsementCADocx(policyId, endorsementId))
+  return polInTurn(() => buildEndorsementAdvice(policyId, endorsementId, 'commission'))
 }
 
-async function buildEndorsementCADocx(policyId: string, endorsementId: string): Promise<void> {
+/** An advice of an app policy's endorsement, exported from its list */
+async function buildEndorsementAdvice(
+  policyId: string,
+  endorsementId: string,
+  kind: AdviceKind
+): Promise<void> {
   // A signed endorsement re-exports its stored file (see polFrozenFile)
-  const storedEnd = await polStoredFile(policyId, `end-ca:${endorsementId}`)
-  if (storedEnd) {
-    await polDownloadBlob(storedEnd.blob, storedEnd.fileName, policyId)
+  const key = `${kind === 'premium' ? 'end-da' : 'end-ca'}:${endorsementId}`
+  const stored = await polStoredFile(policyId, key)
+  if (stored) {
+    await polDownloadBlob(stored.blob, stored.fileName, policyId)
     return
   }
   await loadBlueCardFontSize()
@@ -8779,233 +8663,66 @@ async function buildEndorsementCADocx(policyId: string, endorsementId: string): 
     endorsementId
   )
   polApplyDesign(data)
-  const typeCode = data.quotation.quotationTypeCode || 'P'
-  const currency = endorsement.premiumCurrency || data.quotation.premiumCurrency || 'USD'
-  const commPct =
-    Number(endorsement.commissionPercent) || Number(data.policy.commissionPercent) || 0
-
-  let headerTitles: Record<string, string> = {
-    P: 'Protection and Indemnity Certificate',
-    H: 'Hull Cover',
-    W: 'War Risk Certificate',
-    F: 'Freight, Demurrage and Defence Certificate'
-  }
-  try {
-    const settings = data.frozen?.exportSettings ? JSON.stringify(data.frozen.exportSettings) : null
-    if (settings) {
-      const parsed = JSON.parse(settings)
-      if (parsed.headerTitles) headerTitles = { ...headerTitles, ...parsed.headerTitles }
-    }
-  } catch {
-    /* ignore */
-  }
-  const headerTitle = (headerTitles[typeCode] || 'Certificate').toUpperCase()
-
-  const { signatureImageRun } = await polLoadSignature(policyId, data.signatureSnapshot)
-
-  const hdrParas: Paragraph[] = []
-  const hdrHtml = polSt(data, 'docHeader')
-  const hdrSpacing = data.sectionTexts.docHeaderSpacing || 220
-  if (hdrHtml) {
-    hdrParas.push(
-      ...parseHtmlToParagraphs(hdrHtml, {
-        size: 18,
-        font: 'Times New Roman',
-        color: polInk('666666'),
-        overhang: 200,
-        lineSpacing: hdrSpacing,
-        spacingAfter: 0
-      })
-    )
-  }
-  const adviceFooter = await polBuildAdviceFooter(null, data.frozen?.exportSettings)
-
-  const children: (Paragraph | Table)[] = []
-
-  // Title
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 20, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `CREDIT ADVICE — Endorsement No. ${endorsement.endorsementNumber}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true,
-          underline: {}
-        })
-      ]
-    })
+  const all = await window.api.endorsementList(policyId)
+  const before = (Array.isArray(all) ? all : []).filter(
+    (e) => e.endorsementNumber < endorsement.endorsementNumber
   )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: 'In connection with',
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `${headerTitle} ${data.policy.policyNumber}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 240, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `M/V ${data.vesselInfo.name.toUpperCase()}`,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true
-        })
-      ]
-    })
-  )
-
-  const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
-  const thinBorders = (): ITableCellBorders => ({
-    top: noBorder,
-    bottom: noBorder,
-    left: noBorder,
-    right: noBorder
-  })
-
-  function makeRow(title: string, content: (Paragraph | Table)[]): TableRow {
-    return new TableRow({
-      // The section content may flow across pages, but the title must never split across a
-      // page boundary — keepLines holds all its lines together on one page.
-      children: [
-        new TableCell({
-          width: { size: POL_TITLE_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(true),
-          children: [
-            new Paragraph({
-              keepLines: true,
-              alignment: AlignmentType.JUSTIFIED,
-              spacing: { after: 80, line: 240, lineRule: 'auto' as const },
-              children: [
-                new TextRun({
-                  text: title,
-                  size: POL_FONT_SIZE,
-                  font: 'Arial',
-                  color: '000000',
-                  bold: true
-                })
-              ]
-            })
+  const page = endorsement.page || endorsementPageOf(data, endorsement, before)
+  const { sigBuf } = endorsement.signedAt
+    ? await polLoadSignature(policyId, data.signatureSnapshot)
+    : { sigBuf: null }
+  const { frozen } = data
+  const paid = Number(endorsement.premiumAmount) || 0
+  const premium: EndorsementPremium = page.premium || {
+    isReturn: paid < 0,
+    currency: endorsement.premiumCurrency || data.quotation.premiumCurrency || 'USD',
+    annual: Number(endorsement.annualPremium) || null,
+    ncb: null,
+    proRata: !!endorsement.isProRata,
+    amount: Math.abs(paid),
+    advice: true,
+    instalments: instalments.map((i) => ({
+      date: i.dueDate,
+      amount: Math.abs(Number(i.premiumAmount) || 0),
+      commission: Math.abs(Number(i.commissionAmount) || 0)
+    })),
+    commission: Number(endorsement.commissionPercent ?? data.policy.commissionPercent) || 0,
+    broker: frozen?.brokerEntity
+      ? {
+          name: frozen.brokerEntity.name,
+          address: [
+            frozen.brokerAddress?.addressLine1,
+            [frozen.brokerAddress?.city, frozen.brokerAddress?.country].filter(Boolean).join(', '),
+            frozen.brokerEntity.phone && `Phone: ${frozen.brokerEntity.phone}`
           ]
-        }),
-        new TableCell({
-          width: { size: POL_BODY_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(true),
-          children: content.length > 0 ? content : [polEmptyP()]
-        })
-      ]
-    })
+            .filter(Boolean)
+            .join('\n')
+        }
+      : null,
+    bankId: null,
+    bank: data.bank?.details || '',
+    text: ''
   }
-
-  const rows: TableRow[] = []
-
-  // Commission
-  const premiumAmt = Math.abs(Number(endorsement.premiumAmount) || 0)
-  const totalComm = (premiumAmt * commPct) / 100
-  rows.push(
-    makeRow('COMMISSION', [
-      polNp(
-        `${commPct}% of ${currency} ${premiumAmt.toLocaleString('en-US', { minimumFractionDigits: 2 })} = ${currency} ${totalComm.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-      )
-    ])
-  )
-
-  // Commission per instalment
-  if (instalments.length > 0) {
-    const instContent: (Paragraph | Table)[] = []
-    for (const inst of instalments) {
-      const commAmt = Number(inst.commissionAmount) || 0
-      instContent.push(
-        polNp(
-          `${polOrdinal(inst.instalmentNumber)} instalment: ${currency} ${commAmt.toLocaleString('en-US', { minimumFractionDigits: 2 })} due ${polFormatDateUS(inst.dueDate)}`
-        )
-      )
-    }
-    rows.push(makeRow('INSTALMENTS', instContent))
-  }
-
-  // PERIOD — from endorsement effective date to policy expiry
-  rows.push(makeRow('Period', polBuildEndorsementPeriod(endorsement.effectiveDate, data)))
-
-  children.push(
-    new Table({
-      width: { size: POL_CONTENT_W, type: WidthType.DXA },
-      columnWidths: [POL_TITLE_W, POL_BODY_W],
-      layout: TableLayoutType.FIXED,
-      borders: {
-        top: noBorder,
-        bottom: noBorder,
-        left: noBorder,
-        right: noBorder,
-        insideHorizontal: noBorder,
-        insideVertical: noBorder
+  const blob = await polEndorsementAdvice(
+    {
+      page,
+      number: endorsement.endorsementNumber,
+      premium,
+      look: {
+        header: polSt(data, 'docHeader'),
+        headerSpacing: data.sectionTexts.docHeaderSpacing,
+        settings: frozen?.exportSettings || {},
+        signature: sigBuf
       },
-      rows
-    })
+      companyName: data.companyName
+    },
+    kind
   )
-
-  // Closing — endorsement CA omits the "Subject to the terms..." line
-  const closingParas = polBuildAdviceClosing(data, signatureImageRun, !DESIGN.caSubjectLine)
-  children.push(...closingParas)
-
-  const document = new Document({
-    sections: [
-      {
-        properties: polMakePageProperties(),
-        // A draft needs a header to carry its watermark
-        headers:
-          hdrParas.length > 0 || polIsDraftNumber(data.policy.policyNumber)
-            ? { default: new Header({ children: hdrParas.length > 0 ? hdrParas : [polEmptyP()] }) }
-            : undefined,
-        footers: adviceFooter ? { default: adviceFooter } : undefined,
-        children
-      }
-    ]
-  })
-
-  const blob = await polPack(
-    document,
-    polIsDraftNumber(data.policy.policyNumber),
-    undefined,
-    'advice'
-  )
-  const vName = data.vesselInfo?.name || ''
-  const endFile = {
+  const title = advicesOf({ ...premium, advice: true })[kind] || 'Advice'
+  const file = {
     blob,
-    fileName: `${data.policy.policyNumber} - ${vName} (Endorsement ${endorsement.endorsementNumber} CA).docx`
+    fileName: `${data.policy.policyNumber} - ${page.vesselName} (Endorsement ${endorsement.endorsementNumber} ${title}).docx`
   }
-  await polStoreFile(policyId, `end-ca:${endorsementId}`, endFile)
-  await polDownloadBlob(endFile.blob, endFile.fileName, policyId)
+  await polStoreFile(policyId, key, file)
+  await polDownloadBlob(file.blob, file.fileName, policyId)
 }
