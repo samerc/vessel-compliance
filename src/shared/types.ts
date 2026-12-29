@@ -1652,6 +1652,10 @@ export interface QuotationAssured {
   vesselLabel?: string
   groupId?: string
   order: number
+  /** The company's Directory address picked here; empty = the one of its role on the vessel */
+  addressId?: string | null
+  /** The address of a typed name (no entityId), kept here until the conversion adds the company */
+  addressText?: string | null
 }
 
 export interface QuotationVessel {

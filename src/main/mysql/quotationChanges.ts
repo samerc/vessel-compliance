@@ -178,8 +178,10 @@ export async function quotationFacts(pool: Pool, id: string): Promise<Fact[]> {
       'text'
     ]),
     all(
-      `SELECT a.*, e.name AS m_name, g.name AS m_group FROM quotation_assureds a
+      `SELECT a.*, e.name AS m_name, g.name AS m_group, ea.address_line1 AS m_address
+         FROM quotation_assureds a
          LEFT JOIN entities e ON e.id = a.entity_id
+         LEFT JOIN entity_addresses ea ON ea.id = a.address_id AND ea.entity_id = a.entity_id
          LEFT JOIN quotation_assured_groups g ON g.id = a.group_id
         WHERE a.quotation_id = ? ORDER BY a.order_index`
     ),
@@ -467,7 +469,8 @@ export async function quotationFacts(pool: Pool, id: string): Promise<Fact[]> {
   for (const a of assureds)
     add('Assureds', `${str(a.m_name || a.name) || 'No name'}${a.role ? ` (${str(a.role)})` : ''}`, {
       vessel: byLabel.get(str(a.vessel_label)) || str(a.vessel_label),
-      group: str(a.m_group)
+      group: str(a.m_group),
+      address: str(a.entity_id ? a.m_address : a.address_text)
     })
   for (const c of clauses)
     add(

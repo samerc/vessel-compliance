@@ -55,7 +55,7 @@ import {
   PremiumLolOption
 } from '../../../shared/premium'
 import { asArray, isIpcError } from '../utils/ipc'
-import { addressForRole } from '../../../shared/assuredAddress'
+import { addressForRole, quotedAddress } from '../../../shared/assuredAddress'
 import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
 import {
   addDaysISO,
@@ -745,12 +745,12 @@ export default function PolicySetupWizard({
         insuredByVessel[vid] = safeQA
           .filter((a) => !a.vesselLabel || a.vesselLabel === v.vesselLabel)
           .map((a): InsuredRow => {
-            const addr = addressForRole(a.entityId, a.role, linkMap[vid] || [], addrList)
+            const addr = quotedAddress(a, linkMap[vid] || [], addrList)
             return {
               entityId: a.entityId || '',
               entityName: a.name || (a.entityId ? entName(a.entityId) : '') || '',
               role: a.role || '',
-              addressText: addr?.addressLine1 || '',
+              addressText: (a.entityId ? addr?.addressLine1 : a.addressText) || '',
               addressLabel: '',
               addressId: addr?.id || '',
               isNew: false

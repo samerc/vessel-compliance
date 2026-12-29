@@ -5304,6 +5304,16 @@ export class MySQLAdapter {
         /* idempotent migration: already applied or not applicable */
       }
 
+      // Migration: the address of an assured on the quotation (picked, or typed for a new name)
+      const [qaAddrCol] = (await this.pool.query(
+        "SHOW COLUMNS FROM quotation_assureds LIKE 'address_text'"
+      )) as QueryRows
+      if ((qaAddrCol as RowDataPacket[]).length === 0) {
+        await this.pool.query(
+          'ALTER TABLE quotation_assureds ADD COLUMN address_id VARCHAR(36) NULL, ADD COLUMN address_text TEXT NULL'
+        )
+      }
+
       // Migration: quotation_agreed_value_options table
       try {
         await this.pool.query(`CREATE TABLE IF NOT EXISTS quotation_agreed_value_options (
@@ -17746,7 +17756,7 @@ export class MySQLAdapter {
           for (const r of rows as RowDataPacket[]) {
             const newGroupId = r.group_id ? groupIdMap.get(r.group_id) || null : null
             await this.pool.execute(
-              'INSERT INTO quotation_assureds (id, quotation_id, entity_id, name, role, vessel_label, group_id, order_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              'INSERT INTO quotation_assureds (id, quotation_id, entity_id, name, role, vessel_label, group_id, order_index, address_id, address_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
               [
                 uuidv4(),
                 targetQuotationId,
@@ -17755,7 +17765,9 @@ export class MySQLAdapter {
                 r.role,
                 r.vessel_label,
                 newGroupId,
-                r.order_index
+                r.order_index,
+                r.address_id,
+                r.address_text
               ]
             )
           }
@@ -18887,7 +18899,7 @@ export class MySQLAdapter {
       const newRowId = uuidv4()
       const newGroupId = row.group_id ? assuredGroupIdMap[row.group_id] || null : null
       await this.pool.execute(
-        'INSERT INTO quotation_assureds (id, quotation_id, entity_id, name, role, vessel_label, group_id, order_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO quotation_assureds (id, quotation_id, entity_id, name, role, vessel_label, group_id, order_index, address_id, address_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           newRowId,
           newId,
@@ -18896,7 +18908,9 @@ export class MySQLAdapter {
           row.role,
           row.vessel_label,
           newGroupId,
-          row.order_index
+          row.order_index,
+          row.address_id,
+          row.address_text
         ]
       )
     }
@@ -19299,7 +19313,8 @@ export class MySQLAdapter {
   async getQuotationAssureds(quotationId: string): Promise<QuotationAssured[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT qa.id, qa.quotation_id as quotationId, qa.entity_id as entityId, qa.name, qa.role, qa.vessel_label as vesselLabel, qa.group_id as groupId, qa.order_index as 'order'
+      `SELECT qa.id, qa.quotation_id as quotationId, qa.entity_id as entityId, qa.name, qa.role, qa.vessel_label as vesselLabel, qa.group_id as groupId, qa.order_index as 'order',
+                    qa.address_id as addressId, qa.address_text as addressText
              FROM quotation_assureds qa WHERE qa.quotation_id = ? ORDER BY qa.order_index`,
       [quotationId]
     )
@@ -19341,6 +19356,8 @@ export class MySQLAdapter {
       vesselLabel?: string
       groupId?: string | null
       order?: number
+      addressId?: string | null
+      addressText?: string | null
     }
   ): Promise<void> {
     if (!this.pool) return
@@ -19365,6 +19382,14 @@ export class MySQLAdapter {
     if (updates.order !== undefined) {
       fields.push('order_index = ?')
       values.push(updates.order)
+    }
+    if (updates.addressId !== undefined) {
+      fields.push('address_id = ?')
+      values.push(updates.addressId || null)
+    }
+    if (updates.addressText !== undefined) {
+      fields.push('address_text = ?')
+      values.push(updates.addressText?.trim() || null)
     }
     if (fields.length === 0) return
     values.push(id)
@@ -19695,29 +19720,70 @@ export class MySQLAdapter {
     }
   }
 
+  /**
+   * Alternatives added: every one starts with the same conditions. Conditions are kept per
+   * alternative, so the shared ones go to the first and are copied to the others. Everything else
+   * (warranties, deductibles, additional clauses, exclusions) stays on "All alternatives" until the
+   * user limits an item to one.
+   */
   async piMigrateSharedToAlternative(quotationId: string, alternativeId: string): Promise<void> {
-    if (!this.pool) return
-    // Migrate all shared (NULL alternative_id) items to the given alternative.
-    // NOTE: additional clauses AND exclusions are intentionally EXCLUDED — they should stay shared
-    // ("All alternatives") when alternatives are created (user scopes only the few that differ),
-    // not be pinned to Alternative 1.
-    const tables = [
-      'quotation_clauses',
-      'quotation_warranties',
-      'quotation_deductibles',
-      'quotation_text_deductibles',
-      'quotation_custom_warranties'
-    ]
-    for (const table of tables) {
-      try {
-        await this.pool.execute(
-          `UPDATE ${table} SET alternative_id = ? WHERE quotation_id = ? AND alternative_id IS NULL`,
-          [alternativeId, quotationId]
+    await this.replaceQuotationList(quotationId, async (conn) => {
+      await conn.execute(
+        'UPDATE quotation_clauses SET alternative_id = ? WHERE quotation_id = ? AND alternative_id IS NULL',
+        [alternativeId, quotationId]
+      )
+    })
+  }
+
+  /** The conditions of one alternative (texts and vessels included) copied to another */
+  async piCopyAlternativeClauses(quotationId: string, fromId: string, toId: string): Promise<void> {
+    await this.replaceQuotationList(quotationId, async (conn) => {
+      await conn.execute(
+        'DELETE FROM quotation_clauses WHERE quotation_id = ? AND alternative_id = ?',
+        [quotationId, toId]
+      )
+      await conn.execute(
+        `INSERT INTO quotation_clauses (id, quotation_id, pi_clause_id, description_override, vessel_scope, alternative_id)
+         SELECT UUID(), quotation_id, pi_clause_id, description_override, vessel_scope, ?
+           FROM quotation_clauses WHERE quotation_id = ? AND alternative_id = ?`,
+        [toId, quotationId, fromId]
+      )
+    })
+  }
+
+  /**
+   * Back to a single cover: what belongs to `keepId` becomes the quotation's own (an item that is
+   * also shared stays once), then the alternatives and the items of the others are removed
+   */
+  async piEndAlternatives(quotationId: string, keepId: string): Promise<void> {
+    await this.replaceQuotationList(quotationId, async (conn) => {
+      const own: [string, string | null][] = [
+        ['quotation_clauses', 'pi_clause_id'],
+        ['quotation_warranties', 'pi_warranty_id'],
+        ['quotation_exclusions', 'pi_exclusion_id'],
+        ['quotation_additional_clauses', 'pi_additional_clause_id'],
+        ['quotation_custom_warranties', null],
+        ['quotation_custom_exclusions', null],
+        ['quotation_deductibles', null],
+        ['quotation_text_deductibles', null],
+        ['quotation_survey_warranties', null]
+      ]
+      for (const [table, item] of own) {
+        if (item)
+          await conn.execute(
+            `DELETE a FROM ${table} a JOIN ${table} b ON b.quotation_id = a.quotation_id
+                AND b.${item} = a.${item} AND b.alternative_id IS NULL
+              WHERE a.quotation_id = ? AND a.alternative_id = ?`,
+            [quotationId, keepId]
+          )
+        await conn.execute(
+          `UPDATE ${table} SET alternative_id = NULL WHERE quotation_id = ? AND alternative_id = ?`,
+          [quotationId, keepId]
         )
-      } catch {
-        /* table may not have alternative_id column */
       }
-    }
+    })
+    for (const alt of await this.getQuotationPIAlternatives(quotationId))
+      await this.deleteQuotationPIAlternative(alt.id)
   }
 
   // -- Quotation Additional Clauses --
@@ -24579,11 +24645,15 @@ export class MySQLAdapter {
           for (let ai = 0; ai < relevantAssureds.length; ai++) {
             const a = relevantAssureds[ai]
             // Look up address from entity_addresses if available
-            let addrText = ''
+            let addrText = a.entityId ? '' : a.addressText || ''
             if (a.entityId)
               addrText =
+                (a.addressId &&
+                  (await this.getEntityAddresses(a.entityId)).find((x) => x.id === a.addressId)
+                    ?.addressLine1) ||
                 (await this.vesselAssuredAddress(actualVesselId, a.entityId, a.role || ''))
-                  ?.address_line1 || ''
+                  ?.address_line1 ||
+                ''
             await this.pool.execute(
               `
                         INSERT INTO policy_doc_addresses (id, policy_doc_id, entity_id, role, address_text, \`order\`)

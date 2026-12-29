@@ -941,6 +941,10 @@ export interface Api {
   piGetQuotationAlternatives: (qId: string) => Promise<QuotationPIAlternative[]>
   piAddQuotationAlternative: (qId: string, label?: string) => Promise<QuotationPIAlternative>
   piMigrateSharedToAlternative: (qId: string, altId: string) => Promise<void>
+  /** Conditions of one alternative copied to another */
+  piCopyAlternativeClauses: (qId: string, fromId: string, toId: string) => Promise<void>
+  /** Back to a single cover, with the items of the alternative `keepId` */
+  piRemoveAlternatives: (qId: string, keepId: string) => Promise<void>
   piUpdateQuotationAlternative: (
     id: string,
     updates: {
@@ -1668,6 +1672,8 @@ export interface Api {
       vesselLabel?: string
       groupId?: string | null
       order?: number
+      addressId?: string | null
+      addressText?: string | null
     }
   ) => Promise<void>
   deleteQuotationAssured: (id: string) => Promise<void>

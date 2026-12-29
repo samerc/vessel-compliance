@@ -1,6 +1,7 @@
 import { vesselNumber } from '../../../shared/vesselNumbers'
 import { policyCoverId } from '../../../shared/policyCover'
-import { addressForRole } from '../../../shared/assuredAddress'
+import { quotedAddress } from '../../../shared/assuredAddress'
+import { formatAddressLines, formatEntityAddress } from '../utils/addressText'
 import { saveFile } from '../utils/saveFile'
 import { latestIdResolver } from '../utils/settingsItems'
 import {
@@ -401,11 +402,16 @@ async function gatherData(quotation: Quotation): Promise<QuotationData> {
         vesselAssureds.set(qv.vesselId, Array.isArray(va) ? va : [])
       }
       for (const a of assuredsSorted) {
-        if (!a.entityId) continue
+        if (!a.entityId) {
+          // A typed name: the address typed with it on the quotation
+          const typed = formatAddressLines(a.addressText || '')
+          if (typed) assuredAddresses[a.id] = typed
+          continue
+        }
         const qv =
           qvs.find((v) => v.vesselLabel === a.vesselLabel) || (qvs.length === 1 ? qvs[0] : null)
         const links = (qv?.vesselId && vesselAssureds.get(qv.vesselId)) || []
-        const text = formatEntityAddress(addressForRole(a.entityId, a.role, links, addrs))
+        const text = formatEntityAddress(quotedAddress(a, links, addrs))
         if (text) assuredAddresses[a.id] = text
       }
       if (quotation.customerEntityId)
@@ -731,19 +737,6 @@ function hasAltScoping<T extends { alternativeId?: string | null }>(items: T[]):
 }
 
 // ==================== Helpers ====================
-
-/** An entity address as printed: its lines, then "city, country" */
-function formatEntityAddress(addr?: EntityAddress | null): string {
-  if (!addr) return ''
-  return [
-    ...(addr.addressLine1 || '').split('\n'),
-    addr.addressLine2 || '',
-    [addr.city, addr.country].filter(Boolean).join(', ')
-  ]
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .join('\n')
-}
 
 /**
  * Resolve vessel scope to a display suffix like " (VESSEL A, VESSEL B)".

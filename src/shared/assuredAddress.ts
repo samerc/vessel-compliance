@@ -30,3 +30,16 @@ export function addressForRole<A extends { id: string; entityId: string }>(
   const used = [...new Set(mine.map((l) => l.addressId).filter((id) => byId(id)))]
   return (used.length === 1 && byId(used[0])) || own[0]
 }
+
+/** The Directory address of an assured of a quotation: the one picked there, else its role's */
+export function quotedAddress<A extends { id: string; entityId: string }>(
+  assured: { entityId?: string | null; role?: string | null; addressId?: string | null },
+  links: AssuredLink[],
+  addresses: A[]
+): A | undefined {
+  if (!assured.entityId) return undefined
+  return (
+    addresses.find((a) => a.id === assured.addressId && a.entityId === assured.entityId) ||
+    addressForRole(assured.entityId, assured.role, links, addresses)
+  )
+}

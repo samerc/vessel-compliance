@@ -658,6 +658,10 @@ const api: Api = {
     ipcRenderer.invoke('pi:addQuotationAlternative', qId, label),
   piMigrateSharedToAlternative: (qId: string, altId: string) =>
     ipcRenderer.invoke('pi:migrateSharedToAlternative', qId, altId),
+  piCopyAlternativeClauses: (qId: string, fromId: string, toId: string) =>
+    ipcRenderer.invoke('pi:copyAlternativeClauses', qId, fromId, toId),
+  piRemoveAlternatives: (qId: string, keepId: string) =>
+    ipcRenderer.invoke('pi:removeAlternatives', qId, keepId),
   piUpdateQuotationAlternative: (id: string, updates) =>
     ipcRenderer.invoke('pi:updateQuotationAlternative', id, updates),
   piDeleteQuotationAlternative: (id: string) =>

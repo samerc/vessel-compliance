@@ -19,7 +19,7 @@ import {
 } from '../../../shared/premium'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { policyCoverId } from '../../../shared/policyCover'
-import { addressForRole } from '../../../shared/assuredAddress'
+import { quotedAddress } from '../../../shared/assuredAddress'
 import { particularsBefore } from '../../../shared/endorsementPage'
 import { resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
@@ -178,7 +178,8 @@ async function loadQuotationView(
       entityId: a.entityId || '',
       entityName: a.name || (a.entityId ? entName(a.entityId) : ''),
       role: a.role || '',
-      addressText: addressForRole(a.entityId, a.role, links, addresses)?.addressLine1 || ''
+      addressText:
+        (a.entityId ? quotedAddress(a, links, addresses)?.addressLine1 : a.addressText) || ''
     }))
 
   // Survey warranties that apply to this vessel and alternative, in the policy's wording

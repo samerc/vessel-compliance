@@ -1288,11 +1288,14 @@ export default function QuotationEditor({
         showError('Failed to create alternatives')
         return
       }
-      // Migrate existing shared items (alternative_id = NULL) to Alt 1
+      // Both start with the conditions selected so far; the rest stays on "All alternatives"
       await window.api.piMigrateSharedToAlternative(q.id, a1.id)
+      await window.api.piCopyAlternativeClauses(q.id, a1.id, a2.id)
       setPiAlternatives([a1, a2])
       setSelectedPIAltId(a1.id)
-      showSuccess('Alternatives created')
+      // The open tab reads the rows again: they changed under it
+      setSettingsNonce((n) => n + 1)
+      showSuccess('Alternatives created, both with the same conditions')
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed')
     }
@@ -1307,7 +1310,11 @@ export default function QuotationEditor({
         showError(ipcMessage(a) ?? '')
         return
       }
+      const from = piAlternatives.find((x) => x.id === selectedPIAltId) || piAlternatives[0]
+      if (from) await window.api.piCopyAlternativeClauses(q.id, from.id, a.id)
       setPiAlternatives((prev) => [...prev, a])
+      setSettingsNonce((n) => n + 1)
+      if (from) showSuccess(`${label} added, with the conditions of ${from.label}`)
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed')
     }
@@ -1318,23 +1325,24 @@ export default function QuotationEditor({
     const last = piAlternatives[piAlternatives.length - 1]
     const message =
       piAlternatives.length === 2
-        ? `Remove the alternatives? With only one option left the quotation goes back to a single cover: both "${piAlternatives[0].label}" and "${last.label}" are removed, with their premiums.`
+        ? `Remove the alternatives? The quotation goes back to a single cover with the conditions, warranties and deductibles of "${piAlternatives[0].label}". What belongs only to "${last.label}" is removed, and so are the premiums of both.`
         : `Remove "${last.label}" and its premium?`
     if (!(await confirmDialog(message, { title: 'Remove alternative', confirmLabel: 'Remove' })))
       return
     try {
       if (piAlternatives.length === 2) {
         // Remove both — exit alternatives mode
-        for (const alt of piAlternatives) ok(await window.api.piDeleteQuotationAlternative(alt.id))
+        await window.api.piRemoveAlternatives(q.id, piAlternatives[0].id)
         setPiAlternatives([])
         setSelectedPIAltId(null)
         showSuccess('Alternatives removed')
       } else {
         await window.api.piDeleteQuotationAlternative(last.id)
         setPiAlternatives((prev) => prev.slice(0, -1))
-        if (selectedPIAltId === last.id) setSelectedPIAltId(null)
+        if (selectedPIAltId === last.id) setSelectedPIAltId(piAlternatives[0].id)
         showSuccess('Alternative removed')
       }
+      setSettingsNonce((n) => n + 1)
     } catch (err) {
       showError((err instanceof Error && err.message) || 'Failed')
     }

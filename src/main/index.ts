@@ -5758,6 +5758,17 @@ app.whenReady().then(() => {
     return db.piMigrateSharedToAlternative(qId, altId)
   })
   safeHandle(
+    'pi:copyAlternativeClauses',
+    async (event, qId: string, fromId: string, toId: string) => {
+      await requirePermission(event, 'quotations:edit')
+      return db.piCopyAlternativeClauses(qId, fromId, toId)
+    }
+  )
+  safeHandle('pi:removeAlternatives', async (event, qId: string, keepId: string) => {
+    await requirePermission(event, 'quotations:edit')
+    return db.piEndAlternatives(qId, keepId)
+  })
+  safeHandle(
     'pi:updateQuotationAlternative',
     async (event, id: string, updates: Parameters<typeof db.updateQuotationPIAlternative>[1]) => {
       await requirePermission(event, 'quotations:edit')

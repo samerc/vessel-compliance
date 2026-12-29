@@ -4,12 +4,18 @@ import {
   Quotation,
   AssuredRole,
   Entity,
+  EntityAddress,
+  VesselAssured,
   QuotationAssured,
   QuotationAssuredGroup,
   QuotationVessel,
   Vessel
 } from '../../../../shared/types'
+import { quotedAddress } from '../../../../shared/assuredAddress'
+import { formatAddressLines, formatEntityAddress } from '../../utils/addressText'
+import { asArray } from '../../utils/ipc'
 import { confirmDialog } from '../DialogHost'
+import { AssuredAddress } from './AssuredAddress'
 import { CaseToggleBtn } from '../CaseToggle'
 import { Combobox, useDragSort, DragHandle, moveInArray } from '../ui'
 
@@ -40,6 +46,9 @@ export default function InsuredTab({
   const [entities, setEntities] = useState<Entity[]>([])
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const [groups, setGroups] = useState<QuotationAssuredGroup[]>([])
+  const [addresses, setAddresses] = useState<EntityAddress[]>([])
+  // The assureds of each vessel (by vessel id), with the address of their role
+  const [vesselLinks, setVesselLinks] = useState<Record<string, VesselAssured[]>>({})
   const [newName, setNewName] = useState('')
   const [newRole, setNewRole] = useState('')
   const [newEntityId, setNewEntityId] = useState('')
@@ -54,13 +63,20 @@ export default function InsuredTab({
   )
 
   const loadData = async (): Promise<void> => {
-    const [a, r, e, qv, g] = await Promise.all([
+    const [a, r, e, qv, g, addr] = await Promise.all([
       window.api.getQuotationAssureds(quotation.id),
       window.api.getAssuredRoles(),
       window.api.getEntities(),
       window.api.getQuotationVessels(quotation.id),
-      window.api.getQuotationAssuredGroups(quotation.id)
+      window.api.getQuotationAssuredGroups(quotation.id),
+      window.api.getEntityAddresses()
     ])
+    const vesselIds = [...new Set(asArray(qv).flatMap((v) => (v.vesselId ? [v.vesselId] : [])))]
+    const links = await Promise.all(
+      vesselIds.map(async (id) => [id, asArray(await window.api.getVesselAssureds(id))] as const)
+    )
+    setAddresses(asArray(addr))
+    setVesselLinks(Object.fromEntries(links))
     setAssureds(Array.isArray(a) ? a : [])
     setRoles(Array.isArray(r) ? r : [])
     setEntities(Array.isArray(e) ? e : [])
@@ -77,12 +93,16 @@ export default function InsuredTab({
   }, [])
 
   const handleAddAssured = async (): Promise<void> => {
-    if (!newName.trim()) return
+    const name = newName.trim()
+    if (!name) return
+    // The full name typed instead of picked is the same company
+    const entityId =
+      newEntityId || entities.find((e) => e.name.trim().toLowerCase() === name.toLowerCase())?.id
     try {
       await window.api.addQuotationAssured({
         quotationId: quotation.id,
-        entityId: newEntityId || undefined,
-        name: newName,
+        entityId: entityId || undefined,
+        name,
         role: newRole || undefined,
         vesselLabel: newVesselLabel || undefined,
         groupId: newGroupId || undefined,
@@ -120,6 +140,57 @@ export default function InsuredTab({
     showSuccess('Assured removed')
     loadData()
   }
+
+  // The address each assured prints: the export's rule
+  const directoryAddress = (a: QuotationAssured): EntityAddress | undefined => {
+    const qv =
+      qVessels.find((v) => v.vesselLabel === a.vesselLabel) ||
+      (qVessels.length === 1 ? qVessels[0] : undefined)
+    return quotedAddress(a, (qv?.vesselId && vesselLinks[qv.vesselId]) || [], addresses)
+  }
+  const addressText = (a: QuotationAssured): string =>
+    a.entityId ? formatEntityAddress(directoryAddress(a)) : formatAddressLines(a.addressText || '')
+
+  const saveAddress = async (
+    a: QuotationAssured,
+    value: { addressId?: string; text?: string }
+  ): Promise<boolean> => {
+    try {
+      let update: { addressId?: string; addressText?: string } = { addressId: value.addressId }
+      if (value.text !== undefined) {
+        if (a.entityId) {
+          const added = await window.api.addEntityAddress({
+            entityId: a.entityId,
+            label: a.role || 'Address',
+            addressLine1: value.text
+          })
+          update = { addressId: added.id }
+        } else update = { addressText: value.text }
+      }
+      await window.api.updateQuotationAssured(a.id, update)
+      await loadData()
+      showSuccess(
+        value.text === ''
+          ? 'Address removed'
+          : quotation.showAddresses
+            ? 'Address saved'
+            : 'Address saved. Tick "Print addresses" to print it on the quotation'
+      )
+      return true
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Failed to save the address')
+      return false
+    }
+  }
+
+  // "Print addresses" is on: who prints without one
+  const withoutAddress = quotation.showAddresses
+    ? [...new Set(assureds.filter((a) => !addressText(a)).map((a) => a.name))]
+    : []
+  const brokerWithoutAddress =
+    !!quotation.showAddresses &&
+    !!quotation.coName &&
+    !addresses.some((x) => x.entityId === quotation.customerEntityId)
 
   const handleUpdateVesselLabel = async (id: string, label: string): Promise<void> => {
     await window.api.updateQuotationAssured(id, { vesselLabel: label || undefined })
@@ -234,7 +305,18 @@ export default function InsuredTab({
             ))}
           </select>
         )}
-        <span style={{ fontWeight: 600, flex: 1 }}>{a.name}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 600 }}>{a.name}</div>
+          <AssuredAddress
+            assured={a}
+            text={addressText(a)}
+            currentId={directoryAddress(a)?.id}
+            addresses={addresses.filter((x) => x.entityId === a.entityId)}
+            missing={!!quotation.showAddresses}
+            onPick={(addressId) => saveAddress(a, { addressId })}
+            onType={(text) => saveAddress(a, { text })}
+          />
+        </div>
         {a.role && (
           <span
             style={{
@@ -495,7 +577,7 @@ export default function InsuredTab({
             marginRight: '12px',
             cursor: 'pointer'
           }}
-          title="Prints each assured's address (the vessel's address for that assured, else the first address in the Directory) and the broker's address"
+          title="Prints the address shown under each assured, and the broker's address from the Directory"
         >
           <input
             type="checkbox"
@@ -522,6 +604,12 @@ export default function InsuredTab({
           <RefreshCw size={13} /> Refresh
         </button>
       </div>
+      {(withoutAddress.length > 0 || brokerWithoutAddress) && (
+        <p style={{ fontSize: '0.8rem', color: 'var(--warning)', margin: '0 0 12px' }}>
+          {withoutAddress.length > 0 && `No address to print for ${withoutAddress.join(', ')}. `}
+          {brokerWithoutAddress && `${quotation.coName} has no address in the Directory.`}
+        </p>
+      )}
       <div
         style={{
           display: 'flex',
