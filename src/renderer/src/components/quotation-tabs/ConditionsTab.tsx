@@ -59,6 +59,9 @@ export default function ConditionsTab({
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const additionalDefaultsApplied = useRef(false)
   const clauseDefaultsApplied = useRef(false)
+  // One preset at a time: two at once saved the clauses they share twice
+  const applyingRef = useRef(false)
+  const [applying, setApplying] = useState(false)
 
   type ClauseRow = Awaited<ReturnType<typeof window.api.getQuotationClauses>>[number]
   const applyClauseRows = (rows: ClauseRow[]): void => {
@@ -345,6 +348,18 @@ export default function ConditionsTab({
   }
 
   const applySet = async (setId: string): Promise<void> => {
+    if (applyingRef.current) return
+    applyingRef.current = true
+    setApplying(true)
+    try {
+      await applyPreset(setId)
+    } finally {
+      applyingRef.current = false
+      setApplying(false)
+    }
+  }
+
+  const applyPreset = async (setId: string): Promise<void> => {
     const found = clauseSets.find((s) => s.id === setId)
     if (!found?.clauseIds) return
     // A preset never adds clauses hidden in settings
@@ -598,6 +613,7 @@ export default function ConditionsTab({
                 <button
                   key={cs.id}
                   onClick={() => applySet(cs.id)}
+                  disabled={applying}
                   className="btn-secondary"
                   style={{ padding: '4px 12px', fontSize: '0.78rem' }}
                 >

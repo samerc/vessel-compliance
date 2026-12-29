@@ -151,7 +151,7 @@ interface ExportSnapshot {
 
 // ==================== Data Gathering ====================
 
-interface QuotationData {
+export interface QuotationData {
   quotation: Quotation
   quotationVessels: QuotationVessel[]
   allVessels: Vessel[]
@@ -271,7 +271,11 @@ interface QuotationData {
   tradingIntros: { id: string; text: string; vesselScope: string[] | null; order: number }[]
 }
 
-async function gatherData(quotation: Quotation): Promise<QuotationData> {
+/** Everything the quotation prints. `keepSnapshot: false` = only read, nothing is frozen */
+export async function gatherData(
+  quotation: Quotation,
+  { keepSnapshot = true }: { keepSnapshot?: boolean } = {}
+): Promise<QuotationData> {
   // Reload quotation from DB to ensure all fields (especially quotationDate) are fresh
   const freshQ = await window.api.getQuotation(quotation.id)
   if (freshQ && !('error' in freshQ && freshQ.error)) {
@@ -610,7 +614,7 @@ async function gatherData(quotation: Quotation): Promise<QuotationData> {
   }
 
   // Save snapshot on first export (if not already saved)
-  if (!quotation.exportSnapshot) {
+  if (keepSnapshot && !quotation.exportSnapshot) {
     const newSnapshot: ExportSnapshot = {
       sectionTexts: mergedTexts,
       allClauses: resolvedAllClauses,
@@ -742,7 +746,7 @@ function hasAltScoping<T extends { alternativeId?: string | null }>(items: T[]):
  * Resolve vessel scope to a display suffix like " (VESSEL A, VESSEL B)".
  * Returns empty string when scope is null/undefined (all vessels) or only 1 vessel exists.
  */
-function vesselScopeSuffix(
+export function vesselScopeSuffix(
   vesselScope: string[] | null | undefined,
   quotationVessels: QuotationVessel[]
 ): string {
@@ -793,7 +797,7 @@ function buildHullVesselLabel(
   return `All vessels except ${exceptNames.join(', ')}`
 }
 
-function formatCurrency(amount: number | undefined, currency: string | undefined): string {
+export function formatCurrency(amount: number | undefined, currency: string | undefined): string {
   if (amount == null || isNaN(amount)) return '-'
   const c = currency || 'USD'
   const isWhole = Number.isInteger(amount)
@@ -811,7 +815,7 @@ function formatAmountOnly(amount: number | undefined): string {
 
 /** Replace {currency} and {amount} placeholders in deductible description templates.
  *  Handles combined `{currency} {amount}` to avoid double-currency when {amount} includes currency. */
-function replaceDedPlaceholders(
+export function replaceDedPlaceholders(
   text: string,
   currency: string,
   amount: number | undefined | null
@@ -915,7 +919,7 @@ function getVesselInfo(
  * - If mixed: returns TWO entries — one "vessel IACS classed" scoped to IACS vessels,
  *   one unchanged scoped to non-IACS vessels
  */
-function resolveIacsWarranty(
+export function resolveIacsWarranty(
   text: string,
   vesselScope: string[] | null | undefined,
   data: QuotationData
@@ -1156,7 +1160,7 @@ function isHtml(text: string): boolean {
 }
 
 // Strip leading "Section B Cl.N –" reference prefix from a clause name to avoid duplication
-function stripClauseRef(name: string): string {
+export function stripClauseRef(name: string): string {
   return (name || '').replace(/^Section\s*B\s*Cl\.?\s*\d+\s*[-–—]?\s*/i, '').trim()
 }
 

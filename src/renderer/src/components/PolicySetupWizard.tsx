@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import ConvertVesselGate from './ConvertVesselGate'
 import WarDeclarations from './WarDeclarations'
+import CompareAlternatives from './CompareAlternatives'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
 import { beforeConversion } from '../utils/doubleCover'
 import { confirmDialog } from './DialogHost'
@@ -22,7 +23,8 @@ import {
   ListChecks,
   FileWarning,
   CalendarDays,
-  FolderOpen
+  FolderOpen,
+  Columns3
 } from 'lucide-react'
 import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import { useTheme } from '../contexts/ThemeContext'
@@ -2668,6 +2670,20 @@ function StepVesselAlternative({
   onSelectAgreedValueOption: (id: string) => void
   labelStyle: React.CSSProperties
 }): React.JSX.Element {
+  const [comparing, setComparing] = useState(false)
+  const altColumns = allAlts.map((alt, idx) => {
+    const money = (amount: number, currency?: string | null): string =>
+      `${currency || quotation.premiumCurrency || 'USD'} ${amount.toLocaleString()}`
+    const price = altPrice(alt)
+    const details = price != null ? [money(price)] : []
+    if (quotation.ivEnabled && quotation.ivPremiumAmount)
+      details.push(`+ IV ${money(quotation.ivPremiumAmount)}`)
+    if ('lolAmount' in alt && alt.lolAmount)
+      details.push(`Limit ${money(alt.lolAmount, alt.lolCurrency)}`)
+    if ('agreedValue' in alt && alt.agreedValue)
+      details.push(`Value ${money(alt.agreedValue, alt.agreedValueCurrency)}`)
+    return { id: alt.id, label: alt.label || `Alternative ${idx + 1}`, details }
+  })
   return (
     <div>
       <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Vessel & Alternative Selection</h2>
@@ -2816,6 +2832,24 @@ function StepVesselAlternative({
               </button>
             ))}
           </div>
+          {allAlts.length > 1 && (
+            <button
+              className="btn-secondary btn-sm"
+              style={{ marginTop: '10px', gap: '6px' }}
+              onClick={() => setComparing(true)}
+            >
+              <Columns3 size={14} /> Compare alternatives
+            </button>
+          )}
+          {comparing && (
+            <CompareAlternatives
+              quotation={quotation}
+              alternatives={altColumns}
+              selectedId={data.selectedAltId}
+              onSelect={onSelectAlt}
+              onClose={() => setComparing(false)}
+            />
+          )}
           {(quotation.ncbEnabled || quotation.upccEnabled) && (
             <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
               {quotation.ncbEnabled && (

@@ -19667,6 +19667,13 @@ export class MySQLAdapter {
     alternativeId?: string | null
   ): Promise<AddedQuotationClause | null> {
     if (!this.pool) return null
+    // Already there (two clicks): it stays once
+    const [there] = (await this.pool.query(
+      'SELECT id FROM quotation_clauses WHERE quotation_id = ? AND pi_clause_id = ? AND alternative_id <=> ? LIMIT 1',
+      [quotationId, piClauseId, alternativeId || null]
+    )) as QueryRows
+    if (there[0])
+      return { id: there[0].id, quotationId, piClauseId, alternativeId: alternativeId || null }
     const id = uuidv4()
     await this.pool.execute(
       'INSERT INTO quotation_clauses (id, quotation_id, pi_clause_id, alternative_id) VALUES (?, ?, ?, ?)',

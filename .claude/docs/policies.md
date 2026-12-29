@@ -4,6 +4,8 @@ Customer per policy, vessel policies and renewals, the policy system (converter,
 
 ### Typed vessels at conversion (2026-11-05)
 
+**Compare alternatives** (2026-12-29): in the converter's first step a quotation with 2+ alternatives has a button that shows them side by side (`CompareAlternatives`, data from `services/quotationAlternatives.ts`, which reads what the quotation prints through the export's `gatherData` with `keepSnapshot: false`): one row per condition, warranty, deductible and exclusion, a tick per alternative, only what differs on request, and Select in each column.
+
 A vessel typed on a quotation has no record. Before the converter opens, `ConvertVesselGate` makes the user link each one (match by the IMO field, else exact name, or search any vessel) or create a record from the typed details (`createVesselFromQuotationVessel`, needs `vessels:create`). If the names differ it warns to use Vessel sold first, because a linked quotation vessel reads the record. `convertQuotationToPolicy` refuses an unlinked vessel. A vessel with no assureds takes the converter's insured at conversion. The Vessel tab already offers Link / Add as typed when a typed IMO exists.
 
 ### Assured per policy (2026-11-05)
