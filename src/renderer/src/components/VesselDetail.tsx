@@ -4445,6 +4445,12 @@ const WordPolicyCheck = lazy(() => import('./WordPolicyCheck'))
 
 type PolicyFormValue = string | number | boolean | null | undefined
 
+const dayBefore = (iso: string): string => {
+  const d = new Date(`${iso}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
 function DynamicPoliciesView({
   vesselId,
   showPolicyId,
@@ -5634,6 +5640,16 @@ function DynamicPoliciesView({
                               onEndorse({
                                 policyId: p.id,
                                 date: p.cancelledOn || undefined,
+                                // Renamed that day by its sale: the page shows the name before
+                                before: p.cancelledOn
+                                  ? {
+                                      name: vesselNameAt(
+                                        dayBefore(p.cancelledOn),
+                                        nameHistory,
+                                        vesselName
+                                      )
+                                    }
+                                  : undefined,
                                 cancel: {
                                   reason: p.cancelReason || '',
                                   time: timeInNotes(p.notes),

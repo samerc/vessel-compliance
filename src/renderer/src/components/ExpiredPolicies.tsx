@@ -58,33 +58,39 @@ export default function ExpiredPolicies({
     }
   }
 
+  // Stays open while its endorsement is written, also when the list is empty after it
+  const cancelWindow = cancelling && (
+    <CancelVesselPolicy
+      policyId={cancelling.id}
+      vesselId={cancelling.vesselId}
+      vesselName={cancelling.vesselName}
+      onClose={() => setCancelling(null)}
+      onDone={() => {
+        setCancelling(null)
+        reload()
+      }}
+      onUndone={reload}
+    />
+  )
+
   if (!rows) return <Spinner label="Loading policies..." />
   if (rows.length === 0)
     return (
-      <div className="glass-card">
-        <EmptyState
-          icon={<CheckCircle size={40} color="var(--success)" />}
-          title="Nothing to correct"
-          text="No policy past its end date is still marked Active."
-        />
-      </div>
+      <>
+        {cancelWindow}
+        <div className="glass-card">
+          <EmptyState
+            icon={<CheckCircle size={40} color="var(--success)" />}
+            title="Nothing to correct"
+            text="No policy past its end date is still marked Active."
+          />
+        </div>
+      </>
     )
 
   return (
     <>
-      {cancelling && (
-        <CancelVesselPolicy
-          policyId={cancelling.id}
-          vesselId={cancelling.vesselId}
-          vesselName={cancelling.vesselName}
-          onClose={() => setCancelling(null)}
-          onDone={() => {
-            setCancelling(null)
-            reload()
-          }}
-          onUndone={reload}
-        />
-      )}
+      {cancelWindow}
       {canEdit && (
         <div className="bulk-bar" role="group" aria-label="Change the ticked policies">
           <span className={chosen.length ? undefined : 'muted'}>

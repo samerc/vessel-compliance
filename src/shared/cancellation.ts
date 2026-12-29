@@ -27,4 +27,6 @@ export function cancelReasons(used: (string | null | undefined)[]): string[] {
 
 /** The insurer still claims the balance of the premium: the closing sentence says it */
 export const isUnpaid = (reason: string | null | undefined): boolean =>
-  /pay|unpaid|premium/i.test(reason || '')
+  /\b(non|un)[- ]?(pay|paid)|not (been )?paid|no payment|(not|n['’]t) pay|overdue|outstanding/i.test(
+    reason || ''
+  )

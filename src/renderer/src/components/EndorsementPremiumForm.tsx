@@ -80,33 +80,37 @@ export default function EndorsementPremiumForm({
         </button>
       </div>
       <div className="form-grid cols-3">
-        <Field label={`Annual premium (${d.currency})`} hint="Before the NCB. Optional">
-          <MoneyInput
-            aria-label={`Annual premium of ${label}`}
-            value={d.annual}
-            onChange={(v) =>
-              set({
-                annual: v || null,
-                amount: null,
-                // The NCB of the policy, until the user changes it
-                ...(v && !d.annual && d.ncb == null && { ncb })
-              })
-            }
-          />
-        </Field>
-        <Field label="NCB %" hint={ncb ? `The policy has ${ncb}%` : undefined}>
-          <input
-            type="number"
-            min={0}
-            max={99}
-            step="any"
-            aria-label={`NCB of ${label}`}
-            value={d.ncb ?? ''}
-            onChange={(e) =>
-              set({ ncb: e.target.value ? percent(e.target.value) : null, amount: null })
-            }
-          />
-        </Field>
+        {!cancels && (
+          <>
+            <Field label={`Annual premium (${d.currency})`} hint="Before the NCB. Optional">
+              <MoneyInput
+                aria-label={`Annual premium of ${label}`}
+                value={d.annual}
+                onChange={(v) =>
+                  set({
+                    annual: v || null,
+                    amount: null,
+                    // The NCB of the policy, until the user changes it
+                    ...(v && !d.annual && d.ncb == null && { ncb })
+                  })
+                }
+              />
+            </Field>
+            <Field label="NCB %" hint={ncb ? `The policy has ${ncb}%` : undefined}>
+              <input
+                type="number"
+                min={0}
+                max={99}
+                step="any"
+                aria-label={`NCB of ${label}`}
+                value={d.ncb ?? ''}
+                onChange={(e) =>
+                  set({ ncb: e.target.value ? percent(e.target.value) : null, amount: null })
+                }
+              />
+            </Field>
+          </>
+        )}
         <Field
           label={cancels ? 'Credit premium' : d.isReturn ? 'Return premium' : 'Premium to pay'}
           required

@@ -4,6 +4,7 @@ import type {
   PolicyEndorsement,
   PolicyType,
   VesselAssured,
+  VesselAssuredHistory,
   VesselDynamicPolicy
 } from '../../../shared/types'
 import { addressForRole } from '../../../shared/assuredAddress'
@@ -126,7 +127,7 @@ export async function loadEndorsementContext(
   /** The day it was cancelled: its companies are those of that day */
   cancelledOn?: string
 ): Promise<EndorsementContext> {
-  const [vessel, lists, links, all, types, templates, zones, settings, texts, banks, stamps] =
+  const [vessel, lists, links, all, types, templates, zones, settings, texts, banks, stamps, left] =
     await Promise.all([
       loadVesselRecord(vesselId),
       loadAssuredLists(),
@@ -138,7 +139,8 @@ export async function loadEndorsementContext(
       window.api.getSetting('policyExportSettings'),
       window.api.piGetSectionTexts(),
       window.api.bankGetAll(),
-      window.api.getSetting(STAMPS_SETTING_KEY)
+      window.api.getSetting(STAMPS_SETTING_KEY),
+      cancelledOn ? window.api.getVesselAssuredHistory(vesselId) : []
     ])
   if (!vessel || !Array.isArray(links) || !Array.isArray(all) || !Array.isArray(templates))
     throw new Error('The vessel could not be loaded')
@@ -149,7 +151,16 @@ export async function loadEndorsementContext(
     asArray<PolicyType>(types).find((t) => t.id === p.policyTypeId)?.code || ''
   const addressOf = (entityId: string | null | undefined, role: string): string =>
     addressForRole(entityId, role, links, lists.addresses)?.addressLine1 || ''
-  const vesselInsured = (links as VesselAssured[])
+  // Of the day it was cancelled: after a sale the vessel has its new companies
+  const onVessel = cancelledOn
+    ? [
+        ...(links as VesselAssured[]).filter((a) => (a.fromDate || '') < cancelledOn),
+        ...asArray<VesselAssuredHistory>(left).filter(
+          (a) => (a.toDate || '') >= cancelledOn && (a.fromDate || '') < cancelledOn
+        )
+      ]
+    : (links as VesselAssured[])
+  const vesselInsured = onVessel
     .filter((a) => !isCareOfRole(a.role))
     .map((a) => ({
       name: a.entityName || lists.entities.find((e) => e.id === a.entityId)?.name || '',

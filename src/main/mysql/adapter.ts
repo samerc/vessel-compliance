@@ -6188,7 +6188,8 @@ export class MySQLAdapter {
       }
 
       // The ways the office words an endorsement: once, then the user's own list
-      if ((await this.getSetting('endorsement_wordings_added')) !== '1') {
+      const wordingsNew = (await this.getSetting('endorsement_wordings_added')) !== '1'
+      if (wordingsNew) {
         for (const [i, w] of DEFAULT_WORDINGS.entries())
           await this.pool.query(
             'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
@@ -6204,6 +6205,15 @@ export class MySQLAdapter {
           )
       }
       await this.setSetting('endorsement_premium_wordings_added', '1')
+      if ((await this.getSetting('endorsement_cancel_wordings_added')) !== '1') {
+        const own = DEFAULT_WORDINGS.filter((w) => /^end_(cancel|credit)/.test(w.case))
+        for (const [i, w] of (wordingsNew ? [] : own).entries())
+          await this.pool.query(
+            'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
+            [uuidv4(), w.name, w.case, w.text, 1200 + i]
+          )
+        await this.setSetting('endorsement_cancel_wordings_added', '1')
+      }
 
       // Migration: add is_full_width to endorsement_sections
       try {

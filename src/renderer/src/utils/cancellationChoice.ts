@@ -88,6 +88,17 @@ export function premiumPaid(p: SalePolicy, c: PolicyChoice): number {
   )
 }
 
+/** The times of its period. A policy typed in Word has none here: from 00:00 as its endorsement
+ *  prints, and one from 10 June to 9 June covers its last day */
+export function periodTimes(p: SalePolicy): { from: string | null; to: string | null } {
+  if (p.policyDocId) return { from: p.inceptionTime, to: p.expiryTime }
+  const next = new Date(`${(p.expiryDate || '').slice(0, 10)}T00:00:00Z`)
+  if (Number.isNaN(next.getTime())) return { from: '00:00', to: '00:00' }
+  next.setUTCDate(next.getUTCDate() + 1)
+  const lastDay = next.toISOString().slice(5, 10) === (p.inceptionDate || '').slice(5, 10)
+  return { from: p.inceptionTime || '00:00', to: p.expiryTime || (lastDay ? '23:59' : '00:00') }
+}
+
 /** The return premium of a policy cancelled at that moment; null = premium or dates missing */
 export const returnFor = (
   p: SalePolicy,
@@ -98,9 +109,9 @@ export const returnFor = (
   calcCancellation({
     annualPremium: premiumPaid(p, c),
     inceptionDate: p.inceptionDate || '',
-    inceptionTime: p.inceptionTime,
+    inceptionTime: periodTimes(p).from,
     expiryDate: p.expiryDate || '',
-    expiryTime: p.expiryTime,
+    expiryTime: periodTimes(p).to,
     cancelDate: date,
     cancelTime: time,
     commissionPct: parseFloat(c.commission) || 0,

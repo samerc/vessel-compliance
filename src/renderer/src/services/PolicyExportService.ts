@@ -102,11 +102,12 @@ import {
 import { policyCoverId } from '../../../shared/policyCover'
 import { localTodayISO } from '../../../shared/renewal'
 import { isUnpaid } from '../../../shared/cancellation'
+import { asArray } from '../utils/ipc'
+import { wordingsOf } from '../utils/issueEndorsement'
 import {
   addressLines,
   BALANCE_WORDING,
   closingText,
-  DEFAULT_WORDINGS,
   DEFAULT_COVER_TITLES,
   advicesOf,
   commissionOf,
@@ -7640,6 +7641,12 @@ export function exportEndorsementDocx(policyId: string, endorsementId: string): 
   return polInTurn(() => buildEndorsementDocx(policyId, endorsementId))
 }
 
+/** The closing of an app policy's cancellation: the wording of Policy Settings for its reason */
+async function cancelClosing(reason: string | null | undefined): Promise<string> {
+  const list = wordingsOf(asArray(await window.api.endorsementGetTemplates()), 'end_cancel_closing')
+  return ((isUnpaid(reason) && list.find((w) => w.name === BALANCE_WORDING)) || list[0])?.text || ''
+}
+
 async function buildEndorsementDocx(policyId: string, endorsementId: string): Promise<void> {
   // A signed endorsement re-exports its stored file (see polFrozenFile)
   const storedEnd = await polStoredFile(policyId, `end:${endorsementId}`)
@@ -7654,7 +7661,8 @@ async function buildEndorsementDocx(policyId: string, endorsementId: string): Pr
   const before = (Array.isArray(all) ? all : []).filter(
     (e) => e.endorsementNumber < endorsement.endorsementNumber
   )
-  const page = endorsement.page || endorsementPageOf(data, endorsement, before)
+  const page = endorsement.page || endorsementPageOf(data, endorsement, before, sections)
+  if (page.cancel && !endorsement.page) page.closing = await cancelClosing(data.policy.cancelReason)
   const body = endorsement.page
     ? endorsementBody(endorsement.page)
     : {
@@ -7691,7 +7699,8 @@ async function buildEndorsementDocx(policyId: string, endorsementId: string): Pr
 function endorsementPageOf(
   data: PolicyExportData,
   endorsement: PolicyEndorsement,
-  before: PolicyEndorsement[]
+  before: PolicyEndorsement[],
+  sections: { content: string }[]
 ): EndorsementPage {
   const p = data.policy
   const time = (t: string | null | undefined): string =>
@@ -7714,6 +7723,10 @@ function endorsementPageOf(
     data.quotation,
     data.assureds.find((a) => a.role?.toLowerCase().includes('broker'))?.name
   )
+  // The time a cancellation was given, as its sentence says (cancellationWhen)
+  const cancelAt =
+    !!endorsement.isCancellation &&
+    sections.map((x) => / at (\d\d:\d\d) hours/.exec(x.content)?.[1]).find(Boolean)
   return {
     cover: titles?.[code] || DEFAULT_COVER_TITLES[code] || 'Certificate',
     policyNumber: p.policyNumber,
@@ -7733,7 +7746,9 @@ function endorsementPageOf(
     to: p.expiryDate || '',
     toTime: time(p.expiryTime),
     withAdvice: !!endorsement.affectsDebitAdvice,
-    dates: [{ date: endorsement.effectiveDate, time: time(p.inceptionTime), about: '' }],
+    dates: [
+      { date: endorsement.effectiveDate, time: time(cancelAt || p.inceptionTime), about: '' }
+    ],
     fields: {},
     ends: [],
     starts: [],
@@ -7743,11 +7758,7 @@ function endorsementPageOf(
     extra: '',
     // The policy ends: its closing sentence is the one of a cancellation
     closing: endorsement.isCancellation
-      ? DEFAULT_WORDINGS.find(
-          (w) =>
-            w.case === 'end_cancel_closing' &&
-            isUnpaid(p.cancelReason) === (w.name === BALANCE_WORDING)
-        )?.text || ''
+      ? ''
       : polHtmlToLines(data.frozen?.endorsementClosingText || '').trim(),
     ...(endorsement.isCancellation && { cancel: 'cover' as const }),
     // Also those issued before the app was used
@@ -8466,7 +8477,7 @@ async function buildEndorsementAdvice(
     return
   }
   await loadBlueCardFontSize()
-  const { data, endorsement, instalments } = await loadEndorsementExportData(
+  const { data, endorsement, instalments, sections } = await loadEndorsementExportData(
     policyId,
     endorsementId
   )
@@ -8475,7 +8486,7 @@ async function buildEndorsementAdvice(
   const before = (Array.isArray(all) ? all : []).filter(
     (e) => e.endorsementNumber < endorsement.endorsementNumber
   )
-  const page = endorsement.page || endorsementPageOf(data, endorsement, before)
+  const page = endorsement.page || endorsementPageOf(data, endorsement, before, sections)
   const { sigBuf } = endorsement.signedAt
     ? await polLoadSignature(policyId, data.signatureSnapshot)
     : { sigBuf: null }

@@ -481,7 +481,7 @@ function SalePolicyCard({
   const label = p.policyNumber || 'No number'
   const ended = !!p.expiryDate && atTime(p.expiryDate, p.expiryTime) <= saleAt
   const at = (d: string | null, t: string | null, none: string): string =>
-    d ? `${formatDate(d)} ${t || '12:00'}` : none
+    d ? `${formatDate(d)}${p.policyDocId ? ` ${t || '12:00'}` : ''}` : none
   return (
     <div
       style={{

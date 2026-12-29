@@ -2570,6 +2570,7 @@ export default function PolicyDetail({
                           setShowActionsMenu(false)
                           setCancelRefundNR(false)
                           setCancelReason('')
+                          setCancelTime((policy.inceptionTime || '12:00').slice(0, 5))
                           setCancelNote('')
                           setShowCancelModal(true)
                         }}
