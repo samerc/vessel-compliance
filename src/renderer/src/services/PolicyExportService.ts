@@ -160,7 +160,8 @@ export interface BlueCardData {
 // ==================== Blue Card Helpers ====================
 
 const BC_FONT = 'Arial'
-let BC_SIZE = 20 // 10pt default, configurable via same setting as policy
+const BC_OFFICE_SIZE = 18 // 9pt, as the office's own cards
+let BC_SIZE = BC_OFFICE_SIZE // Document design > blue card text size
 
 // ---- Blue Card Default Texts (policyExportDefaults.ts) ----
 
@@ -241,9 +242,14 @@ function bcSpacer(twips: number = 200): Paragraph {
   return new Paragraph({ spacing: { before: twips }, children: [] })
 }
 
-const BC_LABEL_W = 3800
-const BC_SEP_W = 300
-const BC_VALUE_W = 5900
+// The office's Word cards: 2.5 cm margins, the values in one column
+const BC_MARGIN = 1417
+const BC_CONTENT_W = 9072
+const BC_LABEL_W = 3420
+const BC_SEP_W = 560
+const BC_VALUE_W = BC_CONTENT_W - BC_LABEL_W - BC_SEP_W
+/** The wide gap the office leaves between two things on one line */
+const BC_GAP = '\u00a0'.repeat(6)
 
 // Zero the default cell inset so table cell text aligns flush-left with the
 // surrounding paragraphs (Word's default ~108twip left cell margin nudges tables right).
@@ -258,7 +264,7 @@ function bcDetailRow(label: string, value: string): TableRow {
         borders: bcNoBorders(),
         children: [
           new Paragraph({
-            spacing: { before: 100, after: 100 },
+            spacing: { before: 120, after: 120 },
             children: [bcText(label, { caps: true })]
           })
         ]
@@ -266,14 +272,14 @@ function bcDetailRow(label: string, value: string): TableRow {
       new TableCell({
         width: { size: BC_SEP_W, type: WidthType.DXA },
         borders: bcNoBorders(),
-        children: [new Paragraph({ spacing: { before: 100, after: 100 }, children: [bcText(':')] })]
+        children: [new Paragraph({ spacing: { before: 120, after: 120 }, children: [bcText(':')] })]
       }),
       new TableCell({
         width: { size: BC_VALUE_W, type: WidthType.DXA },
         borders: bcNoBorders(),
         children: [
           new Paragraph({
-            spacing: { before: 100, after: 100 },
+            spacing: { before: 120, after: 120 },
             children: [bcText(value, { bold: true })]
           })
         ]
@@ -291,7 +297,7 @@ function bcAddressBlock(
   return lines.filter(Boolean).map(
     (line, i) =>
       new Paragraph({
-        spacing: { after: i === lines.length - 1 ? spacingAfter : 20 },
+        spacing: { after: i === lines.length - 1 ? spacingAfter : 0 },
         children: [bcText(line, { bold })]
       })
   )
@@ -376,28 +382,33 @@ function buildBbcWrcPage(
   // 1+2. NOT TRANSFERABLE (left) + REF (right) on same line
   children.push(
     new Paragraph({
-      spacing: { after: 300 },
+      spacing: { after: 320 },
       children: [
         bcText('NOT TRANSFERABLE', { bold: true }),
         new TextRun({ text: '\t', font: BC_FONT, size: BC_SIZE }),
         bcText(`REF: ${ref}`, { bold: true })
       ],
-      tabStops: [{ type: 'right' as const, position: 9600 }]
+      tabStops: [{ type: 'right' as const, position: BC_CONTENT_W }]
     })
   )
 
   // 3. To: flag authority
-  children.push(bcParagraph('To:', { bold: true, spacingAfter: 40 }))
-  if (data.flagAuthorityName) {
+  const toW = 700
+  const toLines = [data.flagAuthorityName || '', ...(data.flagAuthorityAddress || '').split('\n')]
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const toRows = data.flagAuthorityName ? toLines : ['']
+  toRows.forEach((line, i) =>
     children.push(
-      ...bcAddressBlock(
-        [data.flagAuthorityName, ...(data.flagAuthorityAddress || '').split('\n')],
-        300
-      )
+      new Paragraph({
+        indent: { left: toW, hanging: i === 0 ? toW : 0 },
+        tabStops: [{ type: 'left' as const, position: toW }],
+        spacing: { before: 0, after: i === toRows.length - 1 ? 560 : 0 },
+        children:
+          i === 0 ? [bcText('To', { bold: true }), bcText(':\t'), bcText(line)] : [bcText(line)]
+      })
     )
-  } else {
-    children.push(bcSpacer(200))
-  }
+  )
 
   // 4. Title lines — bold, centered, CERTIFICATE OF INSURANCE bigger
   const titleLines = settings[titleKey].split('\n').filter(Boolean)
@@ -408,8 +419,7 @@ function buildBbcWrcPage(
         bold: true,
         alignment: AlignmentType.CENTER,
         size: isCertLine ? 32 : BC_SIZE,
-        spacingBefore: i > 0 ? 120 : 0,
-        spacingAfter: i === titleLines.length - 1 ? 300 : 80
+        spacingAfter: i === titleLines.length - 1 ? 200 : 460
       })
     )
   })
@@ -435,7 +445,7 @@ function buildBbcWrcPage(
 
   children.push(
     new Table({
-      width: { size: 10000, type: WidthType.DXA },
+      width: { size: BC_CONTENT_W, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       margins: BC_TABLE_MARGINS,
       columnWidths: [BC_LABEL_W, BC_SEP_W, BC_VALUE_W],
@@ -443,18 +453,16 @@ function buildBbcWrcPage(
     }) as unknown as Paragraph
   )
 
-  children.push(bcSpacer(240))
-
   // 6. Owner block
   // 6+7. Owner block — no border
   children.push(
     bcParagraph(
       'NAME AND FULL ADDRESS OF THE PRINCIPAL PLACE OF BUSINESS OF THE REGISTERED OWNER:',
-      { bold: false, spacingAfter: 80 }
+      { bold: false, spacingBefore: 120, spacingAfter: 120 }
     )
   )
   if (data.ownerName) {
-    children.push(bcParagraph(data.ownerName.toUpperCase(), { bold: true, spacingAfter: 20 }))
+    children.push(bcParagraph(data.ownerName.toUpperCase(), { bold: true, spacingAfter: 0 }))
   }
   if (data.ownerAddress) {
     const addrLines = data.ownerAddress.split('\n').filter((l) => l.trim())
@@ -462,30 +470,30 @@ function buildBbcWrcPage(
       children.push(
         bcParagraph(addrLines[i].trim().toUpperCase(), {
           bold: true,
-          spacingAfter: i === addrLines.length - 1 ? 240 : 0
+          spacingAfter: i === addrLines.length - 1 ? 120 : 0
         })
       )
     }
   } else {
-    children.push(bcSpacer(240))
+    children.push(bcSpacer(120))
   }
-  children.push(...bcAdditionalOwners(data, 0, 240))
+  children.push(...bcAdditionalOwners(data, 0, 120))
 
   // 7. Certification paragraph — justified (from settings)
   children.push(
     new Paragraph({
       alignment: AlignmentType.JUSTIFIED,
-      spacing: { after: 240 },
+      spacing: { after: 120 },
       children: [bcText(settings[certifyKey])]
     })
   )
 
   // 8. Period of Insurance — one block: the label sits on the From line, then
   // From:/To: (plain) | date (bold) | time + timezone (bold), rows tight together
-  const pHeadW = 2500
-  const pLabelW = 800
-  const pDateW = 3000
-  const pTimeTzW = 10000 - pHeadW - pLabelW - pDateW
+  const pHeadW = 2280
+  const pLabelW = 600
+  const pDateW = 2420
+  const pTimeTzW = BC_CONTENT_W - pHeadW - pLabelW - pDateW
 
   const bcPeriodCell = (text: string, w: number, bold: boolean): TableCell =>
     new TableCell({
@@ -512,7 +520,7 @@ function buildBbcWrcPage(
 
   children.push(
     new Table({
-      width: { size: 10000, type: WidthType.DXA },
+      width: { size: BC_CONTENT_W, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       margins: BC_TABLE_MARGINS,
       columnWidths: [pHeadW, pLabelW, pDateW, pTimeTzW],
@@ -523,13 +531,11 @@ function buildBbcWrcPage(
     }) as unknown as Paragraph
   )
 
-  children.push(bcSpacer(200))
-
   // 9. Cancellation paragraph — justified (from settings)
   children.push(
     new Paragraph({
       alignment: AlignmentType.JUSTIFIED,
-      spacing: { after: 300 },
+      spacing: { before: 120, after: 240 },
       children: [bcText(settings[cancelKey])]
     })
   )
@@ -571,7 +577,7 @@ function buildMlcPage(
   settings: BcSettingsMap
 ): Paragraph[] {
   const is42 = cardType === 'MLC4.2'
-  const ref = `${data.policyNumber}/${is42 ? 'MLC REG 4.2' : 'MLC REG 2.5.2'}`
+  const ref = `${data.policyNumber}/MLC\u00a0\u00a0\u00a0 REG ${is42 ? '4.2' : '2.5.2'}`
   const inceptionFmt = bcFormatDate(data.inceptionDate)
   const expiryFmt = bcFormatDate(data.expiryDate)
   const portOfRegistry = data.portOfRegistry || ''
@@ -592,15 +598,16 @@ function buildMlcPage(
 
   // 1. REF line — bold, right-aligned
   children.push(
-    bcParagraph(`REF: ${ref}`, { bold: true, alignment: AlignmentType.RIGHT, spacingAfter: 300 })
+    bcParagraph(`REF: ${ref}`, { bold: true, alignment: AlignmentType.RIGHT, spacingAfter: 380 })
   )
 
   // 2. Full title — bold, centered (from settings)
   children.push(
     bcParagraph(settings[titleKey], {
       bold: true,
+      size: BC_SIZE + 2,
       alignment: AlignmentType.CENTER,
-      spacingAfter: 300
+      spacingAfter: 280
     })
   )
 
@@ -620,13 +627,13 @@ function buildMlcPage(
     ),
     bcDetailRow(
       'PERIOD OF INSURANCE',
-      `FROM ${inceptionFmt.toUpperCase()} TO ${expiryFmt.toUpperCase()}`
+      `FROM ${inceptionFmt.toUpperCase()}${BC_GAP}TO ${expiryFmt.toUpperCase()}`
     )
   ]
 
   children.push(
     new Table({
-      width: { size: 10000, type: WidthType.DXA },
+      width: { size: BC_CONTENT_W, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       margins: BC_TABLE_MARGINS,
       columnWidths: [BC_LABEL_W, BC_SEP_W, BC_VALUE_W],
@@ -634,17 +641,16 @@ function buildMlcPage(
     }) as unknown as Paragraph
   )
 
-  children.push(bcSpacer(200))
-
   // 5. Shipowner block — label NOT bold, entity bold + uppercase
   children.push(
     bcParagraph('NAME OF THE SHIPOWNER ON WHOSE BEHALF FINANCIAL SECURITY HAS BEEN PROVIDED:', {
       bold: false,
-      spacingAfter: 80
+      spacingBefore: 120,
+      spacingAfter: 240
     })
   )
   if (data.ownerName) {
-    children.push(bcParagraph(data.ownerName.toUpperCase(), { bold: true, spacingAfter: 40 }))
+    children.push(bcParagraph(data.ownerName.toUpperCase(), { bold: true, spacingAfter: 0 }))
   }
   if (data.ownerAddress) {
     children.push(
@@ -657,13 +663,13 @@ function buildMlcPage(
   } else {
     children.push(bcSpacer(200))
   }
-  children.push(...bcAdditionalOwners(data, 40, 240))
+  children.push(...bcAdditionalOwners(data, 0, 240))
 
   // 6. Provider block — label NOT bold, entity from settings
   children.push(
     bcParagraph(
       'NAME, FULL ADDRESS AND WEBSITE OF THE PROVIDER OF INSURANCE OR OTHER FINANCIAL SECURITY:',
-      { bold: false, spacingAfter: 80 }
+      { bold: false, spacingAfter: 240, alignment: AlignmentType.JUSTIFIED }
     )
   )
   // The MLC company-address setting usually already leads with the provider name (which may
@@ -695,57 +701,31 @@ function buildMlcPage(
   children.push(
     bcParagraph(
       'CONTACT DETAILS OF THE PERSONS OR ENTITY RESPONSIBLE FOR HANDLING SEAFARERS\u2019 REQUEST FOR RELIEF:',
-      { bold: false, spacingAfter: 80 }
+      { bold: false, spacingAfter: 240, alignment: AlignmentType.JUSTIFIED }
     )
   )
-  const contactRows: TableRow[] = []
-  const cLabelW = 800
-  const cValueW = 9200
-  const cRow = (label: string, value: string): TableRow =>
-    new TableRow({
-      children: [
-        new TableCell({
-          width: { size: cLabelW, type: WidthType.DXA },
-          borders: bcNoBorders(),
-          children: [new Paragraph({ spacing: { before: 0, after: 0 }, children: [bcText(label)] })]
-        }),
-        new TableCell({
-          width: { size: cValueW, type: WidthType.DXA },
-          borders: bcNoBorders(),
-          children: [
-            new Paragraph({
-              spacing: { before: 0, after: 0 },
-              children: [bcText(value, { bold: true })]
-            })
-          ]
-        })
-      ]
-    })
-  if (mlcEmail) contactRows.push(cRow('Email', mlcEmail))
-  if (mlcPhone) {
-    const phoneLines = mlcPhone.split('\n').filter(Boolean)
-    phoneLines.forEach((line, i) => contactRows.push(cRow(i === 0 ? 'Tel' : '', line.trim())))
-  }
-  if (contactRows.length > 0) {
+  const phones = (mlcPhone || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const contacts: [string, string][] = []
+  if (mlcEmail) contacts.push(['EMAIL', mlcEmail])
+  if (phones.length > 0) contacts.push(['TEL', phones.join(BC_GAP)])
+  contacts.forEach(([label, value], i) =>
     children.push(
-      new Table({
-        width: { size: 10000, type: WidthType.DXA },
-        layout: TableLayoutType.FIXED,
-        margins: BC_TABLE_MARGINS,
-        columnWidths: [cLabelW, cValueW],
-        rows: contactRows
-      }) as unknown as Paragraph
+      new Paragraph({
+        tabStops: [{ type: 'left' as const, position: 1060 }],
+        spacing: { before: 0, after: i === contacts.length - 1 ? 240 : 0 },
+        children: [bcText(`${label}\t: ${value}`, { bold: true })]
+      })
     )
-    children.push(bcSpacer(200))
-  } else {
-    children.push(bcSpacer(100))
-  }
+  )
 
   // 8. Certification paragraph — justified (from settings)
   children.push(
     new Paragraph({
       alignment: AlignmentType.JUSTIFIED,
-      spacing: { after: 200 },
+      spacing: { after: 220 },
       children: [bcText(settings[certifyKey])]
     })
   )
@@ -754,7 +734,7 @@ function buildMlcPage(
   children.push(
     new Paragraph({
       alignment: AlignmentType.JUSTIFIED,
-      spacing: { after: 300 },
+      spacing: { after: 220 },
       children: [bcText(settings[cancelKey])]
     })
   )
@@ -937,6 +917,7 @@ async function buildBlueCardBlobFresh(
     } catch {
       /* no footer */
     }
+    polSetDesign(resolvePolicyDesign(footerSettings?.design))
   }
   const children = await buildBlueCardPage(data, cardType, true, settings)
 
@@ -947,36 +928,39 @@ async function buildBlueCardBlobFresh(
       ...parseHtmlToParagraphs(headerHtml, {
         size: 18,
         font: 'Times New Roman',
-        color: '666666',
+        color: polInk('666666'),
+        overhang: 200,
         lineSpacing: headerSpacing,
         spacingAfter: 0
       })
     )
+    // The text starts a little under the letterhead
+    headerParas.push(bcSpacer(60))
   }
   // No policy/vessel line in header — shown in body REF line instead
 
   // Footer text (no page number for blue cards)
-  const footerParas: Paragraph[] = []
-  if (footerSettings?.footerText) {
-    const plainFt = footerSettings.footerText
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&nbsp;/g, ' ')
-    for (const line of plainFt.split('\n')) {
-      if (line.trim()) {
-        footerParas.push(
-          new Paragraph({
-            alignment: AlignmentType.LEFT,
-            spacing: { before: 0, after: 0 },
-            children: [new TextRun({ text: line.trim(), size: 18, font: BC_FONT, color: '999999' })]
-          })
+  const footerLines = (footerSettings?.footerText || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const footerParas: (Paragraph | Table)[] =
+    DESIGN.footerStyle === 'centred'
+      ? polCentredFooter(footerLines, null, null, 280)
+      : footerLines.map(
+          (text) =>
+            new Paragraph({
+              alignment: AlignmentType.LEFT,
+              spacing: { before: 0, after: 0 },
+              children: [new TextRun({ text, size: 18, font: BC_FONT, color: polInk('999999') })]
+            })
         )
-      }
-    }
-  }
 
   const document = new Document({
     sections: [
@@ -986,8 +970,10 @@ async function buildBlueCardBlobFresh(
             margin: {
               top: 1200,
               bottom: 1000,
-              left: 900,
-              right: 900
+              left: BC_MARGIN,
+              right: BC_MARGIN,
+              header: POL_HEADER_DXA,
+              footer: POL_FOOTER_DXA
             }
           }
         },
@@ -2108,6 +2094,7 @@ function polRowMargins(advice = false): {
 
 /** Blue cards keep their own text size, whatever the design of the policies */
 async function loadBlueCardFontSize(): Promise<void> {
+  BC_SIZE = BC_OFFICE_SIZE
   try {
     const raw = await window.api.getSetting('policy_font_size')
     if (raw) {
@@ -2126,6 +2113,7 @@ function polApplyDesign(data: PolicyExportData): void {
   const saved = data.frozen?.exportSettings?.design
   // Signed before the design existed: the look it was signed with
   polSetDesign(saved ? resolvePolicyDesign(saved) : FIRST_DESIGN)
+  if (!saved && !fs) BC_SIZE = 20
 }
 
 /** "... Thousand Thirty & 27/100 Only", as the office writes an amount with cents */
@@ -6237,7 +6225,9 @@ function polJoinFooterLines(lines: string[]): string[] {
 function polCentredFooter(
   lines: string[],
   pageNum: Paragraph | null,
-  signature: ImageRun | null
+  signature: ImageRun | null,
+  /** How far the text may go past the margins, so a line of the office's stays one line */
+  overhang = 0
 ): (Paragraph | Table)[] {
   const out: (Paragraph | Table)[] = []
   if (signature) {
@@ -6279,6 +6269,7 @@ function polCentredFooter(
     out.push(
       new Paragraph({
         alignment: line === line.toUpperCase() ? AlignmentType.LEFT : AlignmentType.CENTER,
+        indent: overhang ? { left: -overhang, right: -overhang } : undefined,
         spacing: { before: 0, after: 0 },
         children: [
           new TextRun({

@@ -139,8 +139,8 @@ export default function PolicyDesignSettings({
 }): React.JSX.Element {
   const [design, setDesign] = useState<PolicyDesign | null>(null)
   const [saved, setSaved] = useState<PolicyDesign>(OFFICE_DESIGN)
-  const [cardSize, setCardSize] = useState(10)
-  const [savedCardSize, setSavedCardSize] = useState(10)
+  const [cardSize, setCardSize] = useState(9)
+  const [savedCardSize, setSavedCardSize] = useState(9)
   const [policies, setPolicies] = useState<PolicyListRow[]>([])
   const [policy, setPolicy] = useState<PolicyListRow | null>(null)
   const [search, setSearch] = useState<string | null>(null)
@@ -165,7 +165,7 @@ export default function PolicyDesignSettings({
         const d = resolvePolicyDesign(text ? JSON.parse(text).design : null)
         setSaved(d)
         setDesign(d)
-        const pt = parseInt(ok(size) || '', 10) || 10
+        const pt = parseInt(ok(size) || '', 10) || 9
         setCardSize(pt)
         setSavedCardSize(pt)
         const rows = asArray<PolicyListRow>(list)

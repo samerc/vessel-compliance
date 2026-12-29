@@ -6814,6 +6814,31 @@ export class MySQLAdapter {
           if (!sdHas.has(col))
             await this.pool.query(`ALTER TABLE survey_defects ADD COLUMN ${col} ${def}`)
       }
+
+      // Once: the letterhead address in capitals and the comma of two blue cards, as the office
+      // prints them. A text changed since then is left alone
+      const [lhDone] = await this.pool.query<RowDataPacket[]>(
+        "SELECT 1 FROM app_settings WHERE setting_key = 'letterhead_office_form'"
+      )
+      if (lhDone.length === 0) {
+        const swaps: [string, string, string][] = [
+          [
+            'pi_section_texts',
+            'Al-Bahriah House, 770 Hotel Dieu Avenue, P.O. Box',
+            'AL-BAHRIAH HOUSE, 770 HOTEL DIEU AVENUE, P.O.BOX'
+          ],
+          ['bc_text_BBC_certify', '2001 when and where', '2001, when and where'],
+          ['bc_text_WRC_certify', '2007 when and where', '2007, when and where']
+        ]
+        for (const [key, from, to] of swaps)
+          await this.pool.execute(
+            'UPDATE app_settings SET setting_value = REPLACE(setting_value, ?, ?) WHERE setting_key = ?',
+            [from, to, key]
+          )
+        await this.pool.query(
+          "INSERT INTO app_settings (setting_key, setting_value) VALUES ('letterhead_office_form', '1')"
+        )
+      }
     } catch (error) {
       console.error('Schema initialization failed:', error)
       throw error

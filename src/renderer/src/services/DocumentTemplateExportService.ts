@@ -170,6 +170,7 @@ export async function generateTemplateDocx(bodyHtml: string, fileName: string): 
       const hSpacing = sectionTexts.docHeaderSpacing || undefined
       headerParas.push(
         ...parseHtmlToParagraphs(headerHtml, {
+          overhang: 200,
           size: 18,
           font: 'Times New Roman',
           color: '666666',
