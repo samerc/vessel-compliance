@@ -23,6 +23,11 @@ import {
   quotationForVessel,
   startOfQuotation
 } from '../../../shared/wordQuotation'
+import {
+  DECLARATION_FIRST_KEY,
+  declarationFirst,
+  declarationFor
+} from '../../../shared/warDeclaration'
 import { isCareOfRole } from './policyAssureds'
 import { loadAssuredLists, type AssuredLists } from './assuredDraft'
 import { asArray, ok } from './ipc'
@@ -265,4 +270,38 @@ export async function checkWordPolicy(
     out.push(...compareClauses(policy.text, text))
   }
   return out
+}
+
+/** A war policy goes out after the reinsurer approved its declaration (a setting) */
+export async function declarationLines(
+  ctx: WordCheckContext,
+  number: string,
+  files: WordFile[],
+  quotationId: string | null
+): Promise<CheckLine[]> {
+  if (!/^W/i.test(number)) return []
+  if (!declarationFirst(await window.api.getSetting(DECLARATION_FIRST_KEY))) return []
+  const list = ok(await window.api.warDeclarations([ctx.record.vessel.id]))
+  const policy = policiesOf(files)
+    .find((p) => p.number === number)
+    ?.parts.find((p) => p.kind === 'policy')
+  const start = policy && periodIn(policy.text)?.from
+  const q = ctx.quotations.find((x) => x.id === quotationId)
+  const d =
+    declarationFor(list, ctx.record.vessel.id, q?.revisionGroupId || q?.id || '-', start) ||
+    // Made from another quotation of the vessel
+    list.find((x) => x.status === 'active' && !!start && x.content.fromDate === start)
+  const line = (level: CheckLine['level'], says: string, expected = ''): CheckLine => ({
+    level,
+    group: 'papers',
+    label: 'War declaration',
+    where: 'App',
+    says,
+    expected
+  })
+  if (!d) return [line('look', 'none in the app for this policy')]
+  if (!d.approvedOn) return [line('diff', 'not approved yet', 'approved before the policy')]
+  if (start && start !== d.content.fromDate)
+    return [line('diff', `starts on ${d.content.fromDate}`, `${start} on the policy`)]
+  return [line('ok', `approved on ${d.approvedOn}`)]
 }

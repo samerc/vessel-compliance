@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import ConvertVesselGate from './ConvertVesselGate'
+import WarDeclarations from './WarDeclarations'
+import { useWarDeclarations } from '../utils/useWarDeclarations'
+import { declarationFor, type WarDeclaration } from '../../../shared/warDeclaration'
 import {
   ArrowLeft,
   ArrowRight,
@@ -52,6 +55,12 @@ import {
 import { asArray, isIpcError } from '../utils/ipc'
 import { addressForRole } from '../../../shared/assuredAddress'
 import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
+import {
+  addDaysISO,
+  DEFAULT_TIMEZONE_OPTIONS,
+  defaultExpiry,
+  quotationPeriodMonths
+} from '../utils/coverPeriod'
 import { parsePeriodStart } from '../../../shared/periodText'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
@@ -76,8 +85,6 @@ interface PolicySetupWizardProps {
   onComplete: (policyId: string) => void
   onCancel: () => void
 }
-
-const DEFAULT_TIMEZONE_OPTIONS = ['Lebanon Local Standard Time', 'GMT', 'UTC', 'CET', 'EST', 'PST']
 
 // Step ids stay 0-7 (validation, review links and conversion use them), but 6 steps show:
 // Premium (2) renders inside Period (1), Survey Warranties (7) inside Subjectivities (6)
@@ -298,11 +305,6 @@ function seedPremiums(
   }
 }
 
-function quotationPeriodMonths(q: Quotation | null | undefined): number {
-  const m = Number(q?.proRataMonths)
-  return q?.isProRata && m > 0 ? m : 12
-}
-
 /** The converter's starting values (before the quotation is read) */
 const INITIAL_DATA: WizardData = {
   selectedVesselIds: [],
@@ -357,30 +359,11 @@ function instalmentDueDate(inception: string, daysFromInception: number): string
   return addMonthsISO(inception, Math.round(daysFromInception / 30))
 }
 
-/** YYYY-MM-DD plus a number of days (local calendar, no time-zone shift) */
-function addDaysISO(iso: string, days: number): string {
-  const [y, m, d] = iso.split('-').map(Number)
-  const dt = new Date(y, m - 1, d + days)
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-}
-
 /** Days from one YYYY-MM-DD to another */
 function daysBetweenISO(from: string, to: string): number {
   const [y1, m1, d1] = from.split('-').map(Number)
   const [y2, m2, d2] = to.split('-').map(Number)
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000)
-}
-
-/** The usual expiry for an inception: `months` later at the same time (00:00 inception → the
- *  day before at 23:59) */
-function defaultExpiry(
-  inceptionDate: string,
-  inceptionTime: string,
-  months: number
-): { expiryDate: string; expiryTime: string } {
-  const end = addMonthsISO(inceptionDate, months)
-  if (inceptionTime === '00:00') return { expiryDate: addDaysISO(end, -1), expiryTime: '23:59' }
-  return { expiryDate: end, expiryTime: inceptionTime }
 }
 
 /** When the inception date/time changed between `prev` and `next`: an expiry that followed the
@@ -632,6 +615,18 @@ export default function PolicySetupWizard({
   // clear, or overridden with a reason by the admin / Compliance group
   const [screening, setScreening] = useState<SanctionsScreening | null>(null)
   const [screeningRunning, setScreeningRunning] = useState(false)
+  const isWar = quotation?.quotationTypeCode === 'W'
+  const declarations = useWarDeclarations(isWar ? qVessels.flatMap((v) => v.vesselId || []) : [])
+  const declarationOf = (vid: string): WarDeclaration | null =>
+    declarationFor(
+      declarations.list || [],
+      vid,
+      quotation?.revisionGroupId || quotation?.id || '',
+      viewFor(vid).inceptionDate
+    )
+  /** The reinsurer approves the declaration before the policy is created (a setting) */
+  const declarationsWaiting = (): boolean =>
+    isWar && declarations.first && data.selectedVesselIds.some((v) => !declarationOf(v)?.approvedOn)
   const screeningOk =
     !!screening &&
     (screening.outcome === 'CLEAR' || (!!screening.overrideAt && screening.outcome !== 'MATCH'))
@@ -908,6 +903,29 @@ export default function PolicySetupWizard({
       setWordingStart(wording)
       setDatesKept(false)
       const startFor: Record<string, string> = {}
+      // A war policy takes the period the reinsurer was given
+      const declared: Record<string, WarDeclaration['content']> = {}
+      if (quot.quotationTypeCode === 'W') {
+        const list = await soft(
+          window.api.warDeclarations(vessels.flatMap((v) => v.vesselId || []))
+        )
+        for (const vid of initialSelection) {
+          const d =
+            Array.isArray(list) && declarationFor(list, vid, quot.revisionGroupId || quot.id)
+          if (d) declared[vid] = d.content
+        }
+      }
+      const periodOf = (vid: string | undefined, start: string): Partial<WizardData> => {
+        const d = vid ? declared[vid] : undefined
+        return d && d.fromDate === start
+          ? {
+              inceptionTime: d.fromTime,
+              expiryDate: d.toDate,
+              expiryTime: d.toTime,
+              timezone: d.timezone
+            }
+          : defaultExpiry(start, INITIAL_DATA.inceptionTime, months)
+      }
       const fromRecord: Record<string, string> = {}
       await Promise.all(
         initialSelection.map(async (vid) => {
@@ -921,7 +939,8 @@ export default function PolicySetupWizard({
             const pols = Array.isArray(read) ? read : []
             const own = resolveRenewalStart(pols, coverTypeId, quot.renewedFromPolicyNumber, false)
             if (own) fromRecord[vid] = own
-            const d = own || wording || resolveEffectivePolicyExpiry(pols)
+            const d =
+              declared[vid]?.fromDate || own || wording || resolveEffectivePolicyExpiry(pols)
             if (d) startFor[vid] = d
           } catch {
             if (wording) startFor[vid] = wording
@@ -939,7 +958,10 @@ export default function PolicySetupWizard({
           inception = d
       }
       const firstExpiry = inception
-        ? defaultExpiry(inception, INITIAL_DATA.inceptionTime, months)
+        ? periodOf(
+            initialSelection.find((v) => startFor[v] === inception && declared[v]),
+            inception
+          )
         : null
       const expiry = firstExpiry?.expiryDate || ''
 
@@ -956,8 +978,8 @@ export default function PolicySetupWizard({
           ownPeriods[vid] = {
             inceptionDate: s,
             inceptionTime: INITIAL_DATA.inceptionTime,
-            ...defaultExpiry(s, INITIAL_DATA.inceptionTime, months),
             timezone: INITIAL_DATA.timezone,
+            ...periodOf(vid, s),
             instalmentDays: instPlan.map((inst) => inst.daysFromInception),
             instalmentDates: instPlan.map((inst) => instalmentDueDate(s, inst.daysFromInception)),
             instalmentAmounts: splitInstalments(seeded.vesselPremiums[vid] || 0, instPlan.length),
@@ -996,7 +1018,7 @@ export default function PolicySetupWizard({
             selectedLolOptionId: firstLolId,
             inceptionDate: inception,
             expiryDate: expiry,
-            ...(firstExpiry ? { expiryTime: firstExpiry.expiryTime } : {}),
+            ...firstExpiry,
             totalPremium: payable,
             vesselPremiums: seeded.vesselPremiums,
             instalmentDates: initDates,
@@ -1558,6 +1580,10 @@ export default function PolicySetupWizard({
       showError('The sanctions check must be clear (or overridden) before creating the policy')
       return
     }
+    if (declarationsWaiting()) {
+      showError('The war declaration has to be approved before the policy is created')
+      return
+    }
     const noFolder = data.selectedVesselIds.find((vid) => !(data.policyFolders[vid] || '').trim())
     if (noFolder) {
       const qv = qVessels.find((v) => (v.vesselId || v.id) === noFolder)
@@ -2051,6 +2077,19 @@ export default function PolicySetupWizard({
                 onReset={resetGroup}
               />
             )}
+            {isWar && (currentStep === 0 || currentStep === 5) && declarations.list && (
+              <WarDeclarations
+                quotationId={quotation.id}
+                rows={data.selectedVesselIds
+                  .map((vid) => ({
+                    vessel: { id: vid, name: vesselName(vid) },
+                    declaration: declarationOf(vid),
+                    start: viewFor(vid).inceptionDate || undefined
+                  }))
+                  .filter((r) => r.declaration || declarations.first)}
+                onChanged={() => void declarations.reload()}
+              />
+            )}
             {currentStep === 0 && (
               <StepVesselAlternative
                 qVessels={
@@ -2329,9 +2368,13 @@ export default function PolicySetupWizard({
               {isLastStep ? (
                 <button
                   onClick={handleConvert}
-                  disabled={converting || screeningRunning || !screeningOk}
+                  disabled={converting || screeningRunning || !screeningOk || declarationsWaiting()}
                   title={
-                    screeningOk ? undefined : 'Waiting for a clear (or overridden) sanctions check'
+                    !screeningOk
+                      ? 'Waiting for a clear (or overridden) sanctions check'
+                      : declarationsWaiting()
+                        ? 'Waiting for the approval of the war declaration'
+                        : undefined
                   }
                   className="btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '8px' }}

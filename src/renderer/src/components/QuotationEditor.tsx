@@ -28,6 +28,10 @@ import {
 import QuotationChanges from './QuotationChanges'
 import { LostQuotationModal, QuotationOutcomeBar } from './QuotationOutcome'
 import { useQuotationOutcome } from '../utils/useQuotationOutcome'
+import { useWarDeclarations } from '../utils/useWarDeclarations'
+import { declarationFor } from '../../../shared/warDeclaration'
+import ConvertVesselGate from './ConvertVesselGate'
+import WarDeclarations from './WarDeclarations'
 import {
   Quotation,
   Vessel,
@@ -307,6 +311,10 @@ export default function QuotationEditor({
   const [showActionsMenu, setShowActionsMenu] = useState(false)
   const { info: outcome, reload: reloadOutcome } = useQuotationOutcome(quotation.id)
   const [showLost, setShowLost] = useState(false)
+  const [linkingVessels, setLinkingVessels] = useState(false)
+  const declarations = useWarDeclarations(
+    quotation.quotationTypeCode === 'W' ? qVessels.flatMap((v) => v.vesselId || []) : []
+  )
   // Anchor positions of the step / actions menus, measured when the menu is opened
   const [stepMenuRect, setStepMenuRect] = useState<DOMRect | null>(null)
   const [actionsRect, setActionsRect] = useState<DOMRect | null>(null)
@@ -1502,6 +1510,36 @@ export default function QuotationEditor({
             reloadOutcome()
           }}
         />
+      )}
+
+      {!policyContext && q.quotationTypeCode === 'W' && isApproved && declarations.list && (
+        <WarDeclarations
+          quotationId={q.id}
+          rows={qVessels
+            .map((v) => ({
+              vessel: { id: v.vesselId || null, name: v.name || v.vesselLabel },
+              declaration: v.vesselId
+                ? declarationFor(declarations.list!, v.vesselId, q.revisionGroupId || q.id)
+                : null
+            }))
+            .filter((r) => r.declaration || q.status !== 'converted')}
+          onChanged={() => void declarations.reload()}
+          onLinkVessel={() => setLinkingVessels(true)}
+        />
+      )}
+      {linkingVessels && (
+        <Modal title="War declaration" onClose={() => setLinkingVessels(false)} width={900}>
+          <ConvertVesselGate
+            vessels={qVessels.filter((v) => !v.vesselId)}
+            onCancel={() => setLinkingVessels(false)}
+            onResolved={() => {
+              setLinkingVessels(false)
+              void window.api
+                .getQuotationVessels(q.id)
+                .then((v) => Array.isArray(v) && setQVessels(v))
+            }}
+          />
+        </Modal>
       )}
 
       {/* One read-only banner: the strongest reason wins */}

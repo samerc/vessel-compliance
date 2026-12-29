@@ -17,6 +17,7 @@ import {
   Copy,
   ChevronDown,
   ClipboardCheck,
+  FileCheck,
   ClipboardList,
   Download,
   Plus,
@@ -89,7 +90,11 @@ import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import PolicyEndorsements from './PolicyEndorsements'
 import EndorsedFigures from './EndorsedFigures'
 import BlueCardsReissue from './BlueCardsReissue'
+import { localTodayISO } from '../../../shared/renewal'
 import RecordBlueCards from './RecordBlueCards'
+import WarDeclarations from './WarDeclarations'
+import WarDeclarationWindow from './WarDeclarationWindow'
+import { useWarDeclarations } from '../utils/useWarDeclarations'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
@@ -4491,6 +4496,8 @@ function DynamicPoliciesView({
   /** Vessel policy whose signed scan is being filed; 'new' = the scan adds the policies */
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
   const [checkingWord, setCheckingWord] = useState(false)
+  const [declaring, setDeclaring] = useState(false)
+  const declarations = useWarDeclarations([vesselId])
   const [mailScan, setMailScan] = useState<{
     id: string
     saved: SignedScanSaved
@@ -5128,7 +5135,34 @@ function DynamicPoliciesView({
             <ClipboardCheck size={16} /> Check before signing
           </button>
         )}
+        {hasPermission('policies:manage') && (
+          <button
+            onClick={() => setDeclaring(true)}
+            className="btn-secondary"
+            title="The declaration of a war policy for the reinsurer, in Word"
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
+          >
+            <FileCheck size={16} /> War declaration
+          </button>
+        )}
       </div>
+
+      <WarDeclarations
+        rows={(declarations.list || [])
+          .filter((d) => d.status === 'active' && d.content.toDate >= localTodayISO())
+          .map((d) => ({ vessel: { id: vesselId, name: vesselName }, declaration: d }))}
+        onChanged={() => void declarations.reload()}
+      />
+      {declaring && (
+        <WarDeclarationWindow
+          vessel={{ id: vesselId, name: vesselName }}
+          onClose={() => setDeclaring(false)}
+          onDone={() => {
+            setDeclaring(false)
+            void declarations.reload()
+          }}
+        />
+      )}
 
       {/* Type tabs: Current + per-type */}
       <div style={{ display: 'flex', gap: '4px', marginBottom: '16px', flexWrap: 'wrap' }}>

@@ -21,6 +21,7 @@ import type {
   WordPolicyCheckToSave,
   WordPolicyFolder
 } from '../shared/wordPolicy'
+import type { DeclarationToIssue, WarDeclaration } from '../shared/warDeclaration'
 import {
   ConversionVesselOverrides,
   RenewalPlan,
@@ -2406,6 +2407,29 @@ export interface Api {
   ) => Promise<{ files: WordFile[]; failed: string[] }>
   /** The text of a Word file made by the app */
   wordPolicyText: (data: Uint8Array) => Promise<string>
+  /** Replaced ones included, the last one first */
+  warDeclarations: (vesselIds: string[]) => Promise<WarDeclaration[]>
+  warDeclarationFolder: (
+    vesselId: string,
+    /** The day the cover starts: it goes in the folder of that year */
+    start: string,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<EndorsementFolder>
+  warDeclarationIssue: (
+    declaration: DeclarationToIssue,
+    data: Uint8Array,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<{ id: string; path: string }>
+  /** null takes the approval back */
+  warDeclarationApprove: (
+    id: string,
+    approval: { on: string; note: string } | null
+  ) => Promise<void>
+  /** false = the file is gone */
+  warDeclarationOpenFile: (id: string) => Promise<boolean>
+  warDeclarationDelete: (id: string) => Promise<void>
   wordPolicyChecks: (vesselId: string) => Promise<WordPolicyCheck[]>
   wordPolicySaveCheck: (check: WordPolicyCheckToSave) => Promise<string>
   wordPolicyOpenFile: (vesselId: string, name: string) => Promise<void>

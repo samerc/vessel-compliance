@@ -191,6 +191,7 @@ import {
   signedScanFields,
   parseSignedScanSettings,
   signedScanFileName,
+  vesselFileName,
   vesselFolderName,
   orderTcs,
   tcTypeTitle,
@@ -222,6 +223,11 @@ import {
   type EndorsementWritten
 } from '../shared/endorsementPage'
 import type { WordPolicyCheckToSave, WordPolicyFolder } from '../shared/wordPolicy'
+import {
+  declarationProblem,
+  type DeclarationToIssue,
+  type WarDeclaration
+} from '../shared/warDeclaration'
 import { listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
 import {
   findExpiryDate,
@@ -7275,6 +7281,13 @@ app.whenReady().then(() => {
             ? 'A party is confirmed sanctioned: the policy cannot be created unless the decision is reversed in the Compliance Center'
             : 'The sanctions check is not clear: review the hits in the Compliance Center, or a Compliance user overrides the block with a reason'
         )
+      await db.assertDeclarationsApproved(
+        quotationId,
+        convertOptions.vesselIds.map((id) => ({
+          id,
+          start: convertOptions.vesselOverrides?.[id]?.inceptionDate || convertOptions.inceptionDate
+        }))
+      )
       const result = await db.convertQuotationToPolicy(quotationId, {
         ...convertOptions,
         createdBy: session.id,
@@ -11106,6 +11119,181 @@ app.whenReady().then(() => {
       entityName: number,
       details: `Deleted blue card ${number}`
     }).catch(() => {})
+  })
+  // ── War declarations: made before the policy exists, so they are filed by the vessel ──
+  const declarationPlace = async (
+    vesselId: string,
+    start: string,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ): Promise<EndorsementFolder & { base: string | null }> => {
+    const startYear = folderYear(Number(String(start || '').slice(0, 4)))
+    const none = { folder: null, exists: false, base: null, startYear, askYears: null }
+    const stored = chosenFolder || (await db.getVesselPolicyFolders([vesselId]))[vesselId]
+    if (!stored) {
+      const vessel = (await db.getVessels([vesselId]))[0]
+      const docs = await db.getVesselDocumentsFolder(vesselId)
+      return {
+        ...none,
+        suggestedFolder: vesselFolderFrom([docs.folder, ...docs.candidates], vessel?.name || '')
+      }
+    }
+    try {
+      const base = policyBaseFolder(normalize(resolveFilePath(stored)))
+      return {
+        ...findYearFolder(base, folderYear(when?.years?.[startYear] || startYear)),
+        base,
+        startYear,
+        askYears: yearsToAsk(base, startYear, localTodayISO())
+      }
+    } catch (err) {
+      return { ...none, error: (err as Error).message }
+    }
+  }
+  const DECLARATION_USERS = ['quotations:edit', 'policies:manage'] as const
+  safeHandle('warDeclaration:list', (event, vesselIds: string[]) => {
+    requireSession(event)
+    return db.getWarDeclarations((Array.isArray(vesselIds) ? vesselIds : []).map(String))
+  })
+  safeHandle(
+    'warDeclaration:folder',
+    async (
+      event,
+      vesselId: string,
+      start: string,
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
+    ): Promise<EndorsementFolder> => {
+      await requirePermission(event, ...DECLARATION_USERS)
+      const { folder, exists, startYear, askYears, error, suggestedFolder } =
+        await declarationPlace(String(vesselId), start, chosenFolder, when)
+      return { folder, exists, startYear, askYears, error, suggestedFolder }
+    }
+  )
+  safeHandle(
+    'warDeclaration:issue',
+    async (
+      event,
+      d: DeclarationToIssue,
+      data: Uint8Array,
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
+    ): Promise<{ id: string; path: string }> => {
+      const user = await requirePermission(event, ...DECLARATION_USERS)
+      if (!d?.content || !Array.isArray(d.replaces)) throw new Error('Nothing to save')
+      const problem = declarationProblem(d.content)
+      if (problem) throw new Error(problem)
+      if (!(data instanceof Uint8Array) || !data.length || data.length > 20 * 1024 * 1024)
+        throw new Error('Invalid file')
+      const vessel = (await db.getVessels([String(d.vesselId)]))[0]
+      if (!vessel) throw new Error('The vessel was not found')
+      const place = await declarationPlace(vessel.id, d.content.fromDate, chosenFolder, when)
+      if (!place.folder || !place.base)
+        throw new Error(place.error || 'Choose the folder of the vessel')
+      if (place.askYears && !when?.years?.[place.startYear])
+        throw new Error('Choose the year folder')
+      if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
+      // As the office names it; before the policy there is no number yet
+      const number = hasRealPolicyNumber(d.policyNumber) ? d.policyNumber.trim() : ''
+      const name = vesselFileName(d.content.vesselName)
+      const path = writeIntoFolder(
+        place.folder,
+        number ? `${number} - ${name} (Declaration).docx` : `${name} - Declaration.docx`,
+        data
+      )
+      let id: string
+      try {
+        id = await db.issueWarDeclaration(
+          { ...d, vesselId: vessel.id, filePath: canonicalizeFilePath(path) },
+          user.username
+        )
+      } catch (err) {
+        try {
+          unlinkSync(path)
+        } catch {
+          /* open in Word already: it stays */
+        }
+        throw err
+      }
+      if (!(await db.getVesselPolicyFolders([vessel.id]))[vessel.id])
+        await db.setVesselPolicyFolder(vessel.id, canonicalizeFilePath(place.base))
+      logDeclaration(user, 'CREATE', id, d.content.vesselName, 'Issued the war declaration')
+      return { id, path }
+    }
+  )
+  const logDeclaration = (
+    user: { id: string; username: string },
+    action: string,
+    id: string,
+    vesselName: string,
+    what: string
+  ): void => {
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action,
+      module: 'Policies',
+      entityType: 'war_declaration',
+      entityId: id,
+      entityName: vesselName,
+      details: `${what} of ${vesselName}`
+    }).catch(() => {})
+  }
+  const declarationNow = async (id: string): Promise<WarDeclaration> => {
+    const d = await db.getWarDeclaration(String(id))
+    if (!d) throw new Error('The declaration was deleted meanwhile')
+    return d
+  }
+  const declarationFile = (d: WarDeclaration): string | null => {
+    const path = d.filePath && normalize(resolveFilePath(d.filePath))
+    return path && existsSync(path) ? path : null
+  }
+  safeHandle(
+    'warDeclaration:approve',
+    async (event, id: string, approval: { on: string; note: string } | null) => {
+      const user = await requirePermission(event, ...DECLARATION_USERS)
+      const d = await declarationNow(id)
+      if (approval && !/^\d{4}-\d\d-\d\d$/.test(approval.on))
+        throw new Error('Enter the date of the approval')
+      await db.setWarDeclarationApproval(
+        d.id,
+        approval && { on: approval.on, note: String(approval.note || '').trim() },
+        user.username
+      )
+      logDeclaration(
+        user,
+        'UPDATE',
+        d.id,
+        d.content.vesselName,
+        approval
+          ? 'Marked as approved the war declaration'
+          : 'Took back the approval of the war declaration'
+      )
+    }
+  )
+  // false = its file is gone
+  safeHandle('warDeclaration:openFile', async (event, id: string) => {
+    requireSession(event)
+    const path = declarationFile(await declarationNow(id))
+    if (!path) return false
+    const err = await shell.openPath(path)
+    if (err) throw new Error(err)
+    return true
+  })
+  safeHandle('warDeclaration:delete', async (event, id: string) => {
+    const user = await requirePermission(event, ...DECLARATION_USERS)
+    const d = await declarationNow(id)
+    await db.deleteWarDeclaration(d.id)
+    logDeclaration(user, 'DELETE', d.id, d.content.vesselName, 'Deleted the war declaration')
+    const path = declarationFile(d)
+    if (path)
+      try {
+        unlinkSync(path)
+      } catch {
+        throw new Error(
+          `The declaration is deleted, but not its file: close it in Word and delete ${path}`
+        )
+      }
   })
   // The policies written by hand in Word: read where they are, never changed (wordPolicies.ts)
   const wordPolicyFolder = async (vesselId: string): Promise<string | null> => {

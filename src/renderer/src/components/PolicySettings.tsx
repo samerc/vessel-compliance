@@ -55,6 +55,14 @@ import {
   policyNumberCodeError
 } from '../../../shared/policyNumber'
 import { POLICY_INTRO_DEFAULTS, policyIntro } from '../../../shared/policyDesign'
+import {
+  DECLARATION_FIRST_KEY,
+  DECLARATION_SETTINGS_KEY,
+  DEFAULT_RISK_CODE,
+  declarationFirst,
+  declarationYear,
+  parseDeclarationSettings
+} from '../../../shared/warDeclaration'
 import { formatDate } from '../utils/dateUtils'
 
 // ── Loaders shared by a tab's mount effect and its reload-after-save handlers ──
@@ -3026,9 +3034,8 @@ function DeclarationSettingsTab({
   const [year, setYear] = useState(String(new Date().getFullYear()))
   const [umr, setUmr] = useState('')
   const [amlinRef, setAmlinRef] = useState('')
-  const [riskCode, setRiskCode] = useState(
-    '"W" in respect of War Risks Premium\t\t"WB" in respect of War Breach Premium'
-  )
+  const [riskCode, setRiskCode] = useState(DEFAULT_RISK_CODE)
+  const [first, setFirst] = useState(true)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -3036,13 +3043,16 @@ function DeclarationSettingsTab({
     const loadYear = async (y: string): Promise<void> => {
       setLoading(true)
       try {
-        const raw = await window.api.getSetting('declaration_settings')
-        if (alive && raw) {
-          const parsed = JSON.parse(raw)
-          const ys = parsed[y] || {}
-          setUmr(ys.umr || '')
-          setAmlinRef(ys.amlinRef || '')
-          if (ys.riskCode) setRiskCode(ys.riskCode)
+        const [raw, order] = await Promise.all([
+          window.api.getSetting(DECLARATION_SETTINGS_KEY),
+          window.api.getSetting(DECLARATION_FIRST_KEY)
+        ])
+        if (alive) {
+          const ys = declarationYear(parseDeclarationSettings(raw), y)
+          setUmr(ys.umr)
+          setAmlinRef(ys.amlinRef)
+          setRiskCode(ys.riskCode)
+          setFirst(declarationFirst(order))
         }
       } catch {
         /* no settings for this year yet: keep the current values */
@@ -3056,21 +3066,21 @@ function DeclarationSettingsTab({
   }, [year])
 
   const handleSave = async (): Promise<void> => {
-    try {
-      const raw = await window.api.getSetting('declaration_settings')
-      const existing = raw ? JSON.parse(raw) : {}
-      existing[year] = { umr, amlinRef, riskCode }
-      ok(await window.api.setSetting('declaration_settings', JSON.stringify(existing)))
-      showSuccess(`Declaration settings saved for ${year}`)
-    } catch {
-      ok(
-        await window.api.setSetting(
-          'declaration_settings',
-          JSON.stringify({ [year]: { umr, amlinRef, riskCode } })
-        )
-      )
-      showSuccess(`Declaration settings saved for ${year}`)
-    }
+    const existing = parseDeclarationSettings(
+      ok(await window.api.getSetting(DECLARATION_SETTINGS_KEY))
+    )
+    existing[year] = { umr: umr.trim(), amlinRef: amlinRef.trim(), riskCode: riskCode.trim() }
+    ok(await window.api.setSetting(DECLARATION_SETTINGS_KEY, JSON.stringify(existing)))
+    showSuccess(`Declaration settings saved for ${year}`)
+  }
+  const saveFirst = async (on: boolean): Promise<void> => {
+    ok(await window.api.setSetting(DECLARATION_FIRST_KEY, String(on)))
+    setFirst(on)
+    showSuccess(
+      on
+        ? 'A war policy now waits for its approved declaration'
+        : 'A war policy can now be created before its declaration is approved'
+    )
   }
 
   if (loading) return <p style={{ color: 'var(--text-secondary)' }}>Loading...</p>
@@ -3079,8 +3089,15 @@ function DeclarationSettingsTab({
     <div>
       <h3 style={{ fontSize: '1rem', margin: '0 0 4px' }}>War Declaration Settings</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 20px' }}>
-        Configure per-year values for war declaration exports (UMR, Amlin Ref, Risk Code).
+        The declaration is made from the approved war quotation.
       </p>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
+        <input type="checkbox" checked={first} onChange={(e) => void saveFirst(e.target.checked)} />
+        The declaration has to be approved before the war policy is created
+      </label>
+
+      <h4 className="form-section-title">References of the year</h4>
 
       <div className="form-grid" style={{ marginBottom: '16px', maxWidth: '520px' }}>
         <Field label="Year of account" span="all">
@@ -3095,18 +3112,18 @@ function DeclarationSettingsTab({
           <input
             value={umr}
             onChange={(e) => setUmr(e.target.value)}
-            placeholder="e.g., B0572MA255259"
+            placeholder="e.g., B0000AB000000"
           />
         </Field>
         <Field label="Amlin ref" span="all">
           <input
             value={amlinRef}
             onChange={(e) => setAmlinRef(e.target.value)}
-            placeholder="e.g., WHW1753225RQ"
+            placeholder="e.g., ABC1234567XY"
           />
         </Field>
         <Field label="Risk code" span="all">
-          <input value={riskCode} onChange={(e) => setRiskCode(e.target.value)} />
+          <textarea rows={2} value={riskCode} onChange={(e) => setRiskCode(e.target.value)} />
         </Field>
       </div>
 

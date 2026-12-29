@@ -13,6 +13,7 @@ import { formatDate } from '../utils/dateUtils'
 import { asArray, ok } from '../utils/ipc'
 import {
   checkWordPolicy,
+  declarationLines,
   loadWordCheckContext,
   quotationsFor,
   type WordCheckContext
@@ -111,7 +112,10 @@ export default function WordPolicyCheck({
             : list.some((q) => q.id === last?.quotationId)
               ? last!.quotationId
               : suggested
-        const lines = await checkWordPolicy(context, number, files, chosen)
+        const lines = [
+          ...(await checkWordPolicy(context, number, files, chosen)),
+          ...(await declarationLines(context, number, files, chosen))
+        ]
         const r = { number, files, failed: unread, quotations: list, quotationId: chosen, lines }
         // What was right as it is last time still is, as long as it says the same
         // (from the last check that had the line: another quotation may have been tried between)

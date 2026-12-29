@@ -271,6 +271,13 @@ import {
   type EndorsementToSave
 } from '../../shared/endorsementPage'
 import type { WordPolicyCheck, WordPolicyCheckToSave } from '../../shared/wordPolicy'
+import {
+  DECLARATION_FIRST_KEY,
+  declarationFirst,
+  declarationFor,
+  type DeclarationToIssue,
+  type WarDeclaration
+} from '../../shared/warDeclaration'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
@@ -7952,7 +7959,8 @@ export class MySQLAdapter {
         'vessel_name_history',
         'vessel_notes',
         'vessel_policies',
-        'word_policy_checks'
+        'word_policy_checks',
+        'war_declarations'
       ]
       for (const t of ownTables) await run(`DELETE FROM \`${t}\` WHERE vessel_id = ?`, [id])
       await run("DELETE FROM user_recent_items WHERE item_type = 'vessel' AND item_id = ?", [id])
@@ -16377,6 +16385,121 @@ export class MySQLAdapter {
       ]
     )
     return id
+  }
+
+  // ── War declarations (shared/warDeclaration.ts) ──
+
+  private async warDeclarationRows(where: string, value: SqlValue): Promise<WarDeclaration[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, vessel_id, quotation_id, quotation_group, content, status, replaced_by, file_path,
+              issued_by, DATE_FORMAT(issued_at, '%Y-%m-%d') AS issued_on,
+              DATE_FORMAT(approved_on, '%Y-%m-%d') AS approved_on, approved_by, approval_note
+         FROM war_declarations WHERE ${where} ORDER BY issued_at DESC, id`,
+      [value]
+    )
+    return rows.map((r) => ({
+      id: r.id,
+      vesselId: r.vessel_id,
+      quotationId: r.quotation_id,
+      quotationGroup: r.quotation_group,
+      content: JSON.parse(r.content),
+      status: r.status,
+      replacedBy: r.replaced_by,
+      filePath: r.file_path,
+      issuedBy: r.issued_by || '',
+      issuedOn: r.issued_on,
+      approvedOn: r.approved_on,
+      approvedBy: r.approved_by,
+      approvalNote: r.approval_note
+    }))
+  }
+  getWarDeclarations(vesselIds: string[]): Promise<WarDeclaration[]> {
+    return vesselIds.length
+      ? this.warDeclarationRows('vessel_id IN (?)', vesselIds as never)
+      : Promise.resolve([])
+  }
+  async getWarDeclaration(id: string): Promise<WarDeclaration | null> {
+    return (await this.warDeclarationRows('id = ?', id))[0] || null
+  }
+
+  /** The new one is not approved yet, also when the one it replaces was */
+  async issueWarDeclaration(
+    d: DeclarationToIssue & { filePath: string },
+    username: string
+  ): Promise<string> {
+    const id = uuidv4()
+    const q = d.quotationId ? await this.getQuotation(d.quotationId) : null
+    const group = q ? q.revisionGroupId || q.id : null
+    await this.inTransaction(async (conn) => {
+      await conn.query('SELECT id FROM vessels WHERE id = ? FOR UPDATE', [d.vesselId])
+      await conn.query(
+        `UPDATE war_declarations SET status = 'superseded', replaced_by = ?
+          WHERE vessel_id = ? AND status = 'active' AND (id IN (?) OR quotation_group = ?)`,
+        [id, d.vesselId, d.replaces.length ? d.replaces : [''], group]
+      )
+      await conn.query(
+        `INSERT INTO war_declarations
+           (id, vessel_id, quotation_id, quotation_group, content, file_path, issued_by, issued_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [id, d.vesselId, d.quotationId, group, JSON.stringify(d.content), d.filePath, username]
+      )
+    })
+    return id
+  }
+
+  async setWarDeclarationApproval(
+    id: string,
+    approval: { on: string; note: string } | null,
+    username: string
+  ): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    const [res] = await this.pool.query<ResultSetHeader>(
+      `UPDATE war_declarations SET approved_on = ?, approved_by = ?, approval_note = ?
+        WHERE id = ? AND status = 'active'`,
+      [approval?.on || null, approval ? username : null, approval?.note || null, id]
+    )
+    if (!res.affectedRows)
+      throw new Error('This declaration was replaced or deleted meanwhile: open it again')
+  }
+
+  /** What it replaced is valid again */
+  async deleteWarDeclaration(id: string): Promise<void> {
+    await this.inTransaction(async (conn) => {
+      const [res] = (await conn.query(
+        "DELETE FROM war_declarations WHERE id = ? AND status = 'active'",
+        [id]
+      )) as unknown as [ResultSetHeader]
+      if (!res.affectedRows) throw new Error('Only a valid declaration can be deleted')
+      await conn.query(
+        "UPDATE war_declarations SET status = 'active', replaced_by = NULL WHERE replaced_by = ?",
+        [id]
+      )
+    })
+  }
+
+  /** A war policy waits for the reinsurer's approval of its declaration (a setting) */
+  async assertDeclarationsApproved(
+    quotationId: string,
+    vessels: { id: string; start: string }[]
+  ): Promise<void> {
+    const q = await this.getQuotation(quotationId)
+    if (q?.quotationTypeCode !== 'W') return
+    if (!declarationFirst(await this.getSetting(DECLARATION_FIRST_KEY))) return
+    const list = await this.getWarDeclarations(vessels.map((v) => v.id))
+    const names = new Map(
+      (await this.getQuotationVessels(quotationId)).map((v) => [
+        v.vesselId,
+        v.name || v.vesselLabel
+      ])
+    )
+    const waiting = vessels.filter(
+      (v) => !declarationFor(list, v.id, q.revisionGroupId || q.id, v.start)?.approvedOn
+    )
+    if (waiting.length)
+      throw new Error(
+        `The war declaration is not approved yet: ${waiting.map((v) => names.get(v.id) || 'a vessel').join(', ')}. The policy is created after its approval (Policy Settings, Document texts, Declaration)`
+      )
   }
 
   async getQuotationsForVessel(vesselId: string): Promise<VesselQuotationRow[]> {

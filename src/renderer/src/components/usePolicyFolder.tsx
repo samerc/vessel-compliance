@@ -11,7 +11,9 @@ import YearFolderChoice from './YearFolderChoice'
 export function usePolicyFolder(
   /** The policy's record on the vessel, '' = none yet */
   recordId: string,
-  vessel: { id: string; name: string } | undefined
+  vessel: { id: string; name: string } | undefined,
+  /** Before the policy exists: the day it starts */
+  start?: string
 ): {
   chosen: string | null
   when: SignedScanWhen
@@ -24,12 +26,16 @@ export function usePolicyFolder(
   const [chosen, setChosen] = useState<string | null>(null)
   const [years, setYears] = useState<Record<number, number>>({})
   const when = JSON.stringify(years)
+  const vesselId = vessel?.id
 
   useEffect(() => {
-    if (!recordId) return
+    if (!recordId && !(vesselId && start)) return
     let live = true
-    window.api
-      .endorsementFolder(recordId, chosen, { years: JSON.parse(when) })
+    const years = { years: JSON.parse(when) }
+    const read = recordId
+      ? window.api.endorsementFolder(recordId, chosen, years)
+      : window.api.warDeclarationFolder(vesselId!, start!, chosen, years)
+    read
       .then((f) => live && setFolder(ok(f)))
       .catch(
         (e) => live && showError((e instanceof Error && e.message) || 'The folder was not found')
@@ -37,7 +43,7 @@ export function usePolicyFolder(
     return () => {
       live = false
     }
-  }, [recordId, chosen, when, showError])
+  }, [recordId, vesselId, start, chosen, when, showError])
 
   const choose = async (): Promise<void> => {
     const dir = await window.api.dialogOpenFolder(

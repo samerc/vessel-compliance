@@ -1554,6 +1554,15 @@ const api: Api = {
   wordPolicyRead: (vesselId: string, number: string) =>
     ipcRenderer.invoke('wordPolicy:read', vesselId, number),
   wordPolicyText: (data: Uint8Array) => ipcRenderer.invoke('wordPolicy:text', data),
+  warDeclarations: (vesselIds: string[]) => ipcRenderer.invoke('warDeclaration:list', vesselIds),
+  warDeclarationFolder: (vesselId: string, start: string, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('warDeclaration:folder', vesselId, start, chosenFolder, when),
+  warDeclarationIssue: (declaration, data: Uint8Array, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('warDeclaration:issue', declaration, data, chosenFolder, when),
+  warDeclarationApprove: (id: string, approval: { on: string; note: string } | null) =>
+    ipcRenderer.invoke('warDeclaration:approve', id, approval),
+  warDeclarationOpenFile: (id: string) => ipcRenderer.invoke('warDeclaration:openFile', id),
+  warDeclarationDelete: (id: string) => ipcRenderer.invoke('warDeclaration:delete', id),
   wordPolicyChecks: (vesselId: string) => ipcRenderer.invoke('wordPolicy:checks', vesselId),
   wordPolicySaveCheck: (check) => ipcRenderer.invoke('wordPolicy:saveCheck', check),
   wordPolicyOpenFile: (vesselId: string, name: string) =>

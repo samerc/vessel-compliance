@@ -983,6 +983,25 @@ CREATE TABLE IF NOT EXISTS saved_reports (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- The war declarations sent to the reinsurer (shared/warDeclaration.ts)
+CREATE TABLE IF NOT EXISTS war_declarations (
+  id VARCHAR(36) PRIMARY KEY,
+  vessel_id VARCHAR(36) NOT NULL,
+  quotation_id VARCHAR(36) NULL,
+  quotation_group VARCHAR(36) NULL,
+  content LONGTEXT NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  replaced_by VARCHAR(36) NULL,
+  file_path VARCHAR(1024) NULL,
+  issued_by VARCHAR(255) NULL,
+  issued_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  approved_on DATE NULL,
+  approved_by VARCHAR(255) NULL,
+  approval_note TEXT NULL,
+  INDEX idx_war_declarations_vessel (vessel_id, status),
+  INDEX idx_war_declarations_group (quotation_group)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- The checks of the policies written by hand in Word (shared/wordPolicy.ts)
 CREATE TABLE IF NOT EXISTS word_policy_checks (
   id VARCHAR(36) PRIMARY KEY,

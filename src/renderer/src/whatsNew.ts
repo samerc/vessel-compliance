@@ -52,6 +52,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'War declaration: open an approved war quotation and make the declaration of each vessel. The Word file is saved in the folder of the vessel, before the policy exists. Mark it as approved when the reinsurer answers, or reissue it to correct it. A war policy is created after the approval; this can be switched off in Policy Settings, Document texts, Declaration.',
+        featureId: 'policy-settings'
+      },
+      {
+        tag: 'New',
         text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
       },
       {

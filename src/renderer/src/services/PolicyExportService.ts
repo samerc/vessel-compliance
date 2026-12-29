@@ -1073,7 +1073,7 @@ interface BankRecord {
   order: number
 }
 
-interface PolicyExportData {
+export interface PolicyExportData {
   policy: PolicyDocRecord
   quotation: Quotation
   instalments: PolicyInstalment[]
@@ -1316,8 +1316,19 @@ async function loadFrozenSettings(
   }
 }
 
-async function loadPolicyExportData(policyId: string): Promise<PolicyExportData> {
-  const policyOrNull = await window.api.policyGetById(policyId)
+/** A quotation's cover for one of its vessels before the policy exists (the war declaration) */
+export function loadQuotationCover(
+  quotationId: string,
+  vesselId: string
+): Promise<PolicyExportData> {
+  return loadPolicyExportData('', { id: '', quotationId, vesselId } as PolicyDocRecord)
+}
+
+export async function loadPolicyExportData(
+  policyId: string,
+  standIn?: PolicyDocRecord
+): Promise<PolicyExportData> {
+  const policyOrNull = standIn || (await window.api.policyGetById(policyId))
   if (isIpcError(policyOrNull)) throw new Error(EXPORT_LOAD_FAILED)
   if (!policyOrNull) throw new Error('This policy no longer exists')
   const policy: PolicyDocRecord = policyOrNull
@@ -1947,7 +1958,7 @@ async function loadFrozenExportDataNow(policyId: string): Promise<PolicyExportDa
 
 // ---- Formatting helpers ----
 
-function polFormatDateUS(dateStr: string | null | undefined): string {
+export function polFormatDateUS(dateStr: string | null | undefined): string {
   if (!dateStr) return ''
   const d = new Date(dateStr)
   if (isNaN(d.getTime())) return dateStr
@@ -2836,7 +2847,7 @@ function polCenteredP(text: string, bold = false, keepNext = false): Paragraph {
   })
 }
 
-function polNoBorders(): ITableCellBorders {
+export function polNoBorders(): ITableCellBorders {
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
   return { top: none, bottom: none, left: none, right: none }
 }
@@ -7591,388 +7602,6 @@ async function buildPolicyBundleFiles(
   const zipBlob = await zip.generateAsync({ type: 'blob' })
   const base = pol.fileName.replace(/\.docx$/i, '')
   await polDownloadBlob(zipBlob, `${base} (All Documents).zip`, policyId)
-}
-
-// ==================== War Declaration Export ====================
-
-export interface DeclarationFields {
-  yearOfAccount: string
-  umr: string
-  reinsured: string
-  assuredText: string
-  vesselName: string
-  vesselImo: string
-  vesselSumInsured: string
-  vesselSumInsuredIV: string
-  vesselTotalValue: string
-  vesselBuilt: string
-  vesselGT: string
-  vesselType: string
-  vesselClass: string
-  periodFrom: string
-  periodTo: string
-  wording: string
-  warranties: string
-  annualRate: string
-  ourShare: string
-  trading: string
-  riskCode: string
-  amlinRef: string
-}
-
-export async function loadDeclarationFields(policyId: string): Promise<DeclarationFields> {
-  const data = await loadPolicyExportData(policyId)
-  const q = data.quotation
-  const currency =
-    data.vessel?.agreedValueCurrency || q.agreedValueCurrency || q.premiumCurrency || 'USD'
-  const curSymbol = currency === 'USD' ? 'US$' : currency
-
-  // Year from inception
-  const year = data.policy.inceptionDate
-    ? data.policy.inceptionDate.split('-')[0]
-    : String(new Date().getFullYear())
-
-  // Load declaration settings
-  let umr = ''
-  let amlinRef = ''
-  let riskCode = '"W" in respect of War Risks Premium\t\t"WB" in respect of War Breach Premium'
-  try {
-    const parsed = data.frozen?.declarationSettings
-    if (parsed) {
-      const yearSettings = parsed[year] || {}
-      umr = yearSettings.umr || ''
-      amlinRef = yearSettings.amlinRef || ''
-      if (yearSettings.riskCode) riskCode = yearSettings.riskCode
-    }
-  } catch {
-    /* keep the default declaration values */
-  }
-
-  // Assured text
-  const assuredLines: string[] = []
-  for (const a of data.assureds) {
-    const role = a.role ? a.role.toUpperCase() : ''
-    assuredLines.push(`${role}:  ${a.name}`)
-  }
-
-  // Vessel details
-  const vi = data.vesselInfo
-  const vesselAV = data.vessel?.agreedValue ?? q.agreedValue ?? 0
-  const vesselIV = data.vessel?.ivValue ?? q.ivValue
-  const hasIV = q.ivEnabled && vesselIV != null && vesselIV > 0
-  const totalValue = hasIV ? vesselAV + vesselIV : vesselAV
-
-  // Classification
-  const classification =
-    (data.vessel && data.vesselClassificationNames[data.vessel.id]) || vi.classification || ''
-
-  // Period
-  const periodFrom = `${polFormatDateUS(data.policy.inceptionDate)}\t\t${polFormatTime(data.policy.inceptionTime)} ${data.policy.timezone || ''}`
-  const periodTo = `${polFormatDateUS(data.policy.expiryDate)}\t\t${polFormatTime(data.policy.expiryTime)} ${data.policy.timezone || ''}`
-
-  // Resolve war placeholders ({jwla_code}, {jwla_date}, {tc_text}) from war settings
-  const resolveWarPh = (text: string): string => {
-    if (!data.warSettings) return text
-    return text
-      .replace(/\{jwla_code\}/g, data.warSettings.jwlaCode)
-      .replace(/\{jwla_date\}/g, data.warSettings.jwlaDate)
-      .replace(/\{tc_text\}/g, data.warSettings.tcText)
-  }
-
-  // Wording from war conditions
-  const wordingLines: string[] = []
-  for (const wc of data.warConditions) {
-    const def = data.allWarConditions.find((c) => c.id === wc.warConditionId)
-    if (def) wordingLines.push(resolveWarPh(wc.textOverride || def.text))
-  }
-
-  // Warranties
-  const warrantyLines: string[] = []
-  for (const wid of data.selectedWarrantyIds) {
-    const w = data.allWarranties.find((aw) => aw.id === wid)
-    if (w)
-      warrantyLines.push(
-        resolveWarPh((w.text || (w as PIWarranty & { name?: string }).name) as string)
-      )
-  }
-  for (const cw of data.customWarranties) warrantyLines.push(resolveWarPh(cw.text))
-
-  // Trading: this vessel's own intro first (as the policy), then the quotation's
-  let tradingText = ''
-  const declIntro =
-    (data.vessel
-      ? (data.tradingIntros || []).find(
-          (ti) => ti.vesselScope && ti.vesselScope.includes(data.vessel!.id)
-        )?.text
-      : undefined) || q.tradingWarrantyIntro
-  if (declIntro) tradingText = resolveWarPh(stripHtml(declIntro))
-
-  // War P&I excess: Section 1 / Section 2 values and rates (War Settings defaults when unset)
-  const s1Rate = q.premiumRate ?? data.warSettings?.defaultRate ?? null
-  const s2Rate = q.warExcessRate ?? data.warSettings?.defaultExcessRate ?? null
-  const warExcess = q.warExcessEnabled
-    ? {
-        s2Only: Boolean(q.warSection2Only),
-        s2Amt: data.vessel?.warExcessAmount ?? q.warExcessAmount ?? 0
-      }
-    : null
-  const fmtAmt = (n: number): string => `${curSymbol} ${n.toLocaleString()}`
-  const sumInsured = warExcess
-    ? warExcess.s2Only
-      ? {
-          main: `${fmtAmt(warExcess.s2Amt)} in excess of ${fmtAmt(vesselAV)} primary war P&I risks`,
-          second: '',
-          total: ''
-        }
-      : {
-          main: `Section 1\t\t${fmtAmt(vesselAV)}`,
-          second: `Section 2\t\t${fmtAmt(warExcess.s2Amt)}`,
-          total: ''
-        }
-    : hasIV
-      ? {
-          main: `A)\tAgreed Insured Value\t\t${fmtAmt(vesselAV)}`,
-          second: `B)\tAgreed Increased Value\t\t${fmtAmt(vesselIV!)}`,
-          total: fmtAmt(totalValue)
-        }
-      : { main: fmtAmt(vesselAV), second: '', total: '' }
-  const annualRate = warExcess
-    ? warExcess.s2Only
-      ? s2Rate != null
-        ? `${s2Rate} %`
-        : ''
-      : [
-          s1Rate != null ? `Section 1: ${s1Rate} %` : '',
-          s2Rate != null ? `Section 2: ${s2Rate} %` : ''
-        ]
-          .filter(Boolean)
-          .join('\n')
-    : s1Rate != null
-      ? `${s1Rate} %`
-      : ''
-
-  return {
-    yearOfAccount: year,
-    umr,
-    reinsured: data.companyName + ', LEBANON.',
-    assuredText: assuredLines.join('\n'),
-    vesselName: vi.name,
-    vesselImo: vesselNumber(vi.imo, vi.registry).text,
-    vesselSumInsured: sumInsured.main,
-    vesselSumInsuredIV: sumInsured.second,
-    vesselTotalValue: sumInsured.total,
-    vesselBuilt: vi.built ? String(vi.built) : '',
-    vesselGT: vi.gt ? vi.gt.toLocaleString() : '',
-    vesselType: vi.type || '',
-    vesselClass: classification,
-    periodFrom,
-    periodTo,
-    wording: wordingLines.join('\n\n'),
-    warranties: warrantyLines.join('\n\n'),
-    annualRate,
-    ourShare: data.policy.ourShare != null ? `${data.policy.ourShare} %` : '',
-    trading: tradingText,
-    riskCode,
-    amlinRef
-  }
-}
-
-export async function exportDeclarationDocx(
-  policyId: string,
-  fields: DeclarationFields
-): Promise<void> {
-  // A declaration is issued once per policy: a signed policy re-exports its stored declaration
-  // (field edits are ignored). A changed declaration needs a policy revision (new policy row).
-  const declKey = 'decl'
-  const storedDecl = await polStoredFile(policyId, declKey)
-  if (storedDecl) {
-    await polDownloadBlob(storedDecl.blob, storedDecl.fileName, policyId)
-    return
-  }
-  const data = await loadFrozenExportData(policyId)
-
-  const FONT = 'Arial'
-  const SIZE = 20 // 10pt
-
-  const emptyP = (): Paragraph => new Paragraph({ spacing: { after: 0 }, children: [] })
-
-  const LABEL_W = 1800
-  const VALUE_W = 8200
-
-  // Extra top/bottom cell padding to space the sections apart a little more
-  const SECTION_MARGINS = { top: 90, bottom: 90, left: 0, right: 0 }
-
-  const labelCell = (text: string): TableCell =>
-    new TableCell({
-      width: { size: LABEL_W, type: WidthType.DXA },
-      borders: polNoBorders(),
-      verticalAlign: VerticalAlign.TOP,
-      margins: SECTION_MARGINS,
-      children: [
-        new Paragraph({
-          spacing: { after: 0 },
-          children: [new TextRun({ text, size: SIZE, font: FONT, bold: true })]
-        })
-      ]
-    })
-
-  const valueCell = (lines: string[]): TableCell =>
-    new TableCell({
-      width: { size: VALUE_W, type: WidthType.DXA },
-      borders: polNoBorders(),
-      verticalAlign: VerticalAlign.TOP,
-      margins: SECTION_MARGINS,
-      children:
-        lines.length > 0
-          ? lines.map(
-              (l) =>
-                new Paragraph({
-                  spacing: { after: 60, line: 240, lineRule: 'auto' as const },
-                  children: [new TextRun({ text: l, size: SIZE, font: FONT })]
-                })
-            )
-          : [emptyP()]
-    })
-
-  const makeRow = (label: string, lines: string[]): TableRow =>
-    new TableRow({
-      children: [labelCell(label), valueCell(lines)]
-    })
-
-  const children: (Paragraph | Table)[] = []
-
-  // Title \u2014 two centered bold caps lines (name/declaration + year of account)
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 40 },
-      children: [
-        new TextRun({
-          text: `${data.companyName.toUpperCase()} WAR COVER \u2013 DECLARATION`,
-          size: SIZE,
-          font: FONT,
-          bold: true
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 200 },
-      children: [
-        new TextRun({
-          text: `YEAR OF ACCOUNT ${fields.yearOfAccount}`,
-          size: SIZE,
-          font: FONT,
-          bold: true
-        })
-      ]
-    })
-  )
-  children.push(emptyP())
-
-  // Main table \u2014 UMR is the first section (year of account moved into the title)
-  const rows: TableRow[] = []
-
-  rows.push(makeRow('UMR:', [fields.umr]))
-  rows.push(makeRow('REINSURED:', [fields.reinsured]))
-  rows.push(makeRow('ASSURED:', fields.assuredText.split('\n')))
-
-  // Vessel block
-  const vesselLines = [`NAME: ${fields.vesselName}`, `IMO: ${fields.vesselImo}`]
-  if (fields.vesselSumInsuredIV) {
-    vesselLines.push(`SUM INSURED:  ${fields.vesselSumInsured}`)
-    vesselLines.push(`\t\t${fields.vesselSumInsuredIV}`)
-    // War Section 1 / Section 2 has no total line (Section 2 is in excess of Section 1)
-    if (fields.vesselTotalValue) {
-      vesselLines.push('')
-      vesselLines.push(`\t\tTotal Value:\t\t${fields.vesselTotalValue}`)
-    }
-  } else {
-    vesselLines.push(`INSURED VALUE: ${fields.vesselSumInsured}`)
-  }
-  vesselLines.push(`BUILT: ${fields.vesselBuilt}`)
-  vesselLines.push(`GT:  ${fields.vesselGT}`)
-  vesselLines.push(`TYPE: ${fields.vesselType}`)
-  vesselLines.push(`CLASS: ${fields.vesselClass}`)
-  rows.push(makeRow('VESSEL(S):', vesselLines))
-
-  // Period — no blank line between the dates (tighter spacing)
-  rows.push(makeRow('PERIOD:', [`From ${fields.periodFrom}`, `To     ${fields.periodTo}`]))
-
-  // Wording
-  rows.push(
-    makeRow(
-      'WORDING',
-      fields.wording.split('\n').filter((l) => l.trim())
-    )
-  )
-
-  // Warranties
-  rows.push(
-    makeRow(
-      'WARRANTIES',
-      fields.warranties.split('\n').filter((l) => l.trim())
-    )
-  )
-
-  // Annual Rate
-  rows.push(makeRow('ANNUAL\nRATE:', fields.annualRate.split('\n')))
-
-  // Our Share
-  rows.push(makeRow('OUR\nSHARE:', [fields.ourShare]))
-
-  // Trading
-  rows.push(
-    makeRow(
-      'TRADING:',
-      fields.trading.split('\n').filter((l) => l.trim())
-    )
-  )
-
-  // Risk Code
-  rows.push(
-    makeRow(
-      'RISK CODE:',
-      fields.riskCode.split('\n').filter((l) => l.trim())
-    )
-  )
-
-  // Amlin Ref
-  rows.push(makeRow('AMLIN\nREF:', [fields.amlinRef]))
-
-  children.push(
-    new Table({
-      width: { size: 10000, type: WidthType.DXA },
-      layout: TableLayoutType.FIXED,
-      columnWidths: [LABEL_W, VALUE_W],
-      borders: {
-        top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
-        insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
-      },
-      rows
-    })
-  )
-
-  const document = new Document({
-    sections: [
-      {
-        properties: { page: { margin: { top: 900, bottom: 900, left: 900, right: 900 } } },
-        children
-      }
-    ]
-  })
-
-  const blob = await polPack(document, polIsDraftNumber(data.policy.policyNumber))
-  const vName = data.vesselInfo?.name || ''
-  const declFile = { blob, fileName: `${data.policy.policyNumber} - ${vName} (Declaration).docx` }
-  await polStoreFile(policyId, declKey, declFile)
-  await polDownloadBlob(declFile.blob, declFile.fileName, policyId)
 }
 
 // ============================================================================

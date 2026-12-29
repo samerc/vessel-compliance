@@ -40,7 +40,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { formatDate } from '../utils/dateUtils'
-import type { DeclarationFields, BlueCardData } from '../services/PolicyExportService'
+import type { BlueCardData } from '../services/PolicyExportService'
 import BlueCardPeriod from './BlueCardPeriod'
 import BlueCardsReissue from './BlueCardsReissue'
 import { useOwnerCheck } from './useOwnerCheck'
@@ -111,6 +111,7 @@ import { Modal, Field, Tabs, DateInput, RecordNav } from './ui'
 import RenewDialog from './RenewDialog'
 import AddPolicyAssured from './AddPolicyAssured'
 import ChangeCover from './ChangeCover'
+import PolicyWarDeclaration from './PolicyWarDeclaration'
 import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
@@ -380,8 +381,6 @@ export default function PolicyDetail({
   // "For signing" PDF or signed scan + T&C being built: the message of the waiting overlay
   const [pdfBusy, setPdfBusy] = useState<string | null>(null)
   const [exportingBundle, setExportingBundle] = useState(false)
-  const [showDeclarationModal, setShowDeclarationModal] = useState(false)
-  const [declarationFields, setDeclarationFields] = useState<DeclarationFields | null>(null)
   const [showActionsMenu, setShowActionsMenu] = useState(false)
   const actionsMenuRef = useRef<HTMLDivElement>(null)
   // Where the Actions menu opens (measured from the button when it is clicked)
@@ -2659,26 +2658,6 @@ export default function PolicyDetail({
                             <Download size={15} /> Export Credit Advice
                           </button>
                         )}
-                        {policy.quotationTypeCode === 'W' && (
-                          <button
-                            onClick={async () => {
-                              setShowActionsMenu(false)
-                              try {
-                                const { loadDeclarationFields } =
-                                  await import('../services/PolicyExportService')
-                                const fields = await loadDeclarationFields(policyId)
-                                setDeclarationFields(fields)
-                                setShowDeclarationModal(true)
-                              } catch (err) {
-                                showError(errMessage(err, 'Failed to load declaration'))
-                              }
-                            }}
-                            style={actionItemStyle}
-                            className="hover-effect"
-                          >
-                            <Download size={15} /> Export Declaration
-                          </button>
-                        )}
                         {isPIType &&
                           blueCards.filter((bc) => bc.status === 'active').length > 0 && (
                             <>
@@ -4327,6 +4306,9 @@ export default function PolicyDetail({
       {/* ─── READ-ONLY VIEW ─── */}
       {!isEditing && (
         <>
+          {policy.quotationTypeCode === 'W' && (
+            <PolicyWarDeclaration key={policy.id} policy={policy} />
+          )}
           <Tabs
             style={{ marginBottom: '16px' }}
             value={readTab}
@@ -5982,110 +5964,6 @@ export default function PolicyDetail({
           onCancel={() => setConfirmation((prev) => ({ ...prev, show: false }))}
         />
       )}
-
-      {/* War Declaration Modal */}
-      {showDeclarationModal &&
-        declarationFields &&
-        (() => {
-          const f = declarationFields
-          const update = (key: keyof DeclarationFields, val: string): void =>
-            setDeclarationFields((prev) => (prev ? { ...prev, [key]: val } : prev))
-          const fieldRow = (
-            label: string,
-            key: keyof DeclarationFields,
-            rows?: number
-          ): React.JSX.Element => (
-            <Field label={label}>
-              {rows && rows > 1 ? (
-                <textarea
-                  value={f[key]}
-                  onChange={(e) => update(key, e.target.value)}
-                  rows={rows}
-                  style={{ resize: 'vertical' }}
-                />
-              ) : (
-                <input value={f[key]} onChange={(e) => update(key, e.target.value)} />
-              )}
-            </Field>
-          )
-          const wide = (
-            label: string,
-            key: keyof DeclarationFields,
-            rows?: number
-          ): React.JSX.Element => (
-            <div key={key} style={{ gridColumn: '1 / -1' }}>
-              {fieldRow(label, key, rows)}
-            </div>
-          )
-          return (
-            <Modal
-              title="War Declaration"
-              icon={<FileCheck size={18} />}
-              onClose={() => setShowDeclarationModal(false)}
-              width={700}
-              closeOnOverlay={false}
-              footer={
-                <>
-                  <button onClick={() => setShowDeclarationModal(false)} className="btn-secondary">
-                    Cancel
-                  </button>
-                  <button
-                    onClick={async () => {
-                      try {
-                        const { exportDeclarationDocx } =
-                          await import('../services/PolicyExportService')
-                        await exportDeclarationDocx(policyId, f)
-                        showSuccess('Declaration exported')
-                        setShowDeclarationModal(false)
-                      } catch (err) {
-                        showError(errMessage(err, 'Export failed'))
-                      }
-                    }}
-                    className="btn-primary"
-                  >
-                    <Download size={14} /> Export
-                  </button>
-                </>
-              }
-            >
-              <div className="form-section">
-                <div className="form-grid cols-2">
-                  {fieldRow('Year of account', 'yearOfAccount')}
-                  {fieldRow('UMR', 'umr')}
-                  {wide('Reinsured', 'reinsured')}
-                  {wide('Assured', 'assuredText', 3)}
-                </div>
-              </div>
-              <div className="form-section">
-                <h4 className="form-section-title">Vessel</h4>
-                <div className="form-grid cols-2">
-                  {fieldRow('Name', 'vesselName')}
-                  {fieldRow('IMO', 'vesselImo')}
-                  {fieldRow('Sum insured', 'vesselSumInsured')}
-                  {fieldRow('IV (if applicable)', 'vesselSumInsuredIV')}
-                  {fieldRow('Total value', 'vesselTotalValue')}
-                  {fieldRow('Built', 'vesselBuilt')}
-                  {fieldRow('GT', 'vesselGT')}
-                  {fieldRow('Type', 'vesselType')}
-                  {wide('Class', 'vesselClass')}
-                </div>
-              </div>
-              <div className="form-section">
-                <div className="form-grid cols-2">
-                  {wide('Period from', 'periodFrom')}
-                  {wide('Period to', 'periodTo')}
-                  {wide('Wording', 'wording', 8)}
-                  {wide('Warranties', 'warranties', 3)}
-                  {fieldRow('Annual rate', 'annualRate')}
-                  {fieldRow('Our share', 'ourShare')}
-                  {wide('Trading', 'trading', 3)}
-                  {wide('Risk code', 'riskCode')}
-                  {wide('Amlin ref', 'amlinRef')}
-                </div>
-              </div>
-            </Modal>
-          )
-        })()}
 
       {/* Cancel Policy Modal */}
       {showRenew && policy && (
