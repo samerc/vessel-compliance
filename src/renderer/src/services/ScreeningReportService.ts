@@ -29,7 +29,9 @@ const STATUS_RGB: Record<PartyScreeningStatus, [number, number, number]> = {
 
 export function screeningReportFileName(s: SanctionsScreening): string {
   const label = (s.contextLabel || s.contextType).replace(/[^a-z0-9]+/gi, '_').replace(/_+$/, '')
-  return `Sanctions screening - ${label} - ${s.createdAt.slice(0, 10)}.pdf`
+  // The local day (sv-SE = yyyy-mm-dd): createdAt is UTC, still yesterday just after midnight
+  const day = new Date(s.createdAt).toLocaleDateString('sv-SE')
+  return `Sanctions screening - ${label} - ${day}.pdf`
 }
 
 /** The screening of a conversion / endorsement / receipt as a PDF (saved in the policy folder) */
