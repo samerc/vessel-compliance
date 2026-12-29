@@ -335,7 +335,7 @@ export const FEATURES: Feature[] = [
     target: { tab: 'policies-list', sub: 'list' },
     description:
       'Issued policies: export the policy, debit and credit advice, blue cards and endorsements, sign and revise.',
-    keywords: 'policy documents blue cards'
+    keywords: 'policy documents blue cards endorsement'
   },
   {
     id: 'policy-settings',
@@ -346,7 +346,8 @@ export const FEATURES: Feature[] = [
     target: { tab: 'admin', sub: 'policySettings' },
     description:
       'Policy wording, banks, signatures, T&C, blue card texts, commissions, declaration and QR verification.',
-    keywords: 'banks signature terms conditions commission wording signed scan file names'
+    keywords:
+      'banks signature terms conditions commission wording signed scan file names endorsement wordings'
   },
   {
     id: 'receipts',

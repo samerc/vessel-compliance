@@ -1,5 +1,6 @@
 import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
+import type { EndorsementPage } from './endorsementPage'
 import type { SignedEndorsement } from './signedScan'
 export interface FileNode {
   name: string
@@ -2190,7 +2191,15 @@ export const TEMPLATE_PLACEHOLDERS = [
 
 export interface PolicyEndorsement {
   id: string
-  policyDocId: string
+  /** null = of a policy made outside the app: `vesselPolicyId` says which */
+  policyDocId: string | null
+  /** The vessel's policy record */
+  vesselPolicyId: string | null
+  subject: string | null
+  /** What it says, when it was written in the endorsement window; null = the premium form */
+  page: EndorsementPage | null
+  /** Its Word file */
+  filePath: string | null
   endorsementNumber: number
   effectiveDate: string
   affectsDebitAdvice: boolean
@@ -2200,7 +2209,8 @@ export interface PolicyEndorsement {
   premiumAmount: number | null
   premiumCurrency: string | null
   commissionPercent: number | null
-  status: 'draft' | 'exported'
+  /** earlier = issued before the app was used, only listed */
+  status: 'draft' | 'exported' | 'earlier'
   exportedAt: string | null
   signedBy: string | null
   signedAt: string | null

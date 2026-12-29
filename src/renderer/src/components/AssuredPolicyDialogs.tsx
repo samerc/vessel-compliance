@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import type { EndorsedCompany } from '../../../shared/endorsementPage'
+import type { EndorsementStart } from './IssueEndorsement'
 import type { VesselAssured, VesselDynamicPolicy } from '../../../shared/types'
 import { Combobox, Field, Modal, DateInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
@@ -89,7 +91,8 @@ export function RemoveAssuredModal({
   policies: VesselDynamicPolicy[]
   entities: { id: string; name: string }[]
   onClose: () => void
-  onDone: (message: string) => void
+  /** `change` = what an endorsement of the policies says of it */
+  onDone: (message: string, change?: EndorsementStart) => void
   onError: (message: string) => void
 }): React.JSX.Element {
   const [why, setWhy] = useState<'changed' | 'mistake'>('changed')
@@ -122,7 +125,20 @@ export function RemoveAssuredModal({
           replacementEntityId: replacement?.id || null,
           policyIds: chosen
         })
-        onDone('Assured moved to the history')
+        const company = (id: string, of: string): EndorsedCompany => ({
+          entityId: id,
+          name: of,
+          role: assured.role,
+          address: ''
+        })
+        const ends = [company(assured.entityId, name)]
+        const starts = replacement ? [company(replacement.id, replacement.name)] : []
+        onDone(
+          'Assured moved to the history',
+          chosen.length
+            ? { policyIds: chosen, ends, starts, date: endDate, before: { ends, starts } }
+            : undefined
+        )
       }
     } catch (e) {
       onError((e instanceof Error && e.message) || 'Could not remove the assured')
@@ -255,7 +271,8 @@ export function AddAssuredToPoliciesModal({
   /** The vessel's active policies */
   policies: VesselDynamicPolicy[]
   onClose: () => void
-  onDone: (message: string) => void
+  /** `change` = what an endorsement of the policies says of it */
+  onDone: (message: string, change?: EndorsementStart) => void
   onError: (message: string) => void
 }): React.JSX.Element {
   const [fromDate, setFromDate] = useState(todayIso())
@@ -270,7 +287,13 @@ export function AddAssuredToPoliciesModal({
     setSaving(true)
     try {
       await window.api.addVesselAssuredToPolicies(chosen, { entityId, role, fromDate })
-      onDone(`Added to ${chosen.length} ${chosen.length === 1 ? 'policy' : 'policies'}`)
+      const starts = [{ entityId, name: entityName, role, address: '' }]
+      onDone(`Added to ${chosen.length} ${chosen.length === 1 ? 'policy' : 'policies'}`, {
+        policyIds: chosen,
+        starts,
+        date: fromDate,
+        before: { starts }
+      })
     } catch (e) {
       onError((e instanceof Error && e.message) || 'Could not add the assured to the policies')
       setSaving(false)

@@ -39,7 +39,8 @@ export default function EndorsementChanges({
   onClose
 }: {
   plan: EndorsementPlan
-  onSeePage: () => void
+  /** Its page in the scan */
+  onSeePage?: () => void
   /** Something was saved (also when a company is still to do) */
   onSaved: () => void
   /** `done` = everything is saved */
@@ -228,14 +229,16 @@ export default function EndorsementChanges({
       width={820}
       footer={
         <>
-          <button
-            className="btn-ghost"
-            style={{ marginRight: 'auto' }}
-            onClick={onSeePage}
-            disabled={saving}
-          >
-            <Eye size={16} /> See the page
-          </button>
+          {onSeePage && (
+            <button
+              className="btn-ghost"
+              style={{ marginRight: 'auto' }}
+              onClick={onSeePage}
+              disabled={saving}
+            >
+              <Eye size={16} /> See the page
+            </button>
+          )}
           <button className="btn-secondary" onClick={() => onClose(false)} disabled={saving}>
             {particularsDone ? 'Close' : 'Not now'}
           </button>

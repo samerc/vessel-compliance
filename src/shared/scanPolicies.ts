@@ -263,7 +263,8 @@ export function readPolicyDetails(pages: ScanPageReading[]): ScanPolicyDetails {
  */
 export function vesselProblem(
   pages: ScanPageReading[],
-  vessel: { name: string; imo: string | null }
+  /** `former` = names it had: the page of a rename shows the old one */
+  vessel: { name: string; imo: string | null; former?: string[] }
 ): string {
   const texts = pages.flatMap((p) => p.texts)
   const own = String(vessel.imo || '').replace(/\D/g, '')
@@ -281,8 +282,8 @@ export function vesselProblem(
       .toUpperCase()
       .replace(/[^A-Z0-9]+/g, ' ')
       .trim()} `
-  const name = words(vessel.name)
-  if (name.trim() && texts.some((t) => words(t).includes(name))) return ''
+  const names = [vessel.name, ...(vessel.former || [])].map(words).filter((n) => n.trim())
+  if (names.some((n) => texts.some((t) => words(t).includes(n)))) return ''
   return other
     ? `These pages show IMO ${other} and not the name ${vessel.name}. Check that it is the right vessel.`
     : `${vessel.name} was not found on these pages. Check that it is the right vessel.`

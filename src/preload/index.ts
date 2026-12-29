@@ -1533,6 +1533,14 @@ const api: Api = {
     ipcRenderer.invoke('policy:saveExportFile', policyId, docKey, fileName, data),
 
   // Policy Endorsements
+  endorsementOfRecord: (vesselPolicyId: string) =>
+    ipcRenderer.invoke('endorsement:ofRecord', vesselPolicyId),
+  endorsementFolder: (vesselPolicyId: string, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('endorsement:folder', vesselPolicyId, chosenFolder, when),
+  endorsementSaveAll: (list) => ipcRenderer.invoke('endorsement:saveAll', list),
+  endorsementWriteFile: (id: string, data: Uint8Array, chosenFolder?: string | null, when?) =>
+    ipcRenderer.invoke('endorsement:writeFile', id, data, chosenFolder, when),
+  endorsementOpenFile: (id: string) => ipcRenderer.invoke('endorsement:openFile', id),
   endorsementList: (policyDocId: string) => ipcRenderer.invoke('endorsement:list', policyDocId),
   endorsementGet: (id: string) => ipcRenderer.invoke('endorsement:get', id),
   endorsementNextNumber: (policyDocId: string) =>

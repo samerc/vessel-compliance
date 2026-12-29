@@ -24,6 +24,7 @@ import {
 } from '../../../shared/signedScan'
 import type {
   ScanFile,
+  SignedEndorsement,
   SignedScanField,
   SignedScanFill,
   SignedScanPolicyRequest,
@@ -111,6 +112,13 @@ interface PartInfo {
   /** Effective date of an endorsement */
   date: string
 }
+/** The endorsement of this number made in the app, waiting for its signed scan */
+const issuedOf = (
+  record: VesselDynamicPolicy | undefined,
+  number: string
+): SignedEndorsement | undefined =>
+  record?.endorsements?.find((e) => e.id && !e.name && e.number === String(parseInt(number, 10)))
+
 const NEW_PART: PartInfo = { slot: '', typeId: '', number: '', subject: '', date: '' }
 
 /** A policy of the scan */
@@ -133,6 +141,8 @@ export interface ScanVessel {
   id: string
   name: string
   imo: string | null
+  /** Names it had */
+  former?: string[]
 }
 
 /** An endorsement's pages as one text, once per reading */
@@ -568,12 +578,19 @@ export default function SignedScanModal({
                 pages.slice(g.start, groups[groups.indexOf(g) + 1]?.start ?? pages.length)
               )
             : null
+        // Issued in the app: its own subject counts
+        const issued = issuedOf(
+          records.find(
+            (r) => slot.number && plainNumber(r.policyNumber) === plainNumber(slot.number)
+          ),
+          g.endorsementNumber
+        )
         next[g.start] = {
           slot: slot.key,
           typeId: g.kind === 'blank' ? LEFT_OUT : type?.id || '',
           number: g.endorsementNumber,
-          subject: end?.subject || '',
-          date: end?.date || ''
+          subject: issued?.subject || end?.subject || '',
+          date: end?.date || issued?.date || ''
         }
       }
       setSlots(newSlots)
@@ -1214,7 +1231,17 @@ export default function SignedScanModal({
                   aria-label="Endorsement number"
                   placeholder="No."
                   value={p.number}
-                  onChange={(e) => setPart(p.start, { number: e.target.value })}
+                  onChange={(e) => {
+                    const issued = issuedOf(
+                      records.find((r) => r.id === v.recordId),
+                      e.target.value
+                    )
+                    setPart(p.start, {
+                      number: e.target.value,
+                      ...(issued &&
+                        !p.subject && { subject: issued.subject, date: p.date || issued.date })
+                    })
+                  }}
                   style={{ width: 70 }}
                 />
                 <input

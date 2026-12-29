@@ -2509,6 +2509,153 @@ fieldset {
   padding: 4px 0;
 }
 
+/* Endorsement window */
+.end-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 5px 0;
+}
+.end-policy-name,
+.end-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.end-policy-name {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.end-check {
+  padding: 4px 0;
+}
+.end-number {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+.end-number input {
+  width: 72px;
+}
+.end-missing {
+  flex-basis: 100%;
+  padding-left: 24px;
+  font-size: 0.82rem;
+}
+.end-missing-row,
+.end-date {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+.end-missing-row > span {
+  flex: 0 0 44px;
+}
+.end-missing-row > input,
+.end-date > input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.end-missing-row > :last-child {
+  flex: 0 0 150px;
+}
+
+.end-date ~ .link-btn {
+  font-size: 0.82rem;
+}
+.end-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.end-new {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 1.3fr auto;
+  align-items: start;
+  gap: 10px;
+  margin: 10px 0;
+}
+.end-new > button {
+  margin-top: 24px;
+}
+.end-wording {
+  margin-bottom: 12px;
+}
+.end-wording-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+}
+.end-wording-top label {
+  flex: 0 0 170px;
+}
+.end-wording-top select {
+  flex: 0 1 300px;
+  width: auto;
+}
+.end-wording textarea {
+  width: 100%;
+}
+.end-saved {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.end-saved > div {
+  flex: 1;
+  min-width: 0;
+}
+.end-saved input,
+.end-saved textarea {
+  width: 100%;
+  margin-bottom: 4px;
+}
+.end-heading {
+  margin-top: 10px;
+}
+.end-heading summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.end-heading .form-grid ~ .field {
+  margin-top: 12px;
+}
+.end-heading[open] summary {
+  margin-bottom: 12px;
+}
+.end-done {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.end-done li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+.end-done span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .end-new {
+    grid-template-columns: 1fr;
+  }
+  .end-new > button {
+    margin-top: 0;
+  }
+}
+
 /* Filing: several files of one document type */
 .same-type {
   border: 1px solid var(--table-border);

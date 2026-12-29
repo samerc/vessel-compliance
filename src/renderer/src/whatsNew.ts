@@ -31,6 +31,15 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         tag: 'New',
+        text: 'Write an endorsement for any policy, made in the app or typed by hand: open the vessel, Policies, Endorsement. Pick what changes; the Word file is made in our format and saved in the folder of the policy. Hull and P&I can be done together, each with its own number.'
+      },
+      {
+        tag: 'New',
+        text: 'Each case of an endorsement has a list of wordings to choose from. Edit the text and save it as a new wording, or change the lists in Policy Settings, Document texts, Endorsements.',
+        featureId: 'policy-settings'
+      },
+      {
+        tag: 'New',
         text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
       },
       {

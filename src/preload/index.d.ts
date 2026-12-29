@@ -8,6 +8,7 @@ import type {
   SignedScanTarget,
   SignedScanWhen
 } from '../shared/signedScan'
+import type { EndorsementFolder, EndorsementToSave } from '../shared/endorsementPage'
 import {
   ConversionVesselOverrides,
   RenewalPlan,
@@ -2382,6 +2383,24 @@ export interface Api {
   ) => Promise<boolean>
 
   // Policy Endorsements
+  /** Every endorsement of a vessel's policy record, its app policy's included */
+  endorsementOfRecord: (vesselPolicyId: string) => Promise<PolicyEndorsement[]>
+  endorsementFolder: (
+    vesselPolicyId: string,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<EndorsementFolder>
+  /** The ids, in the order given */
+  endorsementSaveAll: (list: EndorsementToSave[]) => Promise<string[]>
+  /** Its path. Refused until the parties it names passed the sanctions check */
+  endorsementWriteFile: (
+    id: string,
+    data: Uint8Array,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ) => Promise<string>
+  /** false = the file is gone */
+  endorsementOpenFile: (id: string) => Promise<boolean>
   endorsementList: (policyDocId: string) => Promise<PolicyEndorsement[]>
   endorsementGet: (id: string) => Promise<PolicyEndorsement | null>
   endorsementNextNumber: (policyDocId: string) => Promise<number>

@@ -14,6 +14,8 @@ import {
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 import { Badge, EmptyState, Combobox, Modal, SegmentedControl } from './ui'
+import { confirmDialog } from './DialogHost'
+import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RemoveAssuredModal, AddAssuredToPoliciesModal } from './AssuredPolicyDialogs'
 import { isCareOfRole } from '../utils/policyAssureds'
 import { formatDate } from '../utils/dateUtils'
@@ -48,6 +50,21 @@ export default function AssuredManager({
   const [entityDocTypes, setEntityDocTypes] = useState<EntityDocumentType[]>([])
   const [entityDocs, setEntityDocs] = useState<EntityDocument[]>([])
   const { showError, showSuccess, showToast } = useToast()
+  const [endorse, setEndorse] = useState<EndorsementStart | null>(null)
+  /** What was done, then the endorsement of the policies it changed */
+  const told = async (message: string, change?: EndorsementStart): Promise<void> => {
+    showSuccess(message)
+    if (
+      change &&
+      hasPermission('policies:manage') &&
+      (await confirmDialog('The policies changed too. Issue an endorsement for it?', {
+        title: 'Endorsement',
+        confirmLabel: 'Issue an endorsement',
+        isDangerous: false
+      }))
+    )
+      setEndorse(change)
+  }
   const { hasPermission } = useAuth()
   const canManageAssureds = hasPermission('assureds:manage')
 
@@ -731,6 +748,14 @@ export default function AssuredManager({
           />
         </Modal>
       )}
+      {endorse && (
+        <IssueEndorsement
+          vesselId={vessel.id}
+          start={endorse}
+          onChanged={loadData}
+          onClose={() => setEndorse(null)}
+        />
+      )}
       {removing && (
         <RemoveAssuredModal
           assured={removing}
@@ -738,8 +763,8 @@ export default function AssuredManager({
           policies={policies}
           entities={entities}
           onClose={() => setRemoving(null)}
-          onDone={(message) => {
-            showSuccess(message)
+          onDone={(message, change) => {
+            void told(message, change)
             if (selectedAssuredId === removing.id) setSelectedAssuredId(null)
             setRemoving(null)
             loadData()
@@ -752,8 +777,8 @@ export default function AssuredManager({
           {...addedPrompt}
           policies={policies.filter((p) => p.status === 'active')}
           onClose={() => setAddedPrompt(null)}
-          onDone={(message) => {
-            showSuccess(message)
+          onDone={(message, change) => {
+            void told(message, change)
             setAddedPrompt(null)
             loadData()
           }}

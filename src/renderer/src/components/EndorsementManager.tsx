@@ -38,6 +38,7 @@ import {
 import { StrMoneyInput } from './quotation-tabs/shared'
 import { confirmDialog } from './DialogHost'
 import { localTodayISO } from '../../../shared/renewal'
+import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 
 /** A new endorsement's date: today on this computer, kept inside the policy period (a policy
  *  that has not started yet takes effect from its inception) */
@@ -62,6 +63,7 @@ function isBlankHtml(html: string): boolean {
 
 interface EndorsementManagerProps {
   policyDocId: string
+  vesselId: string
   policyNumber: string
   premiumCurrency?: string
   initialAddMode?: boolean
@@ -72,6 +74,7 @@ interface EndorsementManagerProps {
 
 interface EditState {
   id: string | null
+  number: number
   effectiveDate: string
   affectsDebitAdvice: boolean
   isProRata: boolean
@@ -102,6 +105,7 @@ const PARTY_ROLES = ['Registered Owners', 'Managers', 'Operators', 'Co-Assured',
 
 const EMPTY_EDIT: EditState = {
   id: null,
+  number: 1,
   // Set when the form opens (defaultEffectiveDate): a module-level date would stay at the day
   // the app was started
   effectiveDate: '',
@@ -172,6 +176,7 @@ async function fetchEndorsementPageData(policyDocId: string): Promise<Endorsemen
 
 export default function EndorsementManager({
   policyDocId,
+  vesselId,
   premiumCurrency,
   initialAddMode,
   initialContent,
@@ -246,11 +251,37 @@ export default function EndorsementManager({
     }
   }, [policyDocId, showError, applyData])
 
+  /** The endorsement window, for this policy's record on the vessel */
+  const [issuing, setIssuing] = useState<EndorsementStart | null>(null)
+  const openWindow = async (edit?: PolicyEndorsement): Promise<void> => {
+    try {
+      const records = await window.api.getVesselDynamicPolicies(vesselId)
+      const record = (Array.isArray(records) ? records : []).find(
+        (r) => r.policyDocumentId === policyDocId
+      )
+      if (record) setIssuing({ policyId: record.id, edit })
+      else
+        showError(
+          'This policy has no record on the vessel page: use the form with premium and conditions'
+        )
+    } catch {
+      showError('The endorsement could not be opened')
+    }
+  }
+  const openFile = async (id: string): Promise<void> => {
+    try {
+      if (!(await window.api.endorsementOpenFile(id))) showError('The file is no longer there')
+    } catch {
+      showError('The file could not be opened')
+    }
+  }
+
   const handleAdd = async (): Promise<void> => {
     try {
-      await window.api.endorsementNextNumber(policyDocId)
+      const number = await window.api.endorsementNextNumber(policyDocId)
       const newEdit = {
         ...EMPTY_EDIT,
+        number,
         effectiveDate: defaultEffectiveDate(policyData?.inceptionDate, policyData?.expiryDate),
         premiumCurrency: premiumCurrency || 'USD',
         sections: ENDORSEMENT_PRESET_SECTIONS.map((s, i) => ({
@@ -273,10 +304,10 @@ export default function EndorsementManager({
 
   // Handle initialAddMode (latest handleAdd via ref so the effect only re-runs on these deps).
   // Once per mount: the list reloads after each save, which must not open a new form again
-  const handleAddRef = useRef(handleAdd)
+  const handleAddRef = useRef<() => Promise<void>>(handleAdd)
   const initialAddDone = useRef(false)
   useEffect(() => {
-    handleAddRef.current = handleAdd
+    handleAddRef.current = initialContent ? handleAdd : () => openWindow()
   })
   useEffect(() => {
     if (initialAddMode && !loading && canManage && !initialAddDone.current) {
@@ -336,6 +367,7 @@ export default function EndorsementManager({
       const instArr = (Array.isArray(instalments) ? instalments : []) as EndorsementInstalment[]
       setEditState({
         id: endorsement.id,
+        number: endorsement.endorsementNumber,
         effectiveDate: endorsement.effectiveDate?.slice(0, 10) || '',
         affectsDebitAdvice: !!endorsement.affectsDebitAdvice,
         isProRata: !!endorsement.isProRata,
@@ -362,6 +394,10 @@ export default function EndorsementManager({
   }
 
   const handleSave = async (): Promise<void> => {
+    if (!(editState.number > 0)) {
+      showError('Enter the endorsement number')
+      return
+    }
     if (!editState.effectiveDate) {
       showError('Effective date is required')
       return
@@ -395,10 +431,9 @@ export default function EndorsementManager({
       let endorsementId = editState.id
       if (!endorsementId) {
         // Create new
-        const nextNum = await window.api.endorsementNextNumber(policyDocId)
         endorsementId = await window.api.endorsementCreate({
           policyDocId,
-          endorsementNumber: nextNum,
+          endorsementNumber: editState.number,
           effectiveDate: editState.effectiveDate,
           affectsDebitAdvice: editState.affectsDebitAdvice,
           isProRata: editState.isProRata,
@@ -826,7 +861,17 @@ export default function EndorsementManager({
         </div>
         {canManage && !isEditing && (
           <button
-            onClick={handleAdd}
+            className="btn-secondary btn-sm"
+            style={{ marginLeft: 'auto', marginRight: 8 }}
+            title="An endorsement that changes the premium, with its debit and credit advice"
+            onClick={() => void handleAdd()}
+          >
+            With premium...
+          </button>
+        )}
+        {canManage && !isEditing && (
+          <button
+            onClick={() => void openWindow()}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -866,7 +911,7 @@ export default function EndorsementManager({
             }}
           >
             <h4 style={{ margin: 0, fontSize: '0.95rem' }}>
-              {editState.id ? 'Edit Endorsement' : 'New Endorsement'}
+              {editState.id ? `Endorsement No. ${editState.number}` : 'New Endorsement'}
             </h4>
             <button
               onClick={() => {
@@ -886,6 +931,21 @@ export default function EndorsementManager({
 
           {/* Top fields */}
           <div className="form-grid cols-3" style={{ marginBottom: '16px' }}>
+            {!editState.id && (
+              <Field label="Endorsement No.">
+                <input
+                  type="number"
+                  min={1}
+                  value={editState.number || ''}
+                  onChange={(e) =>
+                    setEditState((prev) => ({
+                      ...prev,
+                      number: Math.trunc(Number(e.target.value)) || 0
+                    }))
+                  }
+                />
+              </Field>
+            )}
             <Field label="Effective date">
               <DateInput
                 value={editState.effectiveDate}
@@ -1546,7 +1606,7 @@ export default function EndorsementManager({
               <span style={{ fontWeight: 700, minWidth: '50px', color: 'var(--text-primary)' }}>
                 No. {end.endorsementNumber}
               </span>
-              {end.isCancellation && (
+              {!!end.isCancellation && (
                 <span
                   style={{
                     fontSize: '0.7rem',
@@ -1564,6 +1624,21 @@ export default function EndorsementManager({
               <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
                 {end.effectiveDate ? formatDate(end.effectiveDate) : '—'}
               </span>
+              {end.subject && (
+                <span style={{ minWidth: 0 }}>
+                  {end.filePath ? (
+                    <button
+                      className="link-btn"
+                      title="Open the Word file"
+                      onClick={() => void openFile(end.id)}
+                    >
+                      {end.subject}
+                    </button>
+                  ) : (
+                    end.subject
+                  )}
+                </span>
+              )}
               {end.premiumAmount != null && Number(end.premiumAmount) !== 0 && (
                 <span
                   style={{
@@ -1582,39 +1657,43 @@ export default function EndorsementManager({
               )}
               {statusBadge(end.status, !!end.signedBy)}
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
-                {canManage && end.status === 'draft' && !end.isCancellation && (
+                {canManage &&
+                  !end.isCancellation &&
+                  (end.page ? !end.signedAt : end.status === 'draft') && (
+                    <button
+                      onClick={() => void (end.page ? openWindow(end) : handleEdit(end))}
+                      title="Edit"
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--text-secondary)',
+                        padding: '4px'
+                      }}
+                    >
+                      <Edit3 size={14} />
+                    </button>
+                  )}
+                {end.status !== 'earlier' && (
                   <button
-                    onClick={() => handleEdit(end)}
-                    title="Edit"
+                    onClick={() => handleExport(end)}
+                    title="Export DOCX"
+                    disabled={exporting === end.id}
                     style={{
                       background: 'transparent',
                       border: 'none',
                       cursor: 'pointer',
-                      color: 'var(--text-secondary)',
+                      color: 'var(--accent-primary)',
                       padding: '4px'
                     }}
                   >
-                    <Edit3 size={14} />
+                    {exporting === end.id ? (
+                      <Loader2 size={14} className="spin" />
+                    ) : (
+                      <Download size={14} />
+                    )}
                   </button>
                 )}
-                <button
-                  onClick={() => handleExport(end)}
-                  title="Export DOCX"
-                  disabled={exporting === end.id}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: 'var(--accent-primary)',
-                    padding: '4px'
-                  }}
-                >
-                  {exporting === end.id ? (
-                    <Loader2 size={14} className="spin" />
-                  ) : (
-                    <Download size={14} />
-                  )}
-                </button>
                 {end.premiumAmount != null && Number(end.premiumAmount) !== 0 && (
                   <>
                     <button
@@ -1657,7 +1736,7 @@ export default function EndorsementManager({
                     )}
                   </>
                 )}
-                {canSign && !end.signedBy && (
+                {canSign && !end.signedBy && end.status !== 'earlier' && (
                   <button
                     onClick={() => handleSign(end)}
                     title="Sign"
@@ -1672,27 +1751,38 @@ export default function EndorsementManager({
                     <PenTool size={14} />
                   </button>
                 )}
-                {canManage && end.status === 'draft' && !end.isCancellation && (
-                  <button
-                    onClick={() =>
-                      setDeleteConfirm({ show: true, id: end.id, number: end.endorsementNumber })
-                    }
-                    title="Delete"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: 'var(--danger)',
-                      padding: '4px'
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                )}
+                {canManage &&
+                  !end.isCancellation &&
+                  (end.page ? !end.signedAt : end.status !== 'exported') && (
+                    <button
+                      onClick={() =>
+                        setDeleteConfirm({ show: true, id: end.id, number: end.endorsementNumber })
+                      }
+                      title="Delete"
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--danger)',
+                        padding: '4px'
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
               </div>
             </div>
           ))}
         </div>
+      )}
+
+      {issuing && (
+        <IssueEndorsement
+          vesselId={vesselId}
+          start={issuing}
+          onChanged={() => void loadData()}
+          onClose={() => setIssuing(null)}
+        />
       )}
 
       {blocked && (

@@ -18,6 +18,7 @@ import type {
   DABQueryCriteria,
   DocumentType,
   Entity,
+  PolicyEndorsement,
   EntityAddress,
   EntityDocumentType,
   RenewalRequest,
@@ -181,6 +182,7 @@ import {
 } from './services/SignedScanService'
 import { openOutlookMail } from './services/OutlookService'
 import {
+  DEFAULT_SIGNED_SCAN_SETTINGS,
   SIGNED_SCAN_SETTINGS_KEY,
   hasRealPolicyNumber,
   parseSignedScanInfo,
@@ -206,6 +208,11 @@ import type {
   SignedScanWhen
 } from '../shared/signedScan'
 import { plainNumber } from '../shared/scanPolicies'
+import {
+  endorsementProblem,
+  type EndorsementFolder,
+  type EndorsementToSave
+} from '../shared/endorsementPage'
 import {
   findExpiryDate,
   findScannedExpiry,
@@ -5297,7 +5304,9 @@ app.whenReady().then(() => {
       } else if (req.contextType === 'endorsement') {
         const e = await db.getEndorsement(req.contextId)
         if (!e) throw new Error('Endorsement not found')
-        const r = await db.getPolicyScreeningParties(e.policyDocId)
+        const r = e.vesselPolicyId
+          ? await db.getRecordScreeningParties(e.vesselPolicyId)
+          : await db.getPolicyScreeningParties(String(e.policyDocId))
         input = [...r.parties, ...(e.screenParties || [])]
         label = `${r.label} endorsement ${e.endorsementNumber}`
       } else if (req.contextType === 'receipt') {
@@ -7571,6 +7580,8 @@ app.whenReady().then(() => {
   )
   safeHandle('endorsement:delete', async (event, id: string) => {
     const user = await requirePermission(event, 'policies:manage')
+    const e = await db.getEndorsement(id)
+    if (e?.page && e.signedAt) throw new Error('This endorsement is signed')
     await db.deleteEndorsement(id)
     db.logActivity({
       userId: user.id,
@@ -7579,8 +7590,8 @@ app.whenReady().then(() => {
       module: 'Policies',
       entityType: 'endorsement',
       entityId: id,
-      entityName: 'Endorsement',
-      details: 'Deleted endorsement'
+      entityName: e ? `Endorsement No. ${e.endorsementNumber}` : 'Endorsement',
+      details: `Deleted endorsement${e?.subject ? ` ${e.subject}` : ''}`
     }).catch(() => {})
   })
   safeHandle('endorsement:getSections', (event, endorsementId: string) => {
@@ -7617,19 +7628,21 @@ app.whenReady().then(() => {
     requireSession(event)
     return db.getEndorsementCountForPolicy(policyDocId)
   })
+  /** An endorsement naming parties needs a clear (or overridden) sanctions check since its
+   *  last change */
+  const assertEndorsementScreened = async (e: PolicyEndorsement): Promise<void> => {
+    if (!e.screenParties?.length) return
+    const [last] = await db.getScreenings('endorsement', [e.id], 1)
+    if (
+      !screeningAllows(last || null) ||
+      new Date(last.createdAt).getTime() < new Date(e.updatedAt).getTime()
+    )
+      throw new Error('The parties this endorsement names must pass the sanctions check first')
+  }
   safeHandle('endorsement:sign', async (event, id: string) => {
     const user = await requirePermission(event, 'policies:sign')
-    // An endorsement naming parties needs a clear (or overridden) sanctions check since its
-    // last change
     const e = await db.getEndorsement(id)
-    if (e?.screenParties?.length) {
-      const [last] = await db.getScreenings('endorsement', [id], 1)
-      if (
-        !screeningAllows(last || null) ||
-        new Date(last.createdAt).getTime() < new Date(e.updatedAt).getTime()
-      )
-        throw new Error('The parties this endorsement names must pass the sanctions check first')
-    }
+    if (e) await assertEndorsementScreened(e)
     return db.updateEndorsement(id, { signedBy: user.id, signedAt: new Date().toISOString() })
   })
 
@@ -7652,7 +7665,10 @@ app.whenReady().then(() => {
   safeHandle(
     'endorsement:addTemplate',
     async (event, data: Parameters<typeof db.addEndorsementTemplate>[0]) => {
-      await requirePermission(event, 'admin:setup')
+      await requirePermission(
+        event,
+        String(data?.sectionKey).startsWith('end_') ? 'policies:manage' : 'admin:setup'
+      )
       return db.addEndorsementTemplate(data)
     }
   )
@@ -10692,7 +10708,9 @@ app.whenReady().then(() => {
   const signedScanTarget = async (
     of: string | { vesselId: string; policyTypeId: string; policyNumber: string },
     chosenFolder?: string | null,
-    when?: SignedScanWhen
+    when?: SignedScanWhen,
+    /** Also a policy made in the app (an endorsement of it) */
+    anyPolicy = false
   ): Promise<ScanPlaced> => {
     const record =
       typeof of === 'object'
@@ -10703,7 +10721,7 @@ app.whenReady().then(() => {
           )
         : await db.getSignedScanRecord(String(of))
     if (!record) throw new Error('The policy was not found on the vessel')
-    if (record.policyDocumentId)
+    if (record.policyDocumentId && !anyPolicy)
       throw new Error('This policy was created in the app: use Sign on its policy page')
     if (!hasRealPolicyNumber(record.policyNumber))
       throw new Error(
@@ -10758,6 +10776,140 @@ app.whenReady().then(() => {
       }
     }
   }
+  // ── Endorsements written in the endorsement window (any policy) ──
+  /** Where the Word file goes: the folder of the policy's year, beside its PDF folder */
+  const endorsementPlace = async (
+    vesselPolicyId: string,
+    chosenFolder?: string | null,
+    when?: SignedScanWhen
+  ): Promise<EndorsementFolder & { base: string | null }> => {
+    const placed = await signedScanTarget(vesselPolicyId, chosenFolder, when, true)
+    const { record, place, startYear, askYears, placeError } = placed
+    // A policy of the app has its own folder
+    if (record.policyDocumentId && !chosenFolder) {
+      const stored = await db.getPolicyExportFolder(record.policyDocumentId)
+      const own = stored && normalize(resolveFilePath(stored))
+      if (own && existsSync(own))
+        return { folder: own, exists: true, base: null, startYear, askYears: null }
+    }
+    if (!place) {
+      const docs = await db.getVesselDocumentsFolder(record.vesselId)
+      return {
+        folder: null,
+        exists: false,
+        base: null,
+        startYear,
+        askYears: null,
+        error: placeError,
+        suggestedFolder: vesselFolderFrom([docs.folder, ...docs.candidates], record.vesselName)
+      }
+    }
+    const folder =
+      basename(place.folder).toLowerCase() === 'pdf' ? dirname(place.folder) : place.folder
+    return { folder, exists: existsSync(folder), base: place.base, startYear, askYears }
+  }
+  safeHandle('endorsement:ofRecord', async (event, vesselPolicyId: string) => {
+    requireSession(event)
+    return db.getEndorsementsOfRecord(String(vesselPolicyId))
+  })
+  safeHandle(
+    'endorsement:folder',
+    async (
+      event,
+      vesselPolicyId: string,
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
+    ): Promise<EndorsementFolder> => {
+      await requirePermission(event, 'policies:manage')
+      const { folder, exists, startYear, askYears, error, suggestedFolder } =
+        await endorsementPlace(String(vesselPolicyId), chosenFolder, when)
+      return { folder, exists, startYear, askYears, error, suggestedFolder }
+    }
+  )
+  safeHandle('endorsement:saveAll', async (event, list: EndorsementToSave[]) => {
+    const user = await requirePermission(event, 'policies:manage')
+    if (!Array.isArray(list) || !list.length || list.length > 50) throw new Error('Nothing to save')
+    const isDate = (d: unknown): boolean => /^\d{4}-\d\d-\d\d$/.test(String(d || ''))
+    for (const e of list) {
+      const problem = endorsementProblem(e.page)
+      if (problem) throw new Error(problem)
+      if (!(Number.isInteger(e.number) && e.number > 0 && e.number < 1000))
+        throw new Error('Enter the number of the endorsement')
+      if (!e.subject?.trim()) throw new Error('Enter the subject of the endorsement')
+      if (e.earlier.some((x) => !isDate(x.date) || !x.subject.trim() || !(x.number > 0)))
+        throw new Error('An earlier endorsement needs its subject and its date')
+      if (e.page.dates.some((d) => !isDate(d.date))) throw new Error('Enter the effective date')
+    }
+    const ids = await db.saveEndorsements(list, user.id)
+    for (const [i, e] of list.entries())
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: e.id ? 'UPDATE' : 'CREATE',
+        module: 'Policies',
+        entityType: 'endorsement',
+        entityId: ids[i],
+        entityName: `Endorsement No. ${e.number}`,
+        details: `${e.id ? 'Changed' : 'Wrote'} endorsement No. ${e.number} ${e.subject} of ${e.page.policyNumber} (${e.page.vesselName})`
+      }).catch(() => {})
+    return ids
+  })
+  // The Word file, once the parties it names passed the sanctions check
+  safeHandle(
+    'endorsement:writeFile',
+    async (
+      event,
+      id: string,
+      data: Uint8Array,
+      chosenFolder?: string | null,
+      when?: SignedScanWhen
+    ): Promise<string> => {
+      const user = await requirePermission(event, 'policies:manage')
+      if (!(data instanceof Uint8Array) || !data.length || data.length > 20 * 1024 * 1024)
+        throw new Error('Invalid file')
+      const e = await db.getEndorsement(String(id))
+      if (!e?.vesselPolicyId || !e.page) throw new Error('Endorsement not found')
+      if (e.signedAt) throw new Error('This endorsement is signed')
+      await assertEndorsementScreened(e)
+      const place = await endorsementPlace(e.vesselPolicyId, chosenFolder, when)
+      if (!place.folder) throw new Error(place.error || 'Choose the folder of the vessel')
+      const record = await db.getSignedScanRecord(e.vesselPolicyId)
+      if (!record) throw new Error('The policy was not found on the vessel')
+      const settings = parseSignedScanSettings(await db.getSetting(SIGNED_SCAN_SETTINGS_KEY))
+      const type =
+        settings.types.find((t) => t.kind === 'endorsement') ||
+        DEFAULT_SIGNED_SCAN_SETTINGS.types.find((t) => t.kind === 'endorsement')!
+      const name = signedScanFileName(
+        settings,
+        type,
+        { ...record, vesselName: e.page.vesselName },
+        { endorsementNumber: String(e.endorsementNumber), subject: e.subject || '' },
+        'docx'
+      )
+      if (!existsSync(place.folder)) mkdirSync(place.folder, { recursive: true })
+      const path = writeIntoFolder(place.folder, name, data)
+      await db.setEndorsementFile(e.id, canonicalizeFilePath(path))
+      if (place.base && !record.vesselFolder)
+        await db.setVesselPolicyFolder(record.vesselId, canonicalizeFilePath(place.base))
+      db.addVesselAuditEntry(
+        record.vesselId,
+        'Endorsement',
+        null,
+        `${record.policyNumber}: No. ${e.endorsementNumber} ${e.subject || ''} issued`,
+        user.username
+      ).catch(() => {})
+      return path
+    }
+  )
+  safeHandle('endorsement:openFile', async (event, id: string): Promise<boolean> => {
+    requireSession(event)
+    const e = await db.getEndorsement(String(id))
+    const path = e?.filePath && normalize(resolveFilePath(e.filePath))
+    if (!path || !existsSync(path)) return false
+    const err = await shell.openPath(path)
+    if (err) throw new Error(err)
+    return true
+  })
   safeHandle('scan:getFolder', async (event) => {
     const user = requireSession(event)
     return db.getUserScanFolder(user.id)

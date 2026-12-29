@@ -302,7 +302,8 @@ export function signedScanFileName(
   settings: SignedScanSettings,
   type: SignedScanType,
   v: { policyNumber: string; vesselName: string; typeName: string; tc?: 'none' | 'docx' },
-  part: { endorsementNumber?: string; subject?: string } = {}
+  part: { endorsementNumber?: string; subject?: string } = {},
+  ext = 'pdf'
 ): string {
   // Function replacers: a "$" in a subject is not a replacement pattern
   const typeName =
@@ -322,7 +323,7 @@ export function signedScanFileName(
     /\{(policy_number|vessel|cover|type)\}/gi,
     (_m, k: string) => values[k.toLowerCase()] || ''
   )
-  return `${safeFileName(name)}.pdf`
+  return `${safeFileName(name)}.${ext}`
 }
 
 /** A record with no real number yet cannot name its files */
@@ -390,8 +391,16 @@ export function signedScanFields(
 
 /** A signed endorsement filed for a policy */
 export interface SignedEndorsement {
-  /** Its file in the policy's folder */
+  /** The signed PDF in the policy's folder, '' = none yet */
   name: string
+  /** Its row when it was issued in the app, or typed as an earlier one */
+  id?: string
+  /** Not given = signed */
+  state?: 'signed' | 'issued' | 'draft' | 'earlier'
+  /** Written in the endorsement window: it can be opened there again */
+  own?: boolean
+  /** Its Word file was made */
+  file?: boolean
   number: string
   subject: string
   /** Effective date (yyyy-mm-dd), '' = not known */
@@ -409,6 +418,47 @@ export const endorsementsOf = (info: SignedScanInfo): SignedEndorsement[] =>
       date: f.effectiveDate || ''
     }))
     .sort((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }))
+
+/** The signed ones and those of the app as one list: a scan completes the line of its number */
+export function withIssued(
+  signed: SignedEndorsement[],
+  issued: {
+    id: string
+    number: number
+    subject: string
+    date: string
+    status: string
+    signed: boolean
+    own: boolean
+    file: boolean
+  }[]
+): SignedEndorsement[] {
+  const byNumber = new Map(issued.map((e) => [e.number, e]))
+  const out = signed.map((s): SignedEndorsement => {
+    const own = byNumber.get(parseInt(s.number, 10))
+    if (!own) return s
+    byNumber.delete(own.number)
+    return { ...s, id: own.id, subject: s.subject || own.subject, date: s.date || own.date }
+  })
+  for (const e of byNumber.values())
+    out.push({
+      name: '',
+      id: e.id,
+      number: String(e.number),
+      subject: e.subject,
+      date: e.date,
+      own: e.own,
+      file: e.file,
+      state: e.signed
+        ? 'signed'
+        : e.status === 'earlier'
+          ? 'earlier'
+          : e.status === 'draft'
+            ? 'draft'
+            : 'issued'
+    })
+  return out.sort((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }))
+}
 
 export function parseSignedScanInfo(raw: string | null | undefined): SignedScanInfo {
   try {

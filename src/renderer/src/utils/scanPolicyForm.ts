@@ -55,7 +55,7 @@ export interface PolicyEdits {
   premiumBeforeDiscount?: number | null
 }
 
-const dateOf = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
+export const recordDate = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
   const v = p.values?.find(
     (x) =>
       x.fieldType === 'date' &&
@@ -64,7 +64,7 @@ const dateOf = (p: VesselDynamicPolicy, key: 'inception' | 'end'): string => {
   return v ? String(v).slice(0, 10) : ''
 }
 export const periodOfRecord = (p: VesselDynamicPolicy): string =>
-  [dateOf(p, 'inception'), dateOf(p, 'end')].filter(Boolean).map(formatDate).join(' to ')
+  [recordDate(p, 'inception'), recordDate(p, 'end')].filter(Boolean).map(formatDate).join(' to ')
 
 /** The policy before this one: the latest of the cover that started earlier */
 export function lastPolicyOf(
@@ -75,7 +75,7 @@ export function lastPolicyOf(
   return (
     records
       .filter((r) => r.policyTypeId === typeId && r.status !== 'cancelled')
-      .map((r) => ({ r, from: dateOf(r, 'inception') }))
+      .map((r) => ({ r, from: recordDate(r, 'inception') }))
       .filter((x) => x.from && (!inception || x.from < inception))
       .sort((a, b) => b.from.localeCompare(a.from))[0]?.r || null
   )

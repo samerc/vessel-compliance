@@ -1,3 +1,4 @@
+import EndorsementWordings from './EndorsementWordings'
 import { useState, useEffect, useEffectEvent } from 'react'
 import {
   Plus,
@@ -3160,7 +3161,10 @@ function EndorsementSettingsTab({
         ct || 'All other terms and conditions of the above-mentioned policy remain unchanged.'
       )
       setTriggerFields(Array.isArray(tf) ? tf : [])
-      setTemplates(Array.isArray(tmpls) ? tmpls : [])
+      // The wordings of the endorsement window have their own lists
+      setTemplates(
+        Array.isArray(tmpls) ? tmpls.filter((t) => !t.sectionKey.startsWith('end_')) : []
+      )
     } catch {
       showError('Failed to load endorsement settings')
     }
@@ -3239,11 +3243,23 @@ function EndorsementSettingsTab({
 
   return (
     <div>
-      {/* Closing Text */}
       <div style={{ marginBottom: '24px' }}>
-        <h4 style={{ fontSize: '0.85rem', marginBottom: '8px' }}>Closing Text</h4>
+        <EndorsementWordings />
+      </div>
+
+      {/* Closing Text */}
+      <div
+        style={{
+          marginBottom: '24px',
+          borderTop: '1px solid var(--glass-border-color)',
+          paddingTop: '16px'
+        }}
+      >
+        <h4 style={{ fontSize: '0.85rem', marginBottom: '8px' }}>
+          Closing text of the endorsements with premium
+        </h4>
         <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-          Default closing text appended to all endorsement documents.
+          Of the form with premium and conditions of an app policy.
         </p>
         <RichTextEditor value={closingText} onChange={setClosingText} minHeight={80} />
         <button
@@ -3322,7 +3338,9 @@ function EndorsementSettingsTab({
             marginBottom: '12px'
           }}
         >
-          <h4 style={{ fontSize: '0.85rem', margin: 0 }}>Endorsement Templates</h4>
+          <h4 style={{ fontSize: '0.85rem', margin: 0 }}>
+            Templates of the endorsements with premium
+          </h4>
           {!addingTemplate && (
             <button
               className="btn-secondary"

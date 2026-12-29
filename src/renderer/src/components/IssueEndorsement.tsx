@@ -1,0 +1,1195 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Eye, FileText, FolderOpen, Loader2, Plus, Save, Trash2 } from 'lucide-react'
+import * as pdfjs from 'pdfjs-dist'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import type { PolicyEndorsement, SanctionsScreening } from '../../../shared/types'
+import {
+  asWording,
+  ENDORSED_FIELDS,
+  endorsementBody,
+  endorsementProblem,
+  endorsementSubject,
+  leadCase,
+  missingNumbers,
+  nextEndorsementNumber,
+  wordingValues,
+  WORDING_CASES,
+  type EndorsedCompany,
+  type EndorsementFolder,
+  type EndorsementPage,
+  type EndorsementToSave,
+  type WordingCase
+} from '../../../shared/endorsementPage'
+import { addressForRole } from '../../../shared/assuredAddress'
+import { sameAssured, type EndorsedField } from '../../../shared/scanEndorsement'
+import type { VesselParticulars } from '../../../shared/vesselParticulars'
+import { EMPTY_VESSEL_PARTICULARS } from '../../../shared/vesselParticulars'
+import { useAuth } from '../contexts/AuthContext'
+import { useToast } from '../contexts/ToastContext'
+import { formatDate } from '../utils/dateUtils'
+import { planEndorsements, type EndorsementPlan } from '../utils/endorsementChanges'
+import { asArray, ok } from '../utils/ipc'
+import {
+  draftOf,
+  emptyDraft,
+  filedOf,
+  headingFor,
+  loadEndorsementContext,
+  pageFor,
+  wordingsOf,
+  type BeforeChange,
+  type EndorsablePolicy,
+  type EndorsementContext,
+  type EndorsementDraft,
+  type EndorsementHeading
+} from '../utils/issueEndorsement'
+import { confirmDialog, promptDialog } from './DialogHost'
+import EndorsementChanges from './EndorsementChanges'
+import { PageViewer } from './PdfPages'
+import RichTextEditor from './RichTextEditor'
+import { ScreeningPanel } from './ScreeningPanel'
+import { Combobox, DateInput, Field, Modal, Spinner } from './ui'
+import VesselFolderAsk from './VesselFolderAsk'
+import { VesselParticularsFields } from './VesselParticulars'
+import YearFolderChoice from './YearFolderChoice'
+
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+
+const messageOf = (e: unknown, fallback: string): string =>
+  (e instanceof Error && e.message) || fallback
+
+/** What the window opens with */
+export interface EndorsementStart {
+  /** The policy it is opened from: only this one is ticked */
+  policyId?: string
+  /** Or these */
+  policyIds?: string[]
+  /** Changes made on the vessel already */
+  fields?: Partial<Record<EndorsedField, string>>
+  ends?: EndorsedCompany[]
+  starts?: EndorsedCompany[]
+  /** Their effective date */
+  date?: string
+  before?: BeforeChange
+  /** An endorsement written in the window, to change it */
+  edit?: PolicyEndorsement
+}
+
+interface Row {
+  policy: EndorsablePolicy
+  on: boolean
+  /** The row it was saved as */
+  id: string | null
+  number: number
+  /** Typed over the heading */
+  heading: Partial<EndorsementHeading>
+  /** Subject and date of earlier ones the app does not have */
+  earlier: Record<number, { subject: string; date: string }>
+  /** Its Word file is written */
+  done: string | null
+}
+
+const CHIPS: { key: EndorsedField; label: string }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'flag', label: 'Flag' },
+  { key: 'classification', label: 'Class' },
+  { key: 'builtYear', label: 'Year built' },
+  { key: 'grossTonnage', label: 'Tonnage' },
+  { key: 'callSign', label: 'Call sign' }
+]
+
+const inQuotes = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}...` : s)
+
+/**
+ * An endorsement for one or more policies of a vessel, whether the app made them or not: what
+ * changes, in the office's words, as a Word file in the folder of the policy.
+ */
+export default function IssueEndorsement({
+  vesselId,
+  start,
+  onChanged,
+  onClose
+}: {
+  vesselId: string
+  start: EndorsementStart
+  /** Endorsements were saved, or the vessel was updated with them */
+  onChanged: () => void
+  onClose: () => void
+}): React.JSX.Element {
+  const { showError, showSuccess } = useToast()
+  const { hasPermission } = useAuth()
+  const [ctx, setCtx] = useState<EndorsementContext | null>(null)
+  const [draft, setDraft] = useState<EndorsementDraft>(emptyDraft)
+  const [rows, setRows] = useState<Row[]>([])
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  /** null = as the app words it */
+  const [subject, setSubject] = useState<string | null>(null)
+  const [folder, setFolder] = useState<EndorsementFolder | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [years, setYears] = useState<Record<number, number>>({})
+  const [busy, setBusy] = useState('')
+  const [preview, setPreview] = useState<{ pdf: PDFDocumentProxy; page: number } | null>(null)
+  const [blocked, setBlocked] = useState<SanctionsScreening | null>(null)
+  const [plan, setPlan] = useState<EndorsementPlan | null>(null)
+  const [updating, setUpdating] = useState(false)
+  const dirty = useRef(false)
+  const editing = !!start.edit
+
+  useEffect(() => {
+    let live = true
+    loadEndorsementContext(vesselId, start.policyId)
+      .then((c) => {
+        if (!live) return
+        const { edit } = start
+        const mine = edit
+          ? c.policies.filter((p) => p.endorsements.some((e) => e.id === edit.id))
+          : c.policies
+        const opened = start.policyId
+        if (!mine.length || (opened && !mine.some((p) => p.record.id === opened))) {
+          showError(
+            edit
+              ? 'The policy of this endorsement was not found'
+              : opened
+                ? 'Give the policy its number first: the endorsement refers to it'
+                : 'The vessel has no policy in force with a number'
+          )
+          onClose()
+          return
+        }
+        setCtx(c)
+        setRows(
+          mine.map((policy) => ({
+            policy,
+            on: edit
+              ? true
+              : start.policyIds
+                ? start.policyIds.includes(policy.record.id)
+                : !start.policyId || policy.record.id === start.policyId,
+            id: edit?.id || null,
+            number: edit?.endorsementNumber || nextEndorsementNumber(policy.known),
+            // The heading stays as it was written: the vessel may have changed since
+            heading: edit?.page || {},
+            earlier: {},
+            done: null
+          }))
+        )
+        const base = edit?.page ? draftOf(edit.page) : emptyDraft()
+        const d: EndorsementDraft = {
+          ...base,
+          ...(start.fields && { fields: start.fields }),
+          ...(start.ends && { ends: start.ends }),
+          ...(start.starts && {
+            starts: start.starts.map((x) => ({
+              ...x,
+              address:
+                x.address ||
+                addressForRole(x.entityId, x.role, [], c.lists.addresses)?.addressLine1 ||
+                ''
+            }))
+          }),
+          ...(start.date && { dates: [{ ...base.dates[0], date: start.date }] })
+        }
+        setDraft(d)
+        setSubject(edit?.subject || null)
+        setOpen(
+          new Set([
+            ...Object.keys(d.fields).filter((k) => d.fields[k as EndorsedField]),
+            ...(d.ends.length || d.starts.length ? ['companies'] : []),
+            ...(d.paragraphs.length || d.extra ? ['text'] : [])
+          ])
+        )
+      })
+      .catch((e) => {
+        if (!live) return
+        showError(messageOf(e, 'The vessel could not be loaded'))
+        onClose()
+      })
+    return () => {
+      live = false
+    }
+    // Loaded once per opening
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vesselId])
+
+  const wordings = useMemo(() => ctx?.wordings || [], [ctx])
+  const headingOf = (r: Row): EndorsementHeading => ({
+    ...(editing ? r.policy.heading : headingFor(r.policy, r.number, start.before)),
+    ...r.heading
+  })
+  const pageOf = (r: Row): EndorsementPage => pageFor(draft, headingOf(r), r.number, wordings)
+  const active = rows.filter((r) => r.on)
+  const pages = active.map(pageOf)
+  const autoSubject = pages[0] ? endorsementSubject({ ...pages[0], ends: draft.ends }) : ''
+  const finalSubject = (subject ?? autoSubject).trim()
+
+  // The folder of the first policy ticked: they share the vessel's
+  const lead = active[0]?.policy.record.id || ''
+  const when = JSON.stringify(years)
+  useEffect(() => {
+    if (!lead) return
+    let live = true
+    window.api
+      .endorsementFolder(lead, chosen, { years: JSON.parse(when) })
+      .then((f) => live && setFolder(ok(f)))
+      .catch((e) => live && showError(messageOf(e, 'The folder could not be found')))
+    return () => {
+      live = false
+    }
+  }, [lead, chosen, when, showError])
+
+  const change = (patch: Partial<EndorsementDraft>): void => {
+    dirty.current = true
+    setRows((l) => (l.some((r) => r.done) ? l.map((r) => ({ ...r, done: null })) : l))
+    setDraft((d) => ({ ...d, ...patch }))
+  }
+  const patchRow = (id: string, patch: Partial<Row>): void => {
+    dirty.current = true
+    setRows((l) => l.map((r) => (r.policy.record.id === id ? { ...r, done: null, ...patch } : r)))
+  }
+  const toggle = (key: string): void => {
+    const next = new Set(open)
+    if (next.delete(key)) {
+      if (key === 'companies') change({ ends: [], starts: [] })
+      else if (key === 'text') change({ paragraphs: [], extra: '' })
+      else change({ fields: { ...draft.fields, [key]: '' } })
+    } else {
+      next.add(key)
+      if (key === 'companies' && !draft.ends.length && !draft.starts.length) change({ starts: [] })
+    }
+    setOpen(next)
+  }
+
+  const problemOf = (): string => {
+    if (!active.length) return 'Tick the policy to endorse'
+    for (const k of CHIPS)
+      if (open.has(k.key) && !draft.fields[k.key]?.trim())
+        return `Enter the new ${k.label.toLowerCase()}, or click ${k.label} again to take it out`
+    for (const [i, page] of pages.entries()) {
+      const r = active[i]
+      if (!(r.number > 0)) return `Enter the endorsement number of ${r.policy.label}`
+      if (r.policy.known.includes(r.number) && r.number !== start.edit?.endorsementNumber)
+        return `${r.policy.label} already has an endorsement No. ${r.number}`
+      const half = Object.entries(r.earlier).find(([, e]) => !!e.subject.trim() !== !!e.date)
+      if (half) return `Endorsement No. ${half[0]} needs its subject and its date, or neither`
+      const problem = endorsementProblem(page)
+      if (problem) return active.length > 1 ? `${r.policy.label}: ${problem}` : problem
+      // The company is on another policy only
+      if (draft.ends.length && !page.ends.length && !leadCase(page) && !page.extra)
+        return `None of the ticked companies is on ${r.policy.label}: untick the policy`
+    }
+    if (!finalSubject) return 'Enter the subject: it is in the name of the file'
+    return ''
+  }
+
+  /** Rows of the database, for what was saved */
+  const save = async (): Promise<Row[]> => {
+    const list = active.map((r, i): EndorsementToSave => ({
+      id: r.id,
+      vesselPolicyId: r.policy.record.id,
+      number: r.number,
+      subject: finalSubject,
+      page: pages[i],
+      earlier: missingNumbers(r.number, r.policy.known).flatMap((n) => {
+        const e = r.earlier[n]
+        return e?.subject.trim() && e.date
+          ? [{ number: n, subject: e.subject.trim(), date: e.date }]
+          : []
+      })
+    }))
+    const ids = await window.api.endorsementSaveAll(list)
+    dirty.current = false
+    const saved = active.map((r, i) => ({
+      ...r,
+      id: ids[i],
+      // The earlier ones are rows now: they are not sent twice
+      earlier: {},
+      policy: {
+        ...r.policy,
+        known: [...new Set([...r.policy.known, ...list[i].earlier.map((e) => e.number)])]
+      }
+    }))
+    setRows((l) => l.map((r) => saved.find((s) => s.policy.record.id === r.policy.record.id) || r))
+    onChanged()
+    return saved
+  }
+
+  const saveDraft = async (): Promise<void> => {
+    const problem = problemOf()
+    if (problem) {
+      showError(problem)
+      return
+    }
+    setBusy('Saving...')
+    try {
+      await save()
+      showSuccess('Draft saved: it is in the endorsements of the policy')
+      onClose()
+    } catch (e) {
+      showError(messageOf(e, 'The endorsement was not saved'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** The parties named are checked before their Word file is made; null = nothing stops it */
+  const hitOf = async (id: string, page: EndorsementPage): Promise<SanctionsScreening | null> => {
+    if (!page.starts.length && !page.fields.name) return null
+    const last = asArray<SanctionsScreening>(await window.api.screeningList('endorsement', [id]))[0]
+    const row = await window.api.endorsementGet(id)
+    const passes = (s: SanctionsScreening): boolean =>
+      s.outcome === 'CLEAR' || (!!s.overrideAt && s.outcome !== 'MATCH')
+    if (last && row && passes(last) && new Date(last.createdAt) >= new Date(row.updatedAt))
+      return null
+    const s = await window.api.screeningCreate({
+      trigger: 'endorsement',
+      contextType: 'endorsement',
+      contextId: id
+    })
+    return passes(s) ? null : s
+  }
+
+  const create = async (): Promise<void> => {
+    const problem =
+      problemOf() ||
+      (!folder?.folder && 'Choose the folder of the vessel first') ||
+      (folder?.askYears && !years[folder.startYear] && 'Choose the year folder')
+    if (problem) {
+      showError(problem)
+      return
+    }
+    setBlocked(null)
+    try {
+      setBusy('Saving...')
+      const saved = await save()
+      const { endorsementWordFile } = await import('../services/PolicyExportService')
+      for (const [i, r] of saved.entries()) {
+        // Written before a check stopped the others
+        if (r.done) continue
+        const id = String(r.id)
+        setBusy('Sanctions check...')
+        const hit = await hitOf(id, pages[i])
+        if (hit) {
+          setBlocked(hit)
+          return
+        }
+        setBusy(`Writing endorsement No. ${r.number}...`)
+        const word = await endorsementWordFile(pages[i], r.number)
+        const path = await window.api.endorsementWriteFile(
+          id,
+          new Uint8Array(await word.arrayBuffer()),
+          chosen,
+          { years }
+        )
+        const done = r.policy.record.id
+        setRows((l) => l.map((x) => (x.policy.record.id === done ? { ...x, done: path } : x)))
+      }
+      onChanged()
+      // The vessel's record gets what they change, when it does not have it yet
+      setPlan(
+        await planEndorsements(
+          vesselId,
+          saved.map((r, i) => filedOf(r.policy, pages[i], r.number, finalSubject)),
+          {
+            particulars: hasPermission('vessels:edit'),
+            companies: hasPermission('assureds:manage'),
+            addresses: hasPermission('entities:edit')
+          }
+        ).catch(() => null)
+      )
+    } catch (e) {
+      showError(messageOf(e, 'The endorsement was not made'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const showPreview = async (r: Row): Promise<void> => {
+    const problem = problemOf()
+    if (problem) {
+      showError(problem)
+      return
+    }
+    setBusy('Preparing the page...')
+    try {
+      const { previewEndorsement } = await import('../services/PolicyExportService')
+      const data = await previewEndorsement(pageOf(r), r.number)
+      setPreview({ pdf: await pdfjs.getDocument({ data }).promise, page: 0 })
+    } catch (e) {
+      showError(messageOf(e, 'The page could not be shown'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const close = async (): Promise<void> => {
+    if (busy) return
+    if (
+      !dirty.current ||
+      (await confirmDialog('Close without saving the endorsement?', {
+        title: 'Endorsement',
+        confirmLabel: 'Close',
+        isDangerous: false
+      }))
+    )
+      onClose()
+  }
+
+  const saveWording = async (kind: WordingCase, text: string): Promise<void> => {
+    const name = (await promptDialog('Name of this wording'))?.trim()
+    if (!name) return
+    try {
+      await window.api.endorsementAddTemplate({ name, sectionKey: kind, content: text })
+      const list = asArray(await window.api.endorsementGetTemplates()).filter((t) =>
+        t.sectionKey.startsWith('end_')
+      )
+      setCtx((c) => c && { ...c, wordings: list })
+      showSuccess(`Wording "${name}" saved`)
+    } catch (e) {
+      showError(messageOf(e, 'The wording was not saved'))
+    }
+  }
+
+  const openFile = async (id: string): Promise<void> => {
+    try {
+      if (!ok(await window.api.endorsementOpenFile(id))) showError('The file is no longer there')
+    } catch (e) {
+      showError(messageOf(e, 'The file could not be opened'))
+    }
+  }
+
+  if (updating && plan)
+    return (
+      <EndorsementChanges
+        plan={plan}
+        onSaved={onChanged}
+        onClose={(done) => (done ? onClose() : setUpdating(false))}
+      />
+    )
+
+  const written = rows.filter((r) => r.done)
+  if (written.length && written.length === active.length && !busy)
+    return (
+      <Modal
+        title={written.length > 1 ? 'Endorsements ready' : 'Endorsement ready'}
+        icon={<FileText size={18} />}
+        onClose={onClose}
+        width={620}
+        footer={
+          <>
+            <button className={plan ? 'btn-secondary' : 'btn-primary'} onClick={onClose}>
+              Close
+            </button>
+            {plan && (
+              <button className="btn-primary" onClick={() => setUpdating(true)}>
+                Update the vessel...
+              </button>
+            )}
+          </>
+        }
+      >
+        <p style={{ marginTop: 0 }}>Print, sign and scan as usual. The Word files are saved:</p>
+        <ul className="end-done">
+          {written.map((r) => (
+            <li key={r.policy.record.id}>
+              <span title={r.done || ''}>{(r.done || '').split(/[\\/]/).pop()}</span>
+              <button className="btn-secondary btn-sm" onClick={() => void openFile(String(r.id))}>
+                <FileText size={14} /> Open
+              </button>
+            </li>
+          ))}
+        </ul>
+        {plan && (
+          <p className="muted" style={{ marginBottom: 0 }}>
+            The vessel&apos;s record does not have these changes yet.
+          </p>
+        )}
+      </Modal>
+    )
+
+  const now = ctx?.vessel.now
+  const usedCases: WordingCase[] = [
+    ...new Set<WordingCase>([
+      ...pages.flatMap((p) => leadCase(p) || []),
+      ...(draft.fields.classification?.trim() ? (['end_class'] as const) : []),
+      'end_closing'
+    ])
+  ]
+  const wordingField = (kind: WordingCase): React.JSX.Element | null => {
+    // The closing of the policy with endorsements before it, so their numbers follow an edit
+    const page =
+      kind === 'end_closing'
+        ? pages.find((p) => p.earlier.length) || pages[0]
+        : pages.find((p) => leadCase(p) === kind) || pages[0]
+    if (!page) return null
+    const values = wordingValues(page)
+    const list = wordingsOf(wordings, kind)
+    const text = draft.texts[kind] ?? list[0]?.text ?? ''
+    const known = list.findIndex((w) => w.text === text)
+    const shown = text.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m)
+    const setText = (t: string): void => change({ texts: { ...draft.texts, [kind]: t } })
+    const label = WORDING_CASES.find((c) => c.key === kind)?.label || ''
+    return (
+      <div className="end-wording" key={kind}>
+        <div className="end-wording-top">
+          <label htmlFor={`w-${kind}`}>{label}</label>
+          <select
+            aria-label={`Wording: ${label}`}
+            value={known}
+            onChange={(e) => {
+              const w = list[Number(e.target.value)]
+              if (w) setText(w.text)
+            }}
+          >
+            {known < 0 && <option value={-1}>Edited here</option>}
+            {list.map((w, i) => (
+              <option key={`${w.name}-${i}`} value={i}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+          {known < 0 && (
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => void saveWording(kind, text)}
+            >
+              <Save size={14} /> Save this wording
+            </button>
+          )}
+        </div>
+        <textarea
+          id={`w-${kind}`}
+          rows={2}
+          value={shown}
+          onChange={(e) => setText(asWording(e.target.value, values))}
+        />
+      </div>
+    )
+  }
+
+  // Every company of the ticked policies, once
+  const companies = active
+    .flatMap((r) => headingOf(r).insured)
+    .filter((c, i, all) => all.findIndex((x) => sameAssured(x, c)) === i)
+  const setStart = (i: number, patch: Partial<EndorsedCompany>): void =>
+    change({ starts: draft.starts.map((s, j) => (j === i ? { ...s, ...patch } : s)) })
+  const addressFor = (entityId: string | null | undefined, role: string): string =>
+    addressForRole(entityId, role, [], ctx?.lists.addresses || [])?.addressLine1 || ''
+  const paragraphs = wordingsOf(wordings, 'end_paragraph')
+  const onlyFields = CHIPS.filter((c) => open.has(c.key)).map((c) => c.key)
+  const particulars: VesselParticulars = { ...EMPTY_VESSEL_PARTICULARS, ...draft.fields }
+  const body = pages[0] && endorsementBody(pages[0])
+
+  return (
+    <>
+      <Modal
+        title={`${editing ? 'Change' : 'New'} endorsement${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
+        icon={<FileText size={18} />}
+        onClose={() => void close()}
+        closeOnOverlay={false}
+        width={880}
+        footer={
+          <>
+            <button
+              className="btn-ghost"
+              style={{ marginRight: 'auto' }}
+              disabled={!!busy || !active.length}
+              onClick={() => void showPreview(active[0])}
+            >
+              <Eye size={16} /> See the page
+            </button>
+            <button className="btn-secondary" disabled={!!busy || !ctx} onClick={saveDraft}>
+              Save draft
+            </button>
+            <button className="btn-primary" disabled={!!busy || !ctx} onClick={() => void create()}>
+              {busy ? <Loader2 size={16} className="spin" /> : <FileText size={16} />}{' '}
+              {busy || 'Create Word'}
+            </button>
+          </>
+        }
+      >
+        {!ctx ? (
+          <Spinner />
+        ) : (
+          <fieldset disabled={!!busy} className="plain-fieldset">
+            <div className="form-section">
+              <h4 className="form-section-title">Policies</h4>
+              {rows.map((r) => {
+                const id = r.policy.record.id
+                const missing = r.on ? missingNumbers(r.number, r.policy.known) : []
+                return (
+                  <div key={id} className="end-policy">
+                    <label className="end-policy-name">
+                      <input
+                        type="checkbox"
+                        checked={r.on}
+                        disabled={editing}
+                        onChange={(e) => patchRow(id, { on: e.target.checked })}
+                      />
+                      <span>
+                        {r.policy.label}
+                        {r.policy.record.status !== 'active' && (
+                          <span className="muted"> ({r.policy.record.status})</span>
+                        )}
+                      </span>
+                    </label>
+                    {r.on && (
+                      <label className="end-number">
+                        Endorsement No.
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          aria-label={`Endorsement number of ${r.policy.label}`}
+                          value={r.number || ''}
+                          onChange={(e) =>
+                            patchRow(id, { number: Math.trunc(Number(e.target.value)) || 0 })
+                          }
+                        />
+                      </label>
+                    )}
+                    {missing.length > 0 && (
+                      <div className="end-missing">
+                        <span className="muted">
+                          Not in the app yet. Fill what you know, or leave it empty:
+                        </span>
+                        {missing.map((n) => {
+                          const e = r.earlier[n] || { subject: '', date: '' }
+                          const set = (p: Partial<typeof e>): void =>
+                            patchRow(id, { earlier: { ...r.earlier, [n]: { ...e, ...p } } })
+                          return (
+                            <div key={n} className="end-missing-row">
+                              <span>No. {n}</span>
+                              <input
+                                aria-label={`Subject of endorsement ${n}`}
+                                placeholder="Subject, e.g. Flag & Class"
+                                value={e.subject}
+                                onChange={(x) => set({ subject: x.target.value })}
+                              />
+                              <DateInput
+                                aria-label={`Date of endorsement ${n}`}
+                                value={e.date}
+                                onChange={(x) => set({ date: x.target.value })}
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="form-section">
+              <h4 className="form-section-title">What changes</h4>
+              <div className="end-chips">
+                {[
+                  ...CHIPS,
+                  { key: 'companies', label: 'Owners, managers...' },
+                  { key: 'text', label: 'Other text' }
+                ].map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    className={`chip${open.has(c.key) ? ' active' : ''}`}
+                    aria-pressed={open.has(c.key)}
+                    onClick={() => toggle(c.key)}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              {onlyFields.length > 0 && (
+                <div className="form-grid">
+                  <VesselParticularsFields
+                    value={particulars}
+                    onChange={(p) => change({ fields: { ...draft.fields, ...p } })}
+                    lists={ctx.vessel.lists}
+                    hints={Object.fromEntries(
+                      onlyFields.map((k) => [
+                        k,
+                        now?.[k] &&
+                        now[k].toLowerCase() === (draft.fields[k] || '').trim().toLowerCase()
+                          ? 'On the vessel already'
+                          : `On the vessel now: ${now?.[k] || 'empty'}`
+                      ])
+                    )}
+                    only={onlyFields}
+                  />
+                </div>
+              )}
+              {open.has('companies') && (
+                <>
+                  {companies.length > 0 && (
+                    <div className="end-companies">
+                      <b>Tick the companies that leave</b>
+                      {companies.map((c) => (
+                        <label key={`${c.name}|${c.role}`}>
+                          <input
+                            type="checkbox"
+                            checked={draft.ends.some((x) => sameAssured(x, c))}
+                            onChange={(e) =>
+                              change({
+                                ends: e.target.checked
+                                  ? [...draft.ends, c]
+                                  : draft.ends.filter((x) => !sameAssured(x, c))
+                              })
+                            }
+                          />
+                          <span>
+                            {c.name} <span className="muted">({c.role})</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {draft.starts.map((s, i) => (
+                    <div key={i} className="end-new">
+                      <Field label="New company" required>
+                        <Combobox
+                          value={s.name}
+                          options={ctx.lists.entities}
+                          getKey={(e) => e.id}
+                          getLabel={(e) => e.name}
+                          aria-label="New company"
+                          placeholder="From the Directory, or a new name"
+                          emptyText="Not in the Directory yet"
+                          autoHighlight={false}
+                          onSelect={(e) =>
+                            setStart(i, {
+                              name: e.name,
+                              entityId: e.id,
+                              address: addressFor(e.id, s.role) || s.address
+                            })
+                          }
+                          onInputChange={(name) => {
+                            const e = ctx.lists.entities.find(
+                              (x) => x.name.trim().toLowerCase() === name.trim().toLowerCase()
+                            )
+                            setStart(i, {
+                              name,
+                              entityId: e?.id || null,
+                              ...(e && !s.address && { address: addressFor(e.id, s.role) })
+                            })
+                          }}
+                        />
+                      </Field>
+                      <Field label="Role" required>
+                        <select
+                          aria-label="Role of the new company"
+                          value={s.role}
+                          onChange={(e) => setStart(i, { role: e.target.value })}
+                        >
+                          <option value="">Choose...</option>
+                          {[
+                            ...new Set([
+                              ...ctx.lists.roles.map((r) => r.name),
+                              ...(s.role ? [s.role] : [])
+                            ])
+                          ].map((r) => (
+                            <option key={r}>{r}</option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Address">
+                        <textarea
+                          rows={2}
+                          value={s.address}
+                          onChange={(e) => setStart(i, { address: e.target.value })}
+                        />
+                      </Field>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        title="Take it out"
+                        aria-label={`Take out ${s.name || 'the new company'}`}
+                        onClick={() => change({ starts: draft.starts.filter((_, j) => j !== i) })}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() =>
+                      change({
+                        starts: [
+                          ...draft.starts,
+                          {
+                            name: '',
+                            // The place left free is most often the one it takes
+                            role:
+                              draft.ends.find((e) => !draft.starts.some((s) => s.role === e.role))
+                                ?.role || '',
+                            address: '',
+                            entityId: null
+                          }
+                        ]
+                      })
+                    }
+                  >
+                    <Plus size={14} /> Add a new company
+                  </button>
+                </>
+              )}
+              {open.has('text') && (
+                <div style={{ marginTop: 14 }}>
+                  {paragraphs.map((w) => {
+                    const on = draft.paragraphs.includes(w.text)
+                    return (
+                      <label key={w.name} className="end-check" title={w.text}>
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          onChange={() =>
+                            change({
+                              paragraphs: on
+                                ? draft.paragraphs.filter((t) => t !== w.text)
+                                : [...draft.paragraphs, w.text]
+                            })
+                          }
+                        />
+                        <span>{w.name}</span>
+                      </label>
+                    )
+                  })}
+                  {draft.paragraphs
+                    .filter((t) => !paragraphs.some((w) => w.text === t))
+                    .map((t) => (
+                      <label key={t} className="end-check">
+                        <input
+                          type="checkbox"
+                          checked
+                          onChange={() =>
+                            change({ paragraphs: draft.paragraphs.filter((x) => x !== t) })
+                          }
+                        />
+                        <span>{inQuotes(t)}</span>
+                      </label>
+                    ))}
+                  <RichTextEditor
+                    value={draft.extra}
+                    onChange={(extra) => change({ extra })}
+                    minHeight={90}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="form-section">
+              <h4 className="form-section-title">Effective date</h4>
+              {draft.dates.map((d, i) => {
+                const set = (p: Partial<typeof d>): void =>
+                  change({ dates: draft.dates.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+                return (
+                  <div key={i} className="end-date">
+                    <DateInput
+                      aria-label="Effective date"
+                      value={d.date}
+                      onChange={(e) => set({ date: e.target.value })}
+                    />
+                    <input
+                      aria-label="Time"
+                      placeholder={pages[0]?.fromTime || 'Time'}
+                      title="Empty: the time the policy starts"
+                      value={d.time}
+                      onChange={(e) => set({ time: e.target.value })}
+                    />
+                    {draft.dates.length > 1 && (
+                      <>
+                        <input
+                          aria-label="What this date is for"
+                          placeholder="e.g. Flag change"
+                          value={d.about}
+                          onChange={(e) => set({ about: e.target.value })}
+                        />
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          title="Take this date out"
+                          aria-label="Take this date out"
+                          onClick={() => {
+                            const dates = draft.dates.filter((_, j) => j !== i)
+                            change({
+                              dates: dates.length > 1 ? dates : [{ ...dates[0], about: '' }]
+                            })
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  // Each change with a date of its own, named as the office does
+                  const names = endorsementSubjects(draft, pages[0])
+                  change({
+                    dates: [
+                      ...draft.dates.map((d, i) => ({
+                        ...d,
+                        about: d.about || (names[i] ? `${names[i]} change` : '')
+                      })),
+                      {
+                        ...draft.dates[0],
+                        about: names[draft.dates.length]
+                          ? `${names[draft.dates.length]} change`
+                          : ''
+                      }
+                    ]
+                  })
+                }}
+              >
+                Another date for one of the changes
+              </button>
+              {datesOutside(draft, active, headingOf).map((t) => (
+                <p key={t} className="scan-warning" role="alert">
+                  {t}
+                </p>
+              ))}
+            </div>
+
+            {body && (
+              <div className="form-section">
+                <h4 className="form-section-title">Wording</h4>
+                {usedCases.map(wordingField)}
+              </div>
+            )}
+
+            <div className="form-section">
+              <h4 className="form-section-title">File</h4>
+              <Field label="Subject" hint="In the name of the file and in the list of the policy">
+                <input
+                  value={subject ?? autoSubject}
+                  maxLength={200}
+                  onChange={(e) => {
+                    dirty.current = true
+                    setSubject(e.target.value)
+                  }}
+                />
+              </Field>
+              {folder && !folder.folder && (
+                <VesselFolderAsk
+                  vessel={ctx.vessel.vessel}
+                  suggested={folder.suggestedFolder}
+                  error={folder.error}
+                  onChoose={() => void chooseFolder(folder, setChosen)}
+                  onUse={async (dir) => setChosen(dir)}
+                />
+              )}
+              {folder?.folder && (
+                <div className="scan-folder" style={{ marginTop: 10 }}>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    Saved in{' '}
+                    {folder.askYears && !years[folder.startYear]
+                      ? 'the year folder you choose'
+                      : folder.folder}
+                    {!folder.exists && <span className="muted"> (new folder)</span>}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    title="Choose the vessel's folder (the year folder is found or created in it) or a year folder"
+                    onClick={() => void chooseFolder(folder, setChosen)}
+                  >
+                    <FolderOpen size={14} /> Change
+                  </button>
+                </div>
+              )}
+              {folder?.askYears && (
+                <YearFolderChoice
+                  name={ctx.vessel.vessel.name}
+                  startYear={folder.startYear}
+                  years={folder.askYears}
+                  value={years[folder.startYear]}
+                  onChange={(y) => setYears((m) => ({ ...m, [folder.startYear]: y }))}
+                />
+              )}
+            </div>
+
+            {active.map((r) => {
+              const h = headingOf(r)
+              const id = r.policy.record.id
+              const set = (p: Partial<EndorsementHeading>): void =>
+                patchRow(id, { heading: { ...r.heading, ...p } })
+              return (
+                <details key={id} className="end-heading">
+                  <summary>
+                    Top of the page: {r.policy.label}{' '}
+                    <span className="muted">
+                      M/V {h.vesselName}, {h.insured.map((c) => c.name).join(', ') || 'no insured'}
+                    </span>
+                  </summary>
+                  <div className="form-grid">
+                    <Field label="Cover">
+                      <input value={h.cover} onChange={(e) => set({ cover: e.target.value })} />
+                    </Field>
+                    <Field label="Vessel (before the change)">
+                      <input
+                        value={h.vesselName}
+                        style={{ textTransform: 'uppercase' }}
+                        onChange={(e) => set({ vesselName: e.target.value.toUpperCase() })}
+                      />
+                    </Field>
+                    <Field label="From">
+                      <DateInput value={h.from} onChange={(e) => set({ from: e.target.value })} />
+                    </Field>
+                    <Field label="Time">
+                      <input
+                        value={h.fromTime}
+                        onChange={(e) => set({ fromTime: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="To">
+                      <DateInput value={h.to} onChange={(e) => set({ to: e.target.value })} />
+                    </Field>
+                    <Field label="Time">
+                      <input value={h.toTime} onChange={(e) => set({ toTime: e.target.value })} />
+                    </Field>
+                    <Field label="c/o">
+                      <input value={h.careOf} onChange={(e) => set({ careOf: e.target.value })} />
+                    </Field>
+                    <Field label="Drawn up on">
+                      <DateInput
+                        value={draft.issuedOn}
+                        onChange={(e) => change({ issuedOn: e.target.value })}
+                      />
+                    </Field>
+                  </div>
+                  {h.insured.map((c, i) => (
+                    <Field key={i} label={`${c.name} (${c.role})`}>
+                      <textarea
+                        rows={2}
+                        value={c.address}
+                        placeholder="No address in the Directory"
+                        onChange={(e) =>
+                          set({
+                            insured: h.insured.map((x, j) =>
+                              j === i ? { ...x, address: e.target.value } : x
+                            )
+                          })
+                        }
+                      />
+                    </Field>
+                  ))}
+                  <label className="end-check">
+                    <input
+                      type="checkbox"
+                      checked={h.withAdvice}
+                      onChange={(e) => set({ withAdvice: e.target.checked })}
+                    />
+                    <span>&quot;And the relative Debit Advice&quot;</span>
+                  </label>
+                  {active.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      onClick={() => void showPreview(r)}
+                    >
+                      <Eye size={14} /> See this page
+                    </button>
+                  )}
+                </details>
+              )
+            })}
+          </fieldset>
+        )}
+      </Modal>
+      {preview && (
+        <PageViewer
+          title="Endorsement"
+          doc={preview.pdf}
+          page={preview.page}
+          onPage={(page) => setPreview((p) => p && { ...p, page })}
+          onClose={() => {
+            void preview.pdf.loadingTask.destroy()
+            setPreview(null)
+          }}
+        />
+      )}
+      {blocked && (
+        <Modal
+          title="Sanctions check"
+          width={760}
+          closeOnOverlay={false}
+          onClose={() => setBlocked(null)}
+          footer={
+            <>
+              <button className="btn-secondary" onClick={() => setBlocked(null)}>
+                Close
+              </button>
+              <button
+                className="btn-primary"
+                disabled={blocked.outcome !== 'CLEAR' && !blocked.overrideAt}
+                onClick={() => void create()}
+              >
+                Continue
+              </button>
+            </>
+          }
+        >
+          <p style={{ marginTop: 0 }}>
+            The endorsement is saved as a draft. Its Word file is made once this check passes.
+          </p>
+          <ScreeningPanel
+            screening={blocked}
+            running={!!busy}
+            blockingText="Making this endorsement"
+            onChange={setBlocked}
+            onRun={() => {
+              setBusy('Sanctions check...')
+              window.api
+                .screeningCreate({
+                  trigger: 'endorsement',
+                  contextType: 'endorsement',
+                  contextId: blocked.contextId
+                })
+                .then(setBlocked)
+                .catch((e) => showError(messageOf(e, 'The sanctions check failed')))
+                .finally(() => setBusy(''))
+            }}
+          />
+        </Modal>
+      )}
+    </>
+  )
+}
+
+async function chooseFolder(
+  now: EndorsementFolder | null,
+  choose: (dir: string) => void
+): Promise<void> {
+  const dir = await window.api.dialogOpenFolder(now?.folder || now?.suggestedFolder || undefined)
+  if (dir && typeof dir === 'string') choose(dir)
+}
+
+/** "Managers", "Flag", "Class": the changes one by one, for their own dates */
+function endorsementSubjects(draft: EndorsementDraft, page: EndorsementPage | undefined): string[] {
+  const roles = page ? endorsementSubject({ ...page, fields: {} }) : ''
+  return [
+    ...(roles ? [roles] : []),
+    ...ENDORSED_FIELDS.filter((f) => draft.fields[f.key]?.trim()).map((f) => f.subject)
+  ]
+}
+
+function datesOutside(
+  draft: EndorsementDraft,
+  rows: Row[],
+  headingOf: (r: Row) => EndorsementHeading
+): string[] {
+  return rows.flatMap((r) => {
+    const { from, to } = headingOf(r)
+    return draft.dates.some((d) => d.date && ((from && d.date < from) || (to && d.date > to)))
+      ? [
+          `The effective date is outside the period of ${r.policy.label} (${formatDate(from)} to ${formatDate(to)}).`
+        ]
+      : []
+  })
+}

@@ -94,6 +94,18 @@ import {
   type PolicyDesign
 } from '../../../shared/policyDesign'
 import { policyCoverId } from '../../../shared/policyCover'
+import { localTodayISO } from '../../../shared/renewal'
+import {
+  addressLines,
+  closingText,
+  DEFAULT_COVER_TITLES,
+  endorsementBody,
+  escapeHtml,
+  headingAfter,
+  type EndorsedCompany,
+  type EndorsementBlock,
+  type EndorsementPage
+} from '../../../shared/endorsementPage'
 // formatDate not needed — blue cards use bcFormatDate, policies use polFormatDateUS
 
 // ==================== Blue Card Types ====================
@@ -1909,7 +1921,7 @@ function polFormatDateUS(dateStr: string | null | undefined): string {
   return `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
 }
 
-function polFormatTime(time: string | null | undefined): string {
+export function polFormatTime(time: string | null | undefined): string {
   if (!time) return ''
   if (time === '12:00') return 'Noon'
   return time
@@ -7990,286 +8002,380 @@ async function buildEndorsementDocx(policyId: string, endorsementId: string): Pr
   await loadBlueCardFontSize()
   const { data, endorsement, sections } = await loadEndorsementExportData(policyId, endorsementId)
   polApplyDesign(data)
-  const typeCode = data.quotation.quotationTypeCode || 'P'
-
-  let headerTitles: Record<string, string> = {
-    P: 'Protection and Indemnity Certificate',
-    H: 'Hull Cover',
-    W: 'War Risk Certificate',
-    F: 'Freight, Demurrage and Defence Certificate'
-  }
-  try {
-    const settings = data.frozen?.exportSettings ? JSON.stringify(data.frozen.exportSettings) : null
-    if (settings) {
-      const parsed = JSON.parse(settings)
-      if (parsed.headerTitles) headerTitles = { ...headerTitles, ...parsed.headerTitles }
-    }
-  } catch {
-    /* ignore */
-  }
-  const headerTitle = (headerTitles[typeCode] || 'Certificate').toUpperCase()
-
-  // Load signature
-  const { sigBuf, signatureImageRun } = await polLoadSignature(policyId, data.signatureSnapshot)
-
-  // Build header + footer
-  const hdrParas: Paragraph[] = []
-  const hdrHtml = polSt(data, 'docHeader')
-  const hdrSpacing = data.sectionTexts.docHeaderSpacing || 220
-  if (hdrHtml) {
-    hdrParas.push(
-      ...parseHtmlToParagraphs(hdrHtml, {
-        size: 18,
-        font: 'Times New Roman',
-        color: polInk('666666'),
-        overhang: 200,
-        lineSpacing: hdrSpacing,
-        spacingAfter: 0
-      })
-    )
-  }
-  const adviceFooter = await polBuildAdviceFooter(sigBuf)
-
-  const children: (Paragraph | Table)[] = []
-
-  // ── Centered header ──
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 20, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: `Endorsement No. ${endorsement.endorsementNumber}`,
-          size: 22,
-          font: 'Arial',
-          color: '000000',
-          bold: true
-        })
-      ]
-    })
+  const all = await window.api.endorsementList(policyId)
+  const before = (Array.isArray(all) ? all : []).filter(
+    (e) => e.endorsementNumber < endorsement.endorsementNumber
   )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: 'in connection with',
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000'
-        })
-      ]
-    })
-  )
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({ text: headerTitle, size: POL_FONT_SIZE, font: 'Arial', color: '000000' })
-      ]
-    })
-  )
-  if (endorsement.affectsDebitAdvice) {
-    children.push(
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
-        children: [
-          new TextRun({
-            text: '— and the relative Debit Advice —',
-            size: POL_FONT_SIZE,
-            font: 'Arial',
-            color: '000000',
-            italics: true
+  const page = endorsement.page || endorsementPageOf(data, endorsement, before)
+  const body = endorsement.page
+    ? endorsementBody(endorsement.page)
+    : {
+        lead: '',
+        blocks: sections
+          .filter((s) => s.isEnabled)
+          .sort((a, b) => a.orderIndex - b.orderIndex)
+          .map((s): EndorsementBlock => {
+            const html = polIsHtml(s.content)
+              ? s.content
+              : `<p>${escapeHtml(s.content).replace(/\n/g, '</p><p>')}</p>`
+            return s.isFullWidth
+              ? { kind: 'html', html }
+              : { kind: 'htmlRow', title: s.sectionTitle.toUpperCase(), html }
           })
-        ]
-      })
-    )
-  }
-  children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 0, after: 120, line: 240, lineRule: 'auto' as const },
-      children: [
-        new TextRun({
-          text: data.policy.policyNumber,
-          size: POL_FONT_SIZE,
-          font: 'Arial',
-          color: '000000',
-          bold: true
-        })
-      ]
-    })
-  )
-
-  // ── Two-column table layout (same as policy) ──
-  const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }
-  const thinBorders = (): ITableCellBorders => ({
-    top: noBorder,
-    bottom: noBorder,
-    left: noBorder,
-    right: noBorder
-  })
-
-  function makeRow(title: string, content: (Paragraph | Table)[]): TableRow {
-    return new TableRow({
-      // The section content may flow across pages, but the title must never split across a
-      // page boundary — keepLines holds all its lines together on one page.
-      children: [
-        new TableCell({
-          width: { size: POL_TITLE_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(),
-          children: [
-            new Paragraph({
-              keepLines: true,
-              alignment: AlignmentType.JUSTIFIED,
-              spacing: { after: 80, line: 240, lineRule: 'auto' as const },
-              children: [
-                new TextRun({
-                  text: title,
-                  size: POL_FONT_SIZE,
-                  font: 'Arial',
-                  color: '000000',
-                  bold: true
-                })
-              ]
-            })
-          ]
-        }),
-        new TableCell({
-          width: { size: POL_BODY_W, type: WidthType.DXA },
-          verticalAlign: VerticalAlign.TOP,
-          borders: thinBorders(),
-          margins: polRowMargins(),
-          children: ((c) => (c.length > 0 ? c : [polEmptyP()]))(polCollapseEmpty(content))
-        })
-      ]
-    })
-  }
-
-  const rows: TableRow[] = []
-
-  // Insured
-  const insuredContent = polBuildInsuredSection(data)
-  rows.push(makeRow('INSURED', insuredContent))
-
-  // Period
-  const periodContent = polBuildPeriodParagraphs(data)
-  rows.push(makeRow('PERIOD', periodContent))
-
-  // Effective Date
-  const effDate = polFormatDateUS(endorsement.effectiveDate)
-  rows.push(makeRow('EFFECTIVE DATE', [polNp(effDate)]))
-
-  // Endorsement sections — two-column or full-width, interleaved
-  const enabledSections = sections.filter((s) => s.isEnabled)
-  enabledSections.sort((a, b) => a.orderIndex - b.orderIndex)
-
-  // Split into groups: consecutive two-column sections form a table, full-width sections are standalone
-  const flushRows = (): void => {
-    if (rows.length > 0) {
-      children.push(
-        new Table({
-          width: { size: POL_CONTENT_W, type: WidthType.DXA },
-          columnWidths: [POL_TITLE_W, POL_BODY_W],
-          layout: TableLayoutType.FIXED,
-          borders: {
-            top: noBorder,
-            bottom: noBorder,
-            left: noBorder,
-            right: noBorder,
-            insideHorizontal: noBorder,
-            insideVertical: noBorder
-          },
-          rows: [...rows]
-        })
-      )
-      rows.length = 0
-    }
-  }
-
-  for (const sec of enabledSections) {
-    const sectionContent: (Paragraph | Table)[] = []
-    if (sec.content && polIsHtml(sec.content)) {
-      sectionContent.push(
-        ...parseHtmlToParagraphs(sec.content, { size: POL_FONT_SIZE, font: 'Arial' })
-      )
-    } else if (sec.content) {
-      sectionContent.push(...polMp(sec.content))
-    }
-
-    if (sec.isFullWidth) {
-      // Flush any pending two-column rows first
-      flushRows()
-      // Add full-width content directly
-      children.push(polEmptyP())
-      children.push(...sectionContent)
-    } else {
-      rows.push(makeRow(sec.sectionTitle.toUpperCase(), sectionContent))
-    }
-  }
-
-  // Flush remaining two-column rows
-  flushRows()
-
-  // Closing text
-  let closingText = 'All other terms and conditions of the above-mentioned policy remain unchanged.'
-  const savedClosing = data.frozen?.endorsementClosingText
-  if (savedClosing) closingText = savedClosing
-
-  children.push(polEmptyP())
-  if (polIsHtml(closingText)) {
-    children.push(...parseHtmlToParagraphs(closingText, { size: POL_FONT_SIZE, font: 'Arial' }))
-  } else {
-    children.push(polNp(closingText))
-  }
-
-  // Date
-  children.push(polEmptyP())
-  children.push(
-    polNp(
-      new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
-    )
-  )
-
-  // Signature
-  if (signatureImageRun) {
-    children.push(polEmptyP())
-    children.push(new Paragraph({ children: [signatureImageRun] }))
-  }
-
-  const document = new Document({
-    sections: [
-      {
-        properties: polMakePageProperties(),
-        // A draft needs a header to carry its watermark
-        headers:
-          hdrParas.length > 0 || polIsDraftNumber(data.policy.policyNumber)
-            ? { default: new Header({ children: hdrParas.length > 0 ? hdrParas : [polEmptyP()] }) }
-            : undefined,
-        footers: adviceFooter ? { default: adviceFooter } : undefined,
-        children
       }
-    ]
+  const { sigBuf } = await polLoadSignature(policyId, data.signatureSnapshot)
+  const blob = await polEndorsementBlob(page, endorsement.endorsementNumber, body, {
+    header: polSt(data, 'docHeader') || '',
+    headerSpacing: data.sectionTexts.docHeaderSpacing,
+    settings: data.frozen?.exportSettings || {},
+    signature: endorsement.signedAt ? sigBuf : null
   })
-
-  const blob = await polPack(
-    document,
-    polIsDraftNumber(data.policy.policyNumber),
-    undefined,
-    'policy'
-  )
-  const vName = data.vesselInfo?.name || ''
+  const vName = page.vesselName
   const endFile = {
     blob,
     fileName: `${data.policy.policyNumber} - ${vName} (Endorsement ${endorsement.endorsementNumber}).docx`
   }
   await polStoreFile(policyId, `end:${endorsementId}`, endFile)
   await polDownloadBlob(endFile.blob, endFile.fileName, policyId)
+}
+
+/** The heading of an endorsement written in the premium form of an app policy */
+function endorsementPageOf(
+  data: PolicyExportData,
+  endorsement: PolicyEndorsement,
+  before: PolicyEndorsement[]
+): EndorsementPage {
+  const p = data.policy
+  const time = (t: string | null | undefined): string =>
+    `${polFormatTime(t)} ${p.timezone || ''}`.trim()
+  const order = data.assureds.map((a) => a.entityId)
+  const insured = [...data.addresses]
+    .sort((a, b) =>
+      a.order != null && b.order != null && a.order !== b.order
+        ? a.order - b.order
+        : order.indexOf(a.entityId || '') - order.indexOf(b.entityId || '')
+    )
+    .map((a) => ({
+      name: String(a.entityName || ''),
+      role: a.role || '',
+      address: a.addressText || a.address || a.country || ''
+    }))
+  const code = data.quotation.quotationTypeCode || 'P'
+  const titles = data.frozen?.exportSettings?.headerTitles as Record<string, string> | undefined
+  const careOf = careOfName(
+    data.quotation,
+    data.assureds.find((a) => a.role?.toLowerCase().includes('broker'))?.name
+  )
+  return {
+    cover: titles?.[code] || DEFAULT_COVER_TITLES[code] || 'Certificate',
+    policyNumber: p.policyNumber,
+    ...headingAfter(
+      {
+        vesselName: data.vesselInfo?.name || '',
+        insured: insured.length
+          ? insured
+          : data.assureds.map((a) => ({ name: a.name, role: a.role || '', address: '' }))
+      },
+      before.flatMap((e) => (e.page && e.status !== 'draft' ? [e.page] : []))
+    ),
+    insuredNote: polHtmlToLines(polSt(data, 'insuredFooter')).trim(),
+    careOf: (!p.hideBroker && careOf) || '',
+    from: p.inceptionDate || '',
+    fromTime: time(p.inceptionTime),
+    to: p.expiryDate || '',
+    toTime: time(p.expiryTime),
+    withAdvice: !!endorsement.affectsDebitAdvice,
+    dates: [{ date: endorsement.effectiveDate, time: time(p.inceptionTime), about: '' }],
+    fields: {},
+    ends: [],
+    starts: [],
+    lead: '',
+    classLine: '',
+    paragraphs: [],
+    extra: '',
+    closing: polHtmlToLines(data.frozen?.endorsementClosingText || '').trim(),
+    // Also those issued before the app was used
+    earlier: Array.from(
+      { length: Math.max(0, endorsement.endorsementNumber - 1) },
+      (_, i) => i + 1
+    ),
+    city: p.closingCity || 'Beirut',
+    issuedOn: localTodayISO()
+  }
+}
+
+interface EndorsementLook {
+  /** Letterhead (HTML) */
+  header: string
+  headerSpacing?: number
+  settings: PolicyExportSettings
+  signature?: Uint8Array | null
+}
+
+/** The page of an endorsement as the office writes it, for any policy. The design is set already */
+async function polEndorsementBlob(
+  page: EndorsementPage,
+  number: number,
+  body: { lead: string; blocks: EndorsementBlock[] },
+  look: EndorsementLook
+): Promise<Blob> {
+  const W = POL_CONTENT_W
+  const LABEL = Math.round(W * 0.3)
+  const run = (text: string, bold = false, underline = false): TextRun =>
+    new TextRun({
+      text,
+      size: POL_FONT_SIZE,
+      font: 'Arial',
+      color: '000000',
+      bold,
+      ...(underline && { underline: {} })
+    })
+  const line = (
+    text: string,
+    o: { bold?: boolean; underline?: boolean; align?: 'center' | 'right'; after?: number } = {}
+  ): Paragraph =>
+    new Paragraph({
+      alignment:
+        o.align === 'center'
+          ? AlignmentType.CENTER
+          : o.align === 'right'
+            ? AlignmentType.RIGHT
+            : AlignmentType.LEFT,
+      spacing: { before: 0, after: o.after || 0, line: 240, lineRule: 'auto' as const },
+      children: [run(text, o.bold, o.underline)]
+    })
+  type Cell = { w: number; content: (Paragraph | Table)[]; bottom?: boolean }
+  const table = (rows: Cell[][]): Table =>
+    new Table({
+      width: { size: W, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: rows[0].map((c) => c.w),
+      rows: rows.map(
+        (cells) =>
+          new TableRow({
+            cantSplit: true,
+            children: cells.map(
+              (c) =>
+                new TableCell({
+                  width: { size: c.w, type: WidthType.DXA },
+                  borders: polNoBorders(),
+                  verticalAlign: c.bottom ? VerticalAlign.BOTTOM : VerticalAlign.TOP,
+                  margins: { top: 0, bottom: 0, left: 0, right: 60 },
+                  children: c.content
+                })
+            )
+          })
+      )
+    })
+  // The office leaves one empty line between two parts of the page
+  const gap = (): Paragraph =>
+    new Paragraph({
+      spacing: { before: 0, after: 0, line: POL_FONT_SIZE * 12, lineRule: 'exact' as const },
+      children: []
+    })
+  const companies = (
+    list: EndorsedCompany[],
+    title: string,
+    share: number,
+    bold = false
+  ): Table => {
+    const lead = title ? LABEL : 0
+    const name = Math.round((W - lead) * share)
+    const role = W - lead - name
+    return table(
+      list.map((c, i) => [
+        ...(title ? [{ w: lead, content: [line(i ? '' : title, { bold: true })] }] : []),
+        {
+          w: name,
+          content: [
+            line(c.name, { bold }),
+            ...addressLines(c.address).map((l) => line(l, { bold }))
+          ]
+        },
+        { w: role, content: [line(c.role ? `\u201cas ${c.role}\u201d` : '', { bold })] }
+      ])
+    )
+  }
+  const row = (title: string, content: (Paragraph | Table)[]): Table =>
+    table([
+      [
+        { w: LABEL, content: [line(title, { bold: true })] },
+        { w: W - LABEL, content: content.length ? content : [line('')] }
+      ]
+    ])
+
+  const children: (Paragraph | Table)[] = [
+    line(`ENDORSEMENT N\u00b0 ${number}`, { bold: true, underline: true, align: 'center' }),
+    line('In connection with', { align: 'center' }),
+    line(`${page.cover} ${page.policyNumber}`, { align: 'center' }),
+    ...(page.withAdvice ? [line('And the relative Debit Advice', { align: 'center' })] : []),
+    line(`M/V ${page.vesselName.toUpperCase()}`, { bold: true, align: 'center' }),
+    gap(),
+    gap()
+  ]
+  if (page.insured.length) children.push(companies(page.insured, '', 0.64, true))
+  if (page.insured.length && page.insuredNote.trim())
+    children.push(...addressLines(page.insuredNote).map((l) => line(l, { bold: true })))
+  if (page.careOf.trim()) children.push(line(`c/o ${page.careOf.trim()}`, { bold: true }))
+  if (page.insured.length || page.careOf.trim()) children.push(gap())
+
+  // From / To, then the effective date under the same columns
+  const label = Math.round(W * 0.075)
+  const date = Math.round(W * 0.225)
+  const time = W - LABEL - label - date
+  const dated = (title: string, mark: string, day: string, at: string): Cell[] => [
+    { w: LABEL, content: [line(title, { bold: true })] },
+    { w: label, content: [line(mark)] },
+    { w: date, content: [line(polFormatDateUS(day))] },
+    { w: time, content: [line(at)] }
+  ]
+  if (page.from || page.to)
+    children.push(
+      table([
+        dated('PERIOD', 'From', page.from, page.fromTime),
+        dated('', 'To', page.to, page.toTime)
+      ]),
+      gap()
+    )
+  children.push(
+    line('ENDORSEMENT', { bold: true }),
+    table(
+      page.dates.map((d, i) => [
+        { w: LABEL, content: [line(i ? '' : 'EFFECTIVE DATE', { bold: true })] },
+        { w: label + date, content: [line(polFormatDateUS(d.date))] },
+        { w: time, content: [line(`${d.time}${d.about ? ` (${d.about})` : ''}`.trim())] }
+      ])
+    ),
+    gap()
+  )
+
+  const text = (t: string): Paragraph[] =>
+    addressLines(t).map(
+      (l) =>
+        new Paragraph({
+          alignment: AlignmentType.JUSTIFIED,
+          spacing: { before: 0, after: 0, line: 240, lineRule: 'auto' as const },
+          children: [run(l)]
+        })
+    )
+  const html = (h: string): Paragraph[] =>
+    parseHtmlToParagraphs(h, { size: POL_FONT_SIZE, font: 'Arial' })
+  if (body.lead) children.push(...text(body.lead), gap())
+  for (const b of body.blocks) {
+    if (b.kind === 'text') children.push(...text(b.text))
+    else if (b.kind === 'html') children.push(...html(b.html))
+    else if (b.kind === 'htmlRow') children.push(row(b.title, html(b.html)))
+    else if (b.kind === 'row')
+      children.push(
+        row(
+          b.title,
+          b.lines.map((l) => line(l))
+        )
+      )
+    else {
+      children.push(companies(b.list, b.title, b.title ? 0.62 : 0.48))
+      if (b.note.trim())
+        children.push(
+          ...(b.title
+            ? [
+                row(
+                  '',
+                  addressLines(b.note).map((l) => line(l))
+                )
+              ]
+            : text(b.note))
+        )
+    }
+    children.push(gap())
+  }
+
+  children.push(
+    ...text(closingText(page)),
+    gap(),
+    line(`Drawn up in Duplicate, in ${page.city || 'Beirut'} on ${polFormatDateUS(page.issuedOn)}`),
+    gap(),
+    table([
+      [
+        { w: Math.round(W / 2), content: [line('THE INSURED', { bold: true })] },
+        {
+          w: W - Math.round(W / 2),
+          content: [
+            line('THE INSURER', { bold: true, align: 'right' }),
+            ...(look.signature
+              ? [
+                  new Paragraph({
+                    alignment: AlignmentType.RIGHT,
+                    children: [
+                      new ImageRun({
+                        data: look.signature,
+                        transformation: { width: 150, height: 75 },
+                        type: 'png'
+                      })
+                    ]
+                  })
+                ]
+              : [])
+          ]
+        }
+      ]
+    ])
+  )
+
+  const header = look.header
+    ? parseHtmlToParagraphs(look.header, {
+        size: 18,
+        font: 'Times New Roman',
+        color: polInk('666666'),
+        overhang: 200,
+        lineSpacing: look.headerSpacing || 220,
+        spacingAfter: 0
+      })
+    : [polEmptyP()]
+  const document = new Document({
+    numbering: polMakeDocxNumbering(),
+    sections: [
+      {
+        properties: polMakePageProperties(),
+        headers: { default: new Header({ children: header }) },
+        footers: { default: await polBuildAdviceFooter(null, look.settings) },
+        children
+      }
+    ]
+  })
+  return polPack(document, polIsDraftNumber(page.policyNumber))
+}
+
+/** What an endorsement page takes from the settings, whatever its policy */
+async function endorsementLook(): Promise<EndorsementLook> {
+  const [raw, st] = await allLoaded([
+    exportSetting('policyExportSettings'),
+    window.api.piGetSectionTexts()
+  ])
+  let settings: PolicyExportSettings = {}
+  try {
+    if (raw) settings = JSON.parse(raw)
+  } catch {
+    /* unreadable: the defaults */
+  }
+  polSetDesign(resolvePolicyDesign(settings.design))
+  return { header: st?.docHeader || '', headerSpacing: st?.docHeaderSpacing, settings }
+}
+
+/** The Word file of an endorsement written in the endorsement window */
+export function endorsementWordFile(page: EndorsementPage, number: number): Promise<Blob> {
+  return polInTurn(async () =>
+    polEndorsementBlob(page, number, endorsementBody(page), await endorsementLook())
+  )
+}
+
+/** The same page as a PDF, to read before it is made */
+export async function previewEndorsement(
+  page: EndorsementPage,
+  number: number
+): Promise<Uint8Array> {
+  const file = await endorsementWordFile(page, number)
+  const { blob } = await docxToPdf(await file.arrayBuffer(), 'preview')
+  return new Uint8Array(await blob.arrayBuffer())
 }
 
 export function exportEndorsementDADocx(policyId: string, endorsementId: string): Promise<void> {

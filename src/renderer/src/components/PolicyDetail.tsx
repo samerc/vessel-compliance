@@ -5729,6 +5729,7 @@ export default function PolicyDetail({
               <EndorsementManager
                 key={addEndorsementNonce}
                 policyDocId={policyId}
+                vesselId={policy.vesselId}
                 policyNumber={policy.policyNumber}
                 premiumCurrency={policy.premiumCurrency || 'USD'}
                 initialAddMode={addEndorsementNonce > 0}

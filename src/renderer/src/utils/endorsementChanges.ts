@@ -219,6 +219,7 @@ export async function planEndorsements(
     )
     .find(
       (l) =>
+        l.state !== 'draft' &&
         !filed.some((e) => e.policyId === l.policyId && e.number === l.number) &&
         endorsements.some((e) => e.date && l.date > e.date) &&
         (TOPICS.some(([k, re]) => fill[k] !== undefined && re.test(l.subject)) ||

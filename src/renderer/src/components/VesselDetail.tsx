@@ -85,6 +85,7 @@ import AssuredManager from './AssuredManager'
 import { askVesselFolder } from '../utils/vesselFolder'
 import { PolicyAssuredList, PolicyAssuredsEditor } from './PolicyAssureds'
 import PolicyEndorsements from './PolicyEndorsements'
+import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import CancelVesselPolicy from './CancelVesselPolicy'
@@ -196,20 +197,8 @@ export default function VesselDetail({
   const { showSuccess, showError, showToast } = useToast()
   const isLight = theme === 'light' || theme === 'aurora'
 
-  // Endorsement prompt state
-  const [endorsementPrompt, setEndorsementPrompt] = useState<{
-    show: boolean
-    changes: Array<{ fieldLabel: string; oldValue: string; newValue: string }>
-    policies: Array<{
-      id: string
-      policyDocId: string | null
-      typeName: string
-      typeCode: string
-      policyNumber: string
-      nextEndNum: number
-      selected: boolean
-    }>
-  }>({ show: false, changes: [], policies: [] })
+  /** The endorsement window, opened with what was just changed on the vessel */
+  const [endorse, setEndorse] = useState<EndorsementStart | null>(null)
 
   // Track recent item view
   useEffect(() => {
@@ -1136,64 +1125,47 @@ export default function VesselDetail({
     const history = await window.api.getVesselNameHistory(vessel.id)
     setNameHistory(Array.isArray(history) ? history : [])
 
-    // Check endorsement triggers
+    // A policy in force follows the change with an endorsement: offered, not opened by itself
     try {
-      const newValues: Record<string, string> = {
-        name: editName || '',
-        flagStateId: selectedFlagStateId || '',
-        classificationSociety: classText || ''
+      if (nameChange?.kind === 'typo' || !hasPermission('policies:manage')) return
+      const triggers = asArray(await window.api.endorsementGetTriggerFields())
+        .filter((f) => f.isActive)
+        .map((f) => f.fieldKey)
+      const societies = classSocieties.filter((cs) => vesselClassificationIds.has(cs.id))
+      const fields: EndorsementStart['fields'] = {
+        ...(triggers.includes('name') && nameChange && { name: editName.trim().toUpperCase() }),
+        ...(triggers.includes('flagStateId') &&
+          (selectedFlagStateId || '') !== oldValues.flagStateId && {
+            flag: (flagStates || []).find((f) => f.id === selectedFlagStateId)?.name || ''
+          }),
+        ...(triggers.includes('classificationSociety') &&
+          (classText || '') !== oldValues.classificationSociety && {
+            classification: societies
+              .sort((a, b) => (b.isIacs ? 1 : 0) - (a.isIacs ? 1 : 0))
+              .map((cs) => cs.name)
+              .join(' / ')
+          })
       }
-      const triggerFields = await window.api.endorsementGetTriggerFields()
-      if (!Array.isArray(triggerFields)) return
-      const activeFields = triggerFields.filter((f) => f.isActive)
-      const changes: Array<{ fieldLabel: string; oldValue: string; newValue: string }> = []
-      for (const f of activeFields) {
-        const oldV = oldValues[f.fieldKey] || ''
-        const newV = newValues[f.fieldKey] || ''
-        if (oldV !== newV) {
-          // Resolve flag state names for display
-          let displayOld = oldV
-          let displayNew = newV
-          if (f.fieldKey === 'flagStateId') {
-            const fs = flagStates || []
-            displayOld = fs.find((s) => s.id === oldV)?.name || oldV
-            displayNew = fs.find((s) => s.id === newV)?.name || newV
-          }
-          changes.push({ fieldLabel: f.fieldLabel, oldValue: displayOld, newValue: displayNew })
-        }
+      const changed = Object.entries(fields).filter(([, v]) => v)
+      const inForce = dynamicPolicies.filter(
+        (p) =>
+          p.status === 'active' && hasRealPolicyNumber(p.linkedPolicyNumber || p.policyNumber || '')
+      )
+      if (!changed.length || !inForce.length) return
+      const start: EndorsementStart = {
+        fields: Object.fromEntries(changed),
+        date: nameChange?.date,
+        before: { name: oldValues.name }
       }
-      if (changes.length > 0) {
-        // Find active policy documents for this vessel
-        const dp = dynamicPolicies.filter((p) => p.status === 'active')
-        const policyTypes = await window.api.getPolicyTypes()
-        const policies: typeof endorsementPrompt.policies = []
-        for (const p of dp) {
-          const pt = Array.isArray(policyTypes)
-            ? policyTypes.find((t) => t.id === p.policyTypeId)
-            : null
-          const code = pt?.code || ''
-          const policyDocId =
-            p.policyDocumentId ||
-            (await window.api.policyFindActiveForVessel(vessel.id, p.policyTypeId))
-          if (policyDocId) {
-            const nextNum = await window.api.endorsementNextNumber(policyDocId)
-            policies.push({
-              id: p.id,
-              policyDocId,
-              typeName: pt?.name || p.policyTypeName || '',
-              typeCode: code,
-              policyNumber: p.policyNumber || '',
-              nextEndNum: nextNum,
-              selected: true
-            })
-          }
-        }
-        if (policies.length > 0) {
-          setEndorsementPrompt({ show: true, changes, policies })
-        }
-      }
+      if (
+        await confirmDialog(
+          `${inForce.map((p) => `${p.policyTypeName || ''} ${p.policyNumber}`.trim()).join(', ')}: in force. Issue an endorsement for this change?`,
+          { title: 'Endorsement', confirmLabel: 'Issue an endorsement', isDangerous: false }
+        )
+      )
+        setEndorse(start)
     } catch {
-      /* endorsement prompt is best-effort */
+      /* the offer is best-effort */
     }
   }
 
@@ -3830,6 +3802,7 @@ export default function VesselDetail({
                 dynamicPolicies={dynamicPolicies}
                 isLight={isLight}
                 onReload={loadDynamicPolicies}
+                onEndorse={setEndorse}
                 onVesselChanged={() => void refreshParticulars()}
                 showSuccess={showSuccess}
                 showError={showError}
@@ -3912,123 +3885,16 @@ export default function VesselDetail({
         />
       )}
 
-      {/* Endorsement Prompt Modal */}
-      {endorsementPrompt.show && (
-        <Modal
-          title="Issue Endorsement?"
-          onClose={() => setEndorsementPrompt((prev) => ({ ...prev, show: false }))}
-          width={480}
-          closeOnOverlay={false}
-          footer={
-            <>
-              <button
-                className="btn-secondary"
-                onClick={() => setEndorsementPrompt((prev) => ({ ...prev, show: false }))}
-              >
-                Skip
-              </button>
-              <button
-                className="btn-primary"
-                onClick={async () => {
-                  const selected = endorsementPrompt.policies.filter(
-                    (p) => p.selected && p.policyDocId
-                  )
-                  if (selected.length === 0) {
-                    setEndorsementPrompt((prev) => ({ ...prev, show: false }))
-                    return
-                  }
-                  try {
-                    const changeDesc = endorsementPrompt.changes
-                      .map(
-                        (c) =>
-                          `It is hereby noted and agreed that the ${c.fieldLabel} has been changed from ${c.oldValue || '(none)'} to ${c.newValue || '(none)'}.`
-                      )
-                      .join('\n')
-                    for (const p of selected) {
-                      const id = await window.api.endorsementCreate({
-                        policyDocId: p.policyDocId!,
-                        endorsementNumber: p.nextEndNum,
-                        effectiveDate: new Date().toISOString().slice(0, 10)
-                      })
-                      // Set interest section with change description
-                      await window.api.endorsementSetSections(id, [
-                        {
-                          sectionKey: 'interest',
-                          sectionTitle: 'Interest / Vessel',
-                          content: `<p>${changeDesc.replace(/\n/g, '</p><p>')}</p>`,
-                          isEnabled: true,
-                          orderIndex: 0
-                        }
-                      ])
-                    }
-                    showSuccess(
-                      `${selected.length} draft endorsement${selected.length > 1 ? 's' : ''} created`
-                    )
-                  } catch {
-                    showError('Failed to create endorsements')
-                  }
-                  setEndorsementPrompt((prev) => ({ ...prev, show: false }))
-                }}
-              >
-                Create
-              </button>
-            </>
-          }
-        >
-          <div style={{ fontSize: '0.85rem', marginBottom: '16px' }}>
-            {endorsementPrompt.changes.map((c, i) => (
-              <div key={i} style={{ marginBottom: '6px' }}>
-                <strong>{c.fieldLabel}</strong> changed from{' '}
-                <span style={{ textDecoration: 'line-through', opacity: 0.7 }}>
-                  {c.oldValue || '(empty)'}
-                </span>
-                {' → '}
-                <span style={{ fontWeight: 600 }}>{c.newValue || '(empty)'}</span>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-            Select policies to create endorsements for:
-          </div>
-          {endorsementPrompt.policies.map((p) => (
-            <label
-              key={p.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                marginBottom: '6px',
-                fontSize: '0.85rem',
-                cursor: 'pointer'
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={p.selected}
-                onChange={() =>
-                  setEndorsementPrompt((prev) => ({
-                    ...prev,
-                    policies: prev.policies.map((x) =>
-                      x.id === p.id ? { ...x, selected: !x.selected } : x
-                    )
-                  }))
-                }
-              />
-              {p.typeName} {p.policyNumber && `(${p.policyNumber})`}
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  padding: '1px 6px',
-                  borderRadius: '8px',
-                  background: 'var(--accent-tint)',
-                  color: 'var(--accent-primary)'
-                }}
-              >
-                Endorsement No. {p.nextEndNum}
-              </span>
-            </label>
-          ))}
-        </Modal>
+      {endorse && (
+        <IssueEndorsement
+          vesselId={vessel.id}
+          start={endorse}
+          onChanged={() => {
+            loadDynamicPolicies()
+            void refreshParticulars()
+          }}
+          onClose={() => setEndorse(null)}
+        />
       )}
 
       {showFolders && <VesselFoldersModal vessel={vessel} onClose={() => setShowFolders(false)} />}
@@ -4564,6 +4430,7 @@ function DynamicPoliciesView({
   nameHistory,
   dynamicPolicies,
   onReload,
+  onEndorse,
   onVesselChanged,
   showSuccess,
   showError
@@ -4577,6 +4444,7 @@ function DynamicPoliciesView({
   dynamicPolicies: VesselDynamicPolicy[]
   isLight: boolean
   onReload: () => void
+  onEndorse: (start: EndorsementStart) => void
   /** Details were added to the vessel from a scan */
   onVesselChanged: () => void
   showSuccess: (msg: string) => void
@@ -5557,7 +5425,11 @@ function DynamicPoliciesView({
                       </p>
                     )}
                     <PolicyAssuredList assureds={p.assureds} onAdd={() => openEditModal(p)} />
-                    <PolicyEndorsements policy={p} onChanged={onReload} />
+                    <PolicyEndorsements
+                      policy={p}
+                      onChanged={onReload}
+                      onEdit={(edit) => onEndorse({ policyId: p.id, edit })}
+                    />
                     <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
                       {linkedOf(p) && (
                         <button
@@ -5605,6 +5477,18 @@ function DynamicPoliciesView({
                           </button>
                         </>
                       )}
+                      {p.policyNumber &&
+                        p.status !== 'cancelled' &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() => onEndorse({ policyId: p.id })}
+                            className="btn-secondary"
+                            title="Write an endorsement of this policy as a Word file"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <FileText size={14} /> Endorsement
+                          </button>
+                        )}
                       <CopyButton
                         text={policyLine(p)}
                         what="vessel, cover, period and number in one line"
@@ -6072,7 +5956,12 @@ function DynamicPoliciesView({
         <Suspense fallback={null}>
           <SignedScanModal
             key={scanPolicyId}
-            vessel={{ id: vesselId, name: vesselName, imo: imoNumber }}
+            vessel={{
+              id: vesselId,
+              name: vesselName,
+              imo: imoNumber,
+              former: nameHistory.map((h) => h.previousName)
+            }}
             vesselPolicyId={scanPolicyId === 'new' ? undefined : scanPolicyId}
             records={dynamicPolicies}
             policyTypes={policyTypes}

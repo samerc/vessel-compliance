@@ -256,7 +256,14 @@ import type { ReportAccess, ReportData, ReportPolicy, ReportSpec } from '../../s
 import { formatDateForMySQL } from './utils'
 import { breakdownForNewPayable } from '../../shared/premium'
 import { localTodayISO } from '../../shared/renewal'
-import { endorsementsOf, parseSignedScanInfo } from '../../shared/signedScan'
+import { endorsementsOf, parseSignedScanInfo, withIssued } from '../../shared/signedScan'
+import {
+  DEFAULT_WORDINGS,
+  endorsementNumberOf,
+  nextEndorsementNumber,
+  parseEndorsementPage,
+  type EndorsementToSave
+} from '../../shared/endorsementPage'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
@@ -423,6 +430,15 @@ export const QUOTATION_CONTENT_COLS = [
   'subjectivity_days',
   'subjectivities_filled'
 ]
+
+const ENDORSEMENT_COLUMNS = `id, policy_doc_id AS policyDocId, vessel_policy_id AS vesselPolicyId,
+  endorsement_number AS endorsementNumber, effective_date AS effectiveDate, subject, page,
+  file_path AS filePath, affects_debit_advice AS affectsDebitAdvice, is_pro_rata AS isProRata,
+  is_cancellation AS isCancellation, annual_premium AS annualPremium,
+  premium_amount AS premiumAmount, premium_currency AS premiumCurrency,
+  commission_percent AS commissionPercent, status, exported_at AS exportedAt,
+  signed_by AS signedBy, signed_at AS signedAt, created_by AS createdBy, created_at AS createdAt,
+  updated_at AS updatedAt, screen_parties AS screenParties`
 
 export class MySQLAdapter {
   pool: Pool | null = null
@@ -6120,6 +6136,16 @@ export class MySQLAdapter {
         }
       }
 
+      // The ways the office words an endorsement: once, then the user's own list
+      if ((await this.getSetting('endorsement_wordings_added')) !== '1') {
+        for (const [i, w] of DEFAULT_WORDINGS.entries())
+          await this.pool.query(
+            'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
+            [uuidv4(), w.name, w.case, w.text, 1000 + i]
+          )
+        await this.setSetting('endorsement_wordings_added', '1')
+      }
+
       // Migration: add is_full_width to endorsement_sections
       try {
         const [fwCol] = (await this.pool.query(
@@ -6493,6 +6519,20 @@ export class MySQLAdapter {
         if ((peParties as RowDataPacket[]).length === 0)
           await this.pool.query(
             'ALTER TABLE policy_endorsements ADD COLUMN screen_parties TEXT NULL'
+          )
+        // Endorsements of any policy, made outside the app too (2026-12-29)
+        const [peAny] = await this.pool.query(
+          "SHOW COLUMNS FROM policy_endorsements LIKE 'vessel_policy_id'"
+        )
+        if ((peAny as RowDataPacket[]).length === 0)
+          await this.pool.query(
+            `ALTER TABLE policy_endorsements
+               MODIFY policy_doc_id VARCHAR(36) NULL,
+               ADD COLUMN vessel_policy_id VARCHAR(36) NULL,
+               ADD COLUMN subject VARCHAR(255) NULL,
+               ADD COLUMN page MEDIUMTEXT NULL,
+               ADD COLUMN file_path VARCHAR(1024) NULL,
+               ADD UNIQUE KEY uq_vessel_policy_endorsement (vessel_policy_id, endorsement_number)`
           )
       }
       // A Compliance group (may override sanctions blocks), made once; the admin adds members
@@ -7816,6 +7856,10 @@ export class MySQLAdapter {
       )
       await run(
         'DELETE n FROM policy_renewal_notes n JOIN vessel_dynamic_policies p ON p.id = n.policy_id WHERE p.vessel_id = ?',
+        [id]
+      )
+      await run(
+        'DELETE e FROM policy_endorsements e JOIN vessel_dynamic_policies p ON p.id = e.vessel_policy_id WHERE e.policy_doc_id IS NULL AND p.vessel_id = ?',
         [id]
       )
       await run(
@@ -21327,6 +21371,39 @@ export class MySQLAdapter {
         p.premiumBeforeDiscount == null ? null : Number(p.premiumBeforeDiscount)
     }
 
+    // Endorsements issued in the app, with the signed ones of the scans
+    const docIds = policies.flatMap((p) => (p.policyDocumentId ? [p.policyDocumentId] : []))
+    const [issuedRows] = await this.pool.query(
+      `SELECT id, vessel_policy_id AS vesselPolicyId, policy_doc_id AS policyDocId,
+              endorsement_number AS number, COALESCE(subject, '') AS subject, status,
+              is_cancellation AS cancels, signed_at IS NOT NULL AS signed,
+              page IS NOT NULL AS own, file_path IS NOT NULL AS filed,
+              DATE_FORMAT(effective_date, '%Y-%m-%d') AS date
+         FROM policy_endorsements WHERE vessel_policy_id IN (?) OR policy_doc_id IN (?)`,
+      [policies.map((p) => p.id), docIds.length ? docIds : ['']]
+    )
+    const issued = issuedRows as RowDataPacket[]
+    for (const p of policies)
+      p.endorsements = withIssued(
+        p.endorsements || [],
+        issued
+          .filter(
+            (e) =>
+              e.vesselPolicyId === p.id ||
+              (!e.vesselPolicyId && !!e.policyDocId && e.policyDocId === p.policyDocumentId)
+          )
+          .map((e) => ({
+            id: e.id,
+            number: Number(e.number),
+            subject: e.subject || (e.cancels ? 'Cancellation' : ''),
+            date: e.date || '',
+            status: e.status || 'draft',
+            signed: !!Number(e.signed),
+            own: !!Number(e.own),
+            file: !!Number(e.filed)
+          }))
+      )
+
     // Who is assured under each: current first, owners, then managers, then the others
     const [assuredRows] = await this.pool.query(
       `SELECT a.id, a.policy_id AS policyId, a.entity_id AS entityId,
@@ -24267,6 +24344,15 @@ export class MySQLAdapter {
     // Its field values first: there is no cascading foreign key in most databases
     await this.pool.execute('DELETE FROM vessel_policy_values WHERE policy_id = ?', [id])
     await this.pool.execute('DELETE FROM vessel_policy_assureds WHERE policy_id = ?', [id])
+    // Those of a policy of the app stay with it
+    await this.pool.execute(
+      'DELETE FROM policy_endorsements WHERE vessel_policy_id = ? AND policy_doc_id IS NULL',
+      [id]
+    )
+    await this.pool.execute(
+      'UPDATE policy_endorsements SET vessel_policy_id = NULL WHERE vessel_policy_id = ?',
+      [id]
+    )
     await this.pool.execute('DELETE FROM vessel_dynamic_policies WHERE id = ?', [id])
   }
 
@@ -30072,14 +30158,7 @@ export class MySQLAdapter {
   async getEndorsements(policyDocId: string): Promise<PolicyEndorsement[]> {
     if (!this.pool) return []
     const [rows] = await this.pool.query(
-      `SELECT id, policy_doc_id AS policyDocId, endorsement_number AS endorsementNumber,
-                    effective_date AS effectiveDate, affects_debit_advice AS affectsDebitAdvice,
-                    is_pro_rata AS isProRata, is_cancellation AS isCancellation, annual_premium AS annualPremium,
-                    premium_amount AS premiumAmount, premium_currency AS premiumCurrency,
-                    commission_percent AS commissionPercent, status,
-                    exported_at AS exportedAt, signed_by AS signedBy, signed_at AS signedAt,
-                    created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt,
-                    screen_parties AS screenParties
+      `SELECT ${ENDORSEMENT_COLUMNS}
              FROM policy_endorsements WHERE policy_doc_id = ? ORDER BY endorsement_number ASC`,
       [policyDocId]
     )
@@ -30095,20 +30174,13 @@ export class MySQLAdapter {
     } catch {
       /* unreadable: none */
     }
-    return { ...(r as PolicyEndorsement), screenParties }
+    return { ...(r as PolicyEndorsement), page: parseEndorsementPage(r.page), screenParties }
   }
 
   async getEndorsement(id: string): Promise<PolicyEndorsement | null> {
     if (!this.pool) return null
     const [rows] = await this.pool.query(
-      `SELECT id, policy_doc_id AS policyDocId, endorsement_number AS endorsementNumber,
-                    effective_date AS effectiveDate, affects_debit_advice AS affectsDebitAdvice,
-                    is_pro_rata AS isProRata, is_cancellation AS isCancellation, annual_premium AS annualPremium,
-                    premium_amount AS premiumAmount, premium_currency AS premiumCurrency,
-                    commission_percent AS commissionPercent, status,
-                    exported_at AS exportedAt, signed_by AS signedBy, signed_at AS signedAt,
-                    created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt,
-                    screen_parties AS screenParties
+      `SELECT ${ENDORSEMENT_COLUMNS}
              FROM policy_endorsements WHERE id = ?`,
       [id]
     )
@@ -30116,13 +30188,200 @@ export class MySQLAdapter {
     return arr.length > 0 ? MySQLAdapter.mapEndorsementRow(arr[0]) : null
   }
 
+  /** Every number used for a policy: those of the app and those of the signed scans */
+  private async endorsementNumbers(
+    vesselPolicyIds: string[],
+    docId: string | null
+  ): Promise<number[]> {
+    if (!this.pool) return []
+    const ids = vesselPolicyIds.length ? vesselPolicyIds : ['']
+    const [rows] = (await this.pool.query(
+      `SELECT endorsement_number AS n FROM policy_endorsements
+        WHERE vessel_policy_id IN (?) OR policy_doc_id = ?`,
+      [ids, docId || '']
+    )) as [RowDataPacket[], unknown]
+    const [info] = (await this.pool.query(
+      'SELECT signed_info AS info FROM vessel_dynamic_policies WHERE id IN (?)',
+      [ids]
+    )) as [RowDataPacket[], unknown]
+    return [
+      ...rows.map((r) => Number(r.n)),
+      ...info.flatMap((r) =>
+        endorsementsOf(parseSignedScanInfo(r.info)).map((e) => endorsementNumberOf(e.number))
+      )
+    ]
+  }
+
   async getNextEndorsementNumber(policyDocId: string): Promise<number> {
     if (!this.pool) return 1
-    const [rows] = await this.pool.query(
-      'SELECT COALESCE(MAX(endorsement_number), 0) + 1 AS nextNum FROM policy_endorsements WHERE policy_doc_id = ?',
+    const [rows] = (await this.pool.query(
+      'SELECT id FROM vessel_dynamic_policies WHERE policy_document_id = ?',
       [policyDocId]
+    )) as [RowDataPacket[], unknown]
+    return nextEndorsementNumber(
+      await this.endorsementNumbers(
+        rows.map((r) => r.id),
+        policyDocId
+      )
     )
-    return (rows as RowDataPacket[])[0].nextNum
+  }
+
+  /** All endorsements of a vessel's policy record: its own and those of its app policy */
+  async getEndorsementsOfRecord(vesselPolicyId: string): Promise<PolicyEndorsement[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query(
+      `SELECT ${ENDORSEMENT_COLUMNS} FROM policy_endorsements
+        WHERE vessel_policy_id = ? OR (vessel_policy_id IS NULL AND policy_doc_id =
+              (SELECT policy_document_id FROM vessel_dynamic_policies WHERE id = ?))
+        ORDER BY endorsement_number`,
+      [vesselPolicyId, vesselPolicyId]
+    )
+    return (rows as RowDataPacket[]).map((r) => MySQLAdapter.mapEndorsementRow(r))
+  }
+
+  /** The endorsements of one window (one per policy) together, or none of them */
+  async saveEndorsements(list: EndorsementToSave[], userId: string): Promise<string[]> {
+    if (!this.pool) throw new Error('DB not connected')
+    const ready: { item: EndorsementToSave; docId: string | null; policyNumber: string }[] = []
+    for (const item of list) {
+      const [[rec]] = (await this.pool.query(
+        `SELECT vdp.policy_number AS policyNumber, vdp.signed_info AS info, pd.id AS docId
+           FROM vessel_dynamic_policies vdp
+           LEFT JOIN policy_documents pd ON pd.id = vdp.policy_document_id WHERE vdp.id = ?`,
+        [item.vesselPolicyId]
+      )) as QueryRows
+      if (!rec) throw new Error('The policy was not found on the vessel')
+      const own = await this.getEndorsementsOfRecord(item.vesselPolicyId)
+      const now = item.id ? own.find((e) => e.id === item.id) : null
+      if (item.id && !now) throw new Error('This endorsement was deleted meanwhile')
+      const scanned = endorsementsOf(parseSignedScanInfo(rec.info)).map((e) =>
+        endorsementNumberOf(e.number)
+      )
+      if (now && (now.signedAt || scanned.includes(now.endorsementNumber)))
+        throw new Error(`Endorsement No. ${now.endorsementNumber} is signed: issue a new one`)
+      const taken = [
+        ...own.filter((e) => e.id !== item.id).map((e) => e.endorsementNumber),
+        ...scanned
+      ]
+      const numbers = [item.number, ...item.earlier.map((e) => e.number)]
+      const twice = numbers.find((n, i) => taken.includes(n) || numbers.indexOf(n) !== i)
+      if (twice !== undefined)
+        throw new Error(`Policy ${rec.policyNumber} already has an endorsement No. ${twice}`)
+      ready.push({ item, docId: rec.docId || null, policyNumber: rec.policyNumber || '' })
+    }
+    const ids: string[] = []
+    await this.inTransaction(async (conn) => {
+      for (const { item, docId } of ready) {
+        const { page } = item
+        const parties: ScreeningPartyInput[] = [
+          ...(page.fields.name?.trim()
+            ? [{ kind: 'name' as const, id: null, name: page.fields.name.trim(), role: 'Vessel' }]
+            : []),
+          ...page.starts.map((s) => ({
+            kind: s.entityId ? ('entity' as const) : ('name' as const),
+            id: s.entityId || null,
+            name: s.name,
+            role: s.role
+          }))
+        ]
+        const values = {
+          endorsement_number: item.number,
+          effective_date: page.dates[0].date,
+          subject: item.subject.slice(0, 255),
+          page: JSON.stringify(page),
+          affects_debit_advice: 0,
+          screen_parties: parties.length ? JSON.stringify(parties) : null
+        }
+        const id = item.id || uuidv4()
+        // Changed: its Word file says something else until it is made again
+        if (item.id)
+          await conn.query('UPDATE policy_endorsements SET ? WHERE id = ?', [
+            { ...values, status: 'draft' },
+            id
+          ])
+        else
+          await conn.query('INSERT INTO policy_endorsements SET ?', [
+            {
+              id,
+              vessel_policy_id: item.vesselPolicyId,
+              policy_doc_id: docId,
+              status: 'draft',
+              created_by: userId,
+              ...values
+            }
+          ])
+        for (const e of item.earlier)
+          await conn.query('INSERT INTO policy_endorsements SET ?', [
+            {
+              id: uuidv4(),
+              vessel_policy_id: item.vesselPolicyId,
+              policy_doc_id: docId,
+              endorsement_number: e.number,
+              effective_date: e.date,
+              subject: e.subject.slice(0, 255),
+              status: 'earlier',
+              created_by: userId
+            }
+          ])
+        ids.push(id)
+      }
+    })
+    return ids
+  }
+
+  async setEndorsementFile(id: string, filePath: string): Promise<void> {
+    if (!this.pool) throw new Error('DB not connected')
+    // updated_at stays: writing the file is not a change that needs a new sanctions check
+    await this.pool.execute(
+      `UPDATE policy_endorsements SET status = 'exported', exported_at = NOW(), file_path = ?,
+              updated_at = updated_at WHERE id = ?`,
+      [filePath, id]
+    )
+  }
+
+  /** A vessel policy record's parties, for an endorsement of a policy made outside the app */
+  async getRecordScreeningParties(
+    vesselPolicyId: string
+  ): Promise<{ parties: ScreeningPartyInput[]; label: string }> {
+    if (!this.pool) return { parties: [], label: '' }
+    const [[r]] = (await this.pool.query(
+      `SELECT vdp.policy_number AS number, v.id, v.name, c.id AS customerId, c.name AS customer,
+              vdp.customer_type AS customerType
+         FROM vessel_dynamic_policies vdp JOIN vessels v ON v.id = vdp.vessel_id
+         LEFT JOIN entities c ON c.id = vdp.customer_entity_id WHERE vdp.id = ?`,
+      [vesselPolicyId]
+    )) as QueryRows
+    if (!r) throw new Error('Policy not found')
+    const [rows] = (await this.pool.query(
+      `SELECT a.entity_id AS id, COALESCE(e.name, a.entity_name) AS name, a.role
+         FROM vessel_policy_assureds a LEFT JOIN entities e ON e.id = a.entity_id
+        WHERE a.policy_id = ? AND a.to_date IS NULL`,
+      [vesselPolicyId]
+    )) as [RowDataPacket[], unknown]
+    return {
+      parties: [
+        { kind: 'vessel', id: r.id, name: r.name, role: 'Vessel' },
+        ...rows
+          .filter((a) => (a.name || '').trim())
+          .map((a) => ({
+            kind: a.id ? ('entity' as const) : ('name' as const),
+            id: a.id || null,
+            name: a.name,
+            role: a.role || 'Assured'
+          })),
+        ...(r.customerId
+          ? [
+              {
+                kind: 'entity' as const,
+                id: r.customerId,
+                name: r.customer,
+                role: r.customerType === 'broker' ? 'Broker' : 'Customer'
+              }
+            ]
+          : [])
+      ],
+      label: r.number || ''
+    }
   }
 
   async createEndorsement(data: {
@@ -30139,6 +30398,16 @@ export class MySQLAdapter {
     createdBy?: string
   }): Promise<string> {
     if (!this.pool) throw new Error('No DB connection')
+    const [records] = (await this.pool.query(
+      'SELECT id FROM vessel_dynamic_policies WHERE policy_document_id = ?',
+      [data.policyDocId]
+    )) as [RowDataPacket[], unknown]
+    const used = await this.endorsementNumbers(
+      records.map((r) => r.id),
+      data.policyDocId
+    )
+    if (used.includes(data.endorsementNumber))
+      throw new Error(`The policy already has an endorsement No. ${data.endorsementNumber}`)
     const id = uuidv4()
     await this.pool.execute(
       `INSERT INTO policy_endorsements (id, policy_doc_id, endorsement_number, effective_date,
@@ -30407,7 +30676,12 @@ export class MySQLAdapter {
   }): Promise<string> {
     if (!this.pool) throw new Error('No DB connection')
     const id = uuidv4()
-    const orderIndex = data.orderIndex ?? 0
+    // Last of its list: the first wording of a case is the one used by itself
+    const [[last]] = (await this.pool.query(
+      'SELECT MAX(order_index) AS n FROM endorsement_templates WHERE section_key = ?',
+      [data.sectionKey]
+    )) as QueryRows
+    const orderIndex = data.orderIndex ?? (last?.n == null ? 0 : Number(last.n) + 1)
     await this.pool.execute(
       'INSERT INTO endorsement_templates (id, name, section_key, content, order_index) VALUES (?, ?, ?, ?, ?)',
       [id, data.name, data.sectionKey, data.content, orderIndex]
