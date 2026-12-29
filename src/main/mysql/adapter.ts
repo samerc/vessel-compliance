@@ -663,7 +663,7 @@ export class MySQLAdapter {
    * Runs a delete-then-insert save on one connection in a transaction: a failure part-way keeps
    * the previous rows instead of leaving half of them (e.g. a policy with only some instalments).
    */
-  private async inTransaction(fn: (conn: PoolConnection) => Promise<void>): Promise<void> {
+  async inTransaction(fn: (conn: PoolConnection) => Promise<void>): Promise<void> {
     if (!this.pool) return
     const conn = await this.pool.getConnection()
     try {
@@ -18766,6 +18766,15 @@ export class MySQLAdapter {
       return combinedAltMap[altId] || altId
     }
 
+    // Items with the same order_index (or none) print by id: the copy's ids follow the source's
+    const inOrder = (rows: RowDataPacket[]): string[] => {
+      const fresh = rows.map(() => uuidv4()).sort()
+      const rank = rows.map((_, i) => i).sort((x, y) => (rows[x].id < rows[y].id ? -1 : 1))
+      const out: string[] = []
+      rank.forEach((row, i) => (out[row] = fresh[i]))
+      return out
+    }
+
     // Tables with vessel_scope only (no alternative_id)
     const scopeTables = [
       {
@@ -18788,8 +18797,9 @@ export class MySQLAdapter {
       const [srcRows] = await this.pool.query(`SELECT * FROM ${table} WHERE quotation_id = ?`, [
         sourceId
       ])
-      for (const row of srcRows as RowDataPacket[]) {
-        const newRowId = uuidv4()
+      const newIds = inOrder(srcRows as RowDataPacket[])
+      for (const [i, row] of (srcRows as RowDataPacket[]).entries()) {
+        const newRowId = newIds[i]
         if (table === 'quotation_subjectivities') itemIdMap[row.id] = newRowId
         const values = colArr.map((c) => {
           if (c === 'quotation_id') return newId
@@ -18860,8 +18870,9 @@ export class MySQLAdapter {
       const [srcRows] = await this.pool.query(`SELECT * FROM ${table} WHERE quotation_id = ?`, [
         sourceId
       ])
-      for (const row of srcRows as RowDataPacket[]) {
-        const newRowId = uuidv4()
+      const newIds = inOrder(srcRows as RowDataPacket[])
+      for (const [i, row] of (srcRows as RowDataPacket[]).entries()) {
+        const newRowId = newIds[i]
         const values = colArr.map((c) => {
           if (c === 'quotation_id') return newId
           if (c === 'vessel_scope') return remapScope(row[c])
@@ -18947,8 +18958,9 @@ export class MySQLAdapter {
       const [srcRows] = await this.pool.query(`SELECT * FROM ${table} WHERE quotation_id = ?`, [
         sourceId
       ])
-      for (const row of srcRows as RowDataPacket[]) {
-        const newRowId = uuidv4()
+      const newIds = inOrder(srcRows as RowDataPacket[])
+      for (const [i, row] of (srcRows as RowDataPacket[]).entries()) {
+        const newRowId = newIds[i]
         if (
           table === 'quotation_lol_options' ||
           table === 'quotation_agreed_value_options' ||
@@ -27004,7 +27016,8 @@ export class MySQLAdapter {
       'quotation_deductibles',
       'quotation_text_deductibles',
       'quotation_exclusions',
-      'quotation_custom_exclusions'
+      'quotation_custom_exclusions',
+      'quotation_survey_warranties'
     ]
     for (const tbl of piAltTables) {
       await this.pool.execute(`DELETE FROM ${tbl} WHERE alternative_id = ?`, [id])

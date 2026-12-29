@@ -3,7 +3,13 @@ import { createHash, randomUUID } from 'crypto'
 import type { PolicyCoverInfo, PolicyReview } from '../../shared/types'
 import type { MySQLAdapter } from './adapter'
 import { QUOTATION_CONTENT_COLS } from './adapter'
-import { compareFacts, quotationFacts, type Fact } from './quotationChanges'
+import {
+  compareFacts,
+  quotationFacts,
+  takenFigures,
+  type Fact,
+  type TakenChoice
+} from './quotationChanges'
 
 // A policy's own cover: a hidden copy of its quotation (quotations.policy_cover = 1), made the
 // first time its cover is changed on the policy. policy_documents.quotation_id stays on the
@@ -44,15 +50,129 @@ function assertOpen(p: Row): void {
     )
 }
 
-/** The other active unsigned policies that read exactly the same cover as this one */
+const choiceOf = (p: Row): TakenChoice => ({
+  alternativeId: p.selected_alternative_id,
+  lolOptionId: p.selected_lol_option_id,
+  agreedValueOptionId: p.selected_agreed_value_option_id
+})
+
+const SCOPED_TABLES: [string, string | null][] = [
+  ['quotation_clauses', 'pi_clause_id'],
+  ['quotation_warranties', 'pi_warranty_id'],
+  ['quotation_exclusions', 'pi_exclusion_id'],
+  ['quotation_additional_clauses', 'pi_additional_clause_id'],
+  ['quotation_custom_warranties', null],
+  ['quotation_custom_exclusions', null],
+  ['quotation_deductibles', null],
+  ['quotation_text_deductibles', null],
+  ['quotation_survey_warranties', null],
+  ['quotation_hull_conditions', null],
+  ['quotation_hull_additional_conditions', null],
+  ['quotation_hull_custom_conditions', null]
+]
+
+/**
+ * A policy has one cover: its copy keeps the alternative and options it took, as the quotation's
+ * own figures and items, and loses the others. The row of the alternative stays (its id is the way
+ * back to the quotation). Nothing is done when it is settled already. quotationFacts with `taken`
+ * reads the quotation the same way, so the review compares like with like.
+ */
+async function settleCover(db: MySQLAdapter, coverId: string, taken: TakenChoice): Promise<void> {
+  await db.inTransaction(async (conn) => {
+    const rows = async (sql: string, args: string[] = [coverId]): Promise<Row[]> =>
+      (await conn.query<Row[]>(sql, args))[0]
+    const [q] = await rows('SELECT * FROM quotations WHERE id = ? AND policy_cover = 1 FOR UPDATE')
+    if (!q) return
+    const [vessels, hullAlts, piAlts, lols, values] = [
+      await rows('SELECT * FROM quotation_vessels WHERE quotation_id = ?'),
+      await rows('SELECT * FROM quotation_hull_alternatives WHERE quotation_id = ?'),
+      await rows('SELECT * FROM quotation_pi_alternatives WHERE quotation_id = ?'),
+      await rows('SELECT * FROM quotation_lol_options WHERE quotation_id = ?'),
+      await rows('SELECT * FROM quotation_agreed_value_options WHERE quotation_id = ?')
+    ]
+    // Clauses of one vessel only are no alternatives
+    const shared = hullAlts.filter((a) => !a.vessel_scope_id)
+    const hullAlt = shared.length > 1 && shared.find((a) => a.id === taken.alternativeId)
+    const piAlt = piAlts.length > 1 && piAlts.find((a) => a.id === taken.alternativeId)
+    const alt = hullAlt || piAlt || undefined
+    const lol = lols.find((o) => o.id === taken.lolOptionId)
+    const agreed = values.find((o) => o.id === taken.agreedValueOptionId)
+    if (!alt && !lol && !agreed) return
+
+    const premiums = hullAlt
+      ? 'quotation_hull_alt_vessel_premiums'
+      : 'quotation_pi_alt_vessel_premiums'
+    const figures = takenFigures(q, vessels, {
+      alt,
+      altPremiums: alt
+        ? await rows(`SELECT * FROM ${premiums} WHERE alternative_id = ?`, [alt.id])
+        : [],
+      hull: !!hullAlt,
+      lol,
+      agreed
+    })
+    if (Object.keys(figures.quotation).length)
+      await conn.query('UPDATE quotations SET ? WHERE id = ?', [figures.quotation, coverId])
+    for (const [id, own] of Object.entries(figures.vessels))
+      if (Object.keys(own).length)
+        await conn.query('UPDATE quotation_vessels SET ? WHERE id = ?', [own, id])
+
+    if (alt) {
+      const table = hullAlt ? 'quotation_hull_alternatives' : 'quotation_pi_alternatives'
+      const others = (hullAlt ? shared : piAlts).filter((a) => a.id !== alt.id).map((a) => a.id)
+      for (const [t, item] of SCOPED_TABLES) {
+        await conn.query(`DELETE FROM ${t} WHERE quotation_id = ? AND alternative_id IN (?)`, [
+          coverId,
+          others
+        ])
+        // The hull tab keeps the conditions under their alternative, also when there is one
+        if (hullAlt) continue
+        // Shared and its own: its own wording is the one that prints
+        if (item)
+          await conn.query(
+            `DELETE s FROM ${t} s JOIN ${t} a ON a.quotation_id = s.quotation_id
+                AND a.${item} = s.${item} AND a.vessel_scope <=> s.vessel_scope
+              WHERE s.quotation_id = ? AND s.alternative_id IS NULL AND a.alternative_id = ?`,
+            [coverId, alt.id]
+          )
+        await conn.query(
+          `UPDATE ${t} SET alternative_id = NULL WHERE quotation_id = ? AND alternative_id = ?`,
+          [coverId, alt.id]
+        )
+      }
+      await conn.query(`DELETE FROM ${premiums} WHERE alternative_id IN (?)`, [[alt.id, ...others]])
+      await conn.query(`DELETE FROM ${table} WHERE id IN (?)`, [others])
+      const moved = hullAlt
+        ? { premium_amount: null, ...(vessels.length <= 1 && { agreed_value: null }) }
+        : { premium_amount: null, lol_amount: null, lol_currency: null }
+      await conn.query(`UPDATE ${table} SET ? WHERE id = ?`, [moved, alt.id])
+    }
+    if (lol) await conn.query('DELETE FROM quotation_lol_options WHERE quotation_id = ?', [coverId])
+    if (agreed)
+      await conn.query('DELETE FROM quotation_agreed_value_options WHERE quotation_id = ?', [
+        coverId
+      ])
+  })
+}
+
+/** The other active unsigned policies that read exactly the same cover as this one, and took the
+ *  same alternative of it */
 async function peersOf(db: MySQLAdapter, p: Row): Promise<Row[]> {
   const [rows] = await db.pool!.query<Row[]>(
     `SELECT pd.id, pd.policy_number AS policyNumber, v.name AS vesselName
        FROM policy_documents pd LEFT JOIN vessels v ON v.id = pd.vessel_id
       WHERE pd.id <> ? AND pd.status = 'active' AND pd.signed_at IS NULL
         AND ${p.cover_quotation_id ? 'pd.cover_quotation_id = ?' : 'pd.cover_quotation_id IS NULL AND pd.quotation_id = ?'}
+        AND pd.selected_alternative_id <=> ? AND pd.selected_lol_option_id <=> ?
+        AND pd.selected_agreed_value_option_id <=> ?
       ORDER BY v.name`,
-    [p.id, p.cover_quotation_id || p.quotation_id]
+    [
+      p.id,
+      p.cover_quotation_id || p.quotation_id,
+      p.selected_alternative_id,
+      p.selected_lol_option_id,
+      p.selected_agreed_value_option_id
+    ]
   )
   return rows
 }
@@ -144,8 +264,10 @@ export async function openPolicyCover(
         'SELECT id FROM policy_documents WHERE cover_quotation_id = ?',
         [old]
       )
-      if (readers.every((r) => chosen.includes(r.id)))
+      if (readers.every((r) => chosen.includes(r.id))) {
+        await settleCover(db, old, choiceOf(p))
         return { coverId: old, created: false, policies: chosen }
+      }
     }
     const sourceId: string = old || p.quotation_id
     const coverId = randomUUID()
@@ -170,8 +292,17 @@ export async function openPolicyCover(
       if (old) {
         const before = await coverMap(db, old)
         fromQuotation = {}
-        for (const [q, c] of Object.entries(before)) if (map[c]) fromQuotation[q] = map[c]
+        // An option taken over by the copy before has no row any more: its id stays as it is
+        const took = Object.values(choiceOf(p))
+        for (const [q, c] of Object.entries(before))
+          if (map[c] || took.includes(c)) fromQuotation[q] = map[c] || c
       }
+      const mine = (id: string | null): string | null => (id ? map[id] || id : null)
+      await settleCover(db, coverId, {
+        alternativeId: mine(p.selected_alternative_id),
+        lolOptionId: mine(p.selected_lol_option_id),
+        agreedValueOptionId: mine(p.selected_agreed_value_option_id)
+      })
       await pool.execute('UPDATE quotations SET policy_cover_map = ? WHERE id = ?', [
         JSON.stringify(fromQuotation),
         coverId
@@ -324,8 +455,6 @@ async function policyFacts(db: MySQLAdapter, policyId: string): Promise<Fact[]> 
   )
   wording('Subjectivities kept', ids(p.selected_subjectivity_ids)?.map(named).sort().join('\n'))
   add('Policy', 'Alternative', named(p.selected_alternative_id))
-  add('Policy', 'Limit of liability taken', named(p.selected_lol_option_id))
-  add('Policy', 'Agreed value taken', named(p.selected_agreed_value_option_id))
   add('Policy premium', 'Premium', amount(p.premium_amount))
   add('Policy premium', 'Per annum', amount(p.per_annum_premium))
   add('Policy premium', 'Commission %', text(p.commission_percent))
@@ -380,7 +509,10 @@ async function policyFacts(db: MySQLAdapter, policyId: string): Promise<Fact[]> 
       },
       text: [text(c.additional_owners), text(c.cancel_replace_text)].join('')
     })
-  return [...out, ...(await quotationFacts(pool, p.cover_quotation_id || p.quotation_id))]
+  return [
+    ...out,
+    ...(await quotationFacts(pool, p.cover_quotation_id || p.quotation_id, choiceOf(p)))
+  ]
 }
 
 const tokenOf = (content: string): string => createHash('sha1').update(content).digest('hex')
@@ -390,6 +522,7 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
   const [[p]] = await pool.query<Row[]>(
     `SELECT pd.quotation_id, pd.cover_quotation_id, pd.reviewed_at, pd.review_content, pd.created_at,
             pd.signed_at, pd.selected_alternative_id, pd.selected_lol_option_id,
+            pd.selected_agreed_value_option_id,
             COALESCE(NULLIF(c.full_name, ''), c.username) AS preparedBy,
             COALESCE(NULLIF(r.full_name, ''), r.username) AS reviewedBy
        FROM policy_documents pd
@@ -399,18 +532,6 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
     [policyId]
   )
   if (!p) throw new Error('Policy not found')
-  const [now, fromQuotation] = await Promise.all([
-    policyFacts(db, policyId),
-    p.cover_quotation_id
-      ? Promise.all([
-          quotationFacts(pool, p.quotation_id),
-          quotationFacts(pool, p.cover_quotation_id)
-        ]).then(([a, b]) => compareFacts(a, b))
-      : []
-  ])
-  const content = JSON.stringify(now)
-  // Signed after its review: what changes later (the vessel's flag...) is an endorsement
-  const valid = !!p.reviewed_at && (!!p.signed_at || content === p.review_content)
   const back = p.cover_quotation_id
     ? new Map(
         Object.entries(await coverMap(db, p.cover_quotation_id)).map(([q, c]) => [c, q] as const)
@@ -418,6 +539,22 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
     : null
   const onQuotation = (id: string | null): string | null =>
     id ? (back ? back.get(id) || null : id) : null
+  const [now, fromQuotation] = await Promise.all([
+    policyFacts(db, policyId),
+    p.cover_quotation_id
+      ? Promise.all([
+          quotationFacts(pool, p.quotation_id, {
+            alternativeId: onQuotation(p.selected_alternative_id),
+            lolOptionId: onQuotation(p.selected_lol_option_id),
+            agreedValueOptionId: onQuotation(p.selected_agreed_value_option_id)
+          }),
+          quotationFacts(pool, p.cover_quotation_id, choiceOf(p))
+        ]).then(([a, b]) => compareFacts(a, b))
+      : []
+  ])
+  const content = JSON.stringify(now)
+  // Signed after its review: what changes later (the vessel's flag...) is an endorsement
+  const valid = !!p.reviewed_at && (!!p.signed_at || content === p.review_content)
   return {
     preparedBy: p.preparedBy || null,
     preparedAt: p.created_at ? new Date(p.created_at).toISOString() : null,

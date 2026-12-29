@@ -1,4 +1,5 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
+import { fleetShare } from '../../shared/premium'
 import type { QuotationChange, QuotationChanges } from '../../shared/types'
 
 // What changed in a quotation since it was last approved, or since the revision before it. Both
@@ -67,8 +68,84 @@ const entries = (v: unknown): [string, unknown][] => {
   return o && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o) : []
 }
 
-/** Everything a quotation says, by name */
-export async function quotationFacts(pool: Pool, id: string): Promise<Fact[]> {
+/** What a policy took of a quotation with alternatives or options */
+export interface TakenChoice {
+  alternativeId?: string | null
+  lolOptionId?: string | null
+  agreedValueOptionId?: string | null
+}
+
+/** The figures of what was taken, as the quotation's and its vessels' own (their columns) */
+export function takenFigures(
+  q: Row,
+  vessels: Row[],
+  took: { alt?: Row; altPremiums: Row[]; hull: boolean; lol?: Row; agreed?: Row }
+): { quotation: Record<string, unknown>; vessels: Record<string, Record<string, unknown>> } {
+  const { alt, altPremiums, hull, lol, agreed } = took
+  const own: Record<string, unknown> = {}
+  const each: Record<string, Record<string, unknown>> = Object.fromEntries(
+    vessels.map((v) => [v.id as string, {}])
+  )
+  const n = vessels.length
+  const round = (x: number): number => Math.round(x * 100) / 100
+  const quoted = vessels.map((v) => ({ premiumAmount: Number(v.premium_amount) || 0 }))
+  const share = (amount: number, i: number): number =>
+    n > 1 ? round(fleetShare(amount, quoted, quoted[i])) : amount
+
+  // Premium, as vesselTechnical (shared/premium.ts) finds it for the policy
+  const matrix = altPremiums.filter((r) => r.premium_amount != null)
+  const flat = alt?.premium_amount ?? lol?.premium_amount
+  let premium: number | null = null
+  if (matrix.length && (hull || n > 1)) {
+    const amounts = vessels.map((v, i) => {
+      const cell = matrix.find((r) => r.quotation_vessel_id === v.id)
+      if (cell) return Number(cell.premium_amount)
+      if (!hull) return 0
+      return alt?.premium_amount != null
+        ? share(Number(alt.premium_amount), i)
+        : Number(v.premium_amount ?? share(Number(q.premium_amount) || 0, i))
+    })
+    premium = round(amounts.reduce((s, a) => s + a, 0))
+    vessels.forEach((v, i) => (each[v.id].premium_amount = n > 1 ? amounts[i] : null))
+  } else if (flat != null) {
+    premium = Number(flat)
+    vessels.forEach(
+      (v, i) => (each[v.id].premium_amount = n > 1 ? share(premium as number, i) : null)
+    )
+  }
+  if (premium != null) {
+    own.premium_amount = premium
+    // Pro rata: the annual premium keeps its proportion
+    const before = Number(q.premium_amount) || 0
+    if (before && Number(q.annual_premium_amount))
+      own.annual_premium_amount = round((Number(q.annual_premium_amount) * premium) / before)
+  }
+
+  const limit = lol || (alt?.lol_amount != null ? alt : null)
+  if (limit) {
+    own.limit_of_liability_amount = lol ? lol.amount : alt!.lol_amount
+    const currency = lol ? lol.currency : alt!.lol_currency
+    if (currency) own.limit_of_liability_currency = currency
+    own.limit_of_liability_vessel_amounts = null
+  }
+
+  const value = agreed
+    ? [agreed.amount, agreed.currency]
+    : hull && alt?.agreed_value != null && n <= 1
+      ? [alt.agreed_value, alt.agreed_value_currency]
+      : null
+  if (value) {
+    own.agreed_value = value[0]
+    if (value[1]) own.agreed_value_currency = value[1]
+    for (const v of vessels) each[v.id].agreed_value = n > 1 ? value[0] : null
+  }
+  if (hull && alt) own.hull_clause_id = alt.hull_clause_id
+  return { quotation: own, vessels: each }
+}
+
+/** Everything a quotation says, by name. With `taken`, only what a policy took of it: one cover,
+ *  as policyCover.ts settles the policy's own copy */
+export async function quotationFacts(pool: Pool, id: string, taken?: TakenChoice): Promise<Fact[]> {
   const all = async (sql: string): Promise<Row[]> => (await pool.query<Row[]>(sql, [id]))[0]
   const of = (table: string, order = 'order_index'): Promise<Row[]> =>
     all(`SELECT * FROM ${table} WHERE quotation_id = ? ORDER BY ${order}`)
@@ -196,6 +273,77 @@ export async function quotationFacts(pool: Pool, id: string): Promise<Fact[]> {
     of('quotation_lol_options')
   ])
   if (!q) throw new Error('The quotation was not found')
+  if (taken) {
+    const hullAlt = hullAlts.find((a) => a.id === taken.alternativeId && !a.vessel_scope_id)
+    const alt = hullAlt || piAlts.find((a) => a.id === taken.alternativeId)
+    const only = (list: Row[], keep: (r: Row) => boolean): void =>
+      void list.splice(0, list.length, ...list.filter(keep))
+    const figures = takenFigures(q, vessels, {
+      alt,
+      altPremiums: [...hullPremiums, ...piPremiums].filter((r) => r.alternative_id === alt?.id),
+      hull: !!hullAlt,
+      lol: lolOptions.find((o) => o.id === taken.lolOptionId),
+      agreed: agreedOptions.find((o) => o.id === taken.agreedValueOptionId)
+    })
+    Object.assign(q, figures.quotation)
+    for (const v of vessels) Object.assign(v, figures.vessels[v.id])
+    if (taken.lolOptionId) lolOptions.length = 0
+    if (taken.agreedValueOptionId) agreedOptions.length = 0
+    if (alt) {
+      if (hullAlt) {
+        q.m_hull = hullAlt.m_name
+        only(hullAlts, (a) => a.id === alt.id || !!a.vessel_scope_id)
+        Object.assign(hullAlt, { premium_amount: null })
+        if (vessels.length <= 1) Object.assign(hullAlt, { agreed_value: null })
+        only(
+          hullPremiums,
+          (r) => r.alternative_id !== alt.id && hullAlts.some((a) => a.id === r.alternative_id)
+        )
+      } else {
+        piAlts.length = 0
+        piPremiums.length = 0
+      }
+      const others = new Set(hullAlts.map((a) => a.id as string))
+      for (const list of [
+        hullConditions,
+        hullAdditional,
+        hullCustom,
+        clauses,
+        additional,
+        warranties,
+        customWarranties,
+        deductibles,
+        textDeductibles,
+        exclusions,
+        customExclusions,
+        surveys
+      ])
+        only(
+          list,
+          (r) => !r.alternative_id || r.alternative_id === alt.id || others.has(r.alternative_id)
+        )
+      // The same item shared and for this alternative: its own wording is the one that prints
+      if (!hullAlt)
+        for (const [list, key] of [
+          [clauses, 'pi_clause_id'],
+          [warranties, 'pi_warranty_id'],
+          [exclusions, 'pi_exclusion_id'],
+          [additional, 'pi_additional_clause_id']
+        ] as [Row[], string][])
+          only(
+            list,
+            (r) =>
+              !!r.alternative_id ||
+              !r[key] ||
+              !list.some(
+                (o) =>
+                  o.alternative_id === alt.id &&
+                  o[key] === r[key] &&
+                  str(o.vessel_scope) === str(r.vessel_scope)
+              )
+          )
+    }
+  }
 
   const facts: Fact[] = []
   const add = (

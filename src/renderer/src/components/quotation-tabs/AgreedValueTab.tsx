@@ -471,32 +471,34 @@ export default function AgreedValueTab({
               </div>
             </div>
           </div>
-          <button
-            onClick={async () => {
-              const amt = quotation.agreedValue || 0
-              const cur = quotation.agreedValueCurrency || 'USD'
-              const result = await window.api.hullAddAgreedValueOption(
-                quotation.id,
-                amt,
-                cur,
-                'Option 1'
-              )
-              if (result && !('error' in result && result.error)) setValueOptions([result])
-            }}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--text-secondary)',
-              fontSize: '0.78rem',
-              padding: '0 0 12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}
-          >
-            <Plus size={12} /> Add value options (quote multiple values)
-          </button>
+          {!quotation.policyCover && (
+            <button
+              onClick={async () => {
+                const amt = quotation.agreedValue || 0
+                const cur = quotation.agreedValueCurrency || 'USD'
+                const result = await window.api.hullAddAgreedValueOption(
+                  quotation.id,
+                  amt,
+                  cur,
+                  'Option 1'
+                )
+                if (result && !('error' in result && result.error)) setValueOptions([result])
+              }}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                fontSize: '0.78rem',
+                padding: '0 0 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Plus size={12} /> Add value options (quote multiple values)
+            </button>
+          )}
         </>
       ) : qVessels.length > 1 ? (
         <>
@@ -650,32 +652,34 @@ export default function AgreedValueTab({
               <span style={{ width: '80px' }} />
             </div>
           </div>
-          <button
-            onClick={async () => {
-              const amt = quotation.agreedValue || 0
-              const cur = quotation.agreedValueCurrency || 'USD'
-              const result = await window.api.hullAddAgreedValueOption(
-                quotation.id,
-                amt,
-                cur,
-                'Option 1'
-              )
-              if (result && !('error' in result && result.error)) setValueOptions([result])
-            }}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--text-secondary)',
-              fontSize: '0.78rem',
-              padding: '0 0 12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}
-          >
-            <Plus size={12} /> Add value options (quote multiple values)
-          </button>
+          {!quotation.policyCover && (
+            <button
+              onClick={async () => {
+                const amt = quotation.agreedValue || 0
+                const cur = quotation.agreedValueCurrency || 'USD'
+                const result = await window.api.hullAddAgreedValueOption(
+                  quotation.id,
+                  amt,
+                  cur,
+                  'Option 1'
+                )
+                if (result && !('error' in result && result.error)) setValueOptions([result])
+              }}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                fontSize: '0.78rem',
+                padding: '0 0 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Plus size={12} /> Add value options (quote multiple values)
+            </button>
+          )}
         </>
       ) : (
         <>
@@ -723,32 +727,34 @@ export default function AgreedValueTab({
               </Field>
             </div>
           </div>
-          <button
-            onClick={async () => {
-              const amt = quotation.agreedValue || 0
-              const cur = quotation.agreedValueCurrency || 'USD'
-              const result = await window.api.hullAddAgreedValueOption(
-                quotation.id,
-                amt,
-                cur,
-                'Option 1'
-              )
-              if (result && !('error' in result && result.error)) setValueOptions([result])
-            }}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--text-secondary)',
-              fontSize: '0.78rem',
-              padding: '0 0 12px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px'
-            }}
-          >
-            <Plus size={12} /> Add value options (quote multiple values)
-          </button>
+          {!quotation.policyCover && (
+            <button
+              onClick={async () => {
+                const amt = quotation.agreedValue || 0
+                const cur = quotation.agreedValueCurrency || 'USD'
+                const result = await window.api.hullAddAgreedValueOption(
+                  quotation.id,
+                  amt,
+                  cur,
+                  'Option 1'
+                )
+                if (result && !('error' in result && result.error)) setValueOptions([result])
+              }}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'var(--text-secondary)',
+                fontSize: '0.78rem',
+                padding: '0 0 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+            >
+              <Plus size={12} /> Add value options (quote multiple values)
+            </button>
+          )}
         </>
       )}
 

@@ -35,6 +35,8 @@ export default function LiabilityTab({
   >([])
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const [piAlts, setPiAlts] = useState<QuotationPIAlternative[]>([])
+  // Alternatives without a limit of their own print the quotation's: shown, saved only on a change
+  const [followMain, setFollowMain] = useState<string[]>([])
   const [lolOptions, setLolOptions] = useState<
     {
       id: string
@@ -56,6 +58,17 @@ export default function LiabilityTab({
   const quotationId = quotation.id
   const typeCode = quotation.quotationTypeCode
 
+  const mainLimit = quotation.limitOfLiabilityAmount || null
+  const saveAltLimit = async (altId: string, amount: number | null): Promise<void> => {
+    if (followMain.includes(altId) && amount === mainLimit) return
+    ok(await window.api.piUpdateQuotationAlternative(altId, { lolAmount: amount }))
+    // The others had the quotation's limit: now that one differs, each has its own
+    for (const id of followMain)
+      if (id !== altId)
+        ok(await window.api.piUpdateQuotationAlternative(id, { lolAmount: mainLimit }))
+    setFollowMain([])
+  }
+
   // Loads on mount and again whenever loadData() bumps reloadKey.
   useEffect(() => {
     let alive = true
@@ -75,7 +88,10 @@ export default function LiabilityTab({
           window.api.lolGetOptions(quotationId)
         ])
         if (!alive) return
-        setPiAlts(Array.isArray(alts) ? alts : [])
+        const list = asArray<QuotationPIAlternative>(alts)
+        const own = list.some((a) => a.lolAmount != null)
+        setFollowMain(own || !mainLimit ? [] : list.map((a) => a.id))
+        setPiAlts(own || !mainLimit ? list : list.map((a) => ({ ...a, lolAmount: mainLimit })))
         setLolOptions(Array.isArray(lolOpts) ? lolOpts : [])
       }
     }
@@ -83,7 +99,7 @@ export default function LiabilityTab({
     return () => {
       alive = false
     }
-  }, [quotationId, typeCode, reloadKey])
+  }, [quotationId, typeCode, reloadKey, mainLimit])
   const loadData = (): void => setReloadKey((k) => k + 1)
 
   const handleAddSubLimit = async (): Promise<void> => {
@@ -223,11 +239,7 @@ export default function LiabilityTab({
                     prev.map((a) => (a.id === alt.id ? { ...a, lolAmount: val } : a))
                   )
                 }
-                onBlur={(val) =>
-                  window.api
-                    .piUpdateQuotationAlternative(alt.id, { lolAmount: val ?? null })
-                    .then(ok)
-                }
+                onBlur={(val) => saveAltLimit(alt.id, val ?? null)}
                 placeholder="LOL Amount"
                 style={{ flex: 1, maxWidth: '200px', fontSize: '0.85rem', textAlign: 'right' }}
               />
@@ -268,8 +280,8 @@ export default function LiabilityTab({
         </div>
       )}
 
-      {/* LOL Alternatives */}
-      {isPiLike(quotation.quotationTypeCode) && piAlts.length < 2 && (
+      {/* LOL Alternatives. The cover of a policy has one limit */}
+      {isPiLike(quotation.quotationTypeCode) && piAlts.length < 2 && !quotation.policyCover && (
         <div style={{ marginBottom: '20px' }}>
           {lolOptions.length > 0 ? (
             <>

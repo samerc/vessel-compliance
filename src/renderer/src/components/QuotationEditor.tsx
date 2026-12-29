@@ -1268,7 +1268,7 @@ export default function QuotationEditor({
   const isPIType = isPiLike(q.quotationTypeCode)
   const piAltTabs: EditorTab[] = ['conditions', 'warranties', 'deductibles', 'exclusions']
   const showPIAltBar =
-    isPIType && piAltTabs.includes(activeTab) && (!isCover || piAlternatives.length > 0)
+    isPIType && piAltTabs.includes(activeTab) && (!isCover || piAlternatives.length > 1)
 
   const handleAddPIAlternatives = async (): Promise<void> => {
     if (isLocked || !canEdit) return

@@ -990,7 +990,7 @@ export default function PremiumTab({
         Configure premium amounts, discounts, instalments, and non-refundable terms.
       </p>
 
-      {!quotation.isRenewal && alreadyInsured.length > 0 && (
+      {!quotation.isRenewal && !quotation.policyCover && alreadyInsured.length > 0 && (
         <div
           style={{
             display: 'flex',

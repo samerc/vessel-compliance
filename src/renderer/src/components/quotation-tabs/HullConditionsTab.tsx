@@ -1789,7 +1789,7 @@ export default function HullConditionsTab({
               >
                 <RefreshCw size={12} /> Sync from Settings
               </button>
-              {!isSharedEmptyState && visibleAlternatives.length > 0 && (
+              {!isSharedEmptyState && visibleAlternatives.length > 0 && !quotation.policyCover && (
                 <button
                   onClick={() => addAlternative(selectedVesselScope)}
                   className="btn-primary"
