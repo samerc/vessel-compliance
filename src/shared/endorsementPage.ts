@@ -68,6 +68,8 @@ export interface EndorsementPage {
   premium?: EndorsementPremium | null
   /** Cost of the stamps, in LL: its Debit Advice is made when the premium makes none */
   stamps?: number | null
+  /** It cancels the policy; 'cards' = its blue cards with it */
+  cancel?: 'cover' | 'cards' | null
 }
 
 export type InsuredValueKey = 'hm' | 'iv' | 'war' | 'limit'
@@ -215,6 +217,10 @@ export type WordingCase =
   | 'end_return'
   | 'end_paragraph'
   | 'end_closing'
+  | 'end_cancel'
+  | 'end_cancel_cards'
+  | 'end_credit'
+  | 'end_cancel_closing'
 
 export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] = [
   { key: 'end_one', label: 'One change', hint: '{when} {what} {value}' },
@@ -229,8 +235,15 @@ export const WORDING_CASES: { key: WordingCase; label: string; hint: string }[] 
   },
   { key: 'end_return', label: 'Return premium', hint: '{amount} {detail}' },
   { key: 'end_paragraph', label: 'Extra paragraph', hint: '' },
-  { key: 'end_closing', label: 'Closing', hint: '{including}' }
+  { key: 'end_closing', label: 'Closing', hint: '{including}' },
+  { key: 'end_cancel', label: 'Cancellation', hint: '{when} {cover}' },
+  { key: 'end_cancel_cards', label: 'Cancellation with blue cards', hint: '{when} {cover}' },
+  { key: 'end_credit', label: 'Credit premium of a cancellation', hint: '{amount} {detail}' },
+  { key: 'end_cancel_closing', label: 'Closing of a cancellation', hint: '' }
 ]
+
+/** The closing of a cancellation for non-payment */
+export const BALANCE_WORDING = 'With the balance premium'
 
 export const DEFAULT_WORDINGS: { case: WordingCase; name: string; text: string }[] = [
   {
@@ -328,6 +341,51 @@ export const DEFAULT_WORDINGS: { case: WordingCase; name: string; text: string }
     case: 'end_closing',
     name: 'Short',
     text: 'All other terms, clauses, conditions and warranties remain unchanged and shall apply.'
+  },
+  {
+    case: 'end_cancel',
+    name: 'Noted and agreed',
+    text: 'It is hereby noted and agreed that, with effect from {when}, the cover is cancelled.'
+  },
+  {
+    case: 'end_cancel',
+    name: 'Declared',
+    text: 'It is hereby declared that, with effect from {when}, the cover is cancelled.'
+  },
+  {
+    case: 'end_cancel_cards',
+    name: 'Noted and agreed',
+    text: 'It is hereby noted and agreed that, with effect from {when}, the certificate and the relative Blue Cards (BBC, WRC, MLC REG 2.5.2 & MLC REG 4.2) are cancelled.'
+  },
+  {
+    case: 'end_cancel_cards',
+    name: 'Declared',
+    text: 'It is hereby declared that, with effect from {when}, the certificate and the relative Blue Cards (BBC, WRC, MLC REG 2.5.2 & MLC REG 4.2) are cancelled.'
+  },
+  {
+    case: 'end_cancel_cards',
+    name: 'Without the blue cards',
+    text: 'It is hereby noted and agreed that, with effect from {when}, the certificate is cancelled.'
+  },
+  {
+    case: 'end_credit',
+    name: 'As per the Credit Advice',
+    text: '{amount} as per attached Credit Advice.'
+  },
+  {
+    case: 'end_credit',
+    name: 'Due to the Insured',
+    text: 'Credit Premium of {amount} is due to the Insured as per Credit Advice attached.'
+  },
+  {
+    case: 'end_cancel_closing',
+    name: 'Rights reserved',
+    text: 'The Insurer reserves all rights in accordance with the terms, clauses, conditions and warranties of the cover.'
+  },
+  {
+    case: 'end_cancel_closing',
+    name: BALANCE_WORDING,
+    text: 'The Insurer reserves all rights in accordance with the terms, clauses, conditions and warranties of the cover, including the Insurer’s right to secure the balance premium.'
   }
 ]
 
@@ -444,6 +502,7 @@ export function inOrder(list: EndorsedCompany[], insured: EndorsedCompany[]): En
 
 /** The case of the opening sentence; null = nothing listed changes (free text only) */
 export function leadCase(page: EndorsementPage): WordingCase | null {
+  if (page.cancel) return page.cancel === 'cards' ? 'end_cancel_cards' : 'end_cancel'
   const fields = fieldsOf(page).length
   const { ends, starts } = page
   // A premium alone, or with free text: "the cover has been amended as follows:"
@@ -455,6 +514,12 @@ export function leadCase(page: EndorsementPage): WordingCase | null {
   const classRow = !!page.fields.classification?.trim() && /[^{}]{8}/.test(page.classLine)
   return fields === 1 && !classRow && !ends.length && !starts.length ? 'end_one' : 'end_many'
 }
+
+/** The case of its premium, and of its closing sentence */
+export const premiumCase = (isReturn: boolean, cancels: boolean): WordingCase =>
+  cancels ? 'end_credit' : isReturn ? 'end_return' : 'end_premium'
+export const closingCase = (page: Pick<EndorsementPage, 'cancel'>): WordingCase =>
+  page.cancel ? 'end_cancel_closing' : 'end_closing'
 
 /** What stands for the {placeholders} of the wordings */
 export function wordingValues(page: EndorsementPage): Record<string, string> {
@@ -667,12 +732,12 @@ export function endorsementBody(page: EndorsementPage): {
   if (page.extra.replace(/<[^>]*>|&nbsp;|\s/g, '')) blocks.push({ kind: 'html', html: page.extra })
   const p = page.premium
   if (p) {
-    const text = p.text.trim() || firstOf(p.isReturn ? 'end_return' : 'end_premium')
+    const text = p.text.trim() || firstOf(premiumCase(p.isReturn, !!page.cancel))
     blocks.push({
       kind: 'row',
       // The condition is on the Debit Advice when the sentence does not say when it is payable
       title: p.isReturn
-        ? 'RETURN PREMIUM'
+        ? `${returnName(page).toUpperCase()}`
         : p.advice && text.includes('{payable}')
           ? 'ADDITIONAL PREMIUM PAYMENT CONDITION PRECEDENT'
           : 'ADDITIONAL PREMIUM',
@@ -681,6 +746,10 @@ export function endorsementBody(page: EndorsementPage): {
   }
   return { lead: kind ? fill(page.lead.trim() || firstOf(kind), values) : '', blocks }
 }
+
+/** What goes back to the client, in the office's words */
+export const returnName = (page: Pick<EndorsementPage, 'cancel'>): string =>
+  page.cancel ? 'Credit Premium' : 'Return Premium'
 
 export const addressLines = (address: string): string[] =>
   address
@@ -697,13 +766,21 @@ function includingText(earlier: number[]): string {
 }
 
 /** "All other terms ... shall apply including Endorsement N° 1." */
-export const closingText = (page: Pick<EndorsementPage, 'closing' | 'earlier'>): string =>
-  fill(page.closing.trim() || firstOf('end_closing'), { including: includingText(page.earlier) })
+export const closingText = (
+  page: Pick<EndorsementPage, 'closing' | 'earlier' | 'cancel'>
+): string =>
+  fill(page.closing.trim() || firstOf(closingCase(page)), {
+    including: includingText(page.earlier)
+  })
 
 /** The subject in the office's words: "Managers, Flag & Class" */
 export function endorsementSubject(
-  page: Pick<EndorsementPage, 'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values'>
+  page: Pick<
+    EndorsementPage,
+    'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values' | 'cancel'
+  >
 ): string {
+  if (page.cancel) return 'Cancellation'
   const roles: string[] = []
   for (const c of inOrder([...page.ends, ...page.starts], page.insured))
     if (c.role && !roles.some((r) => sameRoleName(r, c.role))) roles.push(c.role)
@@ -737,6 +814,8 @@ export function endorsementProblem(page: EndorsementPage): string {
   const { lead, blocks } = endorsementBody(page)
   if (!lead && !blocks.length) return 'Choose what changes, or write the text'
   if (page.dates.some((d) => !d.date)) return 'Enter the effective date'
+  if (page.cancel && page.premium && !page.premium.isReturn)
+    return 'A cancellation gives a premium back: choose Return premium'
   if (page.starts.some((s) => !s.name.trim() || !s.role.trim()))
     return 'Each new company needs its name and its role'
   const open = /\{\w+\}/.exec(

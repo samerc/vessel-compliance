@@ -1002,6 +1002,22 @@ CREATE TABLE IF NOT EXISTS war_declarations (
   INDEX idx_war_declarations_group (quotation_group)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- What the reinsurer of a war policy still has to be told (mysql/reinsurerNotices.ts)
+CREATE TABLE IF NOT EXISTS reinsurer_notices (
+  id VARCHAR(36) PRIMARY KEY,
+  vessel_id VARCHAR(36) NOT NULL,
+  vessel_policy_id VARCHAR(36) NOT NULL,
+  kind VARCHAR(20) NOT NULL,
+  ref VARCHAR(20) NOT NULL DEFAULT '',
+  what VARCHAR(500) NULL,
+  effective_on DATE NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  told_on DATE NULL,
+  told_by VARCHAR(255) NULL,
+  UNIQUE KEY uq_reinsurer_notice (vessel_policy_id, kind, ref),
+  INDEX idx_reinsurer_notice_vessel (vessel_id, told_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- The checks of the policies written by hand in Word (shared/wordPolicy.ts)
 CREATE TABLE IF NOT EXISTS word_policy_checks (
   id VARCHAR(36) PRIMARY KEY,

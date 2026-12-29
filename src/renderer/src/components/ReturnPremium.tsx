@@ -2,7 +2,13 @@ import type { SalePolicy } from '../../../shared/types'
 import { StrMoneyInput } from './quotation-tabs/shared'
 import type { GivenDiscount } from '../utils/premiumCalc'
 import { RECLAIM_BASIS_LABEL, type CancellationResult } from '../utils/cancellationCalc'
-import { daysText, money, nrPartOf, type PolicyChoice } from '../utils/cancellationChoice'
+import {
+  daysText,
+  money,
+  nrPartOf,
+  premiumPaid,
+  type PolicyChoice
+} from '../utils/cancellationChoice'
 
 /**
  * The return premium of one policy being cancelled: the figures, the broker's commission, the
@@ -52,6 +58,19 @@ export default function ReturnPremium({
           The premium or the dates are missing: no return premium can be worked out
           {c.action === 'quiet' ? ' (the policy is still set to cancelled)' : ''}
         </div>
+      )}
+      {hasGiven && !p.policyDocId && !p.afterDiscount && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
+          <input
+            type="checkbox"
+            checked={c.premiumIsBefore}
+            onChange={(e) => onChange({ premiumIsBefore: e.target.checked })}
+          />
+          <span>
+            The premium {cur} {money(Number(p.premium) || 0)} is before the NCB/UPCC
+            {c.premiumIsBefore && `: ${cur} ${money(premiumPaid(p, c))} was paid`}
+          </span>
+        </label>
       )}
       {(p.viaBroker || Number(p.commissionPercent) > 0) && (
         <div

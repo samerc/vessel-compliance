@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SalePolicy } from '../../../shared/types'
 import { DateInput, Field, Modal, Spinner } from './ui'
 import { useToast } from '../contexts/ToastContext'
@@ -7,27 +7,37 @@ import { ok } from '../utils/ipc'
 import { usePolicyStatus } from '../utils/usePolicyStatus'
 import { todayIso } from '../utils/policyAssureds'
 import { parseGivenText } from '../utils/cancellationCalc'
+import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import {
   asField,
+  creditFor,
+  dueInstalments,
   money,
+  NOT_CALCULATED,
+  premiumIsBefore,
   returnFor,
   returnNote,
   type PolicyChoice
 } from '../utils/cancellationChoice'
+import CancelReason from './CancelReason'
+import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import ReturnPremium from './ReturnPremium'
 
 /**
  * Cancels a policy filled in by hand on a vessel: from a date and time, with its return premium
- * worked out, or only marked as cancelled. Both are written in the policy's notes.
+ * worked out or not. Both are written in the policy's notes, and its cancellation endorsement
+ * can follow at once.
  */
 export default function CancelVesselPolicy({
   policyId,
+  vesselId,
   vesselName,
   onClose,
   onDone,
   onUndone
 }: {
   policyId: string
+  vesselId: string
   vesselName: string
   onClose: () => void
   onDone: () => void
@@ -35,13 +45,22 @@ export default function CancelVesselPolicy({
   onUndone: () => void
 }): React.JSX.Element {
   const { showError } = useToast()
-  const { cancelled } = usePolicyStatus(onUndone)
+  // The endorsement is being written: taken back, it is not needed
+  const writing = useRef(false)
+  const { cancelled } = usePolicyStatus(() => {
+    if (!writing.current) return onUndone()
+    writing.current = false
+    onDone()
+  })
   const [policy, setPolicy] = useState<SalePolicy | null>(null)
   const [choice, setChoice] = useState<PolicyChoice | null>(null)
   const [mode, setMode] = useState<'return' | 'only'>('return')
   const [date, setDate] = useState(todayIso())
   const [time, setTime] = useState('12:00')
   const [reason, setReason] = useState('')
+  const [note, setNote] = useState('')
+  const [write, setWrite] = useState(true)
+  const [endorse, setEndorse] = useState<EndorsementStart | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -60,7 +79,8 @@ export default function CancelVesselPolicy({
           commission: '',
           ncb: asField(parseGivenText(p.ncbText)),
           upcc: asField(parseGivenText(p.upccText)),
-          instalments: []
+          premiumIsBefore: premiumIsBefore(p),
+          instalments: dueInstalments(p)
         })
         // Nothing to work out without a premium and a period
         if (!(Number(p.premium) > 0) || !p.inceptionDate || !p.expiryDate) setMode('only')
@@ -89,21 +109,53 @@ export default function CancelVesselPolicy({
   // Dates the wrong way round, a cancellation after the end, or a reclaim above the return
   const nothingBack = mode === 'return' && !((result?.returnPremium || 0) > 0)
 
+  // The endorsement refers to the number of the policy
+  const numbered = hasRealPolicyNumber(policy?.policyNumber || '')
+
   const submit = async (): Promise<void> => {
     if (!policy || !choice || !date) return
     setSaving(true)
     try {
-      const note =
-        `Cancelled ${formatDate(date)}${time ? ` ${time}` : ''}${reason.trim() ? `: ${reason.trim().replace(/\.$/, '')}` : ''}.` +
-        (mode === 'return' ? returnNote(result, choice, cur) : '')
-      const was = await window.api.cancelVesselPolicy(policyId, { effectiveDate: date, note })
-      cancelled(policyId, was, note)
-      onDone()
+      const why = reason.trim()
+      const line =
+        `Cancelled ${formatDate(date)}${time ? ` ${time}` : ''}: ${why.replace(/\.$/, '')}.` +
+        (mode === 'return' ? returnNote(result, choice, cur) : NOT_CALCULATED) +
+        (note.trim() ? ` ${note.trim()}` : '')
+      const was = await window.api.cancelVesselPolicy(policyId, {
+        effectiveDate: date,
+        reason: why,
+        note: line
+      })
+      cancelled(policyId, was, line)
+      if (!write || !numbered) return onDone()
+      writing.current = true
+      setEndorse({
+        policyId,
+        date,
+        cancel: {
+          reason: why,
+          time,
+          returns: { [policyId]: mode === 'return' ? creditFor(policy, choice, result) : null }
+        }
+      })
     } catch (e) {
       showError((e instanceof Error && e.message) || 'Could not cancel the policy')
       setSaving(false)
     }
   }
+
+  if (endorse)
+    return (
+      <IssueEndorsement
+        vesselId={vesselId}
+        start={endorse}
+        onChanged={onUndone}
+        onClose={() => {
+          writing.current = false
+          onDone()
+        }}
+      />
+    )
 
   return (
     <Modal
@@ -119,7 +171,7 @@ export default function CancelVesselPolicy({
           <button
             className="btn-danger"
             onClick={() => void submit()}
-            disabled={saving || !policy || !date || nothingBack}
+            disabled={saving || !policy || !date || !reason.trim() || nothingBack}
           >
             Cancel policy
           </button>
@@ -147,8 +199,9 @@ export default function CancelVesselPolicy({
             <Field label="Time">
               <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </Field>
-            <Field label="Reason" hint="Optional, kept in the policy's notes" span="all">
-              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+            <CancelReason value={reason} onChange={setReason} />
+            <Field label="Note" hint="Kept on the policy, not printed">
+              <input type="text" value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
           </div>
           <div>
@@ -189,13 +242,26 @@ export default function CancelVesselPolicy({
                 </>
               ) : (
                 <div style={{ color: 'var(--text-secondary)' }}>
-                  The policy is only marked as cancelled.
+                  No return premium: the policy&apos;s notes say it was not calculated.
                   {missing.length > 0 &&
                     ` To work out the return premium, first add ${missing.join(' and ')} to the policy.`}
                 </div>
               )}
             </div>
           </div>
+          {numbered ? (
+            <label className="end-check" style={{ fontSize: '0.84rem' }}>
+              <input type="checkbox" checked={write} onChange={(e) => setWrite(e.target.checked)} />
+              <span>
+                Write the cancellation endorsement next
+                {mode === 'return' && ' (with its Credit Advice)'}
+              </span>
+            </label>
+          ) : (
+            <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
+              The policy has no number yet: no endorsement can be written.
+            </p>
+          )}
         </div>
       )}
     </Modal>

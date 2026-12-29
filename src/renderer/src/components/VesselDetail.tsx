@@ -99,6 +99,10 @@ import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
 import CancelVesselPolicy from './CancelVesselPolicy'
+import ReinsurerNotices from './ReinsurerNotices'
+import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
+import { confirmDoubleCover } from '../utils/doubleCover'
+import { recordDate } from '../utils/scanPolicyForm'
 import { invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
@@ -3789,9 +3793,10 @@ export default function VesselDetail({
               vesselName={vessel.name}
               onClose={() => setShowSold(false)}
               onError={showError}
-              onDone={() => {
+              onDone={(next) => {
                 setShowSold(false)
                 showSuccess('Sale recorded')
+                if (next) setEndorse(next)
                 setAssuredKey((k) => k + 1)
                 loadDynamicPolicies()
                 void Promise.all([
@@ -4706,6 +4711,8 @@ function DynamicPoliciesView({
       .join(', ')
   }
 
+  const typeNameOf = (id: string): string => policyTypes.find((t) => t.id === id)?.name || ''
+
   const { showUndo } = useToast()
   /** One value changed on the card; true when the field can close */
   const saveField = async (
@@ -4739,6 +4746,23 @@ function DynamicPoliciesView({
       }
     }
     try {
+      const dates = {
+        from: recordDate(p, 'inception'),
+        to: recordDate(p, 'end')
+      }
+      const day = String(to || '')
+      if (v?.fieldType === 'date' && p.status === 'active') {
+        if (/inception|start/i.test(label)) dates.from = day
+        else if (/end|expir/i.test(label)) dates.to = day
+        if (
+          !(await confirmDoubleCover(vesselId, vesselName, typeNameOf(p.policyTypeId), {
+            ...dates,
+            typeId: p.policyTypeId,
+            exceptId: p.id
+          }))
+        )
+          return false
+      }
       await window.api.setVesselPolicyField(p.id, field, from, to)
       onReload()
       showUndo(`${label} changed`, async () => {
@@ -4836,7 +4860,29 @@ function DynamicPoliciesView({
       showError('This policy was made in the app: open it and cancel it on its page')
       return
     }
+    const dateIn = (re: RegExp): string => {
+      const c = typeCharsForForm.find((x) => x.fieldType === 'date' && re.test(x.name))
+      return c ? String(formValues[c.id] || '').slice(0, 10) : ''
+    }
+    const was = dynamicPolicies.find((x) => x.id === editingPolicyId)
+    const period = { from: dateIn(/inception|start/i), to: dateIn(/end|expir/i) }
+    // One already there is not said again for another change of the policy
+    const sameCover =
+      was?.status === 'active' &&
+      recordDate(was, 'inception') === period.from &&
+      recordDate(was, 'end') === period.to
     try {
+      if (
+        formStatus === 'active' &&
+        !formCancels &&
+        !sameCover &&
+        !(await confirmDoubleCover(vesselId, vesselName, typeNameOf(formTypeId), {
+          ...period,
+          typeId: formTypeId,
+          exceptId: editingPolicyId
+        }))
+      )
+        return
       const typeChars = characteristics.filter((c) => c.policyTypeId === formTypeId)
       if (editingPolicyId) {
         ok(
@@ -4944,6 +4990,20 @@ function DynamicPoliciesView({
       onConfirm: async () => {
         setConfirmation((prev) => ({ ...prev, show: false }))
         try {
+          // Next year's may be there already
+          const next = [recordDate(p, 'inception'), recordDate(p, 'end')].map((d) =>
+            d ? addMonthsISO(d, 12) : ''
+          )
+          if (
+            next[0] &&
+            !(await confirmDoubleCover(vesselId, vesselName, typeNameOf(p.policyTypeId), {
+              from: next[0],
+              to: next[1],
+              typeId: p.policyTypeId,
+              exceptId: p.id
+            }))
+          )
+            return
           // 1. Conditionally expire old policy
           // Find expiry date characteristic (only from THIS policy type's characteristics)
           const policyTypeChars = characteristics.filter((c) => c.policyTypeId === p.policyTypeId)
@@ -5097,6 +5157,7 @@ function DynamicPoliciesView({
 
   return (
     <div>
+      <ReinsurerNotices vesselId={vesselId} version={dynamicPolicies} />
       {/* Controls */}
       <div
         style={{
@@ -5315,6 +5376,13 @@ function DynamicPoliciesView({
                   >
                     {p.status}
                   </span>
+                  {p.status === 'cancelled' && (p.cancelledOn || p.cancelReason) && (
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                      {[p.cancelledOn && `from ${formatDate(p.cancelledOn)}`, p.cancelReason]
+                        .filter(Boolean)
+                        .join(': ')}
+                    </span>
+                  )}
                   {p.policyNumber && p.policyNumber.includes('RENEWED') && (
                     <span
                       style={{
@@ -5556,6 +5624,30 @@ function DynamicPoliciesView({
                             <FileText size={14} /> Endorsement
                           </button>
                         )}
+                      {p.status === 'cancelled' &&
+                        !linkedOf(p) &&
+                        hasRealPolicyNumber(p.policyNumber) &&
+                        !(p.endorsements || []).some((e) => /cancel/i.test(e.subject || '')) &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() =>
+                              onEndorse({
+                                policyId: p.id,
+                                date: p.cancelledOn || undefined,
+                                cancel: {
+                                  reason: p.cancelReason || '',
+                                  time: timeInNotes(p.notes),
+                                  returns: { [p.id]: creditInNotes(p.notes) }
+                                }
+                              })
+                            }
+                            className="btn-secondary"
+                            title="Write the endorsement that cancels this policy as a Word file"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <FileText size={14} /> Cancellation endorsement
+                          </button>
+                        )}
                       {/* An app policy has them on its own page */}
                       {!linkedOf(p) &&
                         !p.policyDocumentId &&
@@ -5647,6 +5739,7 @@ function DynamicPoliciesView({
       {cancelPolicyId && (
         <CancelVesselPolicy
           policyId={cancelPolicyId}
+          vesselId={vesselId}
           vesselName={vesselName}
           onClose={() => setCancelPolicyId(null)}
           onDone={() => {

@@ -101,9 +101,12 @@ import {
 } from '../../../shared/policyDesign'
 import { policyCoverId } from '../../../shared/policyCover'
 import { localTodayISO } from '../../../shared/renewal'
+import { isUnpaid } from '../../../shared/cancellation'
 import {
   addressLines,
+  BALANCE_WORDING,
   closingText,
+  DEFAULT_WORDINGS,
   DEFAULT_COVER_TITLES,
   advicesOf,
   commissionOf,
@@ -112,6 +115,7 @@ import {
   headingAfter,
   insuredAfter,
   particularsBefore,
+  returnName,
   type EndorsedCompany,
   type EndorsementBlock,
   type AdviceKind,
@@ -1344,6 +1348,8 @@ export async function loadPolicyExportData(
         snapshot.policy.signedBy = policy.signedBy
         snapshot.policy.signedAt = policy.signedAt
         snapshot.policy.signedMethod = policy.signedMethod
+        // Cancelled after it was signed: its cancellation endorsement closes by the reason
+        snapshot.policy.cancelReason = policy.cancelReason
       }
       // Legacy snapshots (captured before the freeze-everything change) have no `frozen`
       // bundle — backfill it from current settings so footer/titles/etc. aren't blank.
@@ -7735,7 +7741,15 @@ function endorsementPageOf(
     classLine: '',
     paragraphs: [],
     extra: '',
-    closing: polHtmlToLines(data.frozen?.endorsementClosingText || '').trim(),
+    // The policy ends: its closing sentence is the one of a cancellation
+    closing: endorsement.isCancellation
+      ? DEFAULT_WORDINGS.find(
+          (w) =>
+            w.case === 'end_cancel_closing' &&
+            isUnpaid(p.cancelReason) === (w.name === BALANCE_WORDING)
+        )?.text || ''
+      : polHtmlToLines(data.frozen?.endorsementClosingText || '').trim(),
+    ...(endorsement.isCancellation && { cancel: 'cover' as const }),
     // Also those issued before the app was used
     earlier: Array.from(
       { length: Math.max(0, endorsement.endorsementNumber - 1) },
@@ -8136,7 +8150,7 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
   if (kind === 'premium' && page.careOf.trim()) insured.push(line(`c/o ${page.careOf.trim()}`))
   if (insured.length) rows.push({ title: 'INSURED', content: insured })
 
-  const name = isReturn ? 'Return Premium' : 'Additional Premium'
+  const name = isReturn ? returnName(page) : 'Additional Premium'
   if (kind === 'premium') {
     const content = [amount(premium.amount)]
     if (premium.annual && premium.proRata)
@@ -8152,9 +8166,13 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
     rows.push({ title: name.toUpperCase(), content })
     if (isReturn && due.length)
       rows.push({
-        title: 'INSTALMENTS',
+        title: page.cancel ? 'DETAILS OF CREDIT' : 'INSTALMENTS',
         content: [
-          polNpTight('The Return Premium is credited against the following instalments:'),
+          polNpTight(
+            page.cancel
+              ? 'Credit shall be deducted as follows:'
+              : 'The Return Premium is credited against the following instalments:'
+          ),
           polSpacerPts(3),
           schedule((x) => x.amount)
         ]

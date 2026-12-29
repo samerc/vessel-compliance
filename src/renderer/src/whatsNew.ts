@@ -57,6 +57,18 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Cancel a policy with its reason, with a return premium or without calculation. For a policy typed in Word the app then writes the cancellation endorsement with its credit advice, also after a vessel is sold.'
+      },
+      {
+        tag: 'New',
+        text: 'Tell the reinsurer: when a war policy is cancelled or endorsed, a reminder stays on the vessel and on Home until you mark the reinsurer as told.'
+      },
+      {
+        tag: 'New',
+        text: 'The app warns when a vessel already has an active policy of the same type for the same days.'
+      },
+      {
+        tag: 'New',
         text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
       },
       {

@@ -281,6 +281,8 @@ import {
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
+import { dropEndorsementNotice, noticeEndorsement, syncCancellation } from './reinsurerNotices'
+import { SOLD_REASON } from '../../shared/cancellation'
 import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
 import { purgeUnusedCover, remapCovers, remapSectionOrder } from './policyCover'
 import type { PremiumBreakdown } from '../../shared/premium'
@@ -2113,6 +2115,20 @@ export class MySQLAdapter {
         await this.pool.query(
           'ALTER TABLE vessel_dynamic_policies ADD COLUMN policy_sent_date DATE NULL'
         )
+
+      // Migration: when and why a policy was cancelled (2026-12-29)
+      for (const t of ['vessel_dynamic_policies', 'policy_documents']) {
+        const [canCols] = await this.pool.query<RowDataPacket[]>(
+          `SHOW COLUMNS FROM ${t} LIKE 'cancel%'`
+        )
+        for (const [col, def] of [
+          ['cancelled_on', 'DATE NULL'],
+          ['cancel_reason', 'VARCHAR(255) NULL'],
+          ...(t === 'policy_documents' ? [['cancel_note', 'TEXT NULL']] : [])
+        ])
+          if (!canCols.some((c) => c.Field === col))
+            await this.pool.query(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`)
+      }
 
       // Migration: what became of a quotation. The link holds a quotation id: same collation as
       // that column, whatever the tables were created with
@@ -7960,7 +7976,8 @@ export class MySQLAdapter {
         'vessel_notes',
         'vessel_policies',
         'word_policy_checks',
-        'war_declarations'
+        'war_declarations',
+        'reinsurer_notices'
       ]
       for (const t of ownTables) await run(`DELETE FROM \`${t}\` WHERE vessel_id = ?`, [id])
       await run("DELETE FROM user_recent_items WHERE item_type = 'vessel' AND item_id = ?", [id])
@@ -9943,7 +9960,8 @@ export class MySQLAdapter {
     const [vdp] = (await this.pool.query(
       `SELECT vdp.id, vdp.policy_type_id AS typeId, pt.code AS typeCode, pt.name AS typeName,
               vdp.policy_number AS policyNumber, vdp.currency, vdp.policy_document_id AS docId,
-              vdp.customer_type AS customerType, COALESCE(b.name, c.name) AS brokerName
+              vdp.customer_type AS customerType, COALESCE(b.name, c.name) AS brokerName,
+              vdp.premium_before_discount AS beforeDiscount, vdp.signed_info AS info
          FROM vessel_dynamic_policies vdp LEFT JOIN policy_types pt ON pt.id = vdp.policy_type_id
          LEFT JOIN entities b ON b.id = vdp.broker_entity_id
          LEFT JOIN entities c ON c.id = vdp.customer_entity_id
@@ -10029,6 +10047,8 @@ export class MySQLAdapter {
         expiryTime: doc ? time(doc.expiryTime) : null,
         premium:
           num(doc?.premium) || (premiums.length ? premiums.reduce((s, n) => s + n, 0) : null),
+        afterDiscount: !!doc || Number(r.beforeDiscount) > 0,
+        dueDates: doc ? [] : parseSignedScanInfo(r.info).instalments || [],
         commissionPercent: doc ? num(doc.commissionPercent) : null,
         quotationId: doc?.quotationId || null,
         ncbText: val('NCB')?.t ?? null,
@@ -10093,6 +10113,7 @@ export class MySQLAdapter {
           'UPDATE vessel_dynamic_policies SET status = ?, notes = ? WHERE id = ?',
           [c.to, notes, c.id]
         )
+        await syncCancellation(conn, c.id)
         done.push({
           id: c.id,
           vesselId: p.vesselId,
@@ -10192,7 +10213,9 @@ export class MySQLAdapter {
   /** A policy filled in by hand, set to cancelled with a line in its notes */
   async cancelVesselPolicyRecord(
     id: string,
-    note: string
+    note: string,
+    effectiveDate: string,
+    reason: string
   ): Promise<{ vesselId: string; label: string; previousStatus: string }> {
     if (!this.pool) throw new Error('DB Not connected')
     const [rows] = (await this.pool.query(
@@ -10209,13 +10232,17 @@ export class MySQLAdapter {
     // Its endorsement, advices and blue cards are made by the policy's own Cancel Policy
     if (p.docStatus === 'active')
       throw new Error('This policy was made in the app: open it and cancel it on its page')
-    const [res] = (await this.pool.execute(
-      `UPDATE vessel_dynamic_policies
-          SET status = 'cancelled', notes = CONCAT_WS('\n', NULLIF(notes, ''), ?)
-        WHERE id = ? AND status <> 'cancelled'`,
-      [note, id]
-    )) as [ResultSetHeader, unknown]
-    if (!res.affectedRows) throw new Error('This policy is already cancelled')
+    await this.inTransaction(async (conn) => {
+      const [res] = await conn.query<ResultSetHeader>(
+        `UPDATE vessel_dynamic_policies
+            SET status = 'cancelled', cancelled_on = ?, cancel_reason = ?,
+                notes = CONCAT_WS('\n', NULLIF(notes, ''), ?)
+          WHERE id = ? AND status <> 'cancelled'`,
+        [effectiveDate, reason || null, note, id]
+      )
+      if (!res.affectedRows) throw new Error('This policy is already cancelled')
+      await syncCancellation(conn, id)
+    })
     return {
       vesselId: p.vesselId,
       label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim(),
@@ -10235,25 +10262,29 @@ export class MySQLAdapter {
         instalments: c.instalments,
         isProRata: true,
         annualPremium: c.annualPremium,
+        reason: SOLD_REASON,
         createdBy: userId
       })
     } else if (c.policyDocId) {
       await this.pool!.execute(
-        "UPDATE policy_documents SET status = 'cancelled' WHERE id = ? AND status = 'active'",
-        [c.policyDocId]
+        "UPDATE policy_documents SET status = 'cancelled', cancelled_on = ?, cancel_reason = ? WHERE id = ? AND status = 'active'",
+        [c.effectiveDate, SOLD_REASON, c.policyDocId]
       )
       await this.pool!.execute(
         "UPDATE policy_blue_cards SET status = 'superseded' WHERE policy_doc_id = ? AND status = 'active'",
         [c.policyDocId]
       )
     }
-    if (c.vesselPolicyId)
+    if (c.vesselPolicyId) {
       await this.pool!.execute(
         `UPDATE vessel_dynamic_policies
-            SET status = 'cancelled', notes = CONCAT_WS('\\n', NULLIF(notes, ''), ?)
+            SET status = 'cancelled', cancelled_on = ?, cancel_reason = ?,
+                notes = CONCAT_WS('\\n', NULLIF(notes, ''), ?)
           WHERE id = ?`,
-        [c.note, c.vesselPolicyId]
+        [c.effectiveDate, SOLD_REASON, c.note, c.vesselPolicyId]
       )
+      await syncCancellation(this.pool!, c.vesselPolicyId)
+    }
   }
 
   /** A sale in one step. Only the chosen policies follow; the audit log is written by the caller */
@@ -21663,6 +21694,8 @@ export class MySQLAdapter {
                     pt.name as policyTypeName, vdp.policy_number as policyNumber,
                     vdp.condition_id as conditionId, ptc.name as conditionName,
                     vdp.status, vdp.currency, vdp.broker_entity_id as brokerEntityId,
+                    DATE_FORMAT(vdp.cancelled_on, '%Y-%m-%d') as cancelledOn,
+                    vdp.cancel_reason as cancelReason,
                     e.name as brokerName,
                     vdp.customer_entity_id as customerEntityId, vdp.customer_type as customerType,
                     ce.name as customerName,
@@ -22436,7 +22469,9 @@ export class MySQLAdapter {
     if (!this.pool) return null
     const [rows] = await this.pool.query(
       `
-            SELECT pd.*, qt.code as quotationTypeCode, qt.name as quotationTypeName, qt.id as quotationTypeId,
+            SELECT pd.*, DATE_FORMAT(pd.cancelled_on, '%Y-%m-%d') as cancelledOn,
+                   pd.cancel_reason as cancelReason, pd.cancel_note as cancelNote,
+                   qt.code as quotationTypeCode, qt.name as quotationTypeName, qt.id as quotationTypeId,
                    q.reference_number as quotationReference,
                    COALESCE(cq.premium_currency, q.premium_currency) as premiumCurrency,
                    v.name as vesselName, v.imo_number as imoNumber, v.registry_number as registryNumber, COALESCE(vt.name, NULLIF(v.vessel_type, '')) as vesselType,
@@ -24940,6 +24975,7 @@ export class MySQLAdapter {
       `UPDATE vessel_dynamic_policies SET ${fields.join(', ')} WHERE id = ?`,
       values
     )
+    if (updates.status !== undefined) await syncCancellation(this.pool, id)
   }
 
   async setQuotationSentDate(policyId: string, date: string | null): Promise<void> {
@@ -24976,7 +25012,19 @@ export class MySQLAdapter {
       'UPDATE policy_endorsements SET vessel_policy_id = NULL WHERE vessel_policy_id = ?',
       [id]
     )
+    await this.pool.execute('DELETE FROM reinsurer_notices WHERE vessel_policy_id = ?', [id])
     await this.pool.execute('DELETE FROM vessel_dynamic_policies WHERE id = ?', [id])
+  }
+
+  /** Reasons typed before, the most used first */
+  async getCancelReasons(): Promise<string[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT cancel_reason AS reason FROM vessel_dynamic_policies
+        WHERE cancel_reason IS NOT NULL AND cancel_reason <> ''
+        GROUP BY cancel_reason ORDER BY COUNT(*) DESC LIMIT 50`
+    )
+    return rows.map((r) => r.reason)
   }
 
   // --- Vessel Policy Values ---
@@ -30903,6 +30951,7 @@ export class MySQLAdapter {
       const twice = numbers.find((n, i) => taken.includes(n) || numbers.indexOf(n) !== i)
       if (twice !== undefined)
         throw new Error(`Policy ${rec.policyNumber} already has an endorsement No. ${twice}`)
+      if (now) await dropEndorsementNotice(this.pool, item.vesselPolicyId, now.endorsementNumber)
       ready.push({ item, docId: rec.docId || null, policyNumber: rec.policyNumber || '' })
     }
     const ids: string[] = []
@@ -30933,6 +30982,7 @@ export class MySQLAdapter {
           premium_amount: premium ? (premium.isReturn ? -premium.amount : premium.amount) : null,
           premium_currency: premium?.currency || null,
           commission_percent: premium?.commission ?? null,
+          is_cancellation: page.cancel ? 1 : 0,
           advice_files: null,
           screen_parties: parties.length ? JSON.stringify(parties) : null
         }
@@ -30995,6 +31045,18 @@ export class MySQLAdapter {
               advice_files = ?, updated_at = updated_at WHERE id = ?`,
       [filePath, advices.length ? JSON.stringify(advices) : null, id]
     )
+    const e = await this.getEndorsement(id)
+    if (e?.vesselPolicyId)
+      await noticeEndorsement(
+        this.pool,
+        e.vesselPolicyId,
+        {
+          number: e.endorsementNumber,
+          subject: e.subject || '',
+          date: e.page?.dates[0].date || ''
+        },
+        true
+      )
   }
 
   /** A vessel policy record's parties, for an endorsement of a policy made outside the app */
@@ -31185,8 +31247,27 @@ export class MySQLAdapter {
     }
   }
 
+  /** One of the premium form of an app policy counts as issued when it is signed */
+  async noticeSignedEndorsement(e: PolicyEndorsement): Promise<void> {
+    if (!this.pool || e.page || e.isCancellation || !e.policyDocId) return
+    const [[r]] = await this.pool.query<RowDataPacket[]>(
+      `SELECT v.id, DATE_FORMAT(e.effective_date, '%Y-%m-%d') AS date
+         FROM vessel_dynamic_policies v JOIN policy_endorsements e ON e.id = ?
+        WHERE v.policy_document_id = ? LIMIT 1`,
+      [e.id, e.policyDocId]
+    )
+    if (r)
+      await noticeEndorsement(this.pool, r.id, {
+        number: e.endorsementNumber,
+        subject: e.subject || '',
+        date: r.date
+      })
+  }
+
   async deleteEndorsement(id: string): Promise<void> {
     if (!this.pool) return
+    const e = await this.getEndorsement(id)
+    if (e) await dropEndorsementNotice(this.pool, e.vesselPolicyId, e.endorsementNumber)
     await this.pool.execute('DELETE FROM endorsement_sections WHERE endorsement_id = ?', [id])
     await this.pool.execute('DELETE FROM endorsement_instalments WHERE endorsement_id = ?', [id])
     await this.pool.execute('DELETE FROM policy_endorsements WHERE id = ?', [id])
@@ -31411,6 +31492,9 @@ export class MySQLAdapter {
       }>
       isProRata: boolean
       annualPremium?: number | null
+      reason?: string
+      /** Kept on the policy, not printed */
+      note?: string
       createdBy: string
     }
   ): Promise<string> {
@@ -31485,9 +31569,10 @@ export class MySQLAdapter {
       }
 
       // 5. Cancel the policy document
-      await conn.execute("UPDATE policy_documents SET status = 'cancelled' WHERE id = ?", [
-        policyDocId
-      ])
+      await conn.execute(
+        "UPDATE policy_documents SET status = 'cancelled', cancelled_on = ?, cancel_reason = ?, cancel_note = ? WHERE id = ?",
+        [options.effectiveDate, options.reason || null, options.note || null, policyDocId]
+      )
 
       // 6. Cancel the vessel's record of THIS policy (the one linked to it or to another
       // revision of it). Other records of the type (an earlier year, another cover) stay.
@@ -31519,6 +31604,21 @@ export class MySQLAdapter {
                 [policyDocId, act[0].id]
               )
           }
+        }
+        const [records] = await conn.query<RowDataPacket[]>(
+          `SELECT id FROM vessel_dynamic_policies
+            WHERE status = 'cancelled' AND cancelled_on IS NULL AND vessel_id = ?
+              AND policy_document_id IN (
+                SELECT id FROM policy_documents
+                 WHERE policy_number = (SELECT policy_number FROM policy_documents WHERE id = ?))`,
+          [policy.vessel_id, policyDocId]
+        )
+        for (const r of records) {
+          await conn.execute(
+            'UPDATE vessel_dynamic_policies SET cancelled_on = ?, cancel_reason = ? WHERE id = ?',
+            [options.effectiveDate, options.reason || null, r.id]
+          )
+          await syncCancellation(conn, r.id)
         }
       } catch (e) {
         console.error('[cancelPolicy] vessel policy record not cancelled:', e)

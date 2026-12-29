@@ -213,7 +213,7 @@ export async function loadCardsToRenew(
 
   const { record } = of
   const [ctx, stored] = await Promise.all([
-    loadEndorsementContext(record.vesselId, record.id),
+    loadEndorsementContext(record.vesselId, [record.id]),
     window.api.blueCardsOfRecord(record.id)
   ])
   const policy = ctx.policies.find((p) => p.record.id === record.id)

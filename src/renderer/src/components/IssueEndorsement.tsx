@@ -7,6 +7,8 @@ import type { PolicyEndorsement, SanctionsScreening } from '../../../shared/type
 import {
   advicesOf,
   asWording,
+  BALANCE_WORDING,
+  closingCase,
   ENDORSED_FIELDS,
   INSURED_VALUES,
   endorsementBody,
@@ -15,6 +17,7 @@ import {
   leadCase,
   missingNumbers,
   nextEndorsementNumber,
+  premiumCase,
   valuesOfCase,
   wordingValues,
   WORDING_CASES,
@@ -26,6 +29,7 @@ import {
   type WordingCase
 } from '../../../shared/endorsementPage'
 import { addressForRole } from '../../../shared/assuredAddress'
+import { isUnpaid } from '../../../shared/cancellation'
 import { sameAssured, type EndorsedField } from '../../../shared/scanEndorsement'
 import type { VesselParticulars } from '../../../shared/vesselParticulars'
 import { EMPTY_VESSEL_PARTICULARS } from '../../../shared/vesselParticulars'
@@ -40,6 +44,7 @@ import {
   premiumOf,
   type PremiumDraft
 } from '../utils/endorsementPremium'
+import type { CancelReturn } from '../utils/cancellationChoice'
 import { asArray, ok } from '../utils/ipc'
 import {
   draftOf,
@@ -86,6 +91,8 @@ export interface EndorsementStart {
   /** Their effective date */
   date?: string
   before?: BeforeChange
+  /** The policies were cancelled: it says so, with what goes back of each (by record) */
+  cancel?: { reason: string; time?: string; returns: Record<string, CancelReturn | null> }
   /** An endorsement written in the window, to change it */
   edit?: PolicyEndorsement
 }
@@ -116,8 +123,11 @@ const CHIPS: { key: EndorsedField; label: string }[] = [
   { key: 'callSign', label: 'Call sign' }
 ]
 
-const premiumCase = (p: EndorsementPage): WordingCase =>
-  p.premium?.isReturn ? 'end_return' : 'end_premium'
+const premiumCaseOf = (p: EndorsementPage): WordingCase =>
+  premiumCase(!!p.premium?.isReturn, !!p.cancel)
+/** "Noon Lebanon Local Standard Time", in the words of the policy's own time */
+const timeLike = (time: string, policyTime: string): string =>
+  `${time === '12:00' ? 'Noon' : time} ${policyTime.split(' ').slice(1).join(' ')}`.trim()
 
 const inQuotes = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}...` : s)
 
@@ -159,13 +169,21 @@ export default function IssueEndorsement({
 
   useEffect(() => {
     let live = true
-    loadEndorsementContext(vesselId, start.policyId)
+    loadEndorsementContext(
+      vesselId,
+      [start.policyId || '', ...(start.policyIds || [])].filter(Boolean),
+      start.cancel && start.date
+    )
       .then((c) => {
         if (!live) return
         const { edit } = start
         const mine = edit
           ? c.policies.filter((p) => p.endorsements.some((e) => e.id === edit.id))
-          : c.policies
+          : start.cancel
+            ? c.policies.filter((p) =>
+                [start.policyId, ...(start.policyIds || [])].includes(p.record.id)
+              )
+            : c.policies
         const opened = start.policyId
         if (!mine.length || (opened && !mine.some((p) => p.record.id === opened))) {
           showError(
@@ -181,9 +199,16 @@ export default function IssueEndorsement({
         setCtx(c)
         // A company that left already comes back in the heading, with its address
         setBefore(start.before && { ...start.before, ends: start.before.ends?.map(addressed(c)) })
+        const back = (p: EndorsablePolicy): CancelReturn | null | undefined =>
+          start.cancel?.returns[p.record.id]
         setRows(
           mine.map((policy) => ({
-            policy,
+            policy: back(policy)?.dueDates.length
+              ? {
+                  ...policy,
+                  premium: { ...policy.premium, dueDates: back(policy)?.dueDates || [] }
+                }
+              : policy,
             on: edit
               ? true
               : start.policyIds
@@ -199,7 +224,7 @@ export default function IssueEndorsement({
                   edit.page.premium,
                   daysLeft(edit.page.from, edit.page.dates[0].date, edit.page.to)
                 )
-              : null,
+              : creditOf(policy, back(policy)),
             done: null
           }))
         )
@@ -209,7 +234,24 @@ export default function IssueEndorsement({
           ...(start.fields && { fields: start.fields }),
           ...(start.ends && { ends: start.ends.map(addressed(c)) }),
           ...(start.starts && { starts: start.starts.map(addressed(c)) }),
-          ...(start.date && { dates: [{ ...base.dates[0], date: start.date }] })
+          ...(start.date && {
+            dates: [
+              {
+                ...base.dates[0],
+                date: start.date,
+                ...(start.cancel?.time && {
+                  time: timeLike(start.cancel.time, mine[0].heading.fromTime)
+                })
+              }
+            ]
+          }),
+          ...(start.cancel && { cancel: true })
+        }
+        // The balance of the premium is still claimed
+        if (start.cancel && isUnpaid(start.cancel.reason)) {
+          const own = wordingsOf(c.wordings, 'end_cancel_closing')
+          const text = own.find((w) => w.name === BALANCE_WORDING)?.text
+          if (text) d.texts = { ...d.texts, end_cancel_closing: text }
         }
         setDraft(d)
         // The usual subject keeps following the changes; one typed by hand stays
@@ -224,7 +266,7 @@ export default function IssueEndorsement({
             ...(d.ends.length || d.starts.length ? ['companies'] : []),
             ...(d.paragraphs.length || d.extra ? ['text'] : []),
             ...(Object.keys(d.values).length ? ['values'] : []),
-            ...(edit?.page?.premium ? ['premium'] : [])
+            ...(edit?.page?.premium || mine.some((p) => creditOf(p, back(p))) ? ['premium'] : [])
           ])
         )
       })
@@ -288,6 +330,10 @@ export default function IssueEndorsement({
     dirty.current = true
     setRows((l) => l.map((r) => ({ ...r, done: null, premium: of(r) })))
   }
+  const premiumStart = (r: Row): PremiumDraft => ({
+    ...newPremium(r.policy.premium),
+    ...(draft.cancel && { isReturn: true })
+  })
   const toggle = (key: string): void => {
     const next = new Set(open)
     if (next.delete(key)) {
@@ -299,7 +345,7 @@ export default function IssueEndorsement({
     } else {
       next.add(key)
       if (key === 'companies' && !draft.ends.length && !draft.starts.length) change({ starts: [] })
-      if (key === 'premium') setPremiums((r) => (r.on ? newPremium(r.policy.premium) : null))
+      if (key === 'premium') setPremiums((r) => (r.on ? premiumStart(r) : null))
     }
     setOpen(next)
   }
@@ -632,25 +678,26 @@ export default function IssueEndorsement({
 
   const now = ctx?.vessel.now
   const valueKinds = INSURED_VALUES.filter((v) => active.some((r) => r.policy.code === v.code))
+  const closing = closingCase({ cancel: draft.cancel ? 'cover' : null })
   const usedCases: WordingCase[] = [
     ...new Set<WordingCase>([
       ...pages.flatMap((p) => leadCase(p) || []),
       ...(draft.fields.classification?.trim() ? (['end_class'] as const) : []),
-      ...pages.flatMap((p) => (p.premium ? [premiumCase(p)] : [])),
-      'end_closing'
+      ...pages.flatMap((p) => (p.premium ? [premiumCaseOf(p)] : [])),
+      closing
     ])
   ]
   const wordingField = (kind: WordingCase): React.JSX.Element | null => {
     // The closing of the policy with endorsements before it, so their numbers follow an edit
     const page =
-      kind === 'end_closing'
+      kind === closing
         ? pages.find((p) => p.earlier.length) || pages[0]
-        : pages.find((p) => leadCase(p) === kind || (p.premium && premiumCase(p) === kind)) ||
+        : pages.find((p) => leadCase(p) === kind || (p.premium && premiumCaseOf(p) === kind)) ||
           pages[0]
     if (!page) return null
     const values = wordingValues(page)
     const list = wordingsOf(wordings, kind)
-    const ofPremium = page.premium && premiumCase(page) === kind ? page.premium.text : null
+    const ofPremium = page.premium && premiumCaseOf(page) === kind ? page.premium.text : null
     const text = ofPremium ?? draft.texts[kind] ?? list[0]?.text ?? ''
     const known = list.findIndex((w) => w.text === text)
     const shown = text.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m)
@@ -711,7 +758,7 @@ export default function IssueEndorsement({
   return (
     <>
       <Modal
-        title={`${editing ? 'Change' : 'New'} endorsement${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
+        title={`${editing ? 'Change' : 'New'} ${draft.cancel ? 'cancellation endorsement' : 'endorsement'}${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
         icon={<FileText size={18} />}
         onClose={() => void close()}
         closeOnOverlay={false}
@@ -757,7 +804,7 @@ export default function IssueEndorsement({
                             on: e.target.checked,
                             premium:
                               e.target.checked && open.has('premium')
-                                ? r.premium || newPremium(r.policy.premium)
+                                ? r.premium || premiumStart(r)
                                 : r.premium
                           })
                         }
@@ -824,13 +871,19 @@ export default function IssueEndorsement({
             </div>
 
             <div className="form-section">
-              <h4 className="form-section-title">What changes</h4>
+              <h4 className="form-section-title">
+                {draft.cancel ? 'With the cancellation' : 'What changes'}
+              </h4>
               <div className="end-chips">
                 {[
-                  ...CHIPS,
-                  { key: 'companies', label: 'Owners, managers...' },
-                  ...(valueKinds.length ? [{ key: 'values', label: 'Insured value' }] : []),
-                  { key: 'premium', label: 'Premium' },
+                  ...(draft.cancel
+                    ? []
+                    : [
+                        ...CHIPS,
+                        { key: 'companies', label: 'Owners, managers...' },
+                        ...(valueKinds.length ? [{ key: 'values', label: 'Insured value' }] : [])
+                      ]),
+                  { key: 'premium', label: draft.cancel ? 'Credit premium' : 'Premium' },
                   { key: 'text', label: 'Other text' }
                 ].map((c) => (
                   <button
@@ -844,6 +897,11 @@ export default function IssueEndorsement({
                   </button>
                 ))}
               </div>
+              {draft.cancel && !open.has('premium') && (
+                <p className="muted" style={{ margin: '8px 0 0' }}>
+                  No premium goes back: the endorsement only cancels the policy.
+                </p>
+              )}
               {onlyFields.length > 0 && (
                 <div className="form-grid">
                   <VesselParticularsFields
@@ -1089,6 +1147,7 @@ export default function IssueEndorsement({
               <button
                 type="button"
                 className="link-btn"
+                hidden={draft.cancel}
                 onClick={() => {
                   // Each change with a date of its own, named as the office does
                   const names = endorsementSubjects(draft, pages[0])
@@ -1129,6 +1188,7 @@ export default function IssueEndorsement({
                       label={r.policy.label}
                       value={r.premium}
                       result={result}
+                      cancels={draft.cancel}
                       days={daysOf(r)}
                       banks={ctx.banks}
                       direct={r.policy.premium.direct}
@@ -1146,7 +1206,7 @@ export default function IssueEndorsement({
                       key={id}
                       type="button"
                       className="btn-secondary btn-sm"
-                      onClick={() => patchRow(id, { premium: newPremium(r.policy.premium) })}
+                      onClick={() => patchRow(id, { premium: premiumStart(r) })}
                     >
                       <Plus size={14} /> Premium of {r.policy.label}
                     </button>
@@ -1343,6 +1403,21 @@ export default function IssueEndorsement({
     </>
   )
 }
+
+/** The premium of a cancellation as it was worked out; null = nothing goes back */
+const creditOf = (
+  p: EndorsablePolicy,
+  back: CancelReturn | null | undefined
+): PremiumDraft | null =>
+  back && back.amount > 0
+    ? {
+        ...newPremium(p.premium),
+        isReturn: true,
+        amount: back.amount,
+        ...(back.commission != null && { commission: back.commission }),
+        ...(back.instalments.length > 0 && { payments: back.instalments })
+      }
+    : null
 
 /** A company of the Directory with its address, when none is given */
 const addressed =

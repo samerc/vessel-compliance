@@ -15,7 +15,9 @@ import {
   endorsementNumberOf,
   headingAfter,
   insuredAfter,
+  closingCase,
   leadCase,
+  premiumCase,
   STAMPS_SETTING_KEY,
   stampsSetting,
   type EndorsedCompany,
@@ -119,8 +121,10 @@ function ncbOf(p: VesselDynamicPolicy, doc: PolicyDocument | null): number | nul
 
 export async function loadEndorsementContext(
   vesselId: string,
-  /** Listed also when it is not in force */
-  policyId?: string
+  /** Listed also when they are not in force */
+  policyIds: string[] = [],
+  /** The day it was cancelled: its companies are those of that day */
+  cancelledOn?: string
 ): Promise<EndorsementContext> {
   const [vessel, lists, links, all, types, templates, zones, settings, texts, banks, stamps] =
     await Promise.all([
@@ -188,7 +192,7 @@ export async function loadEndorsementContext(
       .filter(
         (p) =>
           hasRealPolicyNumber(p.linkedPolicyNumber || p.policyNumber || '') &&
-          (p.status === 'active' || p.id === policyId)
+          (p.status === 'active' || policyIds.includes(p.id))
       )
       .map(async (p): Promise<EndorsablePolicy> => {
         const isBroker = p.customerType === 'broker' && !!p.customerEntityId
@@ -200,7 +204,10 @@ export async function loadEndorsementContext(
           p.policyDocumentId ? window.api.policyGetInstalments(p.policyDocumentId) : []
         ])
         const endorsements = ok(own)
-        const open = (p.assureds || []).filter((a) => !a.toDate)
+        const open = (p.assureds || []).filter(
+          (a) =>
+            !a.toDate || (cancelledOn && a.toDate >= cancelledOn && (a.fromDate || '') < a.toDate)
+        )
         const onPolicy: EndorsedCompany[] = asArray(printed).map((a) => ({
           name: a.entityName || '',
           role: a.role || '',
@@ -292,11 +299,11 @@ export const wordingsOf = (
 
 /** The premium's wording: one that names the payment dates or the advice only when there are some */
 export const premiumWording = (
-  draft: Pick<EndorsementDraft, 'texts'>,
+  draft: Pick<EndorsementDraft, 'texts' | 'cancel'>,
   wordings: EndorsementTemplate[],
   p: { isReturn: boolean; advice: boolean }
 ): string => {
-  const kind: WordingCase = p.isReturn ? 'end_return' : 'end_premium'
+  const kind = premiumCase(p.isReturn, draft.cancel)
   const list = wordingsOf(wordings, kind)
   const dated = (t: string): boolean => /\{payable\}|debit advice/i.test(t)
   const chosen = draft.texts[kind]
@@ -319,6 +326,8 @@ export interface EndorsementDraft {
   issuedOn: string
   /** Cost of the stamps, in LL; null = no Debit Advice for it */
   stamps: number | null
+  /** It cancels the policies */
+  cancel: boolean
 }
 
 export const emptyDraft = (): EndorsementDraft => ({
@@ -331,7 +340,8 @@ export const emptyDraft = (): EndorsementDraft => ({
   paragraphs: [],
   extra: '',
   issuedOn: localTodayISO(),
-  stamps: null
+  stamps: null,
+  cancel: false
 })
 
 /** The heading of endorsement `number`: what those before it changed is counted in */
@@ -397,12 +407,13 @@ export function pageFor(
     classLine: draft.fields.classification?.trim() ? textFor('end_class') : '',
     paragraphs: draft.paragraphs.filter((t) => t.trim()),
     extra: draft.extra,
-    closing: textFor('end_closing'),
+    closing: textFor(closingCase({ cancel: draft.cancel ? 'cover' : null })),
     // Those the app does not have were issued too
     earlier: Array.from({ length: Math.max(0, Math.min(number, 1000) - 1) }, (_, i) => i + 1),
     issuedOn: draft.issuedOn,
     premium,
-    stamps: draft.stamps
+    stamps: draft.stamps,
+    ...(draft.cancel && { cancel: policy.code === 'P' ? 'cards' : 'cover' })
   }
   const kind = leadCase(page)
   return kind ? { ...page, lead: textFor(kind) } : page
@@ -420,15 +431,16 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
     texts: {
       ...(kind && page.lead && { [kind]: page.lead }),
       ...(page.classLine && { end_class: page.classLine }),
-      ...(page.closing && { end_closing: page.closing }),
+      ...(page.closing && { [closingCase(page)]: page.closing }),
       ...(page.premium?.text && {
-        [page.premium.isReturn ? 'end_return' : 'end_premium']: page.premium.text
+        [premiumCase(page.premium.isReturn, !!page.cancel)]: page.premium.text
       })
     },
     paragraphs: page.paragraphs,
     extra: page.extra,
     issuedOn: page.issuedOn,
-    stamps: page.stamps || null
+    stamps: page.stamps || null,
+    cancel: !!page.cancel
   }
 }
 

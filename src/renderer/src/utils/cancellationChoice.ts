@@ -1,14 +1,28 @@
 import type { SalePolicy } from '../../../shared/types'
-import type { GivenDiscount } from './premiumCalc'
+import { round2, type GivenDiscount } from './premiumCalc'
 import {
   calcCancellation,
   nonRefundablePart,
+  parseGivenText,
   type CancellationResult,
   type ReclaimBasis
 } from './cancellationCalc'
 
+/** What goes back to the client of a cancelled policy, for its endorsement */
+export interface CancelReturn {
+  amount: number
+  /** %, null = the usual one */
+  commission: number | null
+  /** The instalments it is credited against */
+  instalments: { date: string; amount: number }[]
+  /** Every due date of the policy */
+  dueDates: string[]
+}
+
 /** What the user chose for one policy being cancelled (Vessel sold, Cancel policy on a vessel) */
-export type SaleAction = 'advice' | 'quiet' | 'leave'
+/** 'plain' = cancelled without working out a return premium */
+export type SaleAction = 'advice' | 'quiet' | 'plain' | 'leave'
+export const NOT_CALCULATED = ' Return premium not calculated.'
 export interface DiscountField {
   type: GivenDiscount['type']
   value: string
@@ -27,6 +41,8 @@ export interface PolicyChoice {
   }[]
   /** An exception: the non-refundable part is refunded too */
   refundNR: boolean
+  /** The premium on the vessel is before its NCB / UPCC: they are taken off first */
+  premiumIsBefore: boolean
   /** Commission %, as typed (asked for when a broker policy has none) */
   commission: string
 }
@@ -54,6 +70,24 @@ export const money = (n: number): string =>
 /** Days with decimals from the hourly pro-rata: "365", "30.92" */
 export const daysText = (d: number): string => (Number.isInteger(d) ? String(d) : d.toFixed(2))
 
+/** The premium of a hand-filled policy is before its NCB / UPCC, as in the register, unless the
+ *  record says otherwise */
+export const premiumIsBefore = (p: SalePolicy): boolean =>
+  !p.afterDiscount && !!(parseGivenText(p.ncbText) || parseGivenText(p.upccText))
+
+/** What the client paid */
+export function premiumPaid(p: SalePolicy, c: PolicyChoice): number {
+  const premium = Number(p.premium) || 0
+  if (!c.premiumIsBefore || p.policyDocId) return premium
+  return [asGiven(c.ncb), asGiven(c.upcc)].reduce(
+    (left, d) =>
+      !d
+        ? left
+        : Math.max(0, round2(d.type === 'pct' ? left * (1 - d.value / 100) : left - d.value)),
+    premium
+  )
+}
+
 /** The return premium of a policy cancelled at that moment; null = premium or dates missing */
 export const returnFor = (
   p: SalePolicy,
@@ -62,7 +96,7 @@ export const returnFor = (
   time: string
 ): CancellationResult | null =>
   calcCancellation({
-    annualPremium: Number(p.premium) || 0,
+    annualPremium: premiumPaid(p, c),
     inceptionDate: p.inceptionDate || '',
     inceptionTime: p.inceptionTime,
     expiryDate: p.expiryDate || '',
@@ -73,22 +107,62 @@ export const returnFor = (
     reclaim: c.reclaim
       ? { ncb: asGiven(c.ncb), upcc: asGiven(c.upcc), basis: c.reclaimBasis }
       : null,
-    instalments: c.action === 'advice' ? c.instalments : [],
+    instalments: c.action === 'leave' ? [] : c.instalments,
     nonRefundable: c.refundNR ? null : nrPartOf(p, c)
   })
 
+/** The instalments of a policy typed in Word, from its signed scan */
+export const dueInstalments = (p: SalePolicy): PolicyChoice['instalments'] =>
+  (p.dueDates || []).map((dueDate, i) => ({ instalmentNumber: i + 1, dueDate }))
+
+/** For its cancellation endorsement; null = nothing goes back */
+export const creditFor = (
+  p: SalePolicy,
+  c: PolicyChoice,
+  res: CancellationResult | null
+): CancelReturn | null =>
+  res && res.returnPremium > 0
+    ? {
+        amount: res.returnPremium,
+        commission: parseFloat(c.commission) > 0 ? parseFloat(c.commission) : null,
+        instalments: res.instalments.map((i) => ({ date: i.dueDate, amount: i.premiumAmount })),
+        dueDates: p.dueDates || []
+      }
+    : null
+
 /** The figures as written in the policy's notes (starts with a space) */
 export const returnNote = (res: CancellationResult | null, c: PolicyChoice, cur: string): string =>
-  res
-    ? ` Return premium ${cur} ${money(res.returnPremium)} (${daysText(res.remainingDays)}/${daysText(res.totalDays)} days` +
-      (res.given
-        ? `, NCB/UPCC ${cur} ${money(res.reclaimed)} reclaimed` +
-          (res.reclaimBasis === 'onRisk'
-            ? ` for ${daysText(res.onRiskDays)} days on risk (of ${money(res.given.total)} given)`
-            : '')
-        : '') +
-      ').' +
-      (parseFloat(c.commission) > 0
-        ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`
-        : '')
-    : ' No return premium worked out (premium or dates missing).'
+  c.action === 'plain'
+    ? NOT_CALCULATED
+    : res
+      ? ` Return premium ${cur} ${money(res.returnPremium)} (${daysText(res.remainingDays)}/${daysText(res.totalDays)} days` +
+        (res.given
+          ? `, NCB/UPCC ${cur} ${money(res.reclaimed)} reclaimed` +
+            (res.reclaimBasis === 'onRisk'
+              ? ` for ${daysText(res.onRiskDays)} days on risk (of ${money(res.given.total)} given)`
+              : '')
+          : '') +
+        ').' +
+        (parseFloat(c.commission) > 0
+          ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`
+          : '')
+      : ' No return premium worked out (premium or dates missing).'
+
+const cancelledLine = (notes: string | null | undefined): string =>
+  (notes || '').split('\n').findLast((l) => /^Cancelled /.test(l)) || ''
+
+/** Read back from the notes, for an endorsement written after the cancellation */
+export const timeInNotes = (notes: string | null | undefined): string | undefined =>
+  /^Cancelled \S+ (\d\d:\d\d)/.exec(cancelledLine(notes))?.[1]
+export function creditInNotes(notes: string | null | undefined): CancelReturn | null {
+  const last = cancelledLine(notes)
+  const amount = Number(/ Return premium \S+ ([\d,]+\.\d\d) \(/.exec(last)?.[1].replace(/,/g, ''))
+  return amount > 0
+    ? {
+        amount,
+        commission: Number(/ Commission ([\d.]+)% = /.exec(last)?.[1]) || null,
+        instalments: [],
+        dueDates: []
+      }
+    : null
+}

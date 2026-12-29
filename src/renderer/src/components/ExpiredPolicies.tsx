@@ -75,6 +75,7 @@ export default function ExpiredPolicies({
       {cancelling && (
         <CancelVesselPolicy
           policyId={cancelling.id}
+          vesselId={cancelling.vesselId}
           vesselName={cancelling.vesselName}
           onClose={() => setCancelling(null)}
           onDone={() => {

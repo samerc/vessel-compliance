@@ -20,6 +20,7 @@ export default function EndorsementPremiumForm({
   label,
   value: d,
   result,
+  cancels = false,
   days,
   banks,
   direct,
@@ -33,6 +34,8 @@ export default function EndorsementPremiumForm({
   value: PremiumDraft
   /** As it will be printed */
   result: EndorsementPremium
+  /** The policy is cancelled: only a credit */
+  cancels?: boolean
   days: { left: number; total: number } | null
   banks: EndorsementBank[]
   direct: boolean
@@ -56,14 +59,16 @@ export default function EndorsementPremiumForm({
     <div className="end-premium" role="group" aria-label={`Premium of ${label}`}>
       <div className="end-premium-top">
         <b>{label}</b>
-        <select
-          aria-label={`Kind of premium of ${label}`}
-          value={d.isReturn ? 'return' : 'additional'}
-          onChange={(e) => set({ isReturn: e.target.value === 'return' })}
-        >
-          <option value="additional">Additional premium</option>
-          <option value="return">Return premium</option>
-        </select>
+        {!cancels && (
+          <select
+            aria-label={`Kind of premium of ${label}`}
+            value={d.isReturn ? 'return' : 'additional'}
+            onChange={(e) => set({ isReturn: e.target.value === 'return' })}
+          >
+            <option value="additional">Additional premium</option>
+            <option value="return">Return premium</option>
+          </select>
+        )}
         <button
           type="button"
           className="btn-ghost btn-sm"
@@ -103,7 +108,7 @@ export default function EndorsementPremiumForm({
           />
         </Field>
         <Field
-          label={d.isReturn ? 'Return premium' : 'Premium to pay'}
+          label={cancels ? 'Credit premium' : d.isReturn ? 'Return premium' : 'Premium to pay'}
           required
           hint={
             d.amount != null && calculated > 0 && d.amount !== calculated

@@ -55,6 +55,7 @@ import {
   SurveyImportResult,
   PolicyStatusChange,
   SalePolicy,
+  ReinsurerNotice,
   LossRecordLookup,
   EntityUBO,
   User,
@@ -1438,7 +1439,15 @@ export interface Api {
   /** One policy filled in on a vessel, with the figures its cancellation needs */
   getVesselPolicyForCancel: (id: string) => Promise<SalePolicy>
   /** Resolves the status it had */
-  cancelVesselPolicy: (id: string, data: { effectiveDate: string; note: string }) => Promise<string>
+  /** Reasons typed for earlier cancellations */
+  getCancelReasons: () => Promise<string[]>
+  /** What the reinsurer still has to be told of the vessel's war policies */
+  reinsurerNotices: (vesselId: string) => Promise<ReinsurerNotice[]>
+  reinsurerNoticeTold: (id: string, on: string | null) => Promise<void>
+  cancelVesselPolicy: (
+    id: string,
+    data: { effectiveDate: string; reason: string; note: string }
+  ) => Promise<string>
   /** All or none; resolves the ids changed (one no longer `from` is left alone) */
   changeVesselPolicyStatuses: (changes: PolicyStatusChange[], undo?: boolean) => Promise<string[]>
   /** One value ('policyNumber' or the id of a field), refused when it is no longer `from` */

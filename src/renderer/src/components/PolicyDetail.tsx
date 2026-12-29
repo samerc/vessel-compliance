@@ -111,7 +111,9 @@ import { Modal, Field, Tabs, DateInput, RecordNav } from './ui'
 import RenewDialog from './RenewDialog'
 import AddPolicyAssured from './AddPolicyAssured'
 import ChangeCover from './ChangeCover'
+import CancelReason from './CancelReason'
 import PolicyWarDeclaration from './PolicyWarDeclaration'
+import ReinsurerNotices from './ReinsurerNotices'
 import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
@@ -403,10 +405,12 @@ export default function PolicyDetail({
   const [applyingChanges, setApplyingChanges] = useState(false)
   const [assigningNumber, setAssigningNumber] = useState(false)
   const [showCancelModal, setShowCancelModal] = useState(false)
-  const [cancelMode, setCancelMode] = useState<'instalment' | 'date'>('instalment')
+  const [cancelMode, setCancelMode] = useState<'instalment' | 'date' | 'none'>('instalment')
   const [cancelAfterInstalment, setCancelAfterInstalment] = useState(0)
   const [cancelDate, setCancelDate] = useState('')
   const [cancelTime, setCancelTime] = useState('12:00')
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelNote, setCancelNote] = useState('')
   const [cancelling, setCancelling] = useState(false)
   // Cancel on date: the NCB/UPCC given can be reclaimed (taken off the return premium). Filled
   // from the quotation when the dialog opens; off by default (only some cancellations)
@@ -2565,6 +2569,8 @@ export default function PolicyDetail({
                         onClick={() => {
                           setShowActionsMenu(false)
                           setCancelRefundNR(false)
+                          setCancelReason('')
+                          setCancelNote('')
                           setShowCancelModal(true)
                         }}
                         style={{ ...actionItemStyle, color: 'var(--danger)' }}
@@ -4306,8 +4312,30 @@ export default function PolicyDetail({
       {/* ─── READ-ONLY VIEW ─── */}
       {!isEditing && (
         <>
+          {policy.status === 'cancelled' && (policy.cancelledOn || policy.cancelReason) && (
+            <div
+              className="outcome-bar"
+              role="status"
+              style={{ '--tone': 'var(--danger)' } as React.CSSProperties}
+            >
+              <X size={16} />
+              <div className="outcome-text">
+                <b>
+                  Cancelled{policy.cancelledOn ? ` from ${formatDate(policy.cancelledOn)}` : ''}
+                </b>
+                <span>{[policy.cancelReason, policy.cancelNote].filter(Boolean).join('. ')}</span>
+              </div>
+            </div>
+          )}
           {policy.quotationTypeCode === 'W' && (
-            <PolicyWarDeclaration key={policy.id} policy={policy} />
+            <>
+              <ReinsurerNotices
+                vesselId={policy.vesselId}
+                policyDocId={policy.id}
+                version={policy}
+              />
+              <PolicyWarDeclaration key={policy.id} policy={policy} />
+            </>
           )}
           <Tabs
             style={{ marginBottom: '16px' }}
@@ -6101,6 +6129,10 @@ export default function PolicyDetail({
               : cancelDate
 
           const confirmCancel = async (): Promise<void> => {
+            if (cancelMode === 'none' && !cancelDate) {
+              showError('Enter the date of the cancellation')
+              return
+            }
             if (returnPremium <= 0 && cancelMode === 'date' && !(nrHeld > 0)) {
               showError(
                 given && grossReturn > 0
@@ -6112,7 +6144,7 @@ export default function PolicyDetail({
             setCancelling(true)
             try {
               const content =
-                `<p>It is hereby agreed that the above-mentioned policy is cancelled effective ${cancellationWhen(effectiveDate, cancelMode === 'date' ? cancelTime : null)}.</p>` +
+                `<p>It is hereby agreed that the above-mentioned policy is cancelled effective ${cancellationWhen(effectiveDate, cancelMode === 'instalment' ? null : cancelTime)}.</p>` +
                 (cancelRes ? reclaimSentence(cancelRes, currency) : '')
               await window.api.endorsementCancelPolicy(policyId, {
                 effectiveDate: effectiveDate || new Date().toISOString().slice(0, 10),
@@ -6123,6 +6155,11 @@ export default function PolicyDetail({
                 instalments: returnInstalments,
                 isProRata: cancelMode === 'date',
                 annualPremium: cancelMode === 'date' ? Number(policy.premiumAmount) || 0 : null,
+                reason: cancelReason.trim(),
+                note:
+                  [cancelMode === 'none' && 'Return premium not calculated.', cancelNote.trim()]
+                    .filter(Boolean)
+                    .join(' ') || undefined,
                 policyNumber: policy.policyNumber
               })
               showSuccess('Policy cancelled')
@@ -6146,7 +6183,11 @@ export default function PolicyDetail({
                   <button className="btn-secondary" onClick={() => setShowCancelModal(false)}>
                     Close
                   </button>
-                  <button className="btn-danger" onClick={confirmCancel} disabled={cancelling}>
+                  <button
+                    className="btn-danger"
+                    onClick={confirmCancel}
+                    disabled={cancelling || !cancelReason.trim()}
+                  >
                     {cancelling ? <Loader2 size={14} className="spin" /> : <X size={14} />}
                     Cancel Policy
                   </button>
@@ -6163,9 +6204,20 @@ export default function PolicyDetail({
                 {policy.policyNumber} — {policy.vesselName}
               </p>
 
+              <div className="form-grid cols-2" style={{ marginBottom: '16px' }}>
+                <CancelReason value={cancelReason} onChange={setCancelReason} />
+                <Field label="Note" hint="Kept on the policy, not printed">
+                  <input
+                    type="text"
+                    value={cancelNote}
+                    onChange={(e) => setCancelNote(e.target.value)}
+                  />
+                </Field>
+              </div>
+
               {/* Mode selector */}
               <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-                {(['instalment', 'date'] as const).map((m) => (
+                {(['instalment', 'date', 'none'] as const).map((m) => (
                   <button
                     key={m}
                     onClick={() => setCancelMode(m)}
@@ -6185,7 +6237,13 @@ export default function PolicyDetail({
                       cursor: 'pointer'
                     }}
                   >
-                    {m === 'instalment' ? 'Cancel on Instalment' : 'Cancel on Date (Pro-rata)'}
+                    {
+                      {
+                        instalment: 'Cancel on Instalment',
+                        date: 'Cancel on Date (Pro-rata)',
+                        none: 'Without calculation'
+                      }[m]
+                    }
                   </button>
                 ))}
               </div>
@@ -6219,7 +6277,7 @@ export default function PolicyDetail({
               )}
 
               {/* Date mode */}
-              {cancelMode === 'date' && (
+              {cancelMode !== 'instalment' && (
                 <div style={{ marginBottom: '16px' }}>
                   <div className="form-grid cols-2">
                     <Field label="Cancellation effective date">
@@ -6236,23 +6294,31 @@ export default function PolicyDetail({
                       />
                     </Field>
                   </div>
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      marginTop: '12px',
-                      fontSize: '0.85rem'
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={cancelReclaim}
-                      onChange={(e) => setCancelReclaim(e.target.checked)}
-                    />
-                    Reclaim the NCB/UPCC given (taken off the return premium)
-                  </label>
-                  {cancelReclaim && (
+                  {cancelMode === 'none' && (
+                    <p className="muted" style={{ margin: '10px 0 0', fontSize: '0.82rem' }}>
+                      The cancellation endorsement is made without a return premium and without
+                      advices. The policy says it was not calculated.
+                    </p>
+                  )}
+                  {cancelMode === 'date' && (
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        marginTop: '12px',
+                        fontSize: '0.85rem'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={cancelReclaim}
+                        onChange={(e) => setCancelReclaim(e.target.checked)}
+                      />
+                      Reclaim the NCB/UPCC given (taken off the return premium)
+                    </label>
+                  )}
+                  {cancelMode === 'date' && cancelReclaim && (
                     <div className="segmented" style={{ marginTop: '8px' }}>
                       {(['onRisk', 'full'] as const).map((b) => (
                         <button
@@ -6271,7 +6337,7 @@ export default function PolicyDetail({
                       ))}
                     </div>
                   )}
-                  {cancelReclaim && (
+                  {cancelMode === 'date' && cancelReclaim && (
                     <div className="form-grid cols-2" style={{ marginTop: '8px' }}>
                       {(
                         [
@@ -6328,7 +6394,7 @@ export default function PolicyDetail({
                 </div>
               )}
 
-              {nrPart && (
+              {nrPart && cancelMode !== 'none' && (
                 <div style={{ marginBottom: '12px', fontSize: '0.82rem' }}>
                   <div style={{ color: 'var(--text-secondary)' }}>
                     Non-refundable: {nrPart.label} ({currency}{' '}

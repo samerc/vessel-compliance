@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import ConvertVesselGate from './ConvertVesselGate'
 import WarDeclarations from './WarDeclarations'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
+import { beforeConversion } from '../utils/doubleCover'
+import { confirmDialog } from './DialogHost'
 import { declarationFor, type WarDeclaration } from '../../../shared/warDeclaration'
 import {
   ArrowLeft,
@@ -1609,6 +1611,28 @@ export default function PolicySetupWizard({
         }
         folderYears[vid] = chosen || start
       }
+      // Another policy of the cover for the same days is only said
+      const coverId = quotation.quotationTypeId || quotation.policyTypeId || ''
+      const twins = (
+        await Promise.all(
+          data.selectedVesselIds.map((vid) =>
+            beforeConversion(vid, vesselName(vid), quotation.quotationTypeName || 'policy', {
+              typeId: coverId,
+              from: viewFor(vid).inceptionDate,
+              to: viewFor(vid).expiryDate
+            }).catch(() => '')
+          )
+        )
+      ).filter(Boolean)
+      if (
+        twins.length &&
+        !(await confirmDialog(`${twins.join('\n\n')}\n\nCreate the policy?`, {
+          title: 'Policies on the vessel',
+          confirmLabel: 'Create anyway',
+          isDangerous: false
+        }))
+      )
+        return
       const commPct =
         data.commissionEnabled && typeof data.commissionPercent === 'number'
           ? data.commissionPercent

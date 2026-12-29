@@ -233,6 +233,11 @@ export interface SalePolicy {
   expiryTime: string | null
   /** Annual payable premium (H&M + IV for a hull policy entered on the vessel) */
   premium: number | null
+  /** A policy entered on the vessel: its premium before the NCB / UPCC is known, so `premium` is
+   *  the one after them */
+  afterDiscount?: boolean
+  /** Payment dates read from its signed scan */
+  dueDates?: string[]
   commissionPercent: number | null
   quotationId: string | null
   /** NCB / UPCC as written on a policy entered on the vessel ("10%", "0.05", "2000") */
@@ -246,6 +251,24 @@ export interface SalePolicy {
   /** A policy made in the app: its non-refundable rule (instalments say which are marked) */
   nonRefundableType?: string | null
   nonRefundablePercent?: number | null
+}
+
+/** The reinsurer has to be told of it: a war policy cancelled or endorsed */
+export interface ReinsurerNotice {
+  id: string
+  vesselId: string
+  vesselName: string
+  /** The policy's record on the vessel */
+  policyId: string
+  policyNumber: string | null
+  policyDocumentId: string | null
+  kind: 'cancelled' | 'endorsement'
+  /** Number of the endorsement */
+  ref: string
+  /** Its subject, or the reason of the cancellation */
+  what: string | null
+  effectiveOn: string | null
+  createdOn: string
 }
 
 export interface SaleCancellation {
@@ -1922,6 +1945,9 @@ export interface VesselDynamicPolicy {
   conditionId?: string
   conditionName?: string
   status: 'active' | 'expired' | 'cancelled' | 'inactive'
+  /** yyyy-mm-dd and why, since 2026-12-29 */
+  cancelledOn?: string | null
+  cancelReason?: string | null
   currency: string
   brokerEntityId?: string
   brokerName?: string
@@ -3080,6 +3106,9 @@ export interface PolicyDocument {
   vesselId: string
   policyNumber: string
   status: string
+  cancelledOn?: string | null
+  cancelReason?: string | null
+  cancelNote?: string | null
   revisionNumber: number
   inceptionDate: string | null
   inceptionTime: string | null
@@ -3319,6 +3348,9 @@ export interface PolicyCancelOptions {
   }[]
   isProRata: boolean
   annualPremium?: number | null
+  reason?: string
+  /** Kept on the policy, not printed */
+  note?: string
   /** only used to name the policy in the activity log */
   policyNumber?: string
 }

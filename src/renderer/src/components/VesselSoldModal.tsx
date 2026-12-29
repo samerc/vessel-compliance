@@ -22,12 +22,18 @@ import {
 } from '../utils/cancellationCalc'
 import {
   asField,
+  creditFor,
+  dueInstalments,
   money,
+  premiumIsBefore,
   returnFor,
   returnNote,
   type PolicyChoice,
   type SaleAction
 } from '../utils/cancellationChoice'
+import { SOLD_REASON } from '../../../shared/cancellation'
+import { hasRealPolicyNumber } from '../../../shared/signedScan'
+import type { EndorsementStart } from './IssueEndorsement'
 import ReturnPremium from './ReturnPremium'
 
 interface NewOwnerRow {
@@ -61,7 +67,8 @@ export default function VesselSoldModal({
   vesselId: string
   vesselName: string
   onClose: () => void
-  onDone: () => void
+  /** With the cancellation endorsements to write next, if any */
+  onDone: (endorse: EndorsementStart | null) => void
   onError: (message: string) => void
 }): React.JSX.Element {
   const [date, setDate] = useState(todayIso())
@@ -74,6 +81,7 @@ export default function VesselSoldModal({
   const [policies, setPolicies] = useState<SalePolicy[]>([])
   const [choices, setChoices] = useState<Record<string, PolicyChoice>>({})
   const [rows, setRows] = useState<NewOwnerRow[]>([newRow('Registered Owners'), newRow('Managers')])
+  const [write, setWrite] = useState(true)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -98,7 +106,7 @@ export default function VesselSoldModal({
       for (const pol of pols) {
         let ncb = parseGivenText(pol.ncbText)
         let upcc = parseGivenText(pol.upccText)
-        let instalments: PolicyChoice['instalments'] = []
+        let instalments: PolicyChoice['instalments'] = dueInstalments(pol)
         if (pol.policyDocId) {
           try {
             const inst = await window.api.policyGetInstalments(pol.policyDocId)
@@ -133,6 +141,7 @@ export default function VesselSoldModal({
           commission: Number(pol.commissionPercent) > 0 ? String(pol.commissionPercent) : '',
           ncb: asField(ncb),
           upcc: asField(upcc),
+          premiumIsBefore: premiumIsBefore(pol),
           instalments
         }
       }
@@ -150,15 +159,19 @@ export default function VesselSoldModal({
 
   const resultOf = (p: SalePolicy): CancellationResult | null => {
     const c = choices[keyOf(p)]
-    if (!c) return null
+    if (!c || c.action === 'plain') return null
     return returnFor(p, c, date, time)
   }
 
   const filled = rows.filter((r) => r.text.trim() && r.role.trim())
   const toCancel = policies.filter((p) => {
     const a = choices[keyOf(p)]?.action
-    return a === 'advice' || a === 'quiet'
+    return !!a && a !== 'leave'
   })
+  // Those typed in Word have their cancellation endorsement written next
+  const typed = toCancel.filter(
+    (p) => !p.policyDocId && p.vesselPolicyId && hasRealPolicyNumber(p.policyNumber || '')
+  )
   // A DA / CA needs an amount: missing premium / dates, or a reclaim above the return, stop it
   const blocked = toCancel.filter((p) => {
     if (choices[keyOf(p)]?.action !== 'advice') return false
@@ -168,7 +181,10 @@ export default function VesselSoldModal({
   })
   // Through a broker: the commission is needed for the credit advice
   const noCommission = toCancel.filter(
-    (p) => p.viaBroker && !(parseFloat(choices[keyOf(p)]?.commission || '') > 0)
+    (p) =>
+      p.viaBroker &&
+      choices[keyOf(p)]?.action !== 'plain' &&
+      !(parseFloat(choices[keyOf(p)]?.commission || '') > 0)
   )
   const nothing =
     ending.size === 0 && filled.length === 0 && name.trim() === vesselName && toCancel.length === 0
@@ -247,7 +263,26 @@ export default function VesselSoldModal({
         cancellations,
         deactivateVessel: newAssureds.length === 0
       })
-      onDone()
+      onDone(
+        write && typed.length
+          ? {
+              policyIds: typed.map((p) => String(p.vesselPolicyId)),
+              date,
+              // The page is headed by the vessel as it was
+              before: { name: vesselName },
+              cancel: {
+                reason: SOLD_REASON,
+                time,
+                returns: Object.fromEntries(
+                  typed.map((p) => [
+                    String(p.vesselPolicyId),
+                    creditFor(p, choices[keyOf(p)], resultOf(p))
+                  ])
+                )
+              }
+            }
+          : null
+      )
     } catch (e) {
       onError((e instanceof Error && e.message) || 'Could not record the sale')
       setSaving(false)
@@ -407,6 +442,19 @@ export default function VesselSoldModal({
                 />
               ))}
             </div>
+            {typed.length > 0 && (
+              <label className="end-check" style={{ marginTop: '10px' }}>
+                <input
+                  type="checkbox"
+                  checked={write}
+                  onChange={(e) => setWrite(e.target.checked)}
+                />
+                <span>
+                  Write the cancellation endorsement of{' '}
+                  {typed.map((p) => `${p.typeName || ''} ${p.policyNumber}`.trim()).join(', ')} next
+                </span>
+              </label>
+            )}
           </div>
         )}
       </div>
@@ -476,12 +524,19 @@ function SalePolicyCard({
         >
           {p.policyDocId && <option value="advice">Cancel and issue DA/CA</option>}
           <option value="quiet">{p.policyDocId ? 'Cancel without DA/CA' : 'Cancel'}</option>
+          <option value="plain">Cancel without calculation</option>
           <option value="leave">Leave as is</option>
         </select>
       </div>
       {c && c.action !== 'leave' && (
         <div style={{ marginTop: '8px', fontSize: '0.84rem' }}>
-          <ReturnPremium policy={p} choice={c} result={res} onChange={onChange} />
+          {c.action === 'plain' ? (
+            <span className="muted">
+              No return premium: the policy&apos;s notes say it was not calculated.
+            </span>
+          ) : (
+            <ReturnPremium policy={p} choice={c} result={res} onChange={onChange} />
+          )}
         </div>
       )}
     </div>

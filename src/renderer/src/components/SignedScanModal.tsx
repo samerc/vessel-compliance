@@ -27,6 +27,7 @@ import type {
   SignedEndorsement,
   SignedScanField,
   SignedScanFill,
+  SignedScanNewPolicy,
   SignedScanPolicyRequest,
   SignedScanResult,
   SignedScanSettings,
@@ -53,6 +54,8 @@ import type {
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
+import { localTodayISO } from '../../../shared/renewal'
+import { sameDays, sameDaysText } from '../utils/doubleCover'
 import { PageViewer, PdfPage } from './PdfPages'
 import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
@@ -945,6 +948,16 @@ export default function SignedScanModal({
     }
   }
 
+  /** The record of a policy that is not on the vessel yet */
+  const newOf = (v: View): SignedScanNewPolicy =>
+    newPolicyOf(
+      suggestions[v.slot.key],
+      edits[v.slot.key] || NO_EDITS,
+      { vesselId, policyTypeId: v.slot.typeId, policyNumber: v.number },
+      characteristics,
+      localTodayISO()
+    )
+
   const save = async (): Promise<void> => {
     if (!scan || problem) return
     const warnings = views
@@ -959,6 +972,23 @@ export default function SignedScanModal({
       warnings.push(
         `Left out: ${leftOut.map((p) => pageRange(p.start + 1, p.end + 1)).join(', ')}. The scan is removed after saving, so these pages are not kept.`
       )
+    for (const v of views) {
+      if (v.recordId) continue
+      const made = newOf(v)
+      if (made.status !== 'active') continue
+      const day = (re: RegExp): string =>
+        made.values.find((x) => {
+          const c = characteristics.find((y) => y.id === x.characteristicId)
+          return !!c && c.fieldType === 'date' && re.test(c.name)
+        })?.valueDate || ''
+      const typeName = policyTypes.find((t) => t.id === v.slot.typeId)?.name || ''
+      const twins = await sameDays(vesselId, {
+        typeId: v.slot.typeId,
+        from: day(/inception|start/i),
+        to: day(/end|expir/i)
+      }).catch(() => [])
+      if (twins.length) warnings.push(sameDaysText(vessel?.name || 'The vessel', typeName, twins))
+    }
     if (
       warnings.length &&
       !(await confirmDialog(warnings.join('\n\n'), {
@@ -974,8 +1004,6 @@ export default function SignedScanModal({
         : 'Saving...'
     )
     try {
-      const now = new Date()
-      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
       const r = ok(
         await window.api.scanSave({
           scan,
@@ -983,15 +1011,7 @@ export default function SignedScanModal({
           leftOut: leftOut.flatMap(pagesOf),
           policies: views.map((v): SignedScanPolicyRequest => ({
             vesselPolicyId: v.recordId,
-            create: v.recordId
-              ? undefined
-              : newPolicyOf(
-                  suggestions[v.slot.key],
-                  edits[v.slot.key] || NO_EDITS,
-                  { vesselId, policyTypeId: v.slot.typeId, policyNumber: v.number },
-                  characteristics,
-                  today
-                ),
+            create: v.recordId ? undefined : newOf(v),
             when: { start: v.start, years: folderYears },
             parts: v.docs.map((d) => ({
               typeId: d[0].typeId,

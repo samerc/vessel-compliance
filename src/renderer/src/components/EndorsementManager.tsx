@@ -1657,7 +1657,7 @@ export default function EndorsementManager({
               {statusBadge(end.status, !!end.signedBy)}
               <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
                 {canManage &&
-                  !end.isCancellation &&
+                  (!end.isCancellation || !!end.page) &&
                   (end.page ? !end.signedAt : end.status === 'draft') && (
                     <button
                       onClick={() => void (end.page ? openWindow(end) : handleEdit(end))}
@@ -1751,7 +1751,7 @@ export default function EndorsementManager({
                   </button>
                 )}
                 {canManage &&
-                  !end.isCancellation &&
+                  (!end.isCancellation || !!end.page) &&
                   (end.page ? !end.signedAt : end.status !== 'exported') && (
                     <button
                       onClick={() =>

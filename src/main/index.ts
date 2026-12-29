@@ -139,6 +139,12 @@ import {
   surveysTodo,
   unsignedTodo
 } from './mysql/homeTodo'
+import {
+  noticeEndorsement,
+  noticesTodo,
+  openNotices,
+  setNoticeTold
+} from './mysql/reinsurerNotices'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -6828,6 +6834,28 @@ app.whenReady().then(() => {
       return db.updateVesselDynamicPolicy(id, updates)
     }
   )
+  safeHandle('policies:getCancelReasons', (event) => {
+    requireSession(event)
+    return db.getCancelReasons()
+  })
+  // What the reinsurer of a war policy still has to be told
+  safeHandle('reinsurerNotice:list', (event, vesselId: string) => {
+    requireSession(event)
+    return openNotices(db.pool!, String(vesselId))
+  })
+  safeHandle('reinsurerNotice:setTold', async (event, id: string, on: string | null) => {
+    const user = await requirePermission(event, 'policies:manage')
+    if (on !== null && !/^\d{4}-\d\d-\d\d$/.test(String(on))) throw new Error('Enter the date')
+    const n = await setNoticeTold(db.pool!, String(id), on, user.username)
+    const what = n.kind === 'cancelled' ? 'cancellation' : `endorsement No. ${n.ref}`
+    db.addVesselAuditEntry(
+      n.vesselId,
+      'Reinsurer',
+      null,
+      `${n.policyNumber || 'War policy'}: ${on ? 'told of the' : 'not told yet of the'} ${what}`,
+      user.username
+    ).catch(() => {})
+  })
   safeHandle('vessels:getPolicyForCancel', async (event, id: string) => {
     await requirePermission(event, 'policies:manage')
     const [policy] = await db.getVesselSalePolicies('', id)
@@ -6836,11 +6864,18 @@ app.whenReady().then(() => {
   })
   safeHandle(
     'vessels:cancelDynamicPolicy',
-    async (event, id: string, data: { effectiveDate: string; note: string }) => {
+    async (event, id: string, data: { effectiveDate: string; reason: string; note: string }) => {
       const user = await requirePermission(event, 'policies:manage')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.effectiveDate || ''))
         throw new Error('Enter the cancellation date')
-      const { vesselId, label, previousStatus } = await db.cancelVesselPolicyRecord(id, data.note)
+      const { vesselId, label, previousStatus } = await db.cancelVesselPolicyRecord(
+        id,
+        data.note,
+        data.effectiveDate,
+        String(data.reason || '')
+          .trim()
+          .slice(0, 255)
+      )
       db.addVesselAuditEntry(
         vesselId,
         'Policy Cancelled',
@@ -6856,7 +6891,7 @@ app.whenReady().then(() => {
         entityType: 'policy',
         entityId: id,
         entityName: label,
-        details: `Cancelled effective ${data.effectiveDate}`
+        details: `Cancelled effective ${data.effectiveDate}${data.reason ? `: ${data.reason}` : ''}`
       }).catch(() => {})
       return previousStatus
     }
@@ -7656,7 +7691,11 @@ app.whenReady().then(() => {
     const user = await requirePermission(event, 'policies:sign')
     const e = await db.getEndorsement(id)
     if (e) await assertEndorsementScreened(e)
-    return db.updateEndorsement(id, { signedBy: user.id, signedAt: new Date().toISOString() })
+    await db.updateEndorsement(id, { signedBy: user.id, signedAt: new Date().toISOString() })
+    if (e)
+      await db
+        .noticeSignedEndorsement(e)
+        .catch((err) => console.error('Reinsurer notice not made:', err))
   })
 
   // ── Endorsement Settings ──────────────────────────────────
@@ -7719,7 +7758,7 @@ app.whenReady().then(() => {
         entityType: 'policy_document',
         entityId: policyDocId,
         entityName: cancelledNumber || policyDocId,
-        details: `Cancelled policy effective ${options.effectiveDate}`
+        details: `Cancelled policy effective ${options.effectiveDate}${options.reason ? `: ${options.reason}` : ''}`
       }).catch(() => {})
       return endorsementId
     }
@@ -7955,6 +7994,7 @@ app.whenReady().then(() => {
         out.drafts = await draftCounts(pool, user.id)
       }),
       part('signed policies', 'policies:manage', async () => add(await unsignedTodo(pool))),
+      part('reinsurer', 'policies:manage', async () => add(await noticesTodo(pool))),
       part('surveys', 'surveys:view', async () => {
         add(await surveysTodo(pool))
         out.lateWarranties = await lateWarranties(pool)
@@ -11730,7 +11770,15 @@ app.whenReady().then(() => {
         details: `${create ? 'Added' : 'Filed the signed scan of'} ${record.policyNumber} (${record.vesselName})${create ? ' from its signed scan' : ''}: ${paths.map((p) => basename(p)).join('; ')}`
       }).catch(() => {})
       for (const [k, part] of parts.entries())
-        if (prepared[i].parts[k].endorsement)
+        if (prepared[i].parts[k].endorsement) {
+          // A recent one the app did not write; an old paper being filed was told long ago
+          const day = String(part.effectiveDate || '')
+          if (day >= new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10))
+            await noticeEndorsement(db.pool!, id, {
+              number: parseInt(String(part.endorsementNumber || '').replace(/^\D+/, ''), 10) || 0,
+              subject: String(part.subject || '').trim(),
+              date: day
+            }).catch((err) => console.error('Reinsurer notice not made:', err))
           db.addVesselAuditEntry(
             record.vesselId,
             'Endorsement',
@@ -11742,6 +11790,7 @@ app.whenReady().then(() => {
             }`,
             user.username
           ).catch(() => {})
+        }
       policies.push({
         vesselPolicyId: id,
         result: {
