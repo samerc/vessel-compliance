@@ -144,6 +144,7 @@ P&I insurance certificates:
 - **Types**: BBC (Bunker), WRC (Wreck Removal), MLC4.2 (Shipowners' Liability), MLC2.5.2 (Repatriation)
 - **Issue/Reissue**: Per-type with auto-incremented numbers (P26200001/BBC, P26200001-2/BBC)
 - **Owner Override**: Per-card owner entity selection
+- **Address of the owner**: saving the insured of an unsigned policy (`setPolicyAddresses` -> `cardsFollowAddresses`) puts a new address on the active cards naming that company (further assureds too). A card with an address of its own keeps it. No address = a line in Check before exporting
 - **Port of Registry**: From flag state ports, auto-selected if single
 - **Auto-populate on conversion**: `convertQuotationToPolicy` sets each card's `port_of_registry` (flag's single/default port), owner (`owner_entity_id`/`owner_name`/`owner_address` from the Registered-Owner assured + entity_addresses), AND — for BBC/WRC — `addressed_to_*` from the vessel's flag-state authority when the flag ratifies the convention (BBC=`ratified_bunker`, WRC=`ratified_wreck`; MLC cards get none). A backfill migration fills the addressee on existing blank BBC/WRC cards for ratifying flags with an authority on file.
 - **Export port format**: `PORT / COUNTRY` (both uppercased); when no port is set it prints just the country — never `COUNTRY / COUNTRY`.

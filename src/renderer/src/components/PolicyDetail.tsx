@@ -1971,7 +1971,16 @@ export default function PolicyDetail({
         level: 'problem',
         action: canChangeCover ? { label: 'Change cover', run: handleChangeCover } : undefined
       })
-    if (isPIType)
+    if (isPIType) {
+      const noAddress = blueCards.filter(
+        (b) => b.status === 'active' && (b.ownerName || '').trim() && !(b.ownerAddress || '').trim()
+      )
+      if (noAddress.length > 0)
+        list.push({
+          text: `No address of the owner on the blue cards: ${noAddress.map((b) => b.cardType).join(', ')}`,
+          level: 'problem',
+          action: edit
+        })
       for (const bc of blueCards.filter((b) => b.status === 'active')) {
         const missing: string[] = []
         if (!(bc.portOfRegistry || '').trim()) missing.push('port of registry')
@@ -1984,6 +1993,7 @@ export default function PolicyDetail({
             action: { label: 'Blue cards', run: () => setReadTab('blueCards') }
           })
       }
+    }
     if (review && !review.valid)
       list.push({
         text: review.reviewedAt

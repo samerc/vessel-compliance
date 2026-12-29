@@ -23334,12 +23334,68 @@ export class MySQLAdapter {
     })
   }
 
+  /** The valid blue cards take the new address of the company they name. One with an address of
+   *  its own (typed on the card) keeps it */
+  private async cardsFollowAddresses(
+    conn: PoolConnection,
+    policyId: string,
+    before: { entityId?: string | null; addressText?: string | null }[],
+    after: { entityId?: string | null; addressText?: string | null }[]
+  ): Promise<void> {
+    const flat = (s: unknown): string =>
+      String(s || '')
+        .replace(/[\s,]+/g, ' ')
+        .trim()
+        .toLowerCase()
+    const addressesOf = (rows: typeof before, entityId: string): string[] =>
+      rows
+        .filter((r) => r.entityId === entityId && flat(r.addressText))
+        .map((r) => String(r.addressText).trim())
+    /** The address to print now, or the same one when nothing has to change */
+    const follow = (entityId: string | null | undefined, address: string): string => {
+      if (!entityId) return address
+      const now = addressesOf(after, entityId)
+      if (now.length === 0 || now.some((a) => flat(a) === flat(address))) return address
+      const followed =
+        !flat(address) || addressesOf(before, entityId).some((a) => flat(a) === flat(address))
+      return followed ? now[0] : address
+    }
+    const [cards] = (await conn.query(
+      `SELECT id, owner_entity_id AS ownerEntityId, owner_address AS ownerAddress,
+              additional_owners AS additionalOwners
+         FROM policy_blue_cards WHERE policy_doc_id = ? AND status = 'active'`,
+      [policyId]
+    )) as QueryRows
+    for (const c of cards) {
+      const was = String(c.ownerAddress || '')
+      const now = follow(c.ownerEntityId, was)
+      const others = MySQLAdapter.parseBlueCardOwners(c.additionalOwners)
+      const next = others.map((o) => ({ ...o, address: follow(o.entityId, o.address || '') }))
+      const othersChanged = next.some((o, i) => o.address !== (others[i].address || ''))
+      if (now === was && !othersChanged) continue
+      await conn.execute(
+        'UPDATE policy_blue_cards SET owner_address = ?, additional_owners = ? WHERE id = ?',
+        [
+          now || null,
+          othersChanged ? MySQLAdapter.blueCardOwnersSql(next) : (c.additionalOwners ?? null),
+          c.id
+        ]
+      )
+    }
+  }
+
   async setPolicyAddresses(
     policyId: string,
     addresses: { entityId: string; entityName?: string; role: string; addressText: string }[]
   ): Promise<void> {
     if (!this.pool) return
     await this.inTransaction(async (conn) => {
+      const [before] = (await conn.query(
+        'SELECT entity_id AS entityId, address_text AS addressText FROM policy_doc_addresses WHERE policy_doc_id = ?',
+        [policyId]
+      )) as QueryRows
+      const old = before as { entityId: string | null; addressText: string | null }[]
+      await this.cardsFollowAddresses(conn, policyId, old, addresses)
       await conn.execute('DELETE FROM policy_doc_addresses WHERE policy_doc_id = ?', [policyId])
       let ai = 0
       for (const addr of addresses) {
