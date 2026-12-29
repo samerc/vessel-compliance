@@ -1,8 +1,8 @@
 /**
  * Reads vessel particulars out of free text pasted from a broker's or owner's email:
  * "GT: 1,234", "Flag - Panama", "Built 1998/2010", a pasted table (label <tab> value), several
- * pairs on one line ("Flag: Togo / GT: 999"). Each value follows its label; there is no fixed
- * format. Flags, vessel types and class societies are matched to the app's lists when they can
+ * pairs on one line ("Flag: Togo / GT: 999"), or bare values on the vessel's line ("MV X, IMO
+ * 9123456 · Bulk Carrier · 2000 · 20,157 GT · Togo"). There is no fixed format. Flags, vessel types and class societies are matched to the app's lists when they can
  * be; anything else is kept as written.
  */
 import type { ClassificationSociety, FlagState, VesselType } from '../../../shared/types'
@@ -359,7 +359,10 @@ function cleanName(v: string): string {
 export function parseVesselText(text: string, lists: ParseVesselLists): ParseVesselResult {
   const values: ParsedVesselFields = {}
   const inList: ParseVesselResult['inList'] = {}
-  const src = (text || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ')
+  const src = (text || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .replace(/[·∙⋅●▪‣◦]/g, '•')
   const hits = [...src.matchAll(LABEL_RE)]
   const set = (f: ParsedField, v: string | undefined): void => {
     if (v && !values[f]) values[f] = v
@@ -377,7 +380,9 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
       // (the slice ends where the next label starts, so a label line gives nothing)
       raw = first || raw.slice(nl + 1).split('\n')[0]
     }
-    const v = raw.replace(/[\s,;|/•]+$/, '').trim()
+    // Nor past a dot between two values ("Type Bulk Carrier · 2000")
+    raw = raw.split('•').find((p) => p.trim()) || ''
+    const v = raw.replace(/[\s,;|/]+$/, '').trim()
     if (!v || !field) return
     // "Built 1998" needs no colon, but a word value without one ("type of cover...") is only
     // taken when it is in the app's lists (flag / type / class) or, for name and call sign,
@@ -490,7 +495,7 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
   }
   // A type written without a label: "MV X, Roro-Passenger, Lebanon flag, ..."
   if (!values.vesselType) {
-    for (const part of src.split(/[,;\n|]/)) {
+    for (const part of src.split(/[,;\n|•]/)) {
       const hit = matchType(part, lists.types)
       if (hit) {
         values.vesselType = hit.name
@@ -502,7 +507,7 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
   // "MV OCEAN STAR" anywhere
   if (!values.name) {
     const mv = src.match(
-      /(?:^|[\s(])[mM]\s*[./]?\s*[vVtT]\.?\s+([A-Z0-9][A-Z0-9 .'&-]{1,40}?)(?=\s*(?:[,(\n;|]|\s[-–—]\s|\bIMO\b|$))/m
+      /(?:^|[\s(])[mM]\s*[./]?\s*[vVtT]\.?\s+([A-Z0-9][A-Z0-9 .'&-]{1,40}?)(?=\s*(?:[,(\n;|•]|\s[-–—/]\s|\bIMO\b|$))/m
     )
     if (mv) {
       const n = cleanName(mv[1])
@@ -522,5 +527,67 @@ export function parseVesselText(text: string, lists: ParseVesselLists): ParseVes
       }
     }
   }
+  readBareValues(src, lists, values, inList)
   return { values, inList }
+}
+
+/**
+ * Values without a label on the vessel's own line: "2000", "20,157 GT", "Barbados", "NK". Only a
+ * line that also holds the IMO number, a tonnage or a vessel type is read, so a country or a year
+ * in an address, a signature or a date is not taken.
+ */
+function readBareValues(
+  src: string,
+  lists: ParseVesselLists,
+  values: ParsedVesselFields,
+  inList: ParseVesselResult['inList']
+): void {
+  const tonnage = /(?<![\d.,])(\d[\d.,']*)\s*(?:g\.?r?\.?t\.?|gross\s+ton(?:nage|s)?)(?![a-z0-9])/i
+  for (const line of src.split('\n')) {
+    const parts = line
+      .split(/[;|•\t]|,(?!\d{3}(?!\d))|\s[-–—/]\s/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    const gt = line.match(tonnage)
+    if (
+      parts.length < 3 ||
+      !(gt || /(?<!\d)\d{7}(?!\d)/.test(line) || parts.some((p) => matchType(p, lists.types)))
+    )
+      continue
+    if (gt && !values.grossTonnage) {
+      const n = parseNumberText(gt[1])
+      if (n) values.grossTonnage = n
+    }
+    for (const part of parts) {
+      const year = part.match(/^((?:19|20)\d{2})(?:\s*\/\s*((?:19|20)\d{2}))?$/)
+      if (year && years(year[1]).length && !values.builtYear) {
+        values.builtYear = year[1]
+        if (year[2] && year[2] > year[1] && !values.rebuiltYear) values.rebuiltYear = year[2]
+        continue
+      }
+      const t = norm(part)
+      if (!t) continue
+      if (!values.flag) {
+        const flag = lists.flags.find(
+          (f) => norm(f.name) === t || (f.displayName && norm(f.displayName) === t)
+        )
+        if (flag) {
+          values.flag = flag.name
+          inList.flag = true
+          continue
+        }
+      }
+      if (!values.classification) {
+        const society =
+          CLASS_WORDS[t] ||
+          lists.societies.some((s) => norm(s.name) === t || part === (s.abbreviation || ''))
+            ? matchSociety(part, lists.societies)
+            : undefined
+        if (society) {
+          values.classification = society.name
+          inList.classification = true
+        }
+      }
+    }
+  }
 }
