@@ -5206,6 +5206,15 @@ export default function PolicyDetail({
                                 }}
                               >
                                 Owner: {card.ownerName}
+                                {(card.ownerAddress || '').trim() ? (
+                                  `, ${(card.ownerAddress || '')
+                                    .split('\n')
+                                    .map((l) => l.trim().replace(/,$/, ''))
+                                    .filter(Boolean)
+                                    .join(', ')}`
+                                ) : (
+                                  <span style={{ color: 'var(--warning)' }}> (no address)</span>
+                                )}
                               </div>
                             )}
 
