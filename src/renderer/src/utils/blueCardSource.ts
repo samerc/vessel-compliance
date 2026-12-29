@@ -6,12 +6,18 @@ import type {
   PolicyBlueCard,
   PolicyEndorsement
 } from '../../../shared/types'
-import { BLUE_CARD_TYPES, blueCardNumber, type BlueCardVessel } from '../../../shared/blueCards'
+import {
+  BLUE_CARD_TYPES,
+  blueCardNumber,
+  blueCardSuffix,
+  type BlueCardVessel
+} from '../../../shared/blueCards'
 import { lastWordCards, type WordCard } from '../../../shared/wordCard'
 import { plain, sameName, type WordFile } from '../../../shared/wordPolicy'
 import type { BlueCardType } from '../services/PolicyExportService'
 import { cardOwners, type CardOwner } from './blueCards'
 import { loadEndorsementContext } from './issueEndorsement'
+import { localTodayISO } from '../../../shared/renewal'
 import { asArray, ok } from './ipc'
 import { loadVesselRecord } from './scanVessel'
 
@@ -195,7 +201,10 @@ export async function loadCardsToRenew(
       cards: all
         .filter((c) => c.status === 'active')
         .map((card) => ({ key: card.id, card, source: 'app' })),
-      used: all.map((c) => ({ type: c.cardType, suffix: c.revisionNumber + 1 })),
+      used: all.map((c) => ({
+        type: c.cardType,
+        suffix: blueCardSuffix(c.cardNumber, policy.policyNumber)
+      })),
       endorsements: asArray<PolicyEndorsement>(endorsements),
       notice: '',
       ...(await around(policy.vesselId, policy.flagStateId || ''))
@@ -217,7 +226,9 @@ export async function loadCardsToRenew(
     wordCardsOf(vessel.id, number)
   ])
   const cards = BLUE_CARD_TYPES.flatMap((type): CardToRenew[] => {
-    const own = all.filter((c) => c.cardType === type && c.status === 'active')
+    const valid = all.filter((c) => c.cardType === type && c.status === 'active')
+    // Of short cards one after the other, those that ended are done with
+    const own = valid.filter((c, i) => i === 0 || c.expiryDate > localTodayISO())
     const file = word.cards.find((w) => w.cardType === type)
     // One the office typed after those of the app
     if (file && !own.some((c) => c.revisionNumber + 1 >= file.suffix))
@@ -295,7 +306,9 @@ export async function makeCardFiles(
         additionalOwners: card.additionalOwners,
         flagAuthorityName: card.addressedToName || '',
         flagAuthorityAddress: card.addressedToAddress || '',
-        cancelReplaceText: card.cancelReplaceText || ''
+        cancelReplaceText: card.cancelReplaceText || '',
+        // The next card says when this one was issued
+        issuedOn: card.issuedDate
       },
       card.cardType as BlueCardType
     )

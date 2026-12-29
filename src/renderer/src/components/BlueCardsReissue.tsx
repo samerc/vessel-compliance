@@ -41,6 +41,8 @@ interface Row extends CardToRenew {
   /** Of a card made outside the app: which one it replaces (0 = none, null = not said yet) */
   suffix: number | null
   issuedOn: string
+  /** Typed; '' = when the old one ended, or the policy */
+  end: string
 }
 
 const messageOf = (e: unknown, fallback: string): string =>
@@ -126,7 +128,8 @@ export default function BlueCardsReissue({
                   : ''
                 : placeOfNewCard(card, flag, ports, before?.flag).flagId,
               suffix: c.file?.suffix ?? null,
-              issuedOn: card.issuedDate
+              issuedOn: card.issuedDate,
+              end: ''
             }
           })
         )
@@ -173,14 +176,19 @@ export default function BlueCardsReissue({
       )
       if (r.on) used.push({ type, suffix: last + 1 })
       const start = isFirst(r) ? data.from : r.card.inceptionDate
+      const inception = isFirst(r) ? data.from || date : date > start ? date : start
+      // The old one ends before: this is the next period, and replaces nothing
+      const follows = !!record && !isFirst(r) && inception >= r.card.expiryDate
       return {
         ref: blueCardRef(blueCardNumber(data.number, last + 1, type), data.number, type),
-        inception: isFirst(r) ? data.from || date : date > start ? date : start
+        inception,
+        follows,
+        expiry: r.end || (follows ? data.to : r.card.expiryDate)
       }
     })
-  }, [data, rows, date])
+  }, [data, rows, date, record])
 
-  const problemOf = (ticked: (Row & { inception: string })[]): string => {
+  const problemOf = (ticked: (Row & { inception: string; expiry: string })[]): string => {
     if (!ticked.length) return 'Tick the cards to issue'
     if (!date) return 'Enter the date the new cards start on'
     for (const r of ticked) {
@@ -189,9 +197,11 @@ export default function BlueCardsReissue({
         return `Say whether the ${type} card is the first one, or which one it replaces`
       if (r.source !== 'app' && r.suffix && !r.issuedOn)
         return `Enter the date the ${type} card it replaces was issued on`
-      if (!r.card.expiryDate) return 'Enter the period on the vessel policy first'
-      if (r.inception >= r.card.expiryDate)
-        return `The ${type} card ends on ${formatDate(r.card.expiryDate)}, before the new one starts: untick it`
+      if (!r.expiry) return 'Enter the period on the vessel policy first'
+      if (r.inception >= r.expiry)
+        return record
+          ? `The ${type} card would end on ${formatDate(r.expiry)}, before it starts: correct its end`
+          : `The ${type} card ends on ${formatDate(r.expiry)}, before the new one starts: untick it`
       if (!(r.owner ? r.owner.name : r.card.ownerName || '').trim() && (r.owner || record))
         return `Enter the owner of the ${type} card`
       if (needsAuthority(type) && !r.flagId)
@@ -230,7 +240,7 @@ export default function BlueCardsReissue({
       if (sign && sign !== (data.now.callSign || ''))
         ok(await window.api.updateVessel(data.vesselId, { callSign: sign }))
       const cards = ticked.map((r): PolicyBlueCardInput => {
-        const { card, owner, flagId, inception, source, file } = r
+        const { card, owner, flagId, inception, expiry, follows, source, file } = r
         const flag = data.flags.find((f) => f.id === flagId)
         const same = !!card.addressedToName && flagId === (card.addressedToFlagId || '')
         const outside = source !== 'app' && r.suffix ? r.suffix : 0
@@ -240,7 +250,7 @@ export default function BlueCardsReissue({
           : card.cardNumber
         return {
           cardType: card.cardType,
-          replacesIds: old ? [old] : [],
+          replacesIds: old && !follows ? [old] : [],
           replacesOutside: outside
             ? {
                 suffix: outside,
@@ -254,7 +264,7 @@ export default function BlueCardsReissue({
             : null,
           periodTime: data.time || null,
           inceptionDate: inception,
-          expiryDate: card.expiryDate,
+          expiryDate: expiry,
           ownerEntityId: owner ? owner.id : card.ownerEntityId,
           ownerName: owner ? owner.name.trim() : card.ownerName,
           ownerAddress: owner ? owner.address : card.ownerAddress,
@@ -265,12 +275,13 @@ export default function BlueCardsReissue({
           addressedToFlagId: flagId,
           addressedToName: same ? card.addressedToName : flag?.authorityName,
           addressedToAddress: same ? card.addressedToAddress : flag?.authorityAddress,
-          cancelReplaceText: isFirst(r)
-            ? null
-            : blueCardReplaces(
-                blueCardRef(replaced, data.number, card.cardType),
-                formatDate(outside ? r.issuedOn : card.printedOn || card.issuedDate)
-              )
+          cancelReplaceText:
+            isFirst(r) || follows
+              ? null
+              : blueCardReplaces(
+                  blueCardRef(replaced, data.number, card.cardType),
+                  formatDate(outside ? r.issuedOn : card.printedOn || card.issuedDate)
+                )
         }
       })
       const issued = record
@@ -405,7 +416,8 @@ export default function BlueCardsReissue({
                     {on && (
                       <span className="muted">
                         {' '}
-                        {formatDate(news[i].inception)} to {formatDate(card.expiryDate)}
+                        {formatDate(news[i].inception)} to {formatDate(news[i].expiry)}
+                        {news[i].follows && ', after the one before'}
                       </span>
                     )}
                   </span>
@@ -415,7 +427,7 @@ export default function BlueCardsReissue({
                   <div className="form-grid">
                     {row.source !== 'app' && (
                       <Field
-                        label="Replaces"
+                        label={news[i].follows ? 'The one before' : 'Replaces'}
                         required
                         hint={row.file ? `Read from ${row.file.file}` : undefined}
                       >
@@ -451,6 +463,15 @@ export default function BlueCardsReissue({
                           aria-label={`The replaced ${card.cardType} card was issued on`}
                           value={row.issuedOn}
                           onChange={(e) => patch(row.key, { issuedOn: e.target.value })}
+                        />
+                      </Field>
+                    )}
+                    {record && (
+                      <Field label="Ends on">
+                        <DateInput
+                          aria-label={`The ${card.cardType} card ends on`}
+                          value={news[i].expiry}
+                          onChange={(e) => patch(row.key, { end: e.target.value })}
                         />
                       </Field>
                     )}

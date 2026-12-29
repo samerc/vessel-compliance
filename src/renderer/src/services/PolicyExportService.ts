@@ -158,6 +158,8 @@ export interface BlueCardData {
   contactPhone?: string
   closingCity?: string
   cancelReplaceText?: string
+  /** The date it is printed with (yyyy-mm-dd); without it, today */
+  issuedOn?: string
 }
 
 // ==================== Blue Card Helpers ====================
@@ -373,7 +375,7 @@ function buildBbcWrcPage(
     ? gtNum.toLocaleString('en-US', { maximumFractionDigits: gtNum % 1 === 0 ? 0 : 2 })
     : String(data.grossTonnage || '')
   const portOfRegistry = data.portOfRegistry || ''
-  const today = bcFormatDate(new Date().toISOString())
+  const today = bcFormatDate(data.issuedOn || new Date().toISOString())
   const city = data.closingCity || 'Beirut'
 
   const titleKey = cardType === 'BBC' ? 'bc_text_BBC_title' : 'bc_text_WRC_title'
@@ -584,7 +586,7 @@ function buildMlcPage(
   const inceptionFmt = bcFormatDate(data.inceptionDate)
   const expiryFmt = bcFormatDate(data.expiryDate)
   const portOfRegistry = data.portOfRegistry || ''
-  const today = bcFormatDate(new Date().toISOString())
+  const today = bcFormatDate(data.issuedOn || new Date().toISOString())
   const city = data.closingCity || 'Beirut'
 
   const titleKey = is42 ? 'bc_text_MLC42_title' : 'bc_text_MLC252_title'
