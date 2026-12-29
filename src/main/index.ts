@@ -7031,7 +7031,8 @@ app.whenReady().then(() => {
     'vessels:changeDynamicPolicyStatuses',
     async (event, changes: PolicyStatusChange[], undo?: boolean) => {
       const user = await requirePermission(event, 'policies:manage')
-      const allowed = ['active', 'expired', 'cancelled', 'inactive']
+      // Cancelled only by a cancellation, which keeps what it changed
+      const allowed = ['active', 'expired', 'inactive']
       if (!Array.isArray(changes) || changes.some((c) => !allowed.includes(c.to)))
         throw new Error('Unknown policy status')
       const done = await db.changeVesselPolicyStatuses(changes)

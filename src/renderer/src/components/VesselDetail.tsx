@@ -5693,7 +5693,10 @@ function DynamicPoliciesView({
                       {p.status === 'cancelled' &&
                         !linkedOf(p) &&
                         hasRealPolicyNumber(p.policyNumber) &&
-                        !openCancellation(p.endorsements || []) &&
+                        // Put back without its paper and cancelled again: a new one is needed
+                        (!openCancellation(p.endorsements || []) ||
+                          (/^Put back in force from /m.test(p.notes || '') &&
+                            openCancellation(p.endorsements || [])?.date !== p.cancelledOn)) &&
                         hasPermission('policies:manage') && (
                           <button
                             onClick={() =>

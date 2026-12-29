@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { VesselDynamicPolicy } from '../../../shared/types'
 import type { UndoPreview, UndoTarget } from '../../../shared/policyUndo'
+import { localTodayISO } from '../../../shared/renewal'
 import { useToast } from '../contexts/ToastContext'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { formatDate } from '../utils/dateUtils'
@@ -61,7 +62,11 @@ export default function PutBack({
     try {
       const read = async (): Promise<VesselDynamicPolicy[]> =>
         asArray<VesselDynamicPolicy>(await window.api.getVesselDynamicPolicies(info.vesselId))
-      for (const r of (await read()).filter((x) => info.policies.some((p) => p.recordId === x.id)))
+      for (const r of await read()) {
+        if (!info.policies.some((p) => p.recordId === r.id)) continue
+        // Its period is over: it comes back as expired
+        const { to } = coverRow(r)
+        if (to && to < localTodayISO()) continue
         if (
           !(await confirmDoubleCover(info.vesselId, info.vesselName, r.policyTypeName || '', {
             ...coverRow(r),
@@ -69,11 +74,12 @@ export default function PutBack({
           }))
         )
           return setSaving(false)
+      }
       const { reinstate } = await window.api.policyUndoRestore(target, {
         sent,
         reason: reason.trim()
       })
-      showSuccess(sale ? 'The sale was undone' : 'The policy is in force again')
+      showSuccess(sale ? 'The sale was undone' : 'The policy was put back')
       if (!reinstate.length) return onDone()
       const records = await read()
       const notesOf = (id: string): string | undefined => records.find((r) => r.id === id)?.notes

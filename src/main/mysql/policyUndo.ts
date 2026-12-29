@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise'
 import {
+  isCancellation,
   openCancellation,
   type DeletedPolicy,
   type UndoPolicy,
@@ -44,6 +45,8 @@ interface Log {
   madeBy: string
   byName: string
   on: string
+  /** yyyy-mm-dd hh:mm:ss */
+  at: string
   age: number
   changes: Change[]
 }
@@ -93,6 +96,13 @@ const vesselScope = (v: string): Scope[] => [
     args: [v, v],
     columns: 'id, vessel_policy_id, policy_doc_id, card_type, status',
     owners: (r) => [r.vessel_policy_id, r.policy_doc_id]
+  },
+  // To know the cancellation endorsement the app made with it
+  {
+    t: 'policy_endorsements',
+    where: `vessel_policy_id IN (${RECORDS}) OR policy_doc_id IN (${DOCS})`,
+    args: [v, v],
+    columns: 'id'
   }
 ]
 /** Parents first: they are put back in this order */
@@ -204,7 +214,7 @@ export const loggedDeletion = <T>(
 ): Promise<T> => logged(pool, 'deleted', vesselId, label, user, recordScope(recordId), run)
 
 const LOG = `SELECT id, kind, vessel_id AS vesselId, label, made_by AS madeBy, made_by_name AS byName,
-    DATE_FORMAT(made_at, '%Y-%m-%d') AS madeOn, TIMESTAMPDIFF(SECOND, made_at, NOW()) AS age, data
+    DATE_FORMAT(made_at, '%Y-%m-%d') AS madeOn, DATE_FORMAT(made_at, '%Y-%m-%d %H:%i:%s') AS madeAt, TIMESTAMPDIFF(SECOND, made_at, NOW()) AS age, data
   FROM policy_undo WHERE undone_at IS NULL`
 
 async function logs(db: Db, where: string, args: unknown[]): Promise<Log[]> {
@@ -217,6 +227,7 @@ async function logs(db: Db, where: string, args: unknown[]): Promise<Log[]> {
     madeBy: r.madeBy,
     byName: r.byName,
     on: r.madeOn,
+    at: r.madeAt,
     age: Number(r.age),
     changes: JSON.parse(r.data) as Change[]
   }))
@@ -255,7 +266,9 @@ const DB_DOC = `SELECT NULL AS recordId, d.id AS docId, d.vessel_id AS vesselId,
 /** The policy with its cancellation endorsement, as it is now */
 async function policyNow(
   db: Db,
-  t: { recordId?: string | null; docId?: string | null }
+  t: { recordId?: string | null; docId?: string | null },
+  /** The cancellation looked at: an endorsement of an earlier one is not its own */
+  log: Log | null = null
 ): Promise<Policy | null> {
   const [r] = t.recordId
     ? await rowsOf(db, `${DB_POLICY} WHERE p.id = ?`, [t.recordId])
@@ -266,15 +279,26 @@ async function policyNow(
       )
   const row = r || (t.docId ? (await rowsOf(db, `${DB_DOC} WHERE d.id = ?`, [t.docId]))[0] : null)
   if (!row) return null
-  const endorsements = await rowsOf(
+  const all = await rowsOf(
     db,
-    `SELECT id, endorsement_number AS number, signed_at AS signedAt, file_path AS filePath,
+    `SELECT id, created_at AS createdAt, endorsement_number AS number, signed_at AS signedAt, file_path AS filePath,
             premium_amount AS premium, commission_percent AS commission, page,
             CASE WHEN is_cancellation = 1 THEN 'Cancellation' ELSE COALESCE(subject, '') END AS subject
        FROM policy_endorsements WHERE vessel_policy_id = ? OR policy_doc_id = ?`,
     [row.recordId || '', row.docId || '']
   )
-  const scanned = endorsementsOf(parseSignedScanInfo(row.info as string | null))
+  const cancelledOn = row.cancelledOn ? String(row.cancelledOn).slice(0, 10) : null
+  const ownOne = (e: Row): boolean =>
+    !log ||
+    !isCancellation(String(e.subject)) ||
+    String(e.createdAt) >= log.at ||
+    log.changes.some((c) => c.t === 'policy_endorsements' && !c.before && c.id === e.id)
+  const endorsements = all.filter(ownOne)
+  const scanned = endorsementsOf(parseSignedScanInfo(row.info as string | null)).filter((s) => {
+    if (!log || !isCancellation(s.subject)) return true
+    const issued = all.find((e) => Number(e.number) === parseInt(s.number, 10))
+    return issued ? ownOne(issued) : !s.date || s.date === cancelledOn
+  })
   const last = openCancellation([
     ...endorsements.map((e) => ({
       number: String(e.number),
@@ -292,7 +316,7 @@ async function policyNow(
     docId: row.docId as string | null,
     label: String(row.label || 'Policy'),
     typeCode: row.typeCode as string | null,
-    cancelledOn: row.cancelledOn ? String(row.cancelledOn).slice(0, 10) : null,
+    cancelledOn,
     signed,
     status: String(row.status),
     end: row.end ? String(row.end).slice(0, 10) : null,
@@ -326,6 +350,7 @@ function notesBack(before: Cell, after: Cell, now: Cell): Cell {
 
 async function planOf(
   db: Db,
+  log: Log | null,
   changes: Change[],
   /** Only this policy of a sale; null = everything */
   only: Policy | null,
@@ -356,8 +381,8 @@ async function planOf(
   for (const c of changes.filter((x) => cancels(x) && mine(x))) {
     const p =
       c.t === 'vessel_dynamic_policies'
-        ? await policyNow(db, { recordId: c.id })
-        : await policyNow(db, { docId: c.id })
+        ? await policyNow(db, { recordId: c.id }, log)
+        : await policyNow(db, { docId: c.id }, log)
     if (!p) {
       if (c.t === 'vessel_dynamic_policies') kept.push('One of its policies was deleted since')
       continue
@@ -681,7 +706,7 @@ export async function undoPreview(
 ): Promise<UndoPreview> {
   const { log, policy, changes, vessel } = await find(pool, t)
   // One policy of a sale: the sale itself stays
-  const plan = await planOf(pool, changes, log?.kind === 'sale' ? policy : null, sent, '')
+  const plan = await planOf(pool, log, changes, log?.kind === 'sale' ? policy : null, sent, '')
   return {
     vesselId: vessel[0],
     vesselName: vessel[1],
@@ -727,7 +752,7 @@ export async function undoNow(
     const quick = !!opts.quick && !!log && log.madeBy === user.id && log.age < QUICK
     if (!quick && !opts.reason) throw new Error('Give the reason')
     const only = log?.kind === 'sale' ? policy : null
-    const plan = await planOf(conn, changes, only, opts.sent, opts.reason)
+    const plan = await planOf(conn, log, changes, only, opts.sent, opts.reason)
     if (!plan.steps.length) throw new Error('Nothing is left to put back: it was changed since')
     for (const step of plan.steps) await step(conn)
     if (log && !only)
@@ -740,7 +765,7 @@ export async function undoNow(
       vesselId: vessel[0],
       reinstate: plan.reinstate,
       lines: plan.lines,
-      label: policy?.label || 'Sale of the vessel'
+      label: policy?.label || `Sale of ${vessel[1]}`
     }
   } catch (e) {
     await conn.rollback().catch(() => {})

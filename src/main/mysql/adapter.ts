@@ -24963,6 +24963,8 @@ export class MySQLAdapter {
     const was = old?.status
     if (was === 'cancelled' && updates.status && updates.status !== 'cancelled')
       throw new Error(CANCELLED_STAYS)
+    if (old && was !== 'cancelled' && updates.status === 'cancelled')
+      throw new Error('A policy is cancelled with its button Cancel policy')
     const fields: string[] = []
     const values: SqlValue[] = []
     if (updates.policyNumber !== undefined) {
