@@ -268,6 +268,7 @@ import {
   type AdviceFile,
   type EndorsementToSave
 } from '../../shared/endorsementPage'
+import type { WordPolicyCheck, WordPolicyCheckToSave } from '../../shared/wordPolicy'
 import type { SignedScanFill, SignedScanInfo } from '../../shared/signedScan'
 import { RenewalEngine } from './renewal'
 import { ACCEPTED_VESSELS_JOIN, outcomeSql, UNANSWERED_SQL } from './quotationOutcome'
@@ -7900,7 +7901,8 @@ export class MySQLAdapter {
         'vessel_insurance_policies',
         'vessel_name_history',
         'vessel_notes',
-        'vessel_policies'
+        'vessel_policies',
+        'word_policy_checks'
       ]
       for (const t of ownTables) await run(`DELETE FROM \`${t}\` WHERE vessel_id = ?`, [id])
       await run("DELETE FROM user_recent_items WHERE item_type = 'vessel' AND item_id = ?", [id])
@@ -16247,6 +16249,84 @@ export class MySQLAdapter {
       if (total != null) out.set(r.id, total)
     }
     return out
+  }
+
+  /** The checks of a vessel's Word policies, the last one first */
+  async getWordPolicyChecks(vesselId: string): Promise<WordPolicyCheck[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT id, vessel_id, policy_number, quotation_id, quotation_ref, files, result, accepted,
+              checked_by, DATE_FORMAT(checked_at, '%Y-%m-%d %H:%i') AS checked_at
+         FROM word_policy_checks WHERE vessel_id = ? ORDER BY word_policy_checks.checked_at DESC LIMIT 100`,
+      [vesselId]
+    )
+    return rows.map((r) => ({
+      id: r.id,
+      vesselId: r.vessel_id,
+      policyNumber: r.policy_number,
+      quotationId: r.quotation_id,
+      quotationRef: r.quotation_ref || '',
+      files: JSON.parse(r.files),
+      lines: JSON.parse(r.result),
+      accepted: JSON.parse(r.accepted),
+      checkedBy: r.checked_by || '',
+      checkedAt: r.checked_at
+    }))
+  }
+
+  /**
+   * With an id: what was marked right as it is, on the same check. The same person finding the
+   * same again only moves the time of their last check.
+   */
+  async saveWordPolicyCheck(c: WordPolicyCheckToSave, username: string): Promise<string> {
+    if (!this.pool) throw new Error('DB not connected')
+    const accepted = JSON.stringify(c.accepted)
+    if (c.id) {
+      await this.pool.execute(
+        'UPDATE word_policy_checks SET accepted = ?, checked_at = NOW() WHERE id = ? AND checked_by = ?',
+        [accepted, c.id, username]
+      )
+      return c.id
+    }
+    const files = JSON.stringify(c.files)
+    const result = JSON.stringify(c.lines)
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT id, quotation_id, files, result, accepted, checked_by FROM word_policy_checks
+        WHERE vessel_id = ? AND policy_number = ?
+        ORDER BY word_policy_checks.checked_at DESC LIMIT 1`,
+      [c.vesselId, c.policyNumber]
+    )
+    const last = rows[0]
+    if (
+      last?.checked_by === username &&
+      last.quotation_id === c.quotationId &&
+      last.files === files &&
+      last.result === result &&
+      last.accepted === accepted
+    ) {
+      await this.pool.execute('UPDATE word_policy_checks SET checked_at = NOW() WHERE id = ?', [
+        last.id
+      ])
+      return last.id
+    }
+    const id = uuidv4()
+    await this.pool.execute(
+      `INSERT INTO word_policy_checks
+         (id, vessel_id, policy_number, quotation_id, quotation_ref, files, result, accepted, checked_by, checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        id,
+        c.vesselId,
+        c.policyNumber,
+        c.quotationId,
+        c.quotationRef,
+        files,
+        result,
+        accepted,
+        username
+      ]
+    )
+    return id
   }
 
   async getQuotationsForVessel(vesselId: string): Promise<VesselQuotationRow[]> {

@@ -65,7 +65,7 @@ export function particularsOf(scan: ScannedVessel, lists: ParticularsLists): Par
 }
 
 /** "Example Shipping S.A., Panama": the country behind the name belongs to the address */
-function splitPlace(name: string, flags: FlagState[]): { name: string; place: string } {
+export function splitPlace(name: string, flags: FlagState[]): { name: string; place: string } {
   const m = /^(.{4,}?)(?:\s*,\s*|\s+[-–—~]\s+)([^,]{3,40})$/.exec(name)
   const place = m && norm(m[2]).replace(/^republic of (?:the )?/, '')
   return m && flags.some((f) => norm(f.name) === place)

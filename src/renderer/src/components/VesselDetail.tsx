@@ -15,6 +15,7 @@ import {
   Trash,
   Copy,
   ChevronDown,
+  ClipboardCheck,
   ClipboardList,
   Download,
   Plus,
@@ -4427,6 +4428,7 @@ function formatCurrency(value?: number, currency?: string): string {
 // Loaded when opened: it brings the PDF reader
 const SignedScanModal = lazy(() => import('./SignedScanModal'))
 const SignedScanEmail = lazy(() => import('./SignedScanEmail'))
+const WordPolicyCheck = lazy(() => import('./WordPolicyCheck'))
 
 type PolicyFormValue = string | number | boolean | null | undefined
 
@@ -4483,6 +4485,7 @@ function DynamicPoliciesView({
   const { hasPermission } = useAuth()
   /** Vessel policy whose signed scan is being filed; 'new' = the scan adds the policies */
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
+  const [checkingWord, setCheckingWord] = useState(false)
   const [mailScan, setMailScan] = useState<{
     id: string
     saved: SignedScanSaved
@@ -5108,6 +5111,16 @@ function DynamicPoliciesView({
             style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
           >
             <ScanLine size={16} /> Add from scan
+          </button>
+        )}
+        {hasPermission('policies:manage') && (
+          <button
+            onClick={() => setCheckingWord(true)}
+            className="btn-secondary"
+            title="Before you print a policy written in Word: the app reads it from the vessel's folder and compares it with the quotation, the vessel and its own advices"
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
+          >
+            <ClipboardCheck size={16} /> Check before signing
           </button>
         )}
       </div>
@@ -5986,6 +5999,14 @@ function DynamicPoliciesView({
             onClose={() => setScanPolicyId(null)}
             onSaved={onReload}
             onVesselChanged={onVesselChanged}
+          />
+        </Suspense>
+      )}
+      {checkingWord && (
+        <Suspense fallback={null}>
+          <WordPolicyCheck
+            vessel={{ id: vesselId, name: vesselName }}
+            onClose={() => setCheckingWord(false)}
           />
         </Suspense>
       )}

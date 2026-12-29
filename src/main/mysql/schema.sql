@@ -983,6 +983,21 @@ CREATE TABLE IF NOT EXISTS saved_reports (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- The checks of the policies written by hand in Word (shared/wordPolicy.ts)
+CREATE TABLE IF NOT EXISTS word_policy_checks (
+  id VARCHAR(36) PRIMARY KEY,
+  vessel_id VARCHAR(36) NOT NULL,
+  policy_number VARCHAR(50) NOT NULL,
+  quotation_id VARCHAR(36) NULL,
+  quotation_ref VARCHAR(100) NULL,
+  files LONGTEXT NOT NULL,
+  result LONGTEXT NOT NULL,
+  accepted LONGTEXT NOT NULL,
+  checked_by VARCHAR(255) NULL,
+  checked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_word_policy_checks (vessel_id, policy_number, checked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- What the API (main/api) sent: nothing is saved as a record until a user approves it in the app
 CREATE TABLE IF NOT EXISTS api_requests (
   id VARCHAR(36) PRIMARY KEY,

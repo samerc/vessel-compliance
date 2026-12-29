@@ -2659,6 +2659,85 @@ fieldset {
   width: 100%;
   margin-bottom: 4px;
 }
+/* Check before signing */
+.word-check-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 20px;
+  margin-bottom: 14px;
+}
+.word-check-file {
+  display: block;
+  padding: 2px 0;
+  font-size: 0.8rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.word-check-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 14px;
+}
+.word-check-sum .muted {
+  font-size: 0.78rem;
+}
+.word-check-good {
+  color: var(--success);
+}
+.word-check-line {
+  padding: 10px 0;
+  border-bottom: var(--glass-border);
+}
+.word-check-line.is-fine dl {
+  display: none;
+}
+.word-check-line.is-fine strong {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.word-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 0.85rem;
+}
+.word-check-head .end-check {
+  margin-left: auto;
+  font-size: 0.78rem;
+}
+.word-check-line dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+}
+.word-check-line dt {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+.word-check-line dd {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.word-check-same summary {
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.word-check-same ul {
+  padding-left: 18px;
+  font-size: 0.8rem;
+}
+@media (max-width: 760px) {
+  .word-check-top,
+  .word-check-line dl {
+    grid-template-columns: 1fr;
+  }
+}
 .end-heading {
   margin-top: 10px;
 }

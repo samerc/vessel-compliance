@@ -14,6 +14,12 @@ import type {
   EndorsementToSave,
   EndorsementWritten
 } from '../shared/endorsementPage'
+import type {
+  WordFile,
+  WordPolicyCheck,
+  WordPolicyCheckToSave,
+  WordPolicyFolder
+} from '../shared/wordPolicy'
 import {
   ConversionVesselOverrides,
   RenewalPlan,
@@ -2387,6 +2393,17 @@ export interface Api {
     data: Uint8Array
   ) => Promise<boolean>
 
+  /** The Word policies in the vessel's folder, its two newest years */
+  wordPolicyList: (vesselId: string) => Promise<WordPolicyFolder>
+  wordPolicyRead: (
+    vesselId: string,
+    number: string
+  ) => Promise<{ files: WordFile[]; failed: string[] }>
+  /** The text of a Word file made by the app */
+  wordPolicyText: (data: Uint8Array) => Promise<string>
+  wordPolicyChecks: (vesselId: string) => Promise<WordPolicyCheck[]>
+  wordPolicySaveCheck: (check: WordPolicyCheckToSave) => Promise<string>
+  wordPolicyOpenFile: (vesselId: string, name: string) => Promise<void>
   // Policy Endorsements
   /** Every endorsement of a vessel's policy record, its app policy's included */
   endorsementOfRecord: (vesselPolicyId: string) => Promise<PolicyEndorsement[]>

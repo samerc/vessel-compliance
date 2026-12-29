@@ -31,6 +31,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         tag: 'New',
+        text: 'Check before signing, for the policies typed in Word: open the vessel, Policies, Check before signing. The app reads the Word files in the folder of the vessel and shows what differs from the quotation, from the vessel and between the policy and its debit and credit advices. Every check is kept, with who made it.'
+      },
+      {
+        tag: 'New',
         text: 'Write an endorsement for any policy, made in the app or typed by hand: open the vessel, Policies, Endorsement. Pick what changes; the Word file is made in our format and saved in the folder of the policy. Hull and P&I can be done together, each with its own number.'
       },
       {

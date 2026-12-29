@@ -1,0 +1,78 @@
+import { readdir, stat } from 'fs/promises'
+import { join } from 'path'
+import type { WordFile, WordPaper } from '../shared/wordPolicy'
+import { isWordPaper, numberInName } from '../shared/wordPolicy'
+import { forkWorker } from './workerProcess'
+import type { WordText } from './workers/wordReader'
+
+/**
+ * The policies written by hand in Word, where the office keeps them: {vessel}\{year}, beside the
+ * PDF and Documents folders. They are only read, never changed.
+ */
+
+const YEAR_RE = /^((?:19|20)\d\d)(?:\s*-\s*\d+)?$/
+/** Older years are signed long ago */
+const YEARS = 2
+const MAX_FILES = 40
+
+/** The papers in the vessel's two newest years, the last saved first */
+export async function listWordPapers(vesselFolder: string): Promise<WordPaper[]> {
+  const entries = await readdir(vesselFolder, { withFileTypes: true })
+  const years = entries.filter((e) => e.isDirectory() && YEAR_RE.test(e.name))
+  const newest = [...new Set(years.map((e) => YEAR_RE.exec(e.name)![1]))].sort().slice(-YEARS)
+  const folders = [
+    '',
+    ...years.filter((e) => newest.includes(YEAR_RE.exec(e.name)![1])).map((e) => e.name)
+  ]
+  const found = await Promise.all(
+    folders.map(async (folder) => {
+      const dir = join(vesselFolder, folder)
+      const files = folder ? await readdir(dir, { withFileTypes: true }) : entries
+      return Promise.all(
+        files
+          .filter((f) => f.isFile() && isWordPaper(f.name))
+          .map(async (f) => {
+            const path = join(dir, f.name)
+            const modified = (await stat(path)).mtime.toISOString()
+            return { name: f.name, path, folder, modified, number: numberInName(f.name) }
+          })
+      )
+    })
+  )
+  return found.flat().sort((a, b) => b.modified.localeCompare(a.modified))
+}
+
+export function readWordTexts(sources: (string | Uint8Array)[]): Promise<WordText[]> {
+  return new Promise((resolve, reject) => {
+    const child = forkWorker('wordReader.js', 'Word reader')
+    const end = (run: () => void): void => {
+      clearTimeout(timer)
+      run()
+      child.kill()
+    }
+    const timer = setTimeout(
+      () => end(() => reject(new Error('Reading the Word files took too long'))),
+      40_000
+    )
+    child.stderr?.on('data', (d: Buffer) => console.error('[word reader]', d.toString()))
+    child.once('message', (texts: WordText[]) => end(() => resolve(texts)))
+    child.once('exit', () => end(() => reject(new Error('The Word files could not be read'))))
+    child.postMessage({ sources })
+  })
+}
+
+/** What a policy's papers say, and the ones that could not be read */
+export async function readWordPapers(
+  papers: WordPaper[]
+): Promise<{ files: WordFile[]; failed: string[] }> {
+  if (papers.length > MAX_FILES) throw new Error('There are too many files with this number')
+  const texts = await readWordTexts(papers.map((p) => p.path))
+  const files: WordFile[] = []
+  const failed: string[] = []
+  papers.forEach((p, i) => {
+    const t = texts[i]
+    if ('error' in t) failed.push(p.name)
+    else files.push({ name: p.name, path: p.path, modified: p.modified, ...t })
+  })
+  return { files, failed }
+}

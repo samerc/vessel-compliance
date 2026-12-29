@@ -219,6 +219,8 @@ import {
   type EndorsementToSave,
   type EndorsementWritten
 } from '../shared/endorsementPage'
+import type { WordPolicyCheckToSave, WordPolicyFolder } from '../shared/wordPolicy'
+import { listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
 import {
   findExpiryDate,
   findScannedExpiry,
@@ -10954,6 +10956,55 @@ app.whenReady().then(() => {
     const err = await shell.openPath(path)
     if (err) throw new Error(err)
     return true
+  })
+  // The policies written by hand in Word: read where they are, never changed (wordPolicies.ts)
+  const wordPolicyFolder = async (vesselId: string): Promise<string | null> => {
+    const { policies, documents } = await vesselFoldersNow(vesselId)
+    const kept = policies || (documents && vesselFolderOf(documents))
+    return kept ? normalize(resolveFilePath(kept)) : null
+  }
+  safeHandle('wordPolicy:list', async (event, vesselId: string): Promise<WordPolicyFolder> => {
+    await requirePermission(event, 'policies:manage')
+    const folder = await wordPolicyFolder(String(vesselId))
+    if (!folder) {
+      const docs = await db.getVesselDocumentsFolder(vesselId)
+      const { name } = await db.getVesselFolders(vesselId)
+      const suggested = vesselFolderFrom([docs.folder, ...docs.candidates], name)
+      return { folder: null, papers: [], suggestedFolder: suggested }
+    }
+    if (!existsSync(folder))
+      throw new Error(`The folder ${folder} cannot be reached. Check the network, then try again.`)
+    return { folder, papers: await listWordPapers(folder) }
+  })
+  safeHandle('wordPolicy:read', async (event, vesselId: string, number: string) => {
+    await requirePermission(event, 'policies:manage')
+    const folder = await wordPolicyFolder(String(vesselId))
+    if (!folder) throw new Error('The vessel has no folder yet')
+    return readWordPapers((await listWordPapers(folder)).filter((p) => p.number === number))
+  })
+  safeHandle('wordPolicy:text', async (event, data: Uint8Array): Promise<string> => {
+    await requirePermission(event, 'policies:manage')
+    const [text] = await readWordTexts([data])
+    if ('error' in text) throw new Error(text.error)
+    return text.body
+  })
+  safeHandle('wordPolicy:checks', (event, vesselId: string) => {
+    requireSession(event)
+    return db.getWordPolicyChecks(String(vesselId))
+  })
+  safeHandle('wordPolicy:saveCheck', async (event, check: WordPolicyCheckToSave) => {
+    const user = await requirePermission(event, 'policies:manage')
+    if (!check?.vesselId || !check.policyNumber || !Array.isArray(check.lines))
+      throw new Error('Nothing to save')
+    return db.saveWordPolicyCheck(check, user.username)
+  })
+  safeHandle('wordPolicy:openFile', async (event, vesselId: string, name: string) => {
+    await requirePermission(event, 'policies:manage')
+    const folder = await wordPolicyFolder(String(vesselId))
+    const paper = folder && (await listWordPapers(folder)).find((p) => p.name === name)
+    if (!paper) throw new Error('The file is no longer in the folder')
+    const err = await shell.openPath(paper.path)
+    if (err) throw new Error(err)
   })
   safeHandle('scan:getFolder', async (event) => {
     const user = requireSession(event)

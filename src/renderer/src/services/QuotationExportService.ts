@@ -1194,6 +1194,14 @@ async function loadLogoAsBuffer(
 // ==================== Word Export ====================
 
 export async function exportQuotationToWord(quotation: Quotation): Promise<void> {
+  const { blob, fileName } = await quotationWord(quotation)
+  await saveFile(blob, fileName)
+}
+
+/** The quotation as a Word file, not saved anywhere */
+export async function quotationWord(
+  quotation: Quotation
+): Promise<{ blob: Blob; fileName: string }> {
   const data = await gatherData(quotation)
   const vName = vesselName(data)
   const selectedClauses = data.allClauses.filter((c) => data.selectedClauseIds.includes(c.id))
@@ -5936,8 +5944,7 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
     ]
   })
 
-  const blob = await Packer.toBlob(document)
-  await saveFile(blob, getFileName(data, 'docx'))
+  return { blob: await Packer.toBlob(document), fileName: getFileName(data, 'docx') }
 }
 
 // ==================== Border Helpers ====================

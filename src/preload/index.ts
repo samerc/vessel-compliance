@@ -1542,6 +1542,14 @@ const api: Api = {
     ipcRenderer.invoke('endorsement:writeFile', id, files, chosenFolder, when),
   endorsementOpenFile: (id: string, title?: string) =>
     ipcRenderer.invoke('endorsement:openFile', id, title),
+  wordPolicyList: (vesselId: string) => ipcRenderer.invoke('wordPolicy:list', vesselId),
+  wordPolicyRead: (vesselId: string, number: string) =>
+    ipcRenderer.invoke('wordPolicy:read', vesselId, number),
+  wordPolicyText: (data: Uint8Array) => ipcRenderer.invoke('wordPolicy:text', data),
+  wordPolicyChecks: (vesselId: string) => ipcRenderer.invoke('wordPolicy:checks', vesselId),
+  wordPolicySaveCheck: (check) => ipcRenderer.invoke('wordPolicy:saveCheck', check),
+  wordPolicyOpenFile: (vesselId: string, name: string) =>
+    ipcRenderer.invoke('wordPolicy:openFile', vesselId, name),
   endorsementList: (policyDocId: string) => ipcRenderer.invoke('endorsement:list', policyDocId),
   endorsementGet: (id: string) => ipcRenderer.invoke('endorsement:get', id),
   endorsementNextNumber: (policyDocId: string) =>
