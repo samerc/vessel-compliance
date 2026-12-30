@@ -201,7 +201,7 @@ export interface SignedScanTarget {
   suggestedFolder?: string | null
   currency: string
   /** Made in the app: only its endorsements are filed here */
-  appPolicy?: boolean
+  appPolicy?: { id: string; signed: boolean } | null
   fields: SignedScanField[]
   /** The T&C of this cover (Yacht, FR... beside the default), the suggested one first */
   tcs: SignedScanTc[]

@@ -1949,7 +1949,7 @@ export default function QuotationEditor({
                   q.status === 'converted' || q.workflowStepName?.toLowerCase() === 'converted'
                     ? 'This quotation has been converted to a policy (read-only).'
                     : olderRevision
-                      ? 'This is an older revision (read-only). Switch to the latest revision to make changes.'
+                      ? 'This is an older revision (read-only). Changes are made on the latest one.'
                       : `This quotation is at the step ${q.workflowStepName || 'Sent'}, so it is read-only.`
               }
             : neverApproved
@@ -2009,6 +2009,21 @@ export default function QuotationEditor({
           >
             {banner.icon}
             {banner.text}
+            {olderRevision && isLocked && !isLockedByOther && onOpenQuotation && (
+              <button
+                className="btn-secondary btn-sm"
+                onClick={async () => {
+                  const latest = revisions.reduce((a, b) =>
+                    (b.revisionNumber || 0) > (a.revisionNumber || 0) ? b : a
+                  )
+                  const full = await window.api.getQuotation(latest.id)
+                  if (full && !hasIpcError(full)) onOpenQuotation(full)
+                  else showError('The latest revision could not be opened')
+                }}
+              >
+                Open the latest
+              </button>
+            )}
             {isLockedByOther && (
               <button className="btn-secondary btn-sm" onClick={() => void askToClose()}>
                 Ask them to close it
@@ -2099,7 +2114,7 @@ export default function QuotationEditor({
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                width: '150px',
+                width: `${Math.max(150, 36 + (q.referenceNumber || '').length * 10)}px`,
                 fontSize: '1rem',
                 fontWeight: 700
               }}

@@ -1188,7 +1188,9 @@ export default function SignedScanModal({
                       : !target
                         ? 'Loading the policy...'
                         : target.appPolicy && policyParts[0]
-                          ? `${of}${number} was made in the app: file its signed scan on its page, with Sign, Signed by hand.`
+                          ? target.appPolicy.signed
+                            ? `${of}${number} was made in the app and is signed there already. Choose Leave out for its pages, or open the policy.`
+                            : `${of}${number} was made in the app: its signed pages are added on its own page, with Sign, Already signed by hand.`
                           : target.appPolicy && !kept.some((p) => p.type?.kind === 'endorsement')
                             ? `${of}the scan holds no endorsement of ${number}, made in the app.`
                             : policyParts[0] && !tcInside && tc?.kind === 'html'
@@ -1394,6 +1396,14 @@ export default function SignedScanModal({
     }
   }
 
+  const ownPage = views.find((v) => v.target?.appPolicy && v.policyParts[0])?.target?.appPolicy
+  const openOwnPage = (): void => {
+    if (!ownPage) return
+    window.dispatchEvent(
+      new CustomEvent('app-open-record', { detail: { type: 'policy', id: ownPage.id } })
+    )
+    close()
+  }
   const close = (): void => {
     if (busy.startsWith('Adding') || busy.startsWith('Saving')) return
     if (doc && !saved && touched.current)
@@ -2015,6 +2025,11 @@ export default function SignedScanModal({
               <span className="muted" style={{ flex: 1, fontSize: '0.82rem' }} role="status">
                 {busy || (reading !== null ? '' : problem)}
               </span>
+              {ownPage && reading === null && (
+                <button className="btn-secondary" disabled={!!busy} onClick={openOwnPage}>
+                  Open the policy
+                </button>
+              )}
               <button
                 className="btn-secondary"
                 disabled={!!busy}

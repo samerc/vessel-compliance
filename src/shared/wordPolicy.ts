@@ -170,9 +170,12 @@ export function partsOf(file: WordFile): WordPart[] {
   }
   if (starts.length === 0) {
     const top = text.slice(0, 1500)
+    // A P&I policy speaks of MLC and certificates too, but only a policy has this heading
+    const heading = /^[ \t]*INSURED VESSEL[ \t:]*(?:\t|$)/m.test(text)
     const card =
       /\bREF\b[^\n]*\d\s*\/\s*(?:BBC|WRC|MLC)\b/i.test(top) ||
-      (/\b(?:BUNKERS|WRECK|MARITIME\s+LABOUR|MLC)\b/i.test(top) &&
+      (!heading &&
+        /\b(?:BUNKERS|WRECK|MARITIME\s+LABOUR|MLC)\b/i.test(top) &&
         /DISTINCTIVE\s+NUMBER|CERTIFICATE\s+(?:FURNISHED|OF)/i.test(text))
     const policy = /^[ \t]*INSURED VESSEL\b|^[ \t]*THE INSURED\b/im.test(text) && !card
     starts.push({

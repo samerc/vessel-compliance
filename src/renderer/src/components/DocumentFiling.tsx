@@ -225,7 +225,7 @@ function FilingReview({
         ? `Several files of one type: choose what to do with ${undecided.map((s) => s.title).join(', ')}.`
         : noFolder.length > 0
           ? noFolder.some((vid) => info[vid]?.choice)
-            ? `Say where the documents go: choose the folder of ${noFolder.map(vesselName).join(', ')}.`
+            ? `Tick above which year the documents are for: ${noFolder.map(vesselName).join(', ')}.`
             : `Choose the folder of ${noFolder.map(vesselName).join(', ')}.`
           : ''
   const canFile = chosen.length > 0 && !problem
@@ -234,7 +234,9 @@ function FilingReview({
     const dir = await window.api.dialogOpenFolder(
       folders[vid] || info[vid]?.folder || info[vid]?.suggestedFolder || undefined
     )
-    if (!dir) return
+    if (dir) await acceptFolder(vid, dir)
+  }
+  const acceptFolder = async (vid: string, dir: string): Promise<void> => {
     try {
       // The vessel's folder stands for its year's Documents
       const place = ok(await window.api.docFilingPlace(vid, dir))
@@ -388,15 +390,28 @@ function FilingReview({
                 {folders[vid] ||
                   (info[vid]?.choice && 'Choose one below.') ||
                   (info[vid]?.suggestedFolder
-                    ? `Suggested: ${info[vid]?.suggestedFolder} (where its documents are). Confirm it with Choose.`
+                    ? `Suggested: ${info[vid]?.suggestedFolder} (where its documents are). Is it right?`
                     : 'None yet: choose the folder of this vessel.')}
               </span>
+              {!folders[vid] && !info[vid]?.choice && info[vid]?.suggestedFolder && (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => void acceptFolder(vid, info[vid].suggestedFolder as string)}
+                >
+                  Use it
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-secondary btn-sm"
                 onClick={() => void pickFolder(vid)}
               >
-                {folders[vid] || info[vid]?.folder ? 'Change...' : 'Choose...'}
+                {folders[vid] || info[vid]?.folder
+                  ? 'Change...'
+                  : info[vid]?.suggestedFolder
+                    ? 'Another...'
+                    : 'Choose...'}
               </button>
               {info[vid]?.choice && (
                 <div

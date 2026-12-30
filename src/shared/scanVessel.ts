@@ -151,11 +151,18 @@ export function assuredLines(lines: string[], closed = false): ScannedAssured[] 
       )
     if (m) {
       // The role alone on its line: its name is the line above
-      const before = address[address.length - 1] || []
-      const at = isAddress(m[1]) ? before.findLastIndex((x) => LEGAL_FORM.test(x)) : -1
+      // The first company has no role yet: its line is in `out`, not among the lines above
+      const lone = out.length === 1 && !out[0].role
+      const before = lone ? [out[0].name, ...address[0]] : address[address.length - 1] || []
+      const above = m[1].trim() || before[before.length - 1] || ''
+      const at = isAddress(above) ? before.findLastIndex((x) => LEGAL_FORM.test(x)) : -1
       const name = at >= 0 ? before[at] : m[1].trim() || before.pop() || ''
       if (!name) continue
-      const own = at >= 0 ? [...before.splice(at).slice(1), m[1].trim()] : []
+      if (lone && (at >= 0 || !m[1].trim())) {
+        out.pop()
+        address.pop()
+      }
+      const own = at >= 0 ? [...before.splice(at).slice(1), m[1].trim()].filter(Boolean) : []
       out.push({ name, role: m[2].trim(), address: '' })
       address.push(own)
     } else if (out.length) address[address.length - 1].push(l)

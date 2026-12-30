@@ -11911,7 +11911,12 @@ app.whenReady().then(() => {
     ])
     return {
       currency: record.currency,
-      appPolicy: !!record.policyDocumentId,
+      appPolicy: record.policyDocumentId
+        ? {
+            id: record.policyDocumentId,
+            signed: !!(await db.getPolicyDocumentById(record.policyDocumentId))?.signedAt
+          }
+        : null,
       // A policy of the app has its own values
       fields: record.policyDocumentId ? [] : signedScanFields(characteristics, values),
       suggestedFolder: docs
@@ -12024,7 +12029,7 @@ app.whenReady().then(() => {
     if (record.policyDocumentId) {
       if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy'))
         throw new Error(
-          `${record.policyNumber} was made in the app: file its signed scan on its page, with Sign, Signed by hand`
+          `${record.policyNumber} was made in the app: its signed pages are added on its own page: Sign, Already signed by hand`
         )
       const scanned = req.parts.filter((p) => typeOf(p.typeId).kind === 'endorsement')
       if (!scanned.length)
