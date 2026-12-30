@@ -118,6 +118,7 @@ import {
   headingAfter,
   insuredAfter,
   particularsBefore,
+  premiumPayable,
   returnName,
   type EndorsedCompany,
   type EndorsementBlock,
@@ -8180,14 +8181,11 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
   const name = isReturn ? returnName(page) : 'Additional Premium'
   if (kind === 'premium') {
     const content = [amount(premium.amount)]
+    // No NCB on an advice (user 2026-12-30): the yearly premium is the one after it
     if (premium.annual && premium.proRata)
-      content.push(polNpTight(`Pro-rata ${polFormatCurrency(premium.annual, currency)} per annum`))
-    if (premium.ncb)
       content.push(
         polNpTight(
-          premium.annual && !premium.proRata
-            ? `${polFormatCurrency(premium.annual, currency)} with ${polFmtPct(premium.ncb)}% NCB`
-            : `With ${polFmtPct(premium.ncb)}% NCB`
+          `Pro-rata ${polFormatCurrency(premiumPayable(premium.annual, premium.ncb, null), currency)} per annum`
         )
       )
     rows.push({ title: name.toUpperCase(), content })
