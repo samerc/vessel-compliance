@@ -330,7 +330,12 @@ export default function ReportBuilder({
           <RefreshCw size={15} />
         </button>
         <div className="rb-actions">
-          <button className="btn-secondary" onClick={() => setSaving(true)} disabled={nothing}>
+          <button
+            className="btn-secondary"
+            onClick={() => setSaving(true)}
+            disabled={nothing}
+            title={nothing ? 'Choose at least one column first' : undefined}
+          >
             <Save size={15} /> Save
           </button>
           {mayExport && (
@@ -339,6 +344,7 @@ export default function ReportBuilder({
                 className="btn-secondary"
                 onClick={() => void print(exportExcel)}
                 disabled={nothing || exporting}
+                title={nothing ? 'Choose at least one column first' : undefined}
               >
                 <FileSpreadsheet size={15} /> Excel
               </button>
@@ -346,6 +352,7 @@ export default function ReportBuilder({
                 className="btn-primary"
                 onClick={() => void print(exportPdf)}
                 disabled={nothing || exporting}
+                title={nothing ? 'Choose at least one column first' : undefined}
               >
                 <FileText size={15} /> PDF
               </button>
@@ -1025,11 +1032,21 @@ function SaveReport({
             Cancel
           </button>
           {current && (
-            <button className="btn-secondary" disabled={!ready} onClick={() => void save()}>
+            <button
+              className="btn-secondary"
+              disabled={!ready}
+              title={!ready ? 'Type a name first' : undefined}
+              onClick={() => void save()}
+            >
               Save as new
             </button>
           )}
-          <button className="btn-primary" disabled={!ready} onClick={() => void save(current?.id)}>
+          <button
+            className="btn-primary"
+            disabled={!ready}
+            title={!ready ? 'Type a name first' : undefined}
+            onClick={() => void save(current?.id)}
+          >
             Save
           </button>
         </>

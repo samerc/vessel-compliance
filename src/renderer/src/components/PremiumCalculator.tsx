@@ -802,7 +802,11 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
               onClick={() => void exportExcel()}
               className="btn-secondary"
               disabled={!calculation}
-              title="Inputs, results, instalments and the calculation steps"
+              title={
+                !calculation
+                  ? 'No calculation yet: fill in the figures first'
+                  : 'Inputs, results, instalments and the calculation steps'
+              }
               style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
             >
               <FileSpreadsheet size={14} /> Excel
@@ -811,7 +815,11 @@ tr.total td { font-weight: bold; border-top: 1.5px solid #000; border-bottom: no
               onClick={() => void printResult()}
               className="btn-primary"
               disabled={!calculation}
-              title="Inputs, results and instalments (without the calculation steps)"
+              title={
+                !calculation
+                  ? 'No calculation yet: fill in the figures first'
+                  : 'Inputs, results and instalments (without the calculation steps)'
+              }
               style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px' }}
             >
               <Printer size={14} /> Print

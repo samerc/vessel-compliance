@@ -707,6 +707,7 @@ export default function SanctionsSearch({
                   type="submit"
                   className="btn-primary"
                   disabled={isSearching || !query.trim()}
+                  title={!query.trim() ? 'Type a name first' : undefined}
                   style={{ padding: '0 32px' }}
                 >
                   {isSearching ? 'Searching...' : 'Search'}
@@ -1521,6 +1522,7 @@ export default function SanctionsSearch({
                 className="btn-primary"
                 onClick={handleSaveSic}
                 disabled={!sicForm.name.trim()}
+                title={!sicForm.name.trim() ? 'Type a name first' : undefined}
               >
                 {editingSic ? 'Save Changes' : 'Add Entry'}
               </button>
@@ -1827,6 +1829,11 @@ export default function SanctionsSearch({
                 className="btn-primary btn-sm"
                 onClick={saveTemplate}
                 disabled={!templateForm.label.trim() || !templateForm.text.trim()}
+                title={
+                  !templateForm.label.trim() || !templateForm.text.trim()
+                    ? 'Type the label and the text first'
+                    : undefined
+                }
               >
                 {editingTemplateIdx !== null ? 'Save Changes' : 'Add Template'}
               </button>

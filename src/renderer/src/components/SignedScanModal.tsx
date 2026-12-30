@@ -86,6 +86,8 @@ import {
   type FiledEndorsement
 } from '../utils/endorsementChanges'
 import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import KeptNote from './KeptNote'
 import EndorsementChanges from './EndorsementChanges'
 import { ScanPicker } from './ScanPicker'
 import ScanVesselDetails from './ScanVesselDetails'
@@ -140,6 +142,17 @@ interface Slot {
 const FIRST = 'first'
 const NO_EDITS: PolicyEdits = { values: {} }
 type FillValues = Partial<Record<SignedScanField['key'], string | number | null>>
+
+/** What the user changed of a scan, kept when the window is closed before saving */
+interface KeptScan {
+  slots: Slot[]
+  edits: Record<string, PolicyEdits>
+  fills: Record<string, FillValues>
+  cuts: number[]
+  info: Record<number, PartInfo>
+  accepts: Record<string, AcceptedQuotation>
+  nextKey: number
+}
 
 export interface ScanVessel {
   id: string
@@ -201,7 +214,7 @@ export default function SignedScanModal({
   onVesselChanged?: () => void
 }): React.JSX.Element {
   const { showError, showToast } = useToast()
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   // As they were when the window opened: a save adds to them
   const [records] = useState(currentRecords)
   /** Where the vessel's policies are kept, known before the scan is read */
@@ -240,6 +253,17 @@ export default function SignedScanModal({
   const [readFailed, setReadFailed] = useState(false)
   /** The user started by hand before the reading ended: the app's split waits for a click */
   const touched = useRef(false)
+  // Closed before it was saved: the same scan comes back as it was left
+  const [kept, setKept] = useState<{ at: number; file: string } | null>(null)
+  const workKeyOf = useCallback(
+    (f: ScanFile): string =>
+      keptKey(
+        'signed-scan',
+        user?.id,
+        [vessel.id, vesselPolicyId || '', f.name, f.size, f.modified].join(':')
+      ),
+    [user?.id, vessel.id, vesselPolicyId]
+  )
   const nextKey = useRef(1)
   const [offerSplit, setOfferSplit] = useState(false)
   const [zoomed, setZoomed] = useState<number | null>(null)
@@ -290,6 +314,20 @@ export default function SignedScanModal({
         setReadFailed(false)
         setOfferSplit(false)
         touched.current = false
+        setAccepts({})
+        const found = readKept<KeptScan>(workKeyOf(f))
+        setKept(found && { at: found.at, file: f.name })
+        if (found) {
+          const w = found.value
+          setSlots(w.slots)
+          setEdits(w.edits)
+          setFills(w.fills)
+          setCuts(w.cuts)
+          setInfo(w.info)
+          setAccepts(w.accepts)
+          nextKey.current = w.nextKey
+          touched.current = true
+        }
       } catch (e) {
         showError(
           /password|invalid pdf/i.test(errText(e, ''))
@@ -300,7 +338,7 @@ export default function SignedScanModal({
         setBusy('')
       }
     },
-    [showError, firstSlot]
+    [showError, firstSlot, workKeyOf]
   )
 
   const {
@@ -608,6 +646,39 @@ export default function SignedScanModal({
     [base, records, policyTypes, vesselPolicyId, firstSlot, typesOf]
   )
 
+  const keptRef = useRef(false)
+  useEffect(() => {
+    keptRef.current = !!kept
+  }, [kept])
+  useEffect(() => {
+    if (!scan || !doc || saved) return
+    if (!touched.current && ![edits, fills, accepts].some((m) => Object.keys(m).length)) return
+    touched.current = true
+    keepWork<KeptScan>(workKeyOf(scan), {
+      slots,
+      edits,
+      fills,
+      cuts,
+      info,
+      accepts,
+      nextKey: nextKey.current
+    })
+  }, [scan, doc, saved, slots, edits, fills, cuts, info, accepts, workKeyOf])
+  const startAgain = (): void => {
+    if (scan) forgetWork(workKeyOf(scan))
+    setKept(null)
+    touched.current = false
+    setAccepts({})
+    if (readings) applyReadings(readings)
+    else {
+      setSlots([firstSlot()])
+      setEdits({})
+      setFills({})
+      setCuts([])
+      setInfo({})
+    }
+  }
+
   const applyRef = useRef(applyReadings)
   useEffect(() => {
     applyRef.current = applyReadings
@@ -630,6 +701,7 @@ export default function SignedScanModal({
         return
       }
       setReadings(r.pages)
+      if (keptRef.current) return
       if (touched.current) setOfferSplit(true)
       else applyRef.current(r.pages)
     })()
@@ -1045,6 +1117,7 @@ export default function SignedScanModal({
           }))
         })
       )
+      forgetWork(workKeyOf(scan))
       setSaved(
         r.policies.map((p, i) => ({
           id: p.vesselPolicyId,
@@ -1096,19 +1169,10 @@ export default function SignedScanModal({
     }
   }
 
-  const close = async (): Promise<void> => {
+  const close = (): void => {
     if (busy.startsWith('Adding') || busy.startsWith('Saving')) return
-    if (
-      doc &&
-      !saved &&
-      touched.current &&
-      !(await confirmDialog('Close without saving? The scan stays in its folder.', {
-        title: 'Signed scan',
-        confirmLabel: 'Close',
-        isDangerous: false
-      }))
-    )
-      return
+    if (doc && !saved && touched.current)
+      showToast('Not saved yet, but kept on this PC: open the scan again to go on with it', 'info')
     onClose()
   }
 
@@ -1446,6 +1510,7 @@ export default function SignedScanModal({
             <progress max={total} value={reading} />
           </div>
         )}
+        {kept && <KeptNote at={kept.at} onAgain={startAgain} />}
         {readFailed && (
           <p className="scan-warning" role="status">
             <TriangleAlert size={16} /> The pages could not be read. Click the scissors where a new
@@ -1634,7 +1699,7 @@ export default function SignedScanModal({
         title={title}
         guard={false}
         icon={<ScanLine size={18} />}
-        onClose={() => void close()}
+        onClose={close}
         width={splitting ? 'min(1100px, 95vw)' : 640}
         closeOnOverlay={false}
         footer={
@@ -1681,6 +1746,7 @@ export default function SignedScanModal({
               <button
                 className="btn-primary"
                 disabled={!!busy || !!problem || reading !== null}
+                title={problem || undefined}
                 onClick={() => void save()}
               >
                 {busy ? <Loader2 size={16} className="spin" /> : <FileCheck size={16} />} Save all

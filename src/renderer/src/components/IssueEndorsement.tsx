@@ -34,6 +34,8 @@ import { sameAssured, type EndorsedField } from '../../../shared/scanEndorsement
 import type { VesselParticulars } from '../../../shared/vesselParticulars'
 import { EMPTY_VESSEL_PARTICULARS } from '../../../shared/vesselParticulars'
 import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import KeptNote from './KeptNote'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
 import { planEndorsements, type EndorsementPlan } from '../utils/endorsementChanges'
@@ -61,7 +63,7 @@ import {
   type EndorsementDraft,
   type EndorsementHeading
 } from '../utils/issueEndorsement'
-import { confirmDialog, promptDialog } from './DialogHost'
+import { promptDialog } from './DialogHost'
 import BlueCardsReissue from './BlueCardsReissue'
 import EndorsementChanges from './EndorsementChanges'
 import EndorsementPremiumForm from './EndorsementPremiumForm'
@@ -118,6 +120,16 @@ interface Row {
   done: EndorsementWritten | null
 }
 
+/** What was typed, without the policies themselves: they are read again */
+interface KeptEndorsement {
+  /** What the window opened with then */
+  fresh: string
+  draft: EndorsementDraft
+  subject: string | null
+  open: string[]
+  rows: (Pick<Row, 'on' | 'number' | 'heading' | 'earlier' | 'premium'> & { id: string })[]
+}
+
 const CHIPS: { key: EndorsedField; label: string }[] = [
   { key: 'name', label: 'Name' },
   { key: 'flag', label: 'Flag' },
@@ -151,8 +163,8 @@ export default function IssueEndorsement({
   onChanged: () => void
   onClose: () => void
 }): React.JSX.Element {
-  const { showError, showSuccess } = useToast()
-  const { hasPermission } = useAuth()
+  const { showError, showSuccess, showToast } = useToast()
+  const { hasPermission, user } = useAuth()
   const [ctx, setCtx] = useState<EndorsementContext | null>(null)
   const [draft, setDraft] = useState<EndorsementDraft>(emptyDraft)
   const [rows, setRows] = useState<Row[]>([])
@@ -170,6 +182,42 @@ export default function IssueEndorsement({
   const [renewing, setRenewing] = useState(false)
   const dirty = useRef(false)
   const editing = !!start.edit
+  // Closed before it was saved: it comes back
+  const workKey = keptKey(
+    'endorsement',
+    user?.id,
+    [
+      vesselId,
+      start.edit?.id || (start.cancel ? 'cancel' : start.reinstate ? 'reinstate' : 'new'),
+      start.policyId || ''
+    ].join(':')
+  )
+  const fresh = useRef('')
+  const [kept, setKept] = useState<{ at: number; work: KeptEndorsement; used: boolean } | null>(
+    null
+  )
+  const [round, setRound] = useState(0)
+  const applyKept = (work: KeptEndorsement): void => {
+    dirty.current = true
+    setDraft(work.draft)
+    setSubject(work.subject)
+    setOpen(new Set(work.open))
+    setRows((l) =>
+      l.map((r) => {
+        const k = work.rows.find((x) => x.id === r.policy.record.id)
+        if (!k) return r
+        return {
+          ...r,
+          on: k.on,
+          heading: k.heading,
+          earlier: k.earlier,
+          premium: k.premium,
+          // Its number may be taken since
+          number: r.policy.known.includes(k.number) ? r.number : k.number
+        }
+      })
+    )
+  }
 
   useEffect(() => {
     let live = true
@@ -282,6 +330,11 @@ export default function IssueEndorsement({
             ? null
             : edit?.subject || null
         )
+        fresh.current = JSON.stringify([
+          d,
+          start,
+          mine.map((x) => [x.record.id, x.known, x.heading])
+        ])
         setOpen(
           new Set([
             ...Object.keys(d.fields).filter((k) => d.fields[k as EndorsedField]),
@@ -291,6 +344,10 @@ export default function IssueEndorsement({
             ...(edit?.page?.premium || mine.some((p) => credit(p)) ? ['premium'] : [])
           ])
         )
+        const found = readKept<KeptEndorsement>(workKey)
+        const same = found?.value.fresh === fresh.current
+        setKept(found && { at: found.at, work: found.value, used: same })
+        if (found && same) applyKept(found.value)
       })
       .catch((e) => {
         if (!live) return
@@ -300,9 +357,32 @@ export default function IssueEndorsement({
     return () => {
       live = false
     }
-    // Loaded once per opening
+    // Loaded once per opening, and when started again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vesselId])
+  }, [vesselId, round])
+  useEffect(() => {
+    if (!dirty.current || rows.some((r) => r.done)) return
+    keepWork<KeptEndorsement>(workKey, {
+      fresh: fresh.current,
+      draft,
+      subject,
+      open: [...open],
+      rows: rows.map(({ policy, on, number, heading, earlier, premium }) => ({
+        id: policy.record.id,
+        on,
+        number,
+        heading,
+        earlier,
+        premium
+      }))
+    })
+  }, [draft, subject, open, rows, workKey])
+  const startAgain = (): void => {
+    forgetWork(workKey)
+    dirty.current = false
+    if (kept?.used) setRound((n) => n + 1)
+    setKept(null)
+  }
 
   const wordings = useMemo(() => ctx?.wordings || [], [ctx])
   const headingOf = (r: Row): EndorsementHeading => ({
@@ -420,6 +500,7 @@ export default function IssueEndorsement({
     }))
     const ids = list.length ? await window.api.endorsementSaveAll(list) : []
     dirty.current = false
+    forgetWork(workKey)
     const saved = active.map((r) => {
       const at = unmade.findIndex((o) => o.r === r)
       if (at < 0) return r
@@ -567,17 +648,11 @@ export default function IssueEndorsement({
     }
   }
 
-  const close = async (): Promise<void> => {
+  const close = (): void => {
     if (busy) return
-    if (
-      !dirty.current ||
-      (await confirmDialog('Close without saving the endorsement?', {
-        title: 'Endorsement',
-        confirmLabel: 'Close',
-        isDangerous: false
-      }))
-    )
-      onClose()
+    if (dirty.current)
+      showToast('Not saved yet, but kept on this PC: open it again to go on with it', 'info')
+    onClose()
   }
 
   const saveWording = async (kind: WordingCase, text: string): Promise<void> => {
@@ -785,8 +860,9 @@ export default function IssueEndorsement({
       <Modal
         title={`${editing ? 'Change' : 'New'} ${draft.cancel ? 'cancellation endorsement' : draft.reinstate ? 'reinstatement endorsement' : 'endorsement'}${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
         icon={<FileText size={18} />}
-        onClose={() => void close()}
+        onClose={close}
         closeOnOverlay={false}
+        guard={false}
         width={880}
         footer={
           <>
@@ -794,15 +870,26 @@ export default function IssueEndorsement({
               className="btn-ghost"
               style={{ marginRight: 'auto' }}
               disabled={!!busy || !active.length}
+              title={!active.length ? 'Choose what changes first' : undefined}
               onClick={() => void showPreview(active[0])}
             >
               {busy === PREVIEW ? <Loader2 size={16} className="spin" /> : <Eye size={16} />}{' '}
               {busy === PREVIEW ? busy : 'See the page'}
             </button>
-            <button className="btn-secondary" disabled={!!busy || !ctx} onClick={saveDraft}>
+            <button
+              className="btn-secondary"
+              disabled={!!busy || !ctx}
+              title={!ctx ? 'Still loading, wait a moment' : undefined}
+              onClick={saveDraft}
+            >
               Save draft
             </button>
-            <button className="btn-primary" disabled={!!busy || !ctx} onClick={() => void create()}>
+            <button
+              className="btn-primary"
+              disabled={!!busy || !ctx}
+              title={!ctx ? 'Still loading, wait a moment' : undefined}
+              onClick={() => void create()}
+            >
               {busy && busy !== PREVIEW ? (
                 <Loader2 size={16} className="spin" />
               ) : (
@@ -817,6 +904,17 @@ export default function IssueEndorsement({
           <Spinner />
         ) : (
           <fieldset disabled={!!busy} className="plain-fieldset">
+            {kept && (
+              <KeptNote
+                at={kept.at}
+                used={kept.used}
+                onUse={() => {
+                  applyKept(kept.work)
+                  setKept({ ...kept, used: true })
+                }}
+                onAgain={startAgain}
+              />
+            )}
             <div className="form-section">
               <h4 className="form-section-title">Policies</h4>
               {rows.map((r) => {
@@ -1408,6 +1506,11 @@ export default function IssueEndorsement({
               <button
                 className="btn-primary"
                 disabled={blocked.outcome !== 'CLEAR' && !blocked.overrideAt}
+                title={
+                  blocked.outcome !== 'CLEAR' && !blocked.overrideAt
+                    ? 'Give a reason to go ahead first'
+                    : undefined
+                }
                 onClick={() => void create()}
               >
                 Continue

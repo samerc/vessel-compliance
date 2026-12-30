@@ -743,7 +743,11 @@ export default function SicLetterImport({
           />
           <button
             className="btn-ghost btn-icon btn-sm"
-            title="Spell the English again from the Arabic"
+            title={
+              !r[arKey].trim()
+                ? 'There is no Arabic name to spell'
+                : 'Spell the English again from the Arabic'
+            }
             onClick={() => resetEnglish(r.key, field)}
             disabled={!r[arKey].trim()}
           >
@@ -1414,7 +1418,9 @@ export default function SicLetterImport({
                 className="btn-ghost btn-sm"
                 disabled={!data || loading}
                 onClick={reparsePage}
-                title="Look for entries on this page again"
+                title={
+                  !data ? 'Still loading, wait a moment' : 'Look for entries on this page again'
+                }
               >
                 <ScanText size={14} /> Find entries
               </button>
@@ -1432,6 +1438,13 @@ export default function SicLetterImport({
               <button
                 className="btn-primary"
                 disabled={!toSave.length || saving || missingEnglish > 0}
+                title={
+                  !toSave.length
+                    ? 'Tick at least one entry first'
+                    : missingEnglish > 0
+                      ? 'Fill in the missing English names first'
+                      : undefined
+                }
                 onClick={save}
               >
                 {saving ? <Loader2 size={15} className="spin" /> : null}

@@ -1848,6 +1848,11 @@ export default function EndorsementManager({
               <button
                 className="btn-primary"
                 disabled={!blocked.screening.overrideAt && blocked.screening.outcome !== 'CLEAR'}
+                title={
+                  !blocked.screening.overrideAt && blocked.screening.outcome !== 'CLEAR'
+                    ? 'Give a reason to go ahead first'
+                    : undefined
+                }
                 onClick={() => {
                   const go = blocked.proceed
                   setBlocked(null)

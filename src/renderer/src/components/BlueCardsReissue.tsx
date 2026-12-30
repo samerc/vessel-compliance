@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import { useEffect, useMemo, useState } from 'react'
 import { CreditCard, Loader2 } from 'lucide-react'
 import {
@@ -350,7 +351,12 @@ export default function BlueCardsReissue({
           <button className="btn-secondary" onClick={onClose}>
             Close
           </button>
-          <button className="btn-primary" disabled={!data || saving} onClick={() => void save()}>
+          <button
+            className="btn-primary"
+            disabled={!data || saving}
+            title={!data ? 'Still loading, wait a moment' : undefined}
+            onClick={() => void save()}
+          >
             {saving && <Loader2 size={16} className="spin" />} Issue new cards
           </button>
         </>
@@ -438,6 +444,7 @@ export default function BlueCardsReissue({
                 aria-label="Call sign"
                 value={callSign}
                 disabled={!hasPermission('vessels:edit')}
+                title={hasPermission('vessels:edit') ? undefined : needsPermission('vessels:edit')}
                 onChange={(e) => setCallSign(e.target.value.toUpperCase())}
               />
             </Field>

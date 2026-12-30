@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import React, { useState, useEffect, useCallback } from 'react'
 import TypeScopeToggle from './TypeScopeToggle'
 import { TYPE_SCOPE_LABELS, inTypeScope } from '../../../shared/quotationTypes'
@@ -443,7 +444,11 @@ export default function QuotationSettings(): React.JSX.Element {
           You do not have permission to modify quotation settings. Viewing in read-only mode.
         </div>
       )}
-      <fieldset disabled={!canSettings} style={{ border: 'none', padding: 0, margin: 0 }}>
+      <fieldset
+        disabled={!canSettings}
+        data-why={needsPermission('quotations:settings')}
+        style={{ border: 'none', padding: 0, margin: 0 }}
+      >
         {activeTab === 'quotationTypes' && (
           <QuotationTypesTab
             showSuccess={showSuccess}
@@ -1734,6 +1739,11 @@ function ClausesTab({ showSuccess, showError }: TabProps): React.JSX.Element {
                 className="btn-primary"
                 style={{ padding: '6px 14px', fontSize: '0.82rem' }}
                 disabled={!setName.trim() || setClauseIds.size === 0}
+                title={
+                  !setName.trim() || setClauseIds.size === 0
+                    ? 'Type a name and tick at least one clause first'
+                    : undefined
+                }
               >
                 {editingSetId ? 'Update Set' : 'Create Set'}
               </button>
@@ -4258,7 +4268,12 @@ function ExclusionsTab({ showSuccess, showError }: TabProps): React.JSX.Element 
               <button onClick={() => setShowImport(false)} className="btn-secondary">
                 Cancel
               </button>
-              <button onClick={handleImport} className="btn-primary" disabled={!importText.trim()}>
+              <button
+                onClick={handleImport}
+                className="btn-primary"
+                disabled={!importText.trim()}
+                title={!importText.trim() ? 'Paste the text first' : undefined}
+              >
                 Import
               </button>
             </>
@@ -8164,6 +8179,7 @@ function SectionOrderTab({ showSuccess }: TabProps): React.JSX.Element {
             onClick={handleSave}
             className="btn-primary"
             disabled={!dirty}
+            title={!dirty ? 'Nothing changed since the last save' : undefined}
             style={{ fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
           >
             <Save size={14} /> Save
@@ -10193,6 +10209,11 @@ function WarConditionsTab({ showSuccess, showError }: TabProps): React.JSX.Eleme
                 onClick={handleBulkImport}
                 className="btn-primary"
                 disabled={importParsed.length === 0}
+                title={
+                  importParsed.length === 0
+                    ? 'Paste the text first: nothing to import yet'
+                    : undefined
+                }
                 style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={14} /> Import{' '}
@@ -11194,6 +11215,7 @@ function WorkflowDesignerTab({ showSuccess, showError }: TabProps): React.JSX.El
             onClick={() => setAddingTransition(true)}
             className="btn-secondary"
             disabled={steps.length < 2}
+            title={steps.length < 2 ? 'Add at least two steps first' : undefined}
             style={{
               marginTop: '12px',
               padding: '8px 14px',
@@ -11632,6 +11654,7 @@ function SurveyWarrantyTemplatesTab({
               <button
                 onClick={handleAdd}
                 disabled={!newText.trim()}
+                title={!newText.trim() ? 'Type the text first' : undefined}
                 className="btn-primary"
                 style={{
                   padding: '6px 14px',
@@ -11874,6 +11897,11 @@ function SurveyWarrantyTemplatesTab({
             <button
               onClick={handleAddSet}
               disabled={!setName.trim() || setTemplateIds.length === 0}
+              title={
+                !setName.trim() || setTemplateIds.length === 0
+                  ? 'Type a name and choose at least one template first'
+                  : undefined
+              }
               className="btn-primary"
               style={{
                 padding: '6px 14px',
@@ -12620,6 +12648,7 @@ function CargoClausesTab({
             <button
               type="submit"
               disabled={!icNewDesc.trim()}
+              title={!icNewDesc.trim() ? 'Type the description first' : undefined}
               className="btn-primary"
               style={{
                 padding: '8px 14px',
@@ -12986,6 +13015,7 @@ function CargoClausesTab({
                 <button
                   onClick={handleBulkImport}
                   disabled={!bulkText.trim()}
+                  title={!bulkText.trim() ? 'Paste the text first' : undefined}
                   className="btn-primary"
                 >
                   Import {parseBulkLines(bulkText).length} Clause

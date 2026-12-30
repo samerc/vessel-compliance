@@ -958,6 +958,7 @@ export default function VesselFilter({
                 className="btn-primary"
                 onClick={() => void handleSearch()}
                 disabled={loading || !hasAnyCriteria}
+                title={!hasAnyCriteria ? 'Choose at least one filter first' : undefined}
                 style={{
                   flex: 1,
                   display: 'flex',

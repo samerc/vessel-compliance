@@ -93,6 +93,11 @@ export default function CopyInstalmentDatesModal({
           <button
             className="btn-primary"
             disabled={!dates || dates.length === 0 || dates.some((d) => !d)}
+            title={
+              !dates || dates.length === 0 || dates.some((d) => !d)
+                ? 'Choose the dates first'
+                : undefined
+            }
             onClick={() => dates && onApply(dates)}
           >
             {dates && dates.length > 0

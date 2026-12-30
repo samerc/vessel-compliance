@@ -7,6 +7,7 @@ import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { formatDate } from '../utils/dateUtils'
 import { confirmDoubleCover, coverRow } from '../utils/doubleCover'
 import { asArray, ok } from '../utils/ipc'
+import AskButton from './AskButton'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { Field, Modal, Spinner } from './ui'
 
@@ -131,6 +132,17 @@ export default function PutBack({
             disabled={
               saving || !info?.allowed || !reason.trim() || open.length > 0 || !info.lines.length
             }
+            title={
+              !info
+                ? 'Still loading, wait a moment'
+                : !info.allowed || !info.lines.length
+                  ? 'It cannot be put back: see the reason above'
+                  : open.length > 0
+                    ? 'Settle what is listed above first'
+                    : !reason.trim()
+                      ? 'Type the reason first'
+                      : undefined
+            }
           >
             {sale ? 'Undo the sale' : 'Put back in force'}
           </button>
@@ -147,7 +159,12 @@ export default function PutBack({
           </p>
           {!info.allowed && (
             <p style={{ margin: 0, color: 'var(--danger)' }}>
-              Only an administrator{info.by ? ` or ${info.by}` : ''} can put it back.
+              Only an administrator{info.by ? ` or ${info.by}` : ''} can put it back.{' '}
+              <AskButton
+                what={`${sale ? 'undo the sale of' : 'put back in force the policy of'} ${info.vesselName}`}
+              >
+                Ask an administrator
+              </AskButton>
             </p>
           )}
           {info.policies.map((p) => (

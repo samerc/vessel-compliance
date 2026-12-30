@@ -96,6 +96,7 @@ export default function WikiImportModal({
           <button
             className="btn-primary"
             disabled={busy || chosen.length === 0}
+            title={chosen.length === 0 ? 'Choose at least one page first' : undefined}
             onClick={() => void run()}
           >
             {busy

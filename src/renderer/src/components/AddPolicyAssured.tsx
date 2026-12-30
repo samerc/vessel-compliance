@@ -3,6 +3,8 @@ import { Loader2, Plus, UserPlus } from 'lucide-react'
 import type { PolicyDocAddress, PolicyDocument, VesselAssured } from '../../../shared/types'
 import { addressForRole, sameRole } from '../../../shared/assuredAddress'
 import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import KeptNote from './KeptNote'
 import { useToast } from '../contexts/ToastContext'
 import {
   assuredProblem,
@@ -10,7 +12,9 @@ import {
   newAssuredDraft,
   saveAssured,
   type AssuredDraft,
-  type AssuredLists
+  type AssuredLists,
+  draftStarted,
+  reopenDraft
 } from '../utils/assuredDraft'
 import { asArray, ok } from '../utils/ipc'
 import { isCareOfRole } from '../utils/policyAssureds'
@@ -34,13 +38,19 @@ export default function AddPolicyAssured({
   onAdded: (name: string) => void
   onClose: () => void
 }): React.JSX.Element {
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const { showError, showToast } = useToast()
   const [lists, setLists] = useState<AssuredLists | null>(null)
   const [vesselAssureds, setVesselAssureds] = useState<VesselAssured[]>([])
   const [draft, setDraft] = useState<AssuredDraft>(newAssuredDraft)
   const [onVessel, setOnVessel] = useState(true)
   const [busy, setBusy] = useState(false)
+  // Closed before it was saved: it comes back
+  const workKey = keptKey('policy-assured', user?.id, policy.id)
+  const [keptAt, setKeptAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (draftStarted(draft)) keepWork(workKey, draft)
+  }, [draft, workKey])
 
   useEffect(() => {
     let alive = true
@@ -48,6 +58,11 @@ export default function AddPolicyAssured({
       .then(([l, va]) => {
         if (!alive) return
         setLists(l)
+        const kept = readKept<AssuredDraft>(workKey)
+        if (kept) {
+          setDraft(reopenDraft(kept.value, l))
+          setKeptAt(kept.at)
+        }
         setVesselAssureds(asArray(va))
       })
       .catch((e) => {
@@ -173,6 +188,7 @@ export default function AddPolicyAssured({
       }
       if (!onPolicy(entityId, saved.role))
         await addToPolicy(entityId, saved.name.trim(), saved.role.trim(), addressId)
+      forgetWork(workKey)
       if (saved.error) showToast(saved.error, 'warning')
       onAdded(saved.name.trim())
     } catch (e) {
@@ -189,12 +205,18 @@ export default function AddPolicyAssured({
       onClose={onClose}
       width={720}
       closeOnOverlay={false}
+      guard={false}
       footer={
         <>
           <button className="btn-secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button className="btn-primary" disabled={busy || !lists} onClick={() => void save()}>
+          <button
+            className="btn-primary"
+            disabled={busy || !lists}
+            title={!lists ? 'Still loading, wait a moment' : undefined}
+            onClick={() => void save()}
+          >
             {busy && <Loader2 size={14} className="spin" />} Add to the policy
           </button>
         </>
@@ -228,6 +250,16 @@ export default function AddPolicyAssured({
           )}
           <div className="form-section">
             {missing.length > 0 && <h4 className="form-section-title">Another company</h4>}
+            {keptAt && (
+              <KeptNote
+                at={keptAt}
+                onAgain={() => {
+                  forgetWork(workKey)
+                  setKeptAt(null)
+                  setDraft(newAssuredDraft())
+                }}
+              />
+            )}
             <AssuredFields
               draft={draft}
               all={[draft]}

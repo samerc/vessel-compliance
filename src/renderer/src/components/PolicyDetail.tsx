@@ -1,4 +1,5 @@
 import { isTba } from '../../../shared/tba'
+import { needsPermission } from '../../../shared/requests'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   ArrowLeft,
@@ -2014,16 +2015,14 @@ export default function PolicyDetail({
             hasPermission('policies:manage') &&
             policy.status === 'active' &&
             isSigned && (
-              <span title="Signed: use New Revision or an Endorsement to make changes">
-                <button
-                  className="btn-secondary"
-                  style={{ ...headerBtnStyle, pointerEvents: 'none' }}
-                  disabled
-                  aria-label="Edit Policy (signed: use New Revision or an Endorsement)"
-                >
-                  <Edit3 size={16} /> Edit Policy
-                </button>
-              </span>
+              <button
+                className="btn-secondary"
+                style={headerBtnStyle}
+                disabled
+                title="Signed: use New Revision or an Endorsement to make changes"
+              >
+                <Edit3 size={16} /> Edit Policy
+              </button>
             )}
 
           {/* Sign: in the app (signature image, policies:sign) or by hand (any underwriter) */}
@@ -3166,7 +3165,11 @@ export default function PolicyDetail({
                     style={{ marginLeft: 'auto' }}
                     onClick={() => setBcRenewing(true)}
                     disabled={!hasPermission('policies:manage')}
-                    title="Cancel and replace several cards together"
+                    title={
+                      !hasPermission('policies:manage')
+                        ? needsPermission('policies:manage')
+                        : 'Cancel and replace several cards together'
+                    }
                   >
                     <RefreshCw size={14} /> Replace cards...
                   </button>
@@ -3187,7 +3190,7 @@ export default function PolicyDetail({
                   title={
                     hasPermission('policies:manage')
                       ? undefined
-                      : 'Requires the Manage Policies permission'
+                      : needsPermission('policies:manage')
                   }
                 >
                   <Plus size={14} /> Issue New
@@ -3203,6 +3206,11 @@ export default function PolicyDetail({
                   <button
                     className="btn-primary btn-sm"
                     disabled={!hasPermission('policies:manage')}
+                    title={
+                      !hasPermission('policies:manage')
+                        ? needsPermission('policies:manage')
+                        : undefined
+                    }
                     onClick={() => setBcRenewing(true)}
                   >
                     New blue cards...
@@ -3286,7 +3294,7 @@ export default function PolicyDetail({
                             title={
                               hasPermission('policies:manage')
                                 ? undefined
-                                : 'Requires the Manage Policies permission'
+                                : needsPermission('policies:manage')
                             }
                           >
                             Issue
@@ -3476,7 +3484,7 @@ export default function PolicyDetail({
                                     title={
                                       hasPermission('policies:manage')
                                         ? undefined
-                                        : 'Requires the Manage Policies permission'
+                                        : needsPermission('policies:manage')
                                     }
                                   >
                                     <RefreshCw size={12} /> Reissue
@@ -3495,7 +3503,7 @@ export default function PolicyDetail({
                                     title={
                                       hasPermission('policies:manage')
                                         ? undefined
-                                        : 'Requires the Manage Policies permission'
+                                        : needsPermission('policies:manage')
                                     }
                                   >
                                     <Edit3 size={12} /> Edit
@@ -4148,6 +4156,7 @@ export default function PolicyDetail({
               <button
                 className="btn-primary"
                 disabled={applyingChanges || pickedChanges.length === 0}
+                title={pickedChanges.length === 0 ? 'Tick at least one change first' : undefined}
                 onClick={() => void handleApplyQuotationChanges(pickedChanges)}
               >
                 {applyingChanges ? <Loader2 size={14} className="spin" /> : <Check size={14} />}{' '}
@@ -4218,7 +4227,7 @@ export default function PolicyDetail({
               className="btn-secondary"
               style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
               disabled={!hasPermission('policies:sign')}
-              title={hasPermission('policies:sign') ? undefined : 'Needs the signing permission'}
+              title={hasPermission('policies:sign') ? undefined : needsPermission('policies:sign')}
               onClick={() => void handleSignPolicy()}
             >
               <PenTool size={18} />
@@ -4236,6 +4245,9 @@ export default function PolicyDetail({
               className="btn-secondary"
               style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
               disabled={!hasPermission('policies:manage')}
+              title={
+                !hasPermission('policies:manage') ? needsPermission('policies:manage') : undefined
+              }
               onClick={() => void handleSignByHand()}
             >
               <Paperclip size={18} />
@@ -4552,6 +4564,7 @@ export default function PolicyDetail({
                     className="btn-danger"
                     onClick={confirmCancel}
                     disabled={cancelling || !cancelReason.trim()}
+                    title={!cancelReason.trim() ? 'Type the reason first' : undefined}
                   >
                     {cancelling ? <Loader2 size={14} className="spin" /> : <X size={14} />}
                     Cancel Policy

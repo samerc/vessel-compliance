@@ -78,7 +78,14 @@ export default function SurveyExcelImport({
           <button className="btn-secondary" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button className="btn-primary" onClick={run} disabled={busy || !doable}>
+          <button
+            className="btn-primary"
+            onClick={run}
+            disabled={busy || !doable}
+            title={
+              !doable ? 'Choose a file with at least one new or changed survey first' : undefined
+            }
+          >
             Import
           </button>
         </>

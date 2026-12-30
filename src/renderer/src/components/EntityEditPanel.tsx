@@ -935,6 +935,11 @@ export default function EntityEditPanel({
               <button
                 onClick={handleSaveAddress}
                 disabled={!addrForm.label.trim() || !addrForm.addressLine1.trim()}
+                title={
+                  !addrForm.label.trim() || !addrForm.addressLine1.trim()
+                    ? 'Type the label and the first line of the address first'
+                    : undefined
+                }
                 className="btn-primary"
                 style={{
                   padding: '5px 14px',
@@ -1128,6 +1133,7 @@ export default function EntityEditPanel({
                 <button
                   onClick={handleSaveCore}
                   disabled={!form.name.trim() || savingCore}
+                  title={!form.name.trim() ? 'Type a name first' : undefined}
                   className="btn-primary"
                   style={{
                     padding: '6px 16px',
@@ -1349,6 +1355,7 @@ export default function EntityEditPanel({
                     <button
                       onClick={() => void handleSaveUbo()}
                       disabled={!uboEdit.name.trim() || savingUbo}
+                      title={!uboEdit.name.trim() ? 'Type a name first' : undefined}
                       className="btn-primary btn-sm"
                     >
                       {savingUbo ? <Loader2 size={13} className="spinner" /> : <Save size={13} />}{' '}
@@ -1516,6 +1523,7 @@ export default function EntityEditPanel({
               onClick={handleAddUBO}
               className="btn-primary"
               disabled={isAddingUBO || !newUBOName.trim()}
+              title={!newUBOName.trim() ? 'Type a name first' : undefined}
               style={{
                 width: '100%',
                 padding: '6px',

@@ -407,6 +407,7 @@ export default function SignedScanEmail({
           <button
             className="btn-primary"
             disabled={!!problem || opening || loading || !!adding}
+            title={problem || (adding ? 'Wait until the file is added' : undefined)}
             onClick={() => void open()}
           >
             {opening ? <Loader2 size={16} className="spin" /> : <Mail size={16} />} Open in Outlook

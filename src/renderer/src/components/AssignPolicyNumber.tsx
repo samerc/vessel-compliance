@@ -69,6 +69,11 @@ export default function AssignPolicyNumber({
       <button
         className={options?.typed ? 'btn-secondary' : 'btn-primary'}
         disabled={!options?.register || busy}
+        title={
+          options && !options.register
+            ? 'The register is not set yet: Policy Settings, Policy Numbers'
+            : undefined
+        }
         onClick={() => void assign()}
       >
         {busy && <Loader2 size={14} className="spin" />} Take the next number from the register
@@ -91,6 +96,9 @@ export default function AssignPolicyNumber({
             <button
               className={options?.typed ? 'btn-primary' : 'btn-secondary'}
               disabled={busy || !/^[A-Z]\d{8}$/.test(typed)}
+              title={
+                !/^[A-Z]\d{8}$/.test(typed) ? 'Type the whole number, like P26210001' : undefined
+              }
               onClick={() => void assign(typed)}
             >
               Use this number

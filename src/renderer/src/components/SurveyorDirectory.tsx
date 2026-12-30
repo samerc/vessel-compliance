@@ -1265,6 +1265,11 @@ export default function SurveyorDirectory(): React.JSX.Element {
                 onClick={handleSubmit}
                 className="btn-primary"
                 disabled={!formCompanyName.trim() || !formCountry.trim() || isSubmitting}
+                title={
+                  !formCompanyName.trim() || !formCountry.trim() || isSubmitting
+                    ? 'Type the company name and the country first'
+                    : undefined
+                }
               >
                 {isSubmitting ? <Loader2 size={14} className="spinner" /> : <Save size={14} />}
                 {editingId ? 'Save Changes' : 'Add Surveyor'}

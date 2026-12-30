@@ -1418,6 +1418,7 @@ export default function WarrantyManager({
               <button
                 onClick={handleWaive}
                 disabled={!waiveReason.trim()}
+                title={!waiveReason.trim() ? 'Type the reason first' : undefined}
                 className="btn-secondary"
                 style={{
                   background: 'rgba(255,165,0,0.15)',

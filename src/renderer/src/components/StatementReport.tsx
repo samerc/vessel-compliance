@@ -748,6 +748,9 @@ export default function StatementReport(): React.JSX.Element {
             <button
               className="btn-secondary"
               disabled={!!exporting || ordered.length === 0}
+              title={
+                ordered.length === 0 ? 'There is nothing in the statement to export' : undefined
+              }
               onClick={() => runExport('docx')}
             >
               {exporting === 'docx' ? 'Exporting…' : 'Export Word'}
@@ -755,6 +758,9 @@ export default function StatementReport(): React.JSX.Element {
             <button
               className="btn-primary"
               disabled={!!exporting || ordered.length === 0}
+              title={
+                ordered.length === 0 ? 'There is nothing in the statement to export' : undefined
+              }
               onClick={() => runExport('pdf')}
             >
               {exporting === 'pdf' ? 'Exporting…' : 'Export PDF'}
@@ -1153,7 +1159,12 @@ export default function StatementReport(): React.JSX.Element {
               <button className="btn-secondary" onClick={() => setSplit(null)}>
                 Cancel
               </button>
-              <button className="btn-primary" onClick={applySplit} disabled={!split.note.trim()}>
+              <button
+                className="btn-primary"
+                onClick={applySplit}
+                disabled={!split.note.trim()}
+                title={!split.note.trim() ? 'Type the note first' : undefined}
+              >
                 Move to note {split.marker}
               </button>
             </>

@@ -384,6 +384,17 @@ export default function VesselSoldModal({
               setChecking(true)
             }}
             disabled={saving || !date || !time || !name.trim() || nothing || (mustAsk && !askedBy)}
+            title={
+              !date || !time
+                ? 'Enter the date and the time of the sale first'
+                : !name.trim()
+                  ? 'Type the name of the vessel first'
+                  : nothing
+                    ? 'Nothing changes yet: choose what happens to the policies or the companies'
+                    : mustAsk && !askedBy
+                      ? 'Say who asked for the cancellation first'
+                      : undefined
+            }
           >
             {checking ? 'Record sale' : 'Check and record'}
           </button>

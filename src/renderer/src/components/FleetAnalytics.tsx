@@ -1313,6 +1313,7 @@ export default function FleetAnalytics(): React.JSX.Element {
               <button
                 onClick={handleSavePreset}
                 disabled={!presetNameInput.trim()}
+                title={!presetNameInput.trim() ? 'Type a name first' : undefined}
                 className="btn-primary"
                 style={{ padding: '5px 12px', fontSize: '0.78rem' }}
               >

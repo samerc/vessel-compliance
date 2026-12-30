@@ -123,6 +123,7 @@ function CommentBox({
           <button
             className="btn-primary btn-sm"
             disabled={busy || !text.trim()}
+            title={!text.trim() ? 'Type the comment first' : undefined}
             onClick={() => void send()}
           >
             {busy ? 'Sending...' : 'Comment'}

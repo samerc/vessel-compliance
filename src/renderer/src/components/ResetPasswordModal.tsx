@@ -90,7 +90,13 @@ export default function ResetPasswordModal({
           <button type="button" className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form="reset-pw-form" className="btn-primary" disabled={!canSave}>
+          <button
+            type="submit"
+            form="reset-pw-form"
+            className="btn-primary"
+            disabled={!canSave}
+            title={!canSave ? 'Type the same password twice, at least 6 characters' : undefined}
+          >
             {saving && <Loader2 size={14} className="spin" />} Reset password
           </button>
         </>

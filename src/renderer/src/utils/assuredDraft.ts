@@ -237,6 +237,19 @@ export function papersOf(
   return { same, untyped: good.filter((p) => !ready.includes(p)), ready }
 }
 
+/** Something was entered that is worth keeping when the form is closed */
+export const draftStarted = (d: AssuredDraft): boolean =>
+  !!(d.name.trim() || d.role.trim() || d.papers.length) && !d.saved.linkId
+
+/** A draft kept from before: a company deleted or merged since is looked for again by its name */
+export const reopenDraft = (d: AssuredDraft, lists: AssuredLists): AssuredDraft => ({
+  ...d,
+  reading: false,
+  error: undefined,
+  ...(d.entityId &&
+    !lists.entities.some((e) => e.id === d.entityId) && { entityId: '', address: '', saved: {} })
+})
+
 export interface AssuredRights {
   createCompany: boolean
   addRole: boolean
@@ -261,10 +274,11 @@ export function assuredProblem(
       return `${same.length} companies are named ${who}: pick one from the list`
     if (d.separate && !d.identifier.trim())
       return `Fill in the identifier of ${who}, to tell it from the other company with this name`
-    if (!can.createCompany) return `${who} is not in the Directory, and you cannot create companies`
+    if (!can.createCompany)
+      return `${who} is not in the Directory: pick one from the list, or ask for it to be added (below the name)`
   }
   if (!can.addRole && !lists.roles.some((r) => sameRole(r.name, d.role)))
-    return `"${d.role.trim()}" is not in the list of roles: pick one, or ask an administrator to add it`
+    return `"${d.role.trim()}" is not in the list of roles: pick one, or ask for it to be added (below the role)`
   if (d.entityId && current.some((c) => c.entityId === d.entityId && sameRole(c.role, d.role)))
     return `${who} is already ${d.role.trim()} on this vessel`
   const companyKey = (x: AssuredDraft): string => {

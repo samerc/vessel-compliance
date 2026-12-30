@@ -765,6 +765,7 @@ export default function FileManager(): React.JSX.Element {
               className="btn-primary"
               onClick={handleSaveRoot}
               disabled={!newRootInput.trim()}
+              title={!newRootInput.trim() ? 'Type the folder first' : undefined}
             >
               Save
             </button>
@@ -974,6 +975,7 @@ export default function FileManager(): React.JSX.Element {
                 }
               }}
               disabled={!selectedPath}
+              title={!selectedPath ? 'Choose a folder on the left first' : undefined}
             >
               <FolderPlus size={14} />
               New Folder
@@ -983,6 +985,7 @@ export default function FileManager(): React.JSX.Element {
               style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px' }}
               onClick={() => selectedPath && handleOpenInExplorer(selectedPath)}
               disabled={!selectedPath}
+              title={!selectedPath ? 'Choose a folder on the left first' : undefined}
             >
               <ExternalLink size={14} />
               Open in Explorer
@@ -1380,7 +1383,12 @@ export default function FileManager(): React.JSX.Element {
               <button className="btn-secondary" onClick={() => setMoveModal(null)}>
                 Cancel
               </button>
-              <button className="btn-primary" onClick={handleMove} disabled={!moveDestination}>
+              <button
+                className="btn-primary"
+                onClick={handleMove}
+                disabled={!moveDestination}
+                title={!moveDestination ? 'Choose where to move it first' : undefined}
+              >
                 Move
               </button>
             </>
@@ -1473,6 +1481,7 @@ export default function FileManager(): React.JSX.Element {
                 className="btn-primary"
                 onClick={handleCreateFolder}
                 disabled={!newFolderName.trim()}
+                title={!newFolderName.trim() ? 'Type a name first' : undefined}
               >
                 Create
               </button>
@@ -1671,6 +1680,7 @@ export default function FileManager(): React.JSX.Element {
                 className="btn-primary"
                 onClick={handleSaveRoot}
                 disabled={!newRootInput.trim()}
+                title={!newRootInput.trim() ? 'Type the folder first' : undefined}
               >
                 Save
               </button>

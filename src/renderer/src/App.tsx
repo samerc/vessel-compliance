@@ -2191,6 +2191,13 @@ function App(): React.JSX.Element {
                   resetPassword.length < 6 ||
                   resetPassword !== resetConfirm
                 }
+                title={
+                  !resetPassword || resetPassword.length < 6
+                    ? 'The password needs at least 6 characters'
+                    : resetPassword !== resetConfirm
+                      ? 'The two passwords are not the same'
+                      : undefined
+                }
                 className="btn-primary"
                 style={{
                   width: '100%',

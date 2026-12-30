@@ -203,6 +203,17 @@ export default function CancelVesselPolicy({
             className="btn-danger"
             onClick={() => void submit()}
             disabled={saving || !policy || !date || !reason.trim() || nothingBack}
+            title={
+              !policy
+                ? 'Still loading, wait a moment'
+                : !date
+                  ? 'Enter the date of the cancellation first'
+                  : !reason.trim()
+                    ? 'Choose or type the reason first'
+                    : nothingBack
+                      ? 'There is no premium to return: choose another way'
+                      : undefined
+            }
           >
             Cancel policy
           </button>
@@ -255,6 +266,11 @@ export default function CancelVesselPolicy({
                   className={mode === m ? 'active' : ''}
                   aria-pressed={mode === m}
                   disabled={m === 'return' && missing.length > 0}
+                  title={
+                    m === 'return' && missing.length > 0
+                      ? `Missing on the policy: ${missing.join(', ')}`
+                      : undefined
+                  }
                   onClick={() => setMode(m)}
                 >
                   {label}

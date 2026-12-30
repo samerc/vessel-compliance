@@ -404,6 +404,7 @@ export default function FleetDetail({
             className="btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
             disabled={loading || vessels.length === 0}
+            title={vessels.length === 0 ? 'The fleet has no vessels' : undefined}
           >
             <FileSpreadsheet size={18} /> Excel
           </button>
@@ -412,6 +413,7 @@ export default function FleetDetail({
             className="btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
             disabled={loading || vessels.length === 0}
+            title={vessels.length === 0 ? 'The fleet has no vessels' : undefined}
           >
             <FileText size={18} /> Fleet PDF
           </button>
@@ -606,6 +608,7 @@ export default function FleetDetail({
               <button
                 className="btn-primary"
                 disabled={zipSelectedIds.size === 0}
+                title={zipSelectedIds.size === 0 ? 'Tick at least one vessel first' : undefined}
                 onClick={async () => {
                   const selectedVessels = vessels.filter((v) => zipSelectedIds.has(v.id))
                   if (selectedVessels.length === 0) return

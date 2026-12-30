@@ -459,7 +459,7 @@ export default function DocumentTemplateManager(): React.JSX.Element {
                     className="btn-primary btn-sm"
                     onClick={handleSave}
                     disabled={!dirty}
-                    title="Save (Ctrl+S)"
+                    title={!dirty ? 'Nothing changed since the last save' : 'Save (Ctrl+S)'}
                   >
                     <Save size={14} /> {dirty ? 'Save Changes' : 'Saved'}
                   </button>
@@ -477,6 +477,7 @@ export default function DocumentTemplateManager(): React.JSX.Element {
                     setShowGenerate(true)
                   }}
                   disabled={!editBody}
+                  title={!editBody ? 'The template is empty' : undefined}
                 >
                   <FileDown size={14} /> Generate DOCX
                 </button>
@@ -487,6 +488,7 @@ export default function DocumentTemplateManager(): React.JSX.Element {
                     setShowGenerate(true)
                   }}
                   disabled={!editBody}
+                  title={!editBody ? 'The template is empty' : undefined}
                 >
                   <Copy size={14} /> Copy Text
                 </button>
@@ -639,6 +641,7 @@ export default function DocumentTemplateManager(): React.JSX.Element {
                 className="btn-primary"
                 onClick={handleCreate}
                 disabled={creating || !createName.trim()}
+                title={!createName.trim() ? 'Type a name first' : undefined}
               >
                 {creating ? (
                   'Creating...'

@@ -531,6 +531,7 @@ export default function ConditionSurveyList({ onNavigateToVessel }: Props): Reac
         <button
           onClick={exportExcel}
           disabled={sorted.length === 0}
+          title={sorted.length === 0 ? 'There is nothing in the list to export' : undefined}
           className="btn-primary"
           style={{
             display: 'flex',

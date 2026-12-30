@@ -225,6 +225,7 @@ export default function SanctionsCheckReport({
                 onClick={runCheck}
                 className="btn-primary"
                 disabled={running || !subjectName.trim()}
+                title={!subjectName.trim() ? 'Type the name first' : undefined}
                 style={{ whiteSpace: 'nowrap' }}
               >
                 {running ? <Loader2 size={16} className="spin" /> : <Search size={16} />} Run Check
@@ -485,6 +486,9 @@ export default function SanctionsCheckReport({
                   <button
                     onClick={() => void recordDecision('CLEARED')}
                     disabled={savingDecision || savedDecision === 'CLEARED'}
+                    title={
+                      savedDecision === 'CLEARED' ? 'It is recorded as cleared already' : undefined
+                    }
                     className="btn-secondary"
                     style={{
                       borderColor: decision === 'CLEARED' ? 'var(--success)' : undefined,
@@ -497,6 +501,11 @@ export default function SanctionsCheckReport({
                   <button
                     onClick={() => void recordDecision('SANCTIONED')}
                     disabled={savingDecision || savedDecision === 'SANCTIONED'}
+                    title={
+                      savedDecision === 'SANCTIONED'
+                        ? 'It is recorded as sanctioned already'
+                        : undefined
+                    }
                     className="btn-secondary"
                     style={{
                       borderColor: decision === 'SANCTIONED' ? 'var(--danger)' : undefined,
@@ -535,6 +544,7 @@ export default function SanctionsCheckReport({
               onClick={handleExport}
               className="btn-primary"
               disabled={exporting || !decision}
+              title={!decision ? 'Clear or sanction the subject first' : undefined}
             >
               {exporting ? <Loader2 size={16} className="spin" /> : <FileText size={16} />} Export
               PDF

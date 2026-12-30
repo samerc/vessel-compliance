@@ -13,6 +13,8 @@ import {
 } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import KeptNote from './KeptNote'
 import { Badge, EmptyState, Combobox, Modal, SegmentedControl } from './ui'
 import { confirmDialog } from './DialogHost'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
@@ -29,7 +31,9 @@ import {
   newAssuredDraft,
   saveAssured,
   type AssuredDraft,
-  type AssuredLists
+  type AssuredLists,
+  draftStarted,
+  reopenDraft
 } from '../utils/assuredDraft'
 import { ok } from '../utils/ipc'
 
@@ -65,7 +69,7 @@ export default function AssuredManager({
     )
       setEndorse(change)
   }
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const canManageAssureds = hasPermission('assureds:manage')
 
   const [selectedAssuredId, setSelectedAssuredId] = useState<string | null>(null)
@@ -86,6 +90,18 @@ export default function AssuredManager({
   // The assured being added, with the lists its form picks from
   const [draft, setDraft] = useState<AssuredDraft | null>(null)
   const [addLists, setAddLists] = useState<AssuredLists | null>(null)
+
+  // Closed before it was saved: it comes back
+  const workKey = keptKey('assured', user?.id, vessel.id)
+  const [keptAt, setKeptAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (draft && draftStarted(draft)) keepWork(workKey, draft)
+  }, [draft, workKey])
+  const startAgain = (): void => {
+    forgetWork(workKey)
+    setKeptAt(null)
+    setDraft(newAssuredDraft())
+  }
 
   // Loading states
   const [isAddingAssured, setIsAddingAssured] = useState(false)
@@ -144,8 +160,11 @@ export default function AssuredManager({
 
   const openAddForm = async (): Promise<void> => {
     try {
-      setAddLists(await loadAssuredLists())
-      setDraft(newAssuredDraft())
+      const l = await loadAssuredLists()
+      const kept = readKept<AssuredDraft>(workKey)
+      setAddLists(l)
+      setKeptAt(kept?.at ?? null)
+      setDraft(kept ? reopenDraft(kept.value, l) : newAssuredDraft())
     } catch (e) {
       showError((e instanceof Error && e.message) || 'The companies could not be loaded')
     }
@@ -175,6 +194,7 @@ export default function AssuredManager({
         showToast(w, 'warning')
       )
       const entityId = saved.saved.entityId
+      if (saved.saved.linkId) forgetWork(workKey)
       if (
         !linkedBefore &&
         saved.saved.linkId &&
@@ -296,6 +316,7 @@ export default function AssuredManager({
             border: '1px solid var(--accent-border)'
           }}
         >
+          {keptAt && <KeptNote at={keptAt} onAgain={startAgain} />}
           <AssuredFields
             key={draft.key}
             draft={draft}

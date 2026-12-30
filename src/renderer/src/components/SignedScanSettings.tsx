@@ -237,6 +237,10 @@ export default function SignedScanSettingsTab({
         <button
           className="btn-primary"
           disabled={!!problem || JSON.stringify(settings) === saved}
+          title={
+            problem ||
+            (JSON.stringify(settings) === saved ? 'Nothing changed since the last save' : undefined)
+          }
           onClick={() => void save()}
         >
           Save

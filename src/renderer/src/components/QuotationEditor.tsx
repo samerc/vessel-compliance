@@ -1474,6 +1474,7 @@ export default function QuotationEditor({
           <ReadOnlyContext.Provider value={!canEdit && activeTab !== 'notes'}>
             <fieldset
               disabled={!canEdit && activeTab !== 'notes'}
+              data-why="This quotation is read-only: the line at the top says why and how to change it"
               style={READONLY_FIELDSET}
               onClickCapture={!canEdit && activeTab !== 'notes' ? blockReadOnlyClick : undefined}
               onDragStartCapture={
@@ -1691,6 +1692,7 @@ export default function QuotationEditor({
           <ReadOnlyContext.Provider value={!canEdit}>
             <fieldset
               disabled={!canEdit}
+              data-why="This quotation is read-only: the line at the top says why and how to change it"
               style={READONLY_FIELDSET}
               onClickCapture={!canEdit ? blockReadOnlyClick : undefined}
               onDragStartCapture={!canEdit ? blockReadOnlyClick : undefined}
@@ -2765,6 +2767,9 @@ export default function QuotationEditor({
               <button
                 className="btn-primary"
                 disabled={moving || (stepMove.noteNeeded && !stepComment.trim())}
+                title={
+                  stepMove.noteNeeded && !stepComment.trim() ? 'Type the comment first' : undefined
+                }
                 aria-busy={moving}
                 onClick={() =>
                   handleMoveToStep(showStepCommentModal, stepComment || undefined, stepMove.done)
@@ -3306,6 +3311,13 @@ function CopyFromQuotationModal({
             className="btn-primary"
             onClick={handleCopy}
             disabled={!sourceId || selectedSections.size === 0 || loading}
+            title={
+              !sourceId
+                ? 'Choose the quotation to copy from first'
+                : selectedSections.size === 0
+                  ? 'Tick at least one section first'
+                  : undefined
+            }
           >
             <Copy size={14} />
             {loading

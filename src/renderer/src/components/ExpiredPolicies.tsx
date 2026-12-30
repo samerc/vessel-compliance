@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import { useEffect, useState } from 'react'
 import { CheckCircle, Eye } from 'lucide-react'
 import type { PolicyExpiryRow } from '../../../shared/types'
@@ -178,6 +179,7 @@ export default function ExpiredPolicies({
                   <select
                     value={r.status || 'active'}
                     disabled={!canEdit}
+                    title={canEdit ? undefined : needsPermission('policies:manage')}
                     aria-label={`Status of ${r.policyNumber || r.vesselName}`}
                     onChange={(e) =>
                       e.target.value === 'cancelled'

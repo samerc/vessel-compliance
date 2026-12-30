@@ -539,7 +539,7 @@ export default function InsuredTab({
               }}
             />
             <button
-              title="Add"
+              title={!newGroupName.trim() ? 'Type a name first' : 'Add'}
               aria-label="Add"
               onClick={() => handleAddGroup()}
               disabled={!newGroupName.trim()}

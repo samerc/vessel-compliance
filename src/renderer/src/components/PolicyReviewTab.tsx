@@ -193,6 +193,7 @@ export default function PolicyReviewTab({
           <button
             className="btn-secondary btn-sm"
             disabled={making || !review}
+            title={making || !review ? 'Still loading, wait a moment' : undefined}
             onClick={() => void show(kind, true)}
           >
             {making ? (
@@ -354,6 +355,7 @@ export default function PolicyReviewTab({
                   className="btn-primary"
                   style={{ marginTop: '10px' }}
                   disabled={!read || saving}
+                  title={!read ? 'Tick that you read the policy first' : undefined}
                   onClick={() => void approve()}
                 >
                   {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Mark as

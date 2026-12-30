@@ -240,6 +240,7 @@ export default function RemapFilePathsModal({
             <button
               onClick={handlePreview}
               disabled={!oldPrefix || !newPrefix || checking}
+              title={!oldPrefix || !newPrefix ? 'Type the old and the new folder first' : undefined}
               className="btn-primary"
             >
               {checking ? (
@@ -265,6 +266,7 @@ export default function RemapFilePathsModal({
             <button
               onClick={handleApply}
               disabled={saving || matchedCount === 0}
+              title={matchedCount === 0 ? 'No file path starts with the old folder' : undefined}
               className="btn-primary"
             >
               {saving && <RefreshCcw size={15} style={{ animation: 'spin 1s linear infinite' }} />}

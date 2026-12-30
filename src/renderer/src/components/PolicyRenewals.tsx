@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Calendar,
@@ -926,6 +927,7 @@ export default function PolicyRenewals({
             value={r.renewalStatusId || ''}
             onChange={(e) => handleSetStatus(r.id, e.target.value || null)}
             disabled={!canManage}
+            title={canManage ? undefined : needsPermission('renewals:manage')}
             style={{
               padding: '3px 6px',
               borderRadius: '10px',
@@ -2001,6 +2003,7 @@ export default function PolicyRenewals({
                   <button
                     onClick={handleAddNote}
                     disabled={notesSaving || !newNoteText.trim()}
+                    title={!newNoteText.trim() ? 'Type the note first' : undefined}
                     className="btn-primary"
                     style={{ padding: '6px 16px', fontSize: '0.85rem' }}
                   >

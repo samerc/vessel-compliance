@@ -2390,6 +2390,7 @@ export default function EntityDirectory({
                 onClick={handleCreateEntity}
                 className="btn-primary"
                 disabled={!createForm.name.trim() || isCreating}
+                title={!createForm.name.trim() ? 'Type a name first' : undefined}
               >
                 {isCreating ? <Loader2 size={14} className="spinner" /> : <Plus size={14} />} Create
                 Entity
@@ -2534,6 +2535,7 @@ export default function EntityDirectory({
                 onClick={handleMerge}
                 className="btn-danger"
                 disabled={!mergeTarget || isMerging}
+                title={!mergeTarget ? 'Choose the company to merge into first' : undefined}
               >
                 {isMerging ? <Loader2 size={14} className="spinner" /> : <Merge size={14} />}
                 {isMerging ? 'Merging...' : 'Merge Entities'}

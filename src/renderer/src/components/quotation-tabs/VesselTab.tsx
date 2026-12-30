@@ -725,6 +725,7 @@ export default function VesselTab({
               <button
                 onClick={handleAddExisting}
                 disabled={!selectedVesselId}
+                title={!selectedVesselId ? 'Choose the vessel first' : undefined}
                 className="btn-primary"
                 style={{ fontSize: '0.82rem' }}
               >

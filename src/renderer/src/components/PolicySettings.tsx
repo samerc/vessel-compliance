@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import { DEFAULT_WORDINGS } from '../../../shared/endorsementPage'
 import EndorsementWordings from './EndorsementWordings'
 import { useState, useEffect, useEffectEvent } from 'react'
@@ -365,7 +366,11 @@ export default function PolicySettings(): React.JSX.Element {
           You do not have permission to modify policy settings. Viewing in read-only mode.
         </div>
       )}
-      <fieldset disabled={!canSettings} style={{ border: 'none', padding: 0, margin: 0 }}>
+      <fieldset
+        disabled={!canSettings}
+        data-why={needsPermission('admin:settings')}
+        style={{ border: 'none', padding: 0, margin: 0 }}
+      >
         {activeTab === 'design' && (
           <PolicyDesignSettings
             saveSettings={savePolicyExportSettings}
@@ -777,6 +782,7 @@ function PolicyNumbersTab({
           onClick={handleSave}
           className="btn-primary"
           disabled={!!error}
+          title={error || undefined}
           style={{ padding: '8px 16px', fontSize: '0.84rem' }}
         >
           Save
@@ -3011,6 +3017,7 @@ function CommissionsTab({
           className="btn-primary"
           onClick={handleAddOverride}
           disabled={!newEntityId}
+          title={!newEntityId ? 'Choose the company first' : undefined}
           style={{
             padding: '6px 14px',
             fontSize: '0.82rem',

@@ -726,6 +726,7 @@ export default function ExclusionsTab({
           <button
             onClick={addCustom}
             disabled={!newCustomText.trim()}
+            title={!newCustomText.trim() ? 'Type the text first' : undefined}
             className="btn-primary"
             style={{
               padding: '6px 12px',
@@ -753,7 +754,12 @@ export default function ExclusionsTab({
               <button onClick={() => setShowImportModal(false)} className="btn-secondary">
                 Cancel
               </button>
-              <button onClick={handleImport} className="btn-primary" disabled={!importText.trim()}>
+              <button
+                onClick={handleImport}
+                className="btn-primary"
+                disabled={!importText.trim()}
+                title={!importText.trim() ? 'Paste the text first' : undefined}
+              >
                 Import
               </button>
             </>

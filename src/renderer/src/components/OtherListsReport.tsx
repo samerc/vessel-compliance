@@ -947,6 +947,7 @@ export default function OtherListsReport(): React.JSX.Element {
             className="btn-primary"
             onClick={runReport}
             disabled={loading || selectedColumns.size === 0}
+            title={selectedColumns.size === 0 ? 'Choose at least one column first' : undefined}
             style={{
               position: 'sticky',
               top: 0,

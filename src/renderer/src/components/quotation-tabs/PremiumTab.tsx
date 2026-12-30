@@ -2153,6 +2153,9 @@ export default function PremiumTab({
                   <button
                     className="btn-secondary btn-sm"
                     disabled={parsePercent(increaseAll) == null}
+                    title={
+                      parsePercent(increaseAll) == null ? 'Type the percentage first' : undefined
+                    }
                     onClick={() => void applyIncreaseAll()}
                   >
                     Apply

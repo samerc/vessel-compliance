@@ -246,6 +246,7 @@ export default function EndorsementChanges({
             className="btn-primary"
             onClick={() => void save()}
             disabled={saving || (nothing && !particularsDone)}
+            title={nothing && !particularsDone ? 'Tick at least one change first' : undefined}
           >
             {saving && <Loader2 size={16} className="spin" />}{' '}
             {particularsDone ? 'Save the companies again' : 'Update the vessel'}

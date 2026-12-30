@@ -208,6 +208,13 @@ export function PolicyAssuredsEditor({
               type="button"
               className="btn-primary btn-sm"
               disabled={!addEntity || !addRole.trim()}
+              title={
+                !addEntity
+                  ? 'Choose the company first'
+                  : !addRole.trim()
+                    ? 'Choose the role first'
+                    : undefined
+              }
               onClick={confirmAdd}
             >
               Add
@@ -316,6 +323,15 @@ export function PolicyAssuredsEditor({
                   type="button"
                   className="btn-primary btn-sm"
                   disabled={!changeEntity || !changeDate || changeTooEarly(row)}
+                  title={
+                    !changeEntity
+                      ? 'Choose the company first'
+                      : !changeDate
+                        ? 'Enter the date of the change first'
+                        : changeTooEarly(row)
+                          ? 'The date is before this company started on the policy'
+                          : undefined
+                  }
                   onClick={() => confirmChange(row)}
                 >
                   Apply

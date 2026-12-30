@@ -73,6 +73,7 @@ export default function BlueCardPeriod({
           type="button"
           className={`chip${isPolicy ? ' active' : ''}`}
           disabled={!pi || !pe}
+          title={!pi || !pe ? 'The policy has no start or end date' : undefined}
           onClick={() => onChange(pi, pe)}
         >
           Policy period
@@ -83,6 +84,7 @@ export default function BlueCardPeriod({
             type="button"
             className={`chip${activeLength === n ? ' active' : ''}`}
             disabled={!from}
+            title={!from ? 'Enter the start date first' : undefined}
             onClick={() => onChange(from, lengthEnd(n))}
           >
             {n === 1 ? '1 month' : `${n} months`}

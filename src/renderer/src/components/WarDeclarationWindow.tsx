@@ -222,6 +222,7 @@ export default function WarDeclarationWindow({
           <button
             className="btn-primary"
             disabled={!!problem || saving}
+            title={problem || undefined}
             onClick={() => void save()}
           >
             {saving ? 'Saving...' : replaces ? 'Reissue' : 'Make the declaration'}

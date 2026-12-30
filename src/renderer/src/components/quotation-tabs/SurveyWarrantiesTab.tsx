@@ -708,6 +708,7 @@ export default function SurveyWarrantiesTab({
             <button
               onClick={addCustom}
               disabled={!customText.trim()}
+              title={!customText.trim() ? 'Type the text first' : undefined}
               className="btn-primary"
               style={{
                 padding: '6px 14px',

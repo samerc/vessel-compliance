@@ -486,6 +486,7 @@ export default function PolicyDesignSettings({
           type="button"
           className="btn-primary"
           disabled={!dirty || !!busy}
+          title={!dirty ? 'Nothing changed since the last save' : undefined}
           onClick={() => void save()}
         >
           <Save size={14} /> Save
@@ -494,6 +495,7 @@ export default function PolicyDesignSettings({
           type="button"
           className="btn-secondary"
           disabled={!policy || !!busy}
+          title={!policy ? 'Choose a policy to see it with first' : undefined}
           onClick={() => void preview()}
         >
           {busy === 'preview' ? <Loader2 size={14} className="spin" /> : <Eye size={14} />}{' '}

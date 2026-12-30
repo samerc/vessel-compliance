@@ -163,7 +163,11 @@ export default function EndorsementWordings(): React.JSX.Element {
           </div>
           <button
             className="btn-ghost btn-sm"
-            title="Delete this wording"
+            title={
+              list.length < 2 && kind !== 'end_paragraph'
+                ? 'One wording has to stay'
+                : 'Delete this wording'
+            }
             aria-label={`Delete ${t.name}`}
             // One stays: without any the app would take its own again
             disabled={list.length < 2 && kind !== 'end_paragraph'}
@@ -179,6 +183,7 @@ export default function EndorsementWordings(): React.JSX.Element {
       <button
         className="btn-secondary btn-sm"
         disabled={!all}
+        title={!all ? 'Still loading, wait a moment' : undefined}
         onClick={() =>
           void run(() =>
             window.api.endorsementAddTemplate({

@@ -249,6 +249,7 @@ export default function WarDeclarations({
               <button
                 className="btn-primary"
                 disabled={busy || !approving.on}
+                title={!approving.on ? 'Enter the date of the approval first' : undefined}
                 onClick={() =>
                   void run(() => approve(approving.d, { on: approving.on, note: approving.note }))
                 }

@@ -1326,6 +1326,7 @@ export default function QuotationList({
               className="btn-primary"
               style={{ padding: '5px 8px', fontSize: '0.75rem' }}
               disabled={!newFilterName.trim()}
+              title={!newFilterName.trim() ? 'Type a name first' : undefined}
             >
               Save
             </button>
@@ -2037,6 +2038,7 @@ export default function QuotationList({
                     className="btn-primary"
                     style={{ padding: '6px 14px', fontSize: '0.82rem' }}
                     disabled={!newGroupName.trim()}
+                    title={!newGroupName.trim() ? 'Type a name first' : undefined}
                   >
                     Add
                   </button>

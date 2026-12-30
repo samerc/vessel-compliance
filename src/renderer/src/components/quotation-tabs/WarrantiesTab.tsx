@@ -765,6 +765,7 @@ export default function WarrantiesTab({
                   <button
                     onClick={selectAllInTab}
                     disabled={tabAllSelected}
+                    title={tabAllSelected ? 'They are all selected already' : undefined}
                     style={{
                       background: 'transparent',
                       border: 'none',
@@ -781,6 +782,7 @@ export default function WarrantiesTab({
                   <button
                     onClick={deselectAllInTab}
                     disabled={tabNoneSelected}
+                    title={tabNoneSelected ? 'None is selected' : undefined}
                     style={{
                       background: 'transparent',
                       border: 'none',

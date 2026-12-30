@@ -188,6 +188,7 @@ export function RemoveAssuredModal({
             className={why === 'mistake' ? 'btn-danger' : 'btn-primary'}
             onClick={submit}
             disabled={saving || (why === 'changed' && !endDate)}
+            title={why === 'changed' && !endDate ? 'Enter the date it ended first' : undefined}
           >
             {why === 'mistake' ? 'Delete assured' : 'End assured'}
           </button>
@@ -307,7 +308,12 @@ export function AddAssuredToPoliciesModal({
       width={760}
       closeOnOverlay={false}
       footer={
-        <button className="btn-primary" onClick={submit} disabled={saving || !fromDate}>
+        <button
+          className="btn-primary"
+          onClick={submit}
+          disabled={saving || !fromDate}
+          title={!fromDate ? 'Enter the date first' : undefined}
+        >
           Done
         </button>
       }

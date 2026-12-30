@@ -166,10 +166,20 @@ export default function SeaTransitCalculator(): React.JSX.Element {
           disabled={
             !from && !to && !departure && !avoid.length && speed === String(DEFAULT_SPEED_KN)
           }
+          title={
+            !from && !to && !departure && !avoid.length && speed === String(DEFAULT_SPEED_KN)
+              ? 'Nothing to clear'
+              : undefined
+          }
         >
           <RotateCcw size={14} /> Reset
         </button>
-        <button className="btn-primary" onClick={copyResult} disabled={!transit}>
+        <button
+          className="btn-primary"
+          onClick={copyResult}
+          disabled={!transit}
+          title={!transit ? 'No result yet: choose both ports first' : undefined}
+        >
           {copied ? <CheckCircle size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
@@ -197,7 +207,7 @@ export default function SeaTransitCalculator(): React.JSX.Element {
             <button
               type="button"
               className="btn-secondary"
-              title="Swap the ports"
+              title={!from && !to ? 'Choose a port first' : 'Swap the ports'}
               aria-label="Swap the ports"
               disabled={!from && !to}
               onClick={() => {

@@ -150,6 +150,11 @@ export default function ScanVesselDetails({
             className="btn-primary"
             onClick={() => void save()}
             disabled={saving || (!only.length && !assureds.length)}
+            title={
+              !only.length && !assureds.length
+                ? 'Tick at least one detail or company first'
+                : undefined
+            }
           >
             {saving && <Loader2 size={16} className="spin" />}{' '}
             {added ? 'Save the assureds again' : 'Add to the vessel'}

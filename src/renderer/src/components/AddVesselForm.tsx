@@ -20,6 +20,8 @@ import { Combobox, Field } from './ui'
 import AssuredCards from './AssuredCards'
 import { loadParticularsLists } from '../utils/scanVessel'
 import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import KeptNote from './KeptNote'
 import { askVesselFolder } from '../utils/vesselFolder'
 import {
   assuredsProblem,
@@ -27,8 +29,16 @@ import {
   newAssuredDraft,
   saveAssureds,
   type AssuredDraft,
-  type AssuredLists
+  type AssuredLists,
+  draftStarted,
+  reopenDraft
 } from '../utils/assuredDraft'
+
+interface KeptVessel {
+  data: VesselParticulars
+  fleetText: string
+  assureds: AssuredDraft[]
+}
 
 /** New vessel in one step: its particulars (typed or pasted from an email), fleet and assureds */
 export default function AddVesselForm({
@@ -51,7 +61,10 @@ export default function AddVesselForm({
   }
 }): React.JSX.Element {
   const { showError, showSuccess, showToast } = useToast()
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
+  // Closed before it was saved: it comes back (one read from a scan is read again)
+  const workKey = keptKey('vessel', user?.id, 'new')
+  const [kept, setKept] = useState(() => (initial ? null : readKept<KeptVessel>(workKey)))
   const [assureds, setAssureds] = useState<AssuredDraft[]>(initial?.assureds || [])
   const [assuredLists, setAssuredLists] = useState<AssuredLists | null>(
     initial?.assuredLists || null
@@ -62,8 +75,11 @@ export default function AddVesselForm({
     matches: SanctionsMatch[]
     folder: string | null
   } | null>(null)
-  const [data, setData] = useState({ ...EMPTY_VESSEL_PARTICULARS, ...initial?.data })
-  const [fleetText, setFleetText] = useState('')
+  const [data, setData] = useState({
+    ...EMPTY_VESSEL_PARTICULARS,
+    ...(initial?.data || kept?.value.data)
+  })
+  const [fleetText, setFleetText] = useState(kept?.value.fleetText || '')
   const [saving, setSaving] = useState(false)
   const [lists, setLists] = useState<ParticularsLists>({ flags: [], types: [], societies: [] })
 
@@ -76,6 +92,38 @@ export default function AddVesselForm({
       alive = false
     }
   }, [])
+
+  // Its assureds need the lists of companies first
+  const toReopen = kept?.value.assureds
+  const [reopened, setReopened] = useState(!toReopen?.length)
+  useEffect(() => {
+    if (reopened || !toReopen) return
+    let alive = true
+    void loadAssuredLists()
+      .then((l) => {
+        if (!alive) return
+        setAssuredLists(l)
+        setAssureds((list) => [...toReopen.map((d) => reopenDraft(d, l)), ...list])
+        setReopened(true)
+      })
+      .catch(() => alive && showError('The assureds you entered could not be loaded: try again'))
+    return () => {
+      alive = false
+    }
+  }, [reopened, toReopen, showError])
+  useEffect(() => {
+    if (initial || added || !reopened) return
+    if (fleetText.trim() || assureds.some(draftStarted) || Object.values(data).some(Boolean))
+      keepWork<KeptVessel>(workKey, { data, fleetText, assureds })
+  }, [initial, added, reopened, data, fleetText, assureds, workKey])
+  const startAgain = (): void => {
+    forgetWork(workKey)
+    setKept(null)
+    setReopened(true)
+    setData({ ...EMPTY_VESSEL_PARTICULARS })
+    setFleetText('')
+    setAssureds([])
+  }
 
   const fleetOf = (text: string): Fleet | undefined => fleetByName(fleets, text)
 
@@ -211,6 +259,8 @@ export default function AddVesselForm({
         showError(result.message || 'Failed to add the vessel')
         return
       }
+      if (!initial) forgetWork(workKey)
+      setKept(null)
       showSuccess(`Vessel "${result.data.name}" added`)
       await saveRest({
         vessel: result.data,
@@ -248,6 +298,7 @@ export default function AddVesselForm({
           />
         </>
       )}
+      {kept && <KeptNote at={kept.at} onAgain={startAgain} />}
       <form onSubmit={save} noValidate>
         <fieldset disabled={!!added || saving} className="plain-fieldset">
           <div className="form-grid">

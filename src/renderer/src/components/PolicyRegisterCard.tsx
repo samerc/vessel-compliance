@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
@@ -55,6 +56,7 @@ export default function PolicyRegisterCard(): React.JSX.Element {
         <input
           value={path}
           disabled={!canEdit}
+          title={canEdit ? undefined : needsPermission('admin:settings')}
           onChange={(e) => {
             setPath(e.target.value)
             setCheck(null)
@@ -78,7 +80,11 @@ export default function PolicyRegisterCard(): React.JSX.Element {
             <button
               className="btn-secondary"
               disabled={!path.trim() || busy}
-              title="Only reads it: nothing is written"
+              title={
+                !path.trim()
+                  ? 'Choose the file of the register first'
+                  : 'Only reads it: nothing is written'
+              }
               onClick={() => void run()}
             >
               {busy ? 'Reading...' : 'Check'}

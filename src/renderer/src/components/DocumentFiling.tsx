@@ -355,6 +355,9 @@ function FilingReview({
             type="button"
             className="btn-primary"
             disabled={!canFile || filing}
+            title={
+              problem || (chosen.length === 0 ? 'Tick at least one document first' : undefined)
+            }
             onClick={() => void file()}
           >
             {filing ? <Loader2 size={14} className="spinner" /> : null}

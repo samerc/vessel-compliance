@@ -945,6 +945,7 @@ export default function CustomerComplianceReport(): React.JSX.Element {
               <button
                 onClick={handleExportZip}
                 disabled={zipSelectedIds.size === 0}
+                title={zipSelectedIds.size === 0 ? 'Tick at least one vessel first' : undefined}
                 className="btn-primary"
               >
                 <Archive size={15} /> Export {zipSelectedIds.size} PDF

@@ -62,6 +62,7 @@ export function RenameVesselModal({
           <button
             className="btn-primary"
             disabled={kind === 'rename' && !date}
+            title={kind === 'rename' && !date ? 'Enter the date of the change first' : undefined}
             onClick={() => onConfirm(kind === 'rename' ? { kind, date } : { kind })}
           >
             Save
@@ -173,6 +174,7 @@ export function FormerNamesModal({
                       <button
                         className="btn-primary btn-sm"
                         disabled={!date}
+                        title={!date ? 'Enter the date first' : undefined}
                         onClick={() => saveDate(h.id)}
                       >
                         Save

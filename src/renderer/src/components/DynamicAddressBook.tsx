@@ -568,6 +568,7 @@ export default function DynamicAddressBook(): React.JSX.Element {
         <button
           onClick={handleSearch}
           disabled={!hasAnyCriteria || loading}
+          title={!hasAnyCriteria ? 'Choose at least one filter first' : undefined}
           className="btn-primary"
           style={{
             display: 'flex',

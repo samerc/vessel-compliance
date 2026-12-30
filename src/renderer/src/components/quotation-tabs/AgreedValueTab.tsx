@@ -1096,6 +1096,7 @@ export default function AgreedValueTab({
         <button
           onClick={addCustomText}
           disabled={!newText.trim()}
+          title={!newText.trim() ? 'Type the text first' : undefined}
           className="btn-primary"
           style={{ fontSize: '0.82rem', padding: '8px 16px', marginBottom: '2px' }}
         >

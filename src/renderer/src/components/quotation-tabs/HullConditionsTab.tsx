@@ -2459,6 +2459,7 @@ export default function HullConditionsTab({
               <button
                 className="btn-primary"
                 disabled={!newCustomText.trim()}
+                title={!newCustomText.trim() ? 'Type the text first' : undefined}
                 onClick={addCustomCondition}
                 style={{ padding: '8px 14px', fontSize: '0.82rem', alignSelf: 'flex-start' }}
               >

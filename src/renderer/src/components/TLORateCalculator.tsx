@@ -85,10 +85,16 @@ export default function TLORateCalculator(): React.JSX.Element {
             setNewValue('')
           }}
           disabled={!currentValue && !premium && !newValue}
+          title={!currentValue && !premium && !newValue ? 'Nothing to clear' : undefined}
         >
           <RotateCcw size={14} /> Reset
         </button>
-        <button className="btn-primary" onClick={copyResult} disabled={!calculation}>
+        <button
+          className="btn-primary"
+          onClick={copyResult}
+          disabled={!calculation}
+          title={!calculation ? 'No calculation yet: fill in the figures first' : undefined}
+        >
           {copied ? <CheckCircle size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
         </button>
       </div>

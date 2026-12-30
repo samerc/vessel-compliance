@@ -1,3 +1,4 @@
+import { needsPermission } from '../../../shared/requests'
 import { Fragment, useState, useEffect, useEffectEvent, lazy, Suspense } from 'react'
 import {
   Plus,
@@ -2123,7 +2124,11 @@ export default function AdminPanel({
           </div>
         )}
 
-        <fieldset disabled={!canSettings} style={{ border: 'none', padding: 0, margin: 0 }}>
+        <fieldset
+          disabled={!canSettings}
+          data-why={needsPermission('admin:settings')}
+          style={{ border: 'none', padding: 0, margin: 0 }}
+        >
           {/* User Access - admin only */}
           {effectiveSection === 'userAccess' && isAdmin && (
             <section className="glass-card" style={{ padding: '28px', marginBottom: '32px' }}>
@@ -3677,6 +3682,7 @@ export default function AdminPanel({
                 <button
                   onClick={handleSaveGraceSettings}
                   disabled={savingGrace || !graceValid}
+                  title={!graceValid ? 'The number of days is not valid' : undefined}
                   className="btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
@@ -4145,6 +4151,7 @@ export default function AdminPanel({
               <button
                 onClick={handleCleanNow}
                 disabled={cleaningLog || logRetentionDays === 0}
+                title={logRetentionDays === 0 ? 'Choose first how long the log is kept' : undefined}
                 className="btn-secondary"
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 20px' }}
               >
@@ -5976,6 +5983,7 @@ export default function AdminPanel({
                   type="submit"
                   className="btn-primary"
                   disabled={!newNotifGroupName.trim()}
+                  title={!newNotifGroupName.trim() ? 'Type a name first' : undefined}
                   style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
                   <Plus size={14} /> Add Group

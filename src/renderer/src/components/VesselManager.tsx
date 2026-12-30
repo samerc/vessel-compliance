@@ -880,6 +880,7 @@ export default function VesselManager({
             className={docFilter === key ? 'chip active' : 'chip'}
             aria-pressed={docFilter === key}
             disabled={key !== 'all' && !docCounts}
+            title={key !== 'all' && !docCounts ? 'Still loading, wait a moment' : undefined}
             onClick={() => setDocFilter(key)}
           >
             {label}
@@ -1008,6 +1009,7 @@ export default function VesselManager({
                         <button
                           onClick={handleCreateFleetAndAssign}
                           disabled={!newFleetName.trim()}
+                          title={!newFleetName.trim() ? 'Type a name first' : undefined}
                           className="btn-primary"
                           style={{ padding: '3px 8px', fontSize: '0.75rem' }}
                         >

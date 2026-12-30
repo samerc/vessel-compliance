@@ -1654,6 +1654,7 @@ export default function VesselDetail({
                       <button
                         onClick={handleAddVesselType}
                         disabled={!newVesselTypeName.trim()}
+                        title={!newVesselTypeName.trim() ? 'Type a name first' : undefined}
                         className="btn-primary"
                         style={{ padding: '3px 8px', fontSize: '0.78rem' }}
                       >
@@ -1801,6 +1802,7 @@ export default function VesselDetail({
                             type="button"
                             onClick={handleAddClassSociety}
                             disabled={!newClassName.trim()}
+                            title={!newClassName.trim() ? 'Type a name first' : undefined}
                             className="btn-primary btn-sm"
                           >
                             Add
@@ -3794,6 +3796,7 @@ export default function VesselDetail({
                               className="btn-primary"
                               style={{ padding: '6px 16px', fontSize: '0.85rem' }}
                               disabled={!newCustomDocName.trim()}
+                              title={!newCustomDocName.trim() ? 'Type a name first' : undefined}
                             >
                               Add
                             </button>
@@ -4018,6 +4021,11 @@ export default function VesselDetail({
               <button
                 onClick={handleAddFlag}
                 disabled={!newFlagName.trim() || !newFlagIso3.trim()}
+                title={
+                  !newFlagName.trim() || !newFlagIso3.trim()
+                    ? 'Type the name and the three-letter code first'
+                    : undefined
+                }
                 className="btn-primary"
               >
                 Add Flag State
@@ -4135,6 +4143,7 @@ export default function VesselDetail({
               <button
                 onClick={handleAddVesselNote}
                 disabled={vesselNotesSaving || !newVesselNoteText.trim()}
+                title={!newVesselNoteText.trim() ? 'Type the note first' : undefined}
                 className="btn-primary"
                 style={{ padding: '6px 16px', fontSize: '0.85rem' }}
               >
@@ -4374,6 +4383,7 @@ export default function VesselDetail({
                         <button
                           onClick={() => handleAddReply(n.id)}
                           disabled={vesselNotesSaving || !replyText.trim()}
+                          title={!replyText.trim() ? 'Type the reply first' : undefined}
                           className="btn-primary"
                           style={{ padding: '4px 12px', fontSize: '0.8rem' }}
                         >
@@ -5264,7 +5274,11 @@ function DynamicPoliciesView({
             onClick={() => setScanPolicyId('new')}
             disabled={!policyTypes.length}
             className="btn-secondary"
-            title="Open the signed scan of one or several policies: the app reads it, fills the policies and files the documents"
+            title={
+              !policyTypes.length
+                ? 'Still loading, wait a moment'
+                : 'Open the signed scan of one or several policies: the app reads it, fills the policies and files the documents'
+            }
             style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
           >
             <ScanLine size={16} /> Add from scan

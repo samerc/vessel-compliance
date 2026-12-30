@@ -78,6 +78,13 @@ export default function WikiHistoryModal({
           <button
             className="btn-primary"
             disabled={!version || isCurrent || busy}
+            title={
+              isCurrent
+                ? 'It is the current text already'
+                : version
+                  ? undefined
+                  : 'Choose a version first'
+            }
             onClick={() => void restore()}
           >
             <RotateCcw size={14} /> Make this the current text

@@ -78,6 +78,7 @@ export default function ReactivateVesselsModal({
             className="btn-primary"
             onClick={() => void confirm()}
             disabled={saving || !policies}
+            title={!policies ? 'Still loading, wait a moment' : undefined}
           >
             {saving ? 'Saving...' : 'Set active'}
           </button>

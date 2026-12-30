@@ -648,15 +648,32 @@ export default function WarBreachCalculator(): React.JSX.Element {
           <button
             onClick={handleSaveRecord}
             disabled={!hasAnyResult || saving || isSaved}
+            title={
+              !hasAnyResult
+                ? 'No calculation yet: fill in the figures first'
+                : isSaved
+                  ? 'It is saved already'
+                  : undefined
+            }
             className="btn-secondary"
           >
             {isSaved ? <CheckCircle size={16} /> : <Save size={16} />}{' '}
             {saving ? 'Saving...' : isSaved ? 'Saved' : 'Save'}
           </button>
-          <button onClick={exportToExcel} disabled={!hasAnyResult} className="btn-secondary">
+          <button
+            onClick={exportToExcel}
+            disabled={!hasAnyResult}
+            title={!hasAnyResult ? 'No calculation yet: fill in the figures first' : undefined}
+            className="btn-secondary"
+          >
             <FileSpreadsheet size={16} /> Export Excel
           </button>
-          <button onClick={handleCopy} disabled={!hasAnyResult} className="btn-primary">
+          <button
+            onClick={handleCopy}
+            disabled={!hasAnyResult}
+            title={!hasAnyResult ? 'No calculation yet: fill in the figures first' : undefined}
+            className="btn-primary"
+          >
             {copied ? <CheckCircle size={16} /> : <Copy size={16} />}
             {copied ? 'Copied!' : 'Copy for Email'}
           </button>
@@ -852,7 +869,7 @@ export default function WarBreachCalculator(): React.JSX.Element {
                   <button
                     onClick={() => removeVessel(v.id)}
                     disabled={vessels.length === 1}
-                    title="Remove vessel"
+                    title={vessels.length === 1 ? 'One vessel has to stay' : 'Remove vessel'}
                     className="btn-ghost btn-icon btn-sm"
                     style={{ color: 'var(--danger)' }}
                   >

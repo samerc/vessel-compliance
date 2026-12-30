@@ -471,6 +471,7 @@ export default function HomePage({
                 <button
                   className="btn-primary btn-sm"
                   disabled={!notRenewed.length}
+                  title={!notRenewed.length ? 'Tick at least one policy first' : undefined}
                   onClick={() => void setExpired()}
                 >
                   Not renewed: set {notRenewed.length || ''} to Expired

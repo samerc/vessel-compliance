@@ -207,6 +207,7 @@ export default function ApiRequests(): React.JSX.Element {
                   <button
                     className="btn-secondary btn-sm"
                     disabled={!!busy || stuck}
+                    title={stuck ? 'It is being added now: wait, or refresh the page' : undefined}
                     onClick={() => void chooseFolder(item)}
                   >
                     <FolderOpen size={14} />{' '}
@@ -217,6 +218,13 @@ export default function ApiRequests(): React.JSX.Element {
               <button
                 className="btn-primary btn-sm"
                 disabled={!!busy || blocked || stuck}
+                title={
+                  stuck
+                    ? 'It is being added now: wait, or refresh the page'
+                    : blocked
+                      ? 'Correct what is marked in this request first'
+                      : undefined
+                }
                 onClick={() => void approve(item)}
               >
                 <Check size={14} /> Approve

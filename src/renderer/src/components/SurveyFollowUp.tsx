@@ -1440,6 +1440,7 @@ export default function SurveyFollowUp({
               <button
                 onClick={handleWaive}
                 disabled={!waiveReason.trim()}
+                title={!waiveReason.trim() ? 'Type the reason first' : undefined}
                 className="btn-secondary"
                 style={{
                   color: 'var(--warning)',

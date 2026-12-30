@@ -14,9 +14,11 @@ import {
   type AssuredDraft,
   type AssuredLists
 } from '../utils/assuredDraft'
+import { sameRole } from '../../../shared/assuredAddress'
 import { sameCompany } from '../../../shared/scanPolicies'
 import { filePaths } from '../utils/filePaths'
 import { sameTypeUndecided } from '../utils/sameType'
+import AskButton from './AskButton'
 import SameTypeFiles from './SameTypeFiles'
 import { useFilePreview } from './useFilePreview'
 import { Badge, Combobox, Field, FileDrop } from './ui'
@@ -104,6 +106,9 @@ export default function AssuredFields({
     }
   }
 
+  const newRole =
+    !!d.role.trim() && !d.saved.linkId && !lists.roles.some((r) => sameRole(r.name, d.role))
+
   return (
     <fieldset className="plain-fieldset assured-fields" disabled={disabled}>
       {d.error && <p className="field-error">{d.error}</p>}
@@ -162,6 +167,17 @@ export default function AssuredFields({
                   </span>
                 ))}
               </>
+            ) : d.name.trim() && !locked && !hasPermission('entities:create') ? (
+              <>
+                Not in the Directory: pick one from the list, or{' '}
+                <AskButton
+                  key={d.name}
+                  what={`add ${d.name.trim()} to the Directory`}
+                  permission="entities:create"
+                >
+                  ask for it to be added
+                </AskButton>
+              </>
             ) : d.name.trim() && !locked ? (
               'New: it is added to the Directory after a sanctions check'
             ) : undefined
@@ -183,7 +199,24 @@ export default function AssuredFields({
             placeholder="Type a name to find it or add it..."
           />
         </Field>
-        <Field label="Role on the vessel" required>
+        <Field
+          label="Role on the vessel"
+          required
+          hint={
+            newRole && !hasPermission('admin:settings') ? (
+              <>
+                Not in the list of roles: pick one, or{' '}
+                <AskButton
+                  key={d.role}
+                  what={`add the role "${d.role.trim()}" to the list of roles`}
+                  permission="admin:settings"
+                >
+                  ask for it to be added
+                </AskButton>
+              </>
+            ) : undefined
+          }
+        >
           <Combobox
             aria-label="Role on the vessel"
             value={d.role}

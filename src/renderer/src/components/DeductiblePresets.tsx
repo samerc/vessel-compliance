@@ -126,6 +126,7 @@ export default function DeductiblePresets({
             className="btn-primary"
             onClick={() => startEdit()}
             disabled={!deductibles.length}
+            title={!deductibles.length ? 'Add deductibles in the settings first' : undefined}
             style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
           >
             <Plus size={16} /> New preset
@@ -259,7 +260,7 @@ export default function DeductiblePresets({
           <button
             type="button"
             className="btn-secondary"
-            title="Edit preset"
+            title={editId ? 'Save or cancel the preset you are editing first' : 'Edit preset'}
             aria-label={`Edit preset ${p.name}`}
             onClick={() => startEdit(p)}
             disabled={!!editId}

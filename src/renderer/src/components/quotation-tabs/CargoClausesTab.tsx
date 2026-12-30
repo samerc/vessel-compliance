@@ -758,7 +758,7 @@ export default function CargoClausesTab({
             }}
           />
           <button
-            title="Add"
+            title={!newCustomText.trim() ? 'Type the text first' : 'Add'}
             aria-label="Add"
             onClick={addCustom}
             disabled={!newCustomText.trim()}

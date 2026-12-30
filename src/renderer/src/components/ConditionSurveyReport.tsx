@@ -445,6 +445,9 @@ export default function ConditionSurveyReport(): React.JSX.Element {
           <button
             onClick={exportExcel}
             disabled={displayRows.length === 0}
+            title={
+              displayRows.length === 0 ? 'There is nothing in the report to export' : undefined
+            }
             className="btn-secondary"
             style={{
               display: 'flex',
@@ -459,6 +462,9 @@ export default function ConditionSurveyReport(): React.JSX.Element {
           <button
             onClick={exportPdf}
             disabled={displayRows.length === 0}
+            title={
+              displayRows.length === 0 ? 'There is nothing in the report to export' : undefined
+            }
             className="btn-primary"
             style={{
               display: 'flex',

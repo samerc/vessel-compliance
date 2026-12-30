@@ -58,6 +58,7 @@ function PasteVesselModal({
             onClick={() => onFill(Object.fromEntries(found.map(([f]) => [f, values[f] || ''])))}
             className="btn-primary"
             disabled={found.length === 0}
+            title={found.length === 0 ? 'Nothing was found in the text yet' : undefined}
           >
             Fill{' '}
             {found.length > 0
