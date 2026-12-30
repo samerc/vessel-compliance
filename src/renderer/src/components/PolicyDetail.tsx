@@ -1654,7 +1654,7 @@ export default function PolicyDetail({
         )
         const file = pick ? await window.api.dialogOpenImageFile() : null
         if (!file || !user) return
-        await window.api.signatureUploadForUser(user.id, file.filePath)
+        ok(await window.api.signatureUploadForUser(user.id, file.filePath))
       }
       const result: {
         success: boolean
