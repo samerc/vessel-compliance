@@ -11,6 +11,7 @@ import type {
   VesselDocument,
   VesselDynamicPolicy
 } from '../../../shared/types'
+import { recordStart, shownPolicyStatus } from '../../../shared/policyStatus'
 import { useToast } from '../contexts/ToastContext'
 import { formatDate } from '../utils/dateUtils'
 import { effectiveDocExpiry, getDocStatus, type DocStatus } from '../utils/docStatus'
@@ -245,7 +246,7 @@ function policyRows(p: PolicyDocument): Row[] {
       p.inceptionDate && `${formatDate(p.inceptionDate)} to ${formatDate(p.expiryDate) || '?'}`
     ],
     ['Premium', money(p.premiumAmount, p.premiumCurrency)],
-    ['Status', p.status],
+    ['Status', shownPolicyStatus(p.status, p.inceptionDate)],
     ['Signed', p.signedAt ? formatDate(p.signedAt) : 'Not signed'],
     ['Quotation', p.quotationReference]
   ]
@@ -254,7 +255,7 @@ function policyRows(p: PolicyDocument): Row[] {
 function recordRows(p: VesselDynamicPolicy, vessel?: Vessel): Row[] {
   return [
     ['Vessel', <VesselLink key="v" id={vessel?.id} name={vessel?.name || '-'} />],
-    ['Status', p.status],
+    ['Status', shownPolicyStatus(p.status, recordStart(p))],
     ['Customer', p.customerName || p.brokerName],
     ['Condition', p.conditionName],
     ...(p.values || []).map((v): Row => [

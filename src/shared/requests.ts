@@ -1,5 +1,12 @@
 import { PERMISSION_CATEGORIES } from './types'
 
+/** Setting: the user who signs the documents (Policy Settings > Signatures) */
+export const SIGNER_KEY = 'document_signer_user_id'
+export interface DocumentSigner {
+  id: string
+  name: string
+}
+
 /** How a register problem begins when a quotation is approved: the user is offered another way */
 export const REGISTER_PROBLEM = 'The register of quotations could not be used'
 /** Approve a quotation that has its number already without touching its row in the register */
@@ -22,6 +29,8 @@ export interface HelpRequest {
   what: string
   /** Who can do it: everyone with this permission. None = the administrators */
   permission?: string
+  /** To sign: goes to the person who signs (setting), else to those with `permission` */
+  toSigner?: boolean
   note?: string
   linkType?: string
   linkId?: string

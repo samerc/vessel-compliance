@@ -19,12 +19,15 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { Badge, EmptyState, Spinner, TableWrap, QuickLookButton } from './ui'
 import type { BadgeTone } from './ui'
 import type { PolicyListRow, VesselPolicyListRow } from '../../../shared/types'
+import { NOT_ACTIVE_YET, shownPolicyStatus } from '../../../shared/policyStatus'
 
 /** Made in the app (it has its policy page) or recorded on the vessel page only */
 type PolicyListItem = VesselPolicyListRow & {
   app?: Pick<PolicyListRow, 'revisionNumber' | 'exportedAt' | 'signedAt'>
 }
 type Source = 'all' | 'app' | 'appNumbered' | 'vessel'
+
+const shownStatus = (p: PolicyListItem): string => shownPolicyStatus(p.status, p.inceptionDate)
 
 const isDraftNumber = (p: PolicyListItem): boolean =>
   (p.policyNumber || '').startsWith('POL-DRAFT-')
@@ -52,6 +55,7 @@ const PAGE_SIZE = 25
 
 const STATUS_TONES: Record<string, BadgeTone> = {
   active: 'success',
+  [NOT_ACTIVE_YET]: 'info',
   expired: 'neutral',
   cancelled: 'danger',
   inactive: 'neutral',
@@ -215,7 +219,7 @@ export default function PolicyList({
     let app = 0
 
     for (const p of policies) {
-      byStatus[p.status] = (byStatus[p.status] || 0) + 1
+      byStatus[shownStatus(p)] = (byStatus[shownStatus(p)] || 0) + 1
 
       if (p.app) app++
     }
@@ -229,7 +233,7 @@ export default function PolicyList({
       if (source === 'vessel' && p.app) return false
       if ((source === 'app' || source === 'appNumbered') && !p.app) return false
       if (source === 'appNumbered' && isDraftNumber(p)) return false
-      if (statusFilter !== 'all' && p.status !== statusFilter) return false
+      if (statusFilter !== 'all' && shownStatus(p) !== statusFilter) return false
       if (typeFilter !== 'all' && p.policyTypeId !== typeFilter) return false
       if (search) {
         const s = search.toLowerCase()
@@ -318,6 +322,11 @@ export default function PolicyList({
           { label: 'Total Policies', value: stats.total, color: 'var(--accent-primary)' },
           { label: 'Active', value: stats.byStatus['active'] || 0, color: 'var(--success)' },
           {
+            label: 'Not active yet',
+            value: stats.byStatus[NOT_ACTIVE_YET] || 0,
+            color: 'var(--accent-primary)'
+          },
+          {
             label: 'Inactive',
             value:
               (stats.byStatus['inactive'] || 0) +
@@ -391,6 +400,7 @@ export default function PolicyList({
         >
           <option value="all">All Statuses</option>
           <option value="active">Active</option>
+          <option value={NOT_ACTIVE_YET}>Not active yet</option>
           <option value="inactive">Inactive</option>
           <option value="expired">Expired</option>
           <option value="cancelled">Cancelled</option>
@@ -640,11 +650,11 @@ export default function PolicyList({
                     {visibleSet.has('status') && (
                       <td>
                         <Badge
-                          tone={STATUS_TONES[p.status] || 'neutral'}
+                          tone={STATUS_TONES[shownStatus(p)] || 'neutral'}
                           dot
                           style={{ textTransform: 'capitalize' }}
                         >
-                          {p.status}
+                          {shownStatus(p)}
                         </Badge>
                       </td>
                     )}

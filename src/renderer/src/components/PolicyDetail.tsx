@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   FileCheck,
   Printer,
+  Send,
   Paperclip,
   Ship,
   DollarSign,
@@ -115,6 +116,8 @@ import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, choiceDialog, promptDialog } from './DialogHost'
 import { askFor } from '../utils/askFor'
+import { useSigner } from '../utils/useSigner'
+import { NOT_ACTIVE_YET, shownPolicyStatus } from '../../../shared/policyStatus'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import {
   findQuotationChanges,
@@ -209,6 +212,7 @@ interface BlueCardFormData {
 }
 
 const statusColors: Record<string, { bg: string; text: string }> = {
+  [NOT_ACTIVE_YET]: { bg: 'rgba(100, 100, 255, 0.12)', text: 'var(--accent-primary)' },
   active: { bg: 'rgba(0, 200, 100, 0.15)', text: '#00c864' },
   expired: { bg: 'rgba(150, 150, 150, 0.15)', text: '#999' },
   cancelled: { bg: 'rgba(255, 77, 77, 0.15)', text: 'var(--danger)' },
@@ -506,6 +510,7 @@ export default function PolicyDetail({
 
   const { showToast, showError, showSuccess, showUndo } = useToast()
   const { hasPermission, user } = useAuth()
+  const { signer, canAsk: canAskToSign, askToSign } = useSigner()
   const { theme } = useTheme()
   const isLight = theme === 'light' || theme === 'aurora'
 
@@ -1419,7 +1424,8 @@ export default function PolicyDetail({
 
   const isDraftNumber = (policy.policyNumber || '').startsWith('POL-DRAFT-')
   const isSigned = !!policy.signedAt
-  const sc = statusColors[policy.status] || statusColors.inactive
+  const shownStatus = shownPolicyStatus(policy.status, policy.inceptionDate)
+  const sc = statusColors[shownStatus] || statusColors.inactive
   const tc = typeColors[policy.quotationTypeCode ?? ''] || typeColors.P
   const isPIType = policy.quotationTypeCode === 'P'
   const commissionAmount =
@@ -1742,6 +1748,20 @@ export default function PolicyDetail({
     }
   }
 
+  // Read and numbered first: who signs gets a policy ready to be signed
+  const handleAskToSign = async (): Promise<void> => {
+    setShowSignModal(false)
+    if (!(await isReviewed('it is sent to be signed'))) return
+    if (isDraftNumber && !(await handleAssignNumber())) return
+    try {
+      const now = ok(await window.api.policyGetById(policyId))
+      if (await askToSign(`policy ${now?.policyNumber || ''}`.trim(), policyId))
+        showSuccess(signer ? `${signer.name} was asked to sign` : 'The request to sign was sent')
+    } catch (err) {
+      showError(errMessage(err, 'The request was not sent'))
+    }
+  }
+
   const handleSignPolicy = async (): Promise<void> => {
     setShowSignModal(false)
     if (!(await isReviewed('it is signed'))) return
@@ -1992,8 +2012,13 @@ export default function PolicyDetail({
                 background: sc.bg,
                 color: sc.text
               }}
+              title={
+                shownStatus === NOT_ACTIVE_YET
+                  ? `It starts on ${formatDate(policy.inceptionDate)}`
+                  : undefined
+              }
             >
-              {policy.status}
+              {shownStatus}
             </span>
             <ScreeningBadge contextType="policy" contextId={policy.id} />
             {policy.revisionNumber > 0 && (
@@ -4255,24 +4280,40 @@ export default function PolicyDetail({
             Endorsement.
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <button
-              className="btn-secondary"
-              style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
-              disabled={!hasPermission('policies:sign')}
-              title={hasPermission('policies:sign') ? undefined : needsPermission('policies:sign')}
-              onClick={() => void handleSignPolicy()}
-            >
-              <PenTool size={18} style={{ flexShrink: 0 }} />
-              <span>
-                <strong>Sign in the app</strong>
-                <br />
-                <span className="muted" style={{ fontSize: '0.8rem' }}>
-                  {hasPermission('policies:sign')
-                    ? `Your signature image goes on the policy${isDraftNumber ? '; it gets its number first' : ''}.`
-                    : 'Only for users with the signing permission.'}
+            {canAskToSign && (
+              <button
+                className="btn-secondary"
+                style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
+                onClick={() => void handleAskToSign()}
+              >
+                <Send size={18} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Ask {signer?.name || 'someone who can'} to sign</strong>
+                  <br />
+                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                    They get a message that opens this policy
+                    {isDraftNumber ? '; it gets its number first' : ''}.
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+            )}
+            {hasPermission('policies:sign') && (
+              <button
+                className="btn-secondary"
+                style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
+                onClick={() => void handleSignPolicy()}
+              >
+                <PenTool size={18} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Sign in the app</strong>
+                  <br />
+                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                    Your signature image goes on the policy
+                    {isDraftNumber ? '; it gets its number first' : ''}.
+                  </span>
+                </span>
+              </button>
+            )}
             <button
               className="btn-secondary"
               style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}

@@ -1634,6 +1634,7 @@ export interface Api {
   /** The user who has it open gets a message; `asked` = who, null when nobody has it any more */
   quotationSendCloseRequest: (id: string) => Promise<{ asked: string | null }>
   /** Asks whoever can do it (a permission, else the administrators) */
+  policyGetSigner: () => Promise<import('../shared/requests').DocumentSigner | null>
   helpSendRequest: (req: import('../shared/requests').HelpRequest) => Promise<{ success: true }>
   quotationForceUnlock: (id: string) => Promise<void>
   quotationGetLock: (

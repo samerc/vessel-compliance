@@ -1,4 +1,4 @@
-import { needsPermission } from '../../../shared/requests'
+import { SIGNER_KEY, needsPermission } from '../../../shared/requests'
 import { DEFAULT_WORDINGS } from '../../../shared/endorsementPage'
 import EndorsementWordings from './EndorsementWordings'
 import { useState, useEffect, useEffectEvent } from 'react'
@@ -101,19 +101,25 @@ type SignatureRow = {
 
 interface SignaturePageData {
   signatures: SignatureRow[] | null
-  users: Array<{ id: string; username: string }> | null
+  users: Array<{ id: string; username: string; fullName?: string }> | null
   previews: Record<string, string>
+  signerId: string
 }
 
 /** Signatures, users and a data-URL preview per signature. Throws when the lists fail to load. */
 async function fetchSignaturePageData(): Promise<SignaturePageData> {
-  const [sigs, allUsers] = await Promise.all([window.api.signatureGetAll(), window.api.getUsers()])
+  const [sigs, allUsers, signer] = await Promise.all([
+    window.api.signatureGetAll(),
+    window.api.getUsers(),
+    window.api.policyGetSigner()
+  ])
   const out: SignaturePageData = {
     signatures: Array.isArray(sigs) ? sigs : null,
     users: Array.isArray(allUsers)
-      ? allUsers.map((u) => ({ id: u.id, username: u.username }))
+      ? allUsers.map((u) => ({ id: u.id, username: u.username, fullName: u.fullName }))
       : null,
-    previews: {}
+    previews: {},
+    signerId: ok(signer)?.id || ''
   }
 
   // Load preview images for each signature
@@ -2383,7 +2389,8 @@ function SignaturesTab({
   const [signatures, setSignatures] = useState<
     Array<{ id: string; userId: string; fileName: string; uploadedAt: string; username: string }>
   >([])
-  const [users, setUsers] = useState<Array<{ id: string; username: string }>>([])
+  const [users, setUsers] = useState<Array<{ id: string; username: string; fullName?: string }>>([])
+  const [signerId, setSignerId] = useState('')
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState<string | null>(null)
   const [previewData, setPreviewData] = useState<Record<string, string>>({})
@@ -2392,6 +2399,19 @@ function SignaturesTab({
     if (d.signatures) setSignatures(d.signatures)
     if (d.users) setUsers(d.users)
     setPreviewData(d.previews)
+    setSignerId(d.signerId)
+  }
+
+  const handleSigner = async (id: string): Promise<void> => {
+    const before = signerId
+    setSignerId(id)
+    try {
+      await window.api.setSetting(SIGNER_KEY, id)
+      showSuccess(id ? 'Requests to sign go to this person now' : 'Nobody is chosen to sign now')
+    } catch (err) {
+      setSignerId(before)
+      showError((err instanceof Error ? err.message : '') || 'It was not saved')
+    }
   }
 
   const loadData = async (): Promise<void> => {
@@ -2414,6 +2434,7 @@ function SignaturesTab({
         if (d.signatures) setSignatures(d.signatures)
         if (d.users) setUsers(d.users)
         setPreviewData(d.previews)
+        setSignerId(d.signerId)
       } catch (err) {
         if (alive)
           showError((err instanceof Error ? err.message : '') || 'Failed to load signatures')
@@ -2466,6 +2487,21 @@ function SignaturesTab({
 
   return (
     <div>
+      <div className="form-grid" style={{ marginBottom: '20px', maxWidth: '520px' }}>
+        <Field
+          label="Who signs the documents"
+          hint='"Ask to sign" on a policy or an endorsement sends the message to this person. With nobody chosen it goes to everyone who can sign. To sign in the app they also need the permission "Sign policies".'
+        >
+          <select value={signerId} onChange={(e) => void handleSigner(e.target.value)}>
+            <option value="">Nobody chosen</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName || u.username}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
       <h4 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '8px' }}>User Signatures</h4>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '16px' }}>
         Manage digital signatures for policy signing. Upload PNG or JPG images (transparent

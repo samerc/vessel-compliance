@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
+import { useSigner } from '../utils/useSigner'
 import { Field, Combobox, useDragSort, DragHandle, moveInArray, DateInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
 import RichTextEditor from './RichTextEditor'
@@ -189,6 +190,7 @@ async function fetchEndorsementPageData(policyDocId: string): Promise<Endorsemen
 
 export default function EndorsementManager({
   policyDocId,
+  policyNumber,
   vesselId,
   premiumCurrency,
   initialAddMode,
@@ -201,6 +203,7 @@ export default function EndorsementManager({
   const { hasPermission } = useAuth()
   const canManage = hasPermission('policies:manage')
   const canSign = hasPermission('policies:sign')
+  const { signer, canAsk, askToSign } = useSigner()
 
   const [endorsements, setEndorsements] = useState<PolicyEndorsement[]>([])
   const [loading, setLoading] = useState(true)
@@ -638,6 +641,20 @@ export default function EndorsementManager({
       await loadData()
     } catch {
       showError('Failed to sign endorsement')
+    }
+  }
+
+  const handleAskToSign = async (endorsement: PolicyEndorsement): Promise<void> => {
+    try {
+      if (
+        await askToSign(
+          `endorsement ${endorsement.endorsementNumber} of policy ${policyNumber}`,
+          policyDocId
+        )
+      )
+        showSuccess(signer ? `${signer.name} was asked to sign` : 'The request to sign was sent')
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The request was not sent')
     }
   }
 
@@ -1789,6 +1806,15 @@ export default function EndorsementManager({
                     }}
                   >
                     <PenTool size={14} />
+                  </button>
+                )}
+                {canManage && canAsk && !end.signedBy && end.status !== 'earlier' && (
+                  <button
+                    onClick={() => void handleAskToSign(end)}
+                    className="btn-ghost btn-sm"
+                    title={`${signer?.name || 'Those who can sign'} will get a message that opens this policy`}
+                  >
+                    <PenTool size={14} /> Ask to sign...
                   </button>
                 )}
                 {canManage && !end.signedBy && end.status !== 'earlier' && (

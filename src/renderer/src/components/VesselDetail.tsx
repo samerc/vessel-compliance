@@ -105,6 +105,7 @@ import ReinsurerNotices from './ReinsurerNotices'
 import WaitingPolicies from './WaitingPolicies'
 import PutBack from './PutBack'
 import DeletedPolicies from './DeletedPolicies'
+import { NOT_ACTIVE_YET, recordStart, shownPolicyStatus } from '../../../shared/policyStatus'
 import { openCancellation, type DeletedPolicy } from '../../../shared/policyUndo'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { confirmDoubleCover } from '../utils/doubleCover'
@@ -5240,6 +5241,7 @@ function DynamicPoliciesView({
 
   const statusColors: Record<string, { bg: string; color: string }> = {
     active: { bg: 'rgba(0, 200, 100, 0.1)', color: 'var(--success)' },
+    [NOT_ACTIVE_YET]: { bg: 'rgba(100, 100, 255, 0.12)', color: 'var(--accent-primary)' },
     expired: { bg: 'rgba(128, 128, 128, 0.1)', color: 'var(--text-secondary)' },
     cancelled: { bg: 'rgba(255, 77, 77, 0.1)', color: 'var(--danger)' },
     inactive: {
@@ -5364,7 +5366,8 @@ function DynamicPoliciesView({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {filtered.map((p) => {
             const isCollapsed = collapsedPolicies.has(p.id)
-            const sc = statusColors[p.status] || statusColors.active
+            const shownStatus = shownPolicyStatus(p.status, recordStart(p))
+            const sc = statusColors[shownStatus] || statusColors.active
             return (
               <div
                 key={p.id}
@@ -5482,8 +5485,13 @@ function DynamicPoliciesView({
                       fontWeight: '600',
                       textTransform: 'uppercase'
                     }}
+                    title={
+                      shownStatus === NOT_ACTIVE_YET
+                        ? `It starts on ${formatDate(recordStart(p))}`
+                        : undefined
+                    }
                   >
-                    {p.status}
+                    {shownStatus}
                   </span>
                   {p.status === 'cancelled' && (p.cancelledOn || p.cancelReason) && (
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>

@@ -1,4 +1,5 @@
 import type { SurveyHistoryRow, SurveyWarranty, VesselDynamicPolicy } from '../../../shared/types'
+import { recordStart } from '../../../shared/policyStatus'
 import { formatDate } from '../utils/dateUtils'
 
 type Section = 'documents' | 'surveys' | 'policies'
@@ -48,7 +49,7 @@ export default function VesselSummary({
   const covers = policies
     .filter((p) => p.status === 'active')
     .map((p) => {
-      const start = dateOf(p, /inception|start/i)
+      const start = recordStart(p)
       const end = dateOf(p, /end|expir/i)
       const left = end ? Math.round((dayOf(end) - today) / DAY) : null
       const later = !!start && dayOf(start) > today
@@ -59,7 +60,7 @@ export default function VesselSummary({
         currency: p.currency,
         end,
         text: later
-          ? `from ${formatDate(start)}`
+          ? `not active yet, starts ${formatDate(start)}`
           : end
             ? `${left! < 0 ? 'ended' : 'until'} ${formatDate(end)}`
             : 'no end date',

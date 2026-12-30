@@ -3,6 +3,7 @@ import { ChevronRight, ChevronDown, Briefcase } from 'lucide-react'
 import type { CustomerOverview } from '../../../shared/types'
 import { Badge, EmptyState, Spinner, TypeChip } from './ui'
 import type { BadgeTone } from './ui'
+import { shownPolicyStatus } from '../../../shared/policyStatus'
 import { formatDate } from '../utils/dateUtils'
 
 const QUOTATION_TONES: Record<string, BadgeTone> = {
@@ -294,7 +295,7 @@ export default function EntityBusinessSection({
                             key={p.id}
                             className="clickable"
                             onClick={() => openRecord('policy', p.id)}
-                            title={`Open policy (${p.status})`}
+                            title={`Open policy (${shownPolicyStatus(p.status, p.inceptionDate)})`}
                           >
                             <td style={cell}>
                               <div

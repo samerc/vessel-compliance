@@ -1133,6 +1133,7 @@ const api: Api = {
   quotationUnlock: (id: string) => ipcRenderer.invoke('quotation:unlock', id),
   quotationHeartbeat: (id: string) => ipcRenderer.invoke('quotation:heartbeat', id),
   quotationSendCloseRequest: (id: string) => ipcRenderer.invoke('quotation:sendCloseRequest', id),
+  policyGetSigner: () => ipcRenderer.invoke('policy:getSigner'),
   helpSendRequest: (req) => ipcRenderer.invoke('help:sendRequest', req),
   quotationForceUnlock: (id: string) => ipcRenderer.invoke('quotation:forceUnlock', id),
   quotationGetLock: (id: string) => ipcRenderer.invoke('quotation:getLock', id),

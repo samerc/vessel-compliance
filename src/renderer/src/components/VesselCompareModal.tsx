@@ -1,3 +1,4 @@
+import { recordStart, shownPolicyStatus } from '../../../shared/policyStatus'
 import { useEffect, useState } from 'react'
 import { GitCompareArrows, Loader2, Ship } from 'lucide-react'
 import type {
@@ -166,7 +167,7 @@ export default function VesselCompareModal({
             policies: active.map((p) => ({
               typeName: ptName.get(p.policyTypeId) || 'Unknown',
               policyNumber: p.policyNumber || '-',
-              status: p.status
+              status: shownPolicyStatus(p.status, recordStart(p))
             })),
             docs: docStats(asArr<VesselDocument>(docs), asArr<DocumentType>(docTypes)),
             classification:

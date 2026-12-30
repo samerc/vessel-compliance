@@ -184,7 +184,9 @@ import {
   KEEP_REGISTER_ROW,
   QUOTATION_NUMBER,
   REGISTER_PROBLEM,
-  type HelpRequest
+  type HelpRequest,
+  type DocumentSigner,
+  SIGNER_KEY
 } from '../shared/requests'
 import { findYearFolder, prepareYearFolder, writeIntoFolder, exportFolderFor } from './policyFolder'
 import {
@@ -7811,6 +7813,20 @@ app.whenReady().then(() => {
     }).catch(() => {})
     return { success: true }
   })
+  // Who signs the documents (Policy Settings > Signatures). null = not chosen, or gone since
+  const documentSigner = async (): Promise<DocumentSigner | null> => {
+    const id = await db.getSetting(SIGNER_KEY)
+    if (!id) return null
+    const [rows] = await db.pool!.query<RowDataPacket[]>(
+      "SELECT id, COALESCE(NULLIF(full_name, ''), username) AS name FROM users WHERE id = ?",
+      [id]
+    )
+    return rows[0] ? { id: String(rows[0].id), name: String(rows[0].name) } : null
+  }
+  safeHandle('policy:getSigner', async (event) => {
+    requireSession(event)
+    return documentSigner()
+  })
   // Someone who can do it is asked, with a link to the record
   safeHandle('help:sendRequest', async (event, req: HelpRequest) => {
     const user = requireSession(event)
@@ -7823,7 +7839,10 @@ app.whenReady().then(() => {
       .slice(0, 1000)
     const title = `${user.fullName || user.username} asks: ${what}`.slice(0, 250)
     const link = [req.linkType || undefined, req.linkId || undefined] as const
-    if (req.permission)
+    const signer = req.toSigner ? await documentSigner() : null
+    if (signer)
+      await db.notifyUser(signer.id, 'workflow_action_needed', title, note || undefined, ...link)
+    else if (req.permission)
       await db.notifyUsersWithPermission(
         String(req.permission),
         'workflow_action_needed',
