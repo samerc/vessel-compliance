@@ -112,7 +112,8 @@ import PutBack from './PutBack'
 import WaitingPolicies from './WaitingPolicies'
 import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
-import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
+import { confirmDialog, alertDialog, choiceDialog, promptDialog } from './DialogHost'
+import { askFor } from '../utils/askFor'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import {
   findQuotationChanges,
@@ -692,16 +693,45 @@ export default function PolicyDetail({
     }
     if (!now) return false
     setReviewOf({ id: policyId, review: now })
-    if (now.valid) return true
+    if (now.valid || now.wentAhead) return true
     setShowSignModal(false)
-    setEditing(null)
-    setReadTab('review')
-    showError(
+    const answer = await choiceDialog(
       now.reviewedAt
-        ? `The policy was changed after its review. Review it again before ${what}`
-        : `Review the policy before ${what}`
+        ? `The policy was changed after its review, and nobody read it again before ${what}.`
+        : `Nobody reviewed the policy before ${what}.`,
+      {
+        title: 'Not reviewed',
+        options: [
+          { value: 'review', label: 'Review it now' },
+          {
+            value: 'skip',
+            label: 'Go ahead with a reason',
+            hint: 'The reason is kept with the policy'
+          }
+        ]
+      }
     )
-    return false
+    if (answer === 'review') {
+      setEditing(null)
+      setReadTab('review')
+    }
+    if (answer !== 'skip') return false
+    const reason = (
+      await promptDialog(
+        'Kept with the policy and in the activity log.',
+        '',
+        'Why without a review?'
+      )
+    )?.trim()
+    if (!reason) return false
+    try {
+      await window.api.policySetReviewSkipped(policyId, reason)
+      setReviewOf({ id: policyId, review: ok(await window.api.policyGetReview(policyId)) })
+      return true
+    } catch (err) {
+      showError(errMessage(err, 'The reason was not saved'))
+      return false
+    }
   }
 
   const handleApplyQuotationChanges = async (keys: QuotationChangeKey[]): Promise<void> => {
@@ -1518,7 +1548,7 @@ export default function PolicyDetail({
           })
       }
     }
-    if (review && !review.valid)
+    if (review && !review.valid && !review.wentAhead)
       list.push({
         text: review.reviewedAt
           ? 'Changed after its review: it has to be reviewed again before it is signed'
@@ -1569,6 +1599,48 @@ export default function PolicyDetail({
   }
 
   // Admin only: a policy signed by mistake goes back to unsigned (the reason is logged)
+  const handleAskUnlock = async (): Promise<void> => {
+    if (!policy) return
+    try {
+      if (
+        await askFor({
+          what: `unlock policy ${policy.policyNumber}`,
+          linkType: 'policy',
+          linkId: policyId
+        })
+      )
+        showSuccess('The administrators were asked')
+    } catch (err) {
+      showError(errMessage(err, 'The request was not sent'))
+    }
+  }
+
+  // The vessel's folder of a policy created without one, or moved since
+  const handleSetFolder = async (): Promise<void> => {
+    if (!policy) return
+    try {
+      const base = ok(await window.api.dialogOpenFolder())
+      if (!base) return
+      const start = Number((policy.inceptionDate || '').slice(0, 4)) || new Date().getFullYear()
+      const place = await window.api.policyPreviewFolder(base, start)
+      if ('error' in place) throw new Error(place.message)
+      let year = start
+      if (place.askYears) {
+        const picked = await choiceDialog(`There is no folder for ${start} yet. Save in:`, {
+          title: 'Year folder',
+          options: place.askYears.map((y) => ({ value: String(y), label: String(y) }))
+        })
+        if (!picked) return
+        year = Number(picked)
+      }
+      const { folder } = await window.api.policySetExportFolder(policyId, base, year)
+      showSuccess(`The exports go to ${folder}`)
+      await loadData()
+    } catch (err) {
+      showError(errMessage(err, 'The folder was not set'))
+    }
+  }
+
   const handleUnlockSigned = async (): Promise<void> => {
     if (!policy) return
     const reason = await promptDialog(
@@ -2305,6 +2377,20 @@ export default function PolicyDetail({
                         margin: '4px 0'
                       }}
                     />
+                    {!isEditing && hasPermission('policies:manage') && (
+                      <button
+                        onClick={() => {
+                          setShowActionsMenu(false)
+                          void handleSetFolder()
+                        }}
+                        title="Choose the vessel's folder: the exports go to the year folder in it"
+                        style={actionItemStyle}
+                        className="hover-effect"
+                      >
+                        <FolderOpen size={15} />{' '}
+                        {policy.exportFolder ? 'Change folder...' : 'Set folder...'}
+                      </button>
+                    )}
                     {!isEditing && policy.exportFolder && (
                       <button
                         onClick={() => {
@@ -2316,6 +2402,19 @@ export default function PolicyDetail({
                         className="hover-effect"
                       >
                         <FolderOpen size={15} /> Open Folder
+                      </button>
+                    )}
+                    {isSigned && user?.role !== 'admin' && (
+                      <button
+                        onClick={() => {
+                          setShowActionsMenu(false)
+                          void handleAskUnlock()
+                        }}
+                        title="Only an administrator unlocks a signed policy: they get your message"
+                        style={actionItemStyle}
+                        className="hover-effect"
+                      >
+                        <Unlock size={15} /> Ask to unlock...
                       </button>
                     )}
                     {isSigned && user?.role === 'admin' && (

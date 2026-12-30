@@ -254,10 +254,18 @@ One scan = the signed set of one policy, or of several policies of one vessel si
 - **Deleted** chip beside the types of policy: restores a deleted record with its values, assured, endorsements and cards (`DeletedPolicies.tsx`), warns of a double cover. Deleting an app policy on its own page is not in it.
 - **Vessel sold** shows a last look (name, companies, what is cancelled with its return premium, what waits) before "Record sale". Companies created for a sale stay in the Directory when it is undone.
 
+### No dead ends in the policy setup (2026-12-30)
+
+- A problem is told beside the buttons and takes the user to the field (`stopAt` -> `pointAt`, `data-at`). The folder is asked in step 3 with the bank; "Create without it" goes on without one, "Set folder..." is in the policy's Actions.
+- Leaving asks nothing: the setup is kept on the PC per user and quotation (`utils/keptWork.ts`, 30 days) until the policy is created or "Start again".
+- **Signing without a review**: allowed with a reason (`skipPolicyReview`, `review_skip_*` on `policy_documents`, shown on the Review tab, activity log). A change of the policy afterwards asks again. The war declaration stays strict: the setup points to its card.
+- Not an administrator: "Ask to unlock..." / "Ask to delete it..." send them a request (`help:sendRequest`).
+
 ### Check before signing (policies typed in Word, user 2026-12-29)
 
 - Button on the vessel's Policies tab (`WordPolicyCheck.tsx`). For the policies still written by hand; the app's own have the Review tab. It only reads the files and only warns: nothing blocks printing.
 - **Files**: `main/wordPolicies.ts` lists the `.doc` / `.docx` whose name starts with a policy number in the vessel's folder (`policy_folder`, else the one above its documents) and its two newest year folders; no folder = `VesselFolderAsk`. The user never drops a file. `workers/wordReader.ts` (word-extractor, a devDependency bundled into `out/`, so hot-updatable) returns the text. It also returns old headers that no longer print: an extra header is never a mistake.
+- **Drafts**: a name (and the papers) may have only the beginning of the number, "P2621" (`isDraftNumber`): one "Look" line reminds of the full number, the vessel's record is found by its type and start date, of several years only the newest folder counts, and what was "Right as it is" carries over once the full number is given (`samePolicyNumber`). The window names the folders it looked in and the Word files it left out (picking the year folder keeps the vessel's folder above it).
 - **Papers with each other** (`shared/wordPolicy.ts` `checkPapers`): policy number, vessel name, period, premium, amount in words, instalments, commission, endorsement dates, on the policy, its advices, blue cards and endorsements. One file can hold several papers (`partsOf`).
 - **With the vessel** (`utils/wordPolicyCheck.ts` `checkVessel`): the scan's own comparison (`compareWithScan`), the insured, their roles and addresses. Same companies with another role = "Look".
 - **With the quotation** (`shared/wordQuotation.ts`): the text of the app's own Word export (`quotationWord`), clause by clause. `quotationForVessel` first cuts a fleet's quotation down to the one vessel ("M/V X:" blocks, "(M/V X)" endings, its row of values and premiums): it depends on those forms and the blank line after a block in the export. Suggested = same type, made up to 150 days before the start and starting within 60 days of it; the user can choose another or none.

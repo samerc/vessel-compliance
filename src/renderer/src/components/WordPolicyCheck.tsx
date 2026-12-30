@@ -3,6 +3,7 @@ import { CheckCircle2, ClipboardCheck, FileText, RefreshCw } from 'lucide-react'
 import {
   lineKey,
   policiesOf,
+  samePolicyNumber,
   type CheckLine,
   type WordFile,
   type WordPolicyCheck as SavedCheck,
@@ -41,6 +42,12 @@ const at = (iso: string): string => {
 
 const when = (c: SavedCheck): string =>
   `${formatDate(c.checkedAt.slice(0, 10))} ${c.checkedAt.slice(11)}`
+
+/** "C:\Vessels\Example\2026 and C:\Vessels\Example\2027" */
+const lookedIn = (p: WordPolicyFolder): string => {
+  const years = (p.looked || []).filter(Boolean)
+  return years.length === 0 ? p.folder! : years.map((y) => `${p.folder}\\${y}`).join(' and ')
+}
 
 interface Result {
   number: string
@@ -105,7 +112,7 @@ export default function WordPolicyCheck({
       try {
         const { files, failed: unread } = ok(await window.api.wordPolicyRead(vessel.id, number))
         const { list, suggested } = await quotationsFor(context, number, files)
-        const last = earlier.find((c) => c.policyNumber === number)
+        const last = earlier.find((c) => samePolicyNumber(c.policyNumber, number))
         const chosen =
           quotationId !== undefined
             ? quotationId
@@ -119,7 +126,7 @@ export default function WordPolicyCheck({
         const r = { number, files, failed: unread, quotations: list, quotationId: chosen, lines }
         // What was right as it is last time still is, as long as it says the same
         // (from the last check that had the line: another quotation may have been tried between)
-        const mine = earlier.filter((c) => c.policyNumber === number)
+        const mine = earlier.filter((c) => samePolicyNumber(c.policyNumber, number))
         const fine = lines
           .map(lineKey)
           .filter((k) =>
@@ -174,7 +181,9 @@ export default function WordPolicyCheck({
     [result?.files]
   )
   const same = lines.filter((l) => l.level === 'ok')
-  const earlier = saved.filter((c) => c.policyNumber === result?.number && c.id !== result?.checkId)
+  const earlier = saved.filter(
+    (c) => result && samePolicyNumber(c.policyNumber, result.number) && c.id !== result.checkId
+  )
 
   const toggle = async (l: CheckLine, fine: boolean): Promise<void> => {
     if (!result) return
@@ -248,7 +257,9 @@ export default function WordPolicyCheck({
         <EmptyState
           icon={<FileText size={28} />}
           title="No Word policy in the folder"
-          text={`Looked in ${place.folder}, in its two newest years. The name of the file starts with the policy number.`}
+          text={`Looked in ${lookedIn(place)}. The name of a file starts with the policy number, or with its beginning for a draft (P2621).${
+            place.others?.length ? ` Not read: ${place.others.slice(0, 6).join(', ')}.` : ''
+          }`}
           action={
             <button className="btn-secondary" onClick={() => void choose()}>
               Choose another folder
@@ -276,7 +287,10 @@ export default function WordPolicyCheck({
             <div style={{ opacity: busy ? 0.55 : 1 }}>
               <div className="word-check-top">
                 <div>
-                  <div className="field-label">Files read</div>
+                  <div className="field-label">
+                    Files read
+                    {result.files[0] && ` in ${result.files[0].path.replace(/[\\/][^\\/]*$/, '')}`}
+                  </div>
                   {result.files.map((f) => (
                     <button
                       key={f.name}

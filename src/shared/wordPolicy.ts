@@ -60,6 +60,10 @@ export interface WordPolicyFolder {
   /** null = the vessel has none yet */
   folder: string | null
   papers: WordPaper[]
+  /** Where was looked: the vessel's folder ('') and its newest years */
+  looked?: string[]
+  /** Word files there whose names do not start with a policy number */
+  others?: string[]
   suggestedFolder?: string | null
 }
 
@@ -85,7 +89,13 @@ export type WordPolicyCheckToSave = Omit<WordPolicyCheck, 'id' | 'checkedBy' | '
 
 export const lineKey = (l: CheckLine): string => [l.label, l.where, l.says, l.expected].join('|')
 
-const NUMBER = /\b([HPWFCRYL])\s?(2\d{7,9})\b/gi
+/** "P2621": a draft whose serial is still to be given (year and office only) */
+const START = '2[1-9]2\\d'
+const NUMBER = new RegExp(`\\b(?:([HPWFCRYL])\\s?(2\\d{7,9})|([HPWFCRYL])(${START}))\\b`, 'gi')
+export const isDraftNumber = (n: string): boolean => new RegExp(`^[A-Z]${START}$`).test(n)
+/** The same policy, checked before under its unfinished number */
+export const samePolicyNumber = (earlier: string, now: string): boolean =>
+  earlier === now || (isDraftNumber(earlier) && now.startsWith(earlier))
 const CUR = '(?:US\\s?\\$|USD|EUR|€|GBP|£)'
 const AMOUNT = `${CUR}\\s*(\\d[\\d,]*(?:\\.\\d+)?)`
 const MONTHS =
@@ -110,13 +120,12 @@ export const toNumber = (s: string): number => Number(s.replace(/,/g, ''))
 export const money = (n: number): string =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-/** Files Word keeps while a document is open, and what is not a paper of a policy */
-export const isWordPaper = (name: string): boolean =>
-  /\.docx?$/i.test(name) && !/^[~.]/.test(name) && !!numberInName(name)
+/** Not the files Word keeps while a document is open */
+export const isWordFile = (name: string): boolean => /\.docx?$/i.test(name) && !/^[~.]/.test(name)
 
-/** "H26210239 - Example - Debit Advice.doc" -> H26210239 */
+/** "H26210239 - Example - Debit Advice.doc" -> H26210239, a draft "P2621- Example.doc" -> P2621 */
 export function numberInName(name: string): string {
-  const m = /^\s*([HPWFCRYL])\s?(2\d{6,9})(?!\d)/i.exec(name)
+  const m = new RegExp(`^\\s*([HPWFCRYL])\\s?(2\\d{6,9}|${START})(?!\\d)`, 'i').exec(name)
   return m ? m[1].toUpperCase() + m[2] : ''
 }
 
@@ -131,7 +140,7 @@ const vesselsIn = (text: string): string[] =>
   ).filter((n) => /[A-Z]/.test(n))
 
 const numbersIn = (text: string): string[] =>
-  unique([...text.matchAll(NUMBER)].map((m) => m[1].toUpperCase() + m[2]))
+  unique([...text.matchAll(NUMBER)].map((m) => (m[1] || m[3]).toUpperCase() + (m[2] || m[4])))
 
 /** The papers in a file, in their order */
 export function partsOf(file: WordFile): WordPart[] {
@@ -191,7 +200,7 @@ export function partsOf(file: WordFile): WordPart[] {
 }
 
 const CARD_REF =
-  /\b[HPWFCRYL]\s?2\d{6,9}(?:\s*-\s*(\d{1,2}))?\s*\/\s*(BBC|WRC|MLC)\b[^\n\d]*(2\.5\.2|4\.2)?/i
+  /\b[HPWFCRYL]\s?2\d{3,9}(?:\s*-\s*(\d{1,2}))?\s*\/\s*(BBC|WRC|MLC)\b[^\n\d]*(2\.5\.2|4\.2)?/i
 /** "REF: P26200001-2/MLC REG 4.2": the type as in the app, and 2 */
 export function cardRef(text: string): { cardType: string; suffix: number } | null {
   const m = CARD_REF.exec(text)
@@ -379,6 +388,15 @@ export function checkPapers(p: WordPolicy, vesselName: string): CheckLine[] {
   const policy = p.parts.find((x) => x.kind === 'policy')
   const main = policy || p.parts[0]
   const name = vesselName.toUpperCase()
+  if (isDraftNumber(p.number))
+    add(
+      'look',
+      'papers',
+      'Policy number',
+      'The papers',
+      p.number,
+      'the full number, before signing'
+    )
 
   for (const part of p.parts) {
     const where = whereOf(part)

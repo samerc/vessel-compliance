@@ -3406,3 +3406,41 @@ button.rb-name:hover {
     flex-basis: 100%;
   }
 }
+
+/* What is missing: the field the user is taken to (utils/pointAt.ts) */
+.needs-input {
+  outline: 2px solid var(--danger);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+.link-problem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+}
+.link-problem svg {
+  flex: none;
+}
+.note-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--glass-border-color);
+  border-radius: 8px;
+  background: var(--accent-tint);
+  font-size: 0.86rem;
+}
+.note-bar > span {
+  flex: 1 1 260px;
+}

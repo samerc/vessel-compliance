@@ -616,6 +616,7 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
   const pool = db.pool!
   const [[p]] = await pool.query<Row[]>(
     `SELECT pd.quotation_id, pd.cover_quotation_id, pd.reviewed_at, pd.review_content, pd.created_at,
+            pd.review_skip_by, pd.review_skip_at, pd.review_skip_reason, pd.review_skip_content,
             pd.signed_at, pd.selected_alternative_id, pd.selected_lol_option_id,
             pd.selected_agreed_value_option_id, pd.selected_subjectivity_ids,
             pd.survey_warranty_texts,
@@ -657,6 +658,14 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
     reviewedBy: p.reviewedBy || null,
     reviewedAt: p.reviewed_at ? new Date(p.reviewed_at).toISOString() : null,
     valid,
+    wentAhead:
+      p.review_skip_at && (p.signed_at || content === p.review_skip_content)
+        ? {
+            by: p.review_skip_by || 'unknown',
+            at: new Date(p.review_skip_at).toISOString(),
+            reason: p.review_skip_reason || ''
+          }
+        : null,
     changedSince:
       p.reviewed_at && !valid
         ? compareFacts(JSON.parse(p.review_content || '[]') as Fact[], now)
@@ -682,20 +691,41 @@ export async function markPolicyReviewed(
   if (tokenOf(content) !== token)
     throw new Error('The policy was changed while you were reading it. Read it again.')
   await db.pool!.execute(
-    `UPDATE policy_documents SET reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, review_content = ?
+    `UPDATE policy_documents SET reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, review_content = ?,
+            review_skip_by = NULL, review_skip_at = NULL, review_skip_reason = NULL,
+            review_skip_content = NULL
       WHERE id = ?`,
     [userId, content, policyId]
   )
 }
 
-/** Before a policy is signed */
+/** Signed or printed without a review, with the reason (user 2026-12-30). A change of the policy
+ *  after it asks again */
+export async function skipPolicyReview(
+  db: MySQLAdapter,
+  policyId: string,
+  by: string,
+  reason: string
+): Promise<void> {
+  assertOpen(await policyRow(db, policyId))
+  await db.pool!.execute(
+    `UPDATE policy_documents SET review_skip_by = ?, review_skip_at = CURRENT_TIMESTAMP,
+            review_skip_reason = ?, review_skip_content = ? WHERE id = ?`,
+    [by, reason, JSON.stringify(await policyFacts(db, policyId)), policyId]
+  )
+}
+
+/** Before a policy is signed: reviewed, or gone ahead with a reason */
 export async function assertPolicyReviewed(db: MySQLAdapter, policyId: string): Promise<void> {
   const [[p]] = await db.pool!.query<Row[]>(
-    'SELECT reviewed_at, review_content FROM policy_documents WHERE id = ?',
+    `SELECT reviewed_at, review_content, review_skip_at, review_skip_content
+       FROM policy_documents WHERE id = ?`,
     [policyId]
   )
   if (!p) throw new Error('Policy not found')
+  const content = JSON.stringify(await policyFacts(db, policyId))
+  if (p.review_skip_at && p.review_skip_content === content) return
   if (!p.reviewed_at) throw new Error('Review the policy before it is signed')
-  if (JSON.stringify(await policyFacts(db, policyId)) !== p.review_content)
+  if (content !== p.review_content)
     throw new Error('The policy was changed after its review. Review it again before it is signed')
 }

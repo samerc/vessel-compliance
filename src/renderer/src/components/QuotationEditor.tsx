@@ -1,3 +1,5 @@
+import QuotationNumberDialog from './QuotationNumberDialog'
+import { REGISTER_PROBLEM } from '../../../shared/requests'
 import { hullClausesPerVesselOnly } from '../../../shared/premium'
 import { useState, useEffect, useRef, useEffectEvent, useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -235,7 +237,14 @@ export default function QuotationEditor({
     revisionCount: number
     deleteMode: 'single' | 'all'
   } | null>(null)
+  /** Bumped to make the open tab read the settings lists again (refreshIfSettingsChanged) */
+  const [settingsNonce, setSettingsNonce] = useState(0)
   const [isLockedByOther, setIsLockedByOther] = useState(false)
+  // Approving when the register of quotations cannot be used
+  const [numberDialog, setNumberDialog] = useState<{
+    error: string
+    retry: (own?: string) => Promise<string | null>
+  } | null>(null)
   const [lockedByName, setLockedByName] = useState<string | null>(null)
   const hasEdited = useRef(false)
   const { showSuccess, showError, showToast } = useToast()
@@ -251,6 +260,46 @@ export default function QuotationEditor({
   const currentStep = allWorkflowSteps.find((s) => s.id === q.workflowStepId)
   const stepCanEdit = currentStep ? currentStep.canEdit !== false : true
   const canExport = hasPermission('quotations:export')
+
+  // Someone else has it open: looked at again until they close it, then it opens for editing with
+  // what they saved (never with the copy read before)
+  useEffect(() => {
+    if (!isLockedByOther) return
+    let alive = true
+    const timer = setInterval(async () => {
+      try {
+        const got = await window.api.quotationLock(quotation.id)
+        if (!alive || !got.success) return
+        const now = await window.api.getQuotation(quotation.id)
+        if (!alive || !now || hasIpcError(now)) return
+        setQ(now)
+        setVesselVersion((v) => v + 1)
+        setSettingsNonce((n) => n + 1)
+        setIsLockedByOther(false)
+        setLockedByName(null)
+        showSuccess('The quotation is free: you can edit it now')
+      } catch {
+        /* tried again */
+      }
+    }, 10_000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [isLockedByOther, quotation.id, showSuccess])
+
+  const askToClose = async (): Promise<void> => {
+    try {
+      const { asked } = await window.api.quotationSendCloseRequest(q.id)
+      showSuccess(
+        asked
+          ? `${asked} was asked to close it. It opens for you as soon as they do.`
+          : 'Nobody has it open any more: it opens for you in a moment.'
+      )
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The message was not sent')
+    }
+  }
 
   // Lock quotation on mount, heartbeat while active, unlock on unmount
   const lastActivity = useRef(0)
@@ -502,7 +551,6 @@ export default function QuotationEditor({
   // Someone saved a settings list since the last check: the open tab is remounted (key) so it
   // re-reads its lists, and the editor's own settings lists are reloaded. The quotation itself
   // is not reloaded (that would drop edits in progress)
-  const [settingsNonce, setSettingsNonce] = useState(0)
   const refreshIfSettingsChanged = async (): Promise<void> => {
     if (!(await checkSettingsVersion())) return
     setSettingsNonce((n) => n + 1)
@@ -621,21 +669,34 @@ export default function QuotationEditor({
     }
   }
 
+  /** A move that failed. When only the register was the problem, a window offers another way */
+  const notMoved = (message: string, retry: (own?: string) => Promise<string | null>): string => {
+    if (numberDialog) return message
+    if (!message.startsWith(REGISTER_PROBLEM)) showError(message)
+    else {
+      setShowStepCommentModal(null)
+      setShowDraftExportModal(null)
+      setNumberDialog({ error: message, retry })
+    }
+    return message
+  }
+
   const handleMoveToStep = async (
     stepId: string,
     comment?: string,
-    done = 'Workflow step updated'
-  ): Promise<void> => {
+    done = 'Workflow step updated',
+    own?: string
+  ): Promise<string | null> => {
     // One move at a time: a double click on Confirm reserved two registry numbers
-    if (movingRef.current) return
+    if (movingRef.current) return 'Please wait'
     movingRef.current = true
     setMoving(true)
     try {
-      const result = await window.api.workflowMoveQuotation(q.id, stepId, comment)
-      if (hasIpcError(result) || result?.success === false) {
-        showError(ipcMessage(result) || 'Failed to move')
-        return
-      }
+      const result = await window.api.workflowMoveQuotation(q.id, stepId, comment, own)
+      if (hasIpcError(result) || result?.success === false)
+        return notMoved(ipcMessage(result) || 'Failed to move', (n) =>
+          handleMoveToStep(stepId, comment, done, n)
+        )
       showSuccess(done)
       setShowStepMenu(false)
       setShowStepCommentModal(null)
@@ -650,8 +711,11 @@ export default function QuotationEditor({
         const log = await window.api.workflowGetQuotationLog(fullQ.id)
         setWorkflowLog(Array.isArray(log) ? log : [])
       }
+      return null
     } catch (err) {
-      showError((err instanceof Error && err.message) || 'Failed to move to step')
+      const message = (err instanceof Error && err.message) || 'Failed to move to step'
+      showError(message)
+      return message
     } finally {
       movingRef.current = false
       setMoving(false)
@@ -1052,9 +1116,12 @@ export default function QuotationEditor({
     }
   }
 
-  const handleApproveAndExport = async (format: 'pdf' | 'word'): Promise<void> => {
+  const handleApproveAndExport = async (
+    format: 'pdf' | 'word',
+    own?: string
+  ): Promise<string | null> => {
     // One approval at a time: a double click must not assign two registry numbers
-    if (approvingRef.current) return
+    if (approvingRef.current) return 'Please wait'
     approvingRef.current = true
     setApproving(true)
     try {
@@ -1064,10 +1131,10 @@ export default function QuotationEditor({
         (s) => s.name.toLowerCase() === 'approved'
       )
       if (approvedStep) {
-        ok(await window.api.workflowMoveQuotation(q.id, approvedStep.id))
+        ok(await window.api.workflowMoveQuotation(q.id, approvedStep.id, undefined, own))
       } else {
         // No Approved step reachable — just assign number directly
-        await window.api.workflowAssignQuotationNumber(q.id)
+        ok(await window.api.workflowAssignQuotationNumber(q.id, own))
       }
       // Reload quotation to get updated reference
       const fullQ = await window.api.getQuotation(q.id)
@@ -1080,12 +1147,15 @@ export default function QuotationEditor({
         await doExport(fullQ, format, `Approved and ${format.toUpperCase()} exported`)
       }
     } catch (err) {
-      showError((err instanceof Error && err.message) || 'Failed to approve and export')
+      const message = (err instanceof Error && err.message) || 'Failed to approve and export'
+      setShowDraftExportModal(null)
+      return notMoved(message, (n) => handleApproveAndExport(format, n))
     } finally {
       approvingRef.current = false
       setApproving(false)
     }
     setShowDraftExportModal(null)
+    return null
   }
 
   const handleExportAsDraft = async (format: 'pdf' | 'word'): Promise<void> => {
@@ -1885,6 +1955,11 @@ export default function QuotationEditor({
           >
             {banner.icon}
             {banner.text}
+            {isLockedByOther && (
+              <button className="btn-secondary btn-sm" onClick={() => void askToClose()}>
+                Ask them to close it
+              </button>
+            )}
             {neverApproved && !isLocked && !isLockedByOther && hasPermission('quotations:edit') && (
               <button className="btn-secondary btn-sm" onClick={() => void backToDraft()}>
                 Back to draft
@@ -2655,6 +2730,15 @@ export default function QuotationEditor({
       </div>
 
       {/* Step comment modal. stepMove above says what the move is */}
+      {numberDialog && (
+        <QuotationNumberDialog
+          error={numberDialog.error}
+          current={q.referenceNumber?.startsWith('Q/') ? q.referenceNumber : null}
+          prefix={`Q/${q.isRenewal ? 'R' : 'N'}/${q.quotationTypeCode || 'P'}/${String(new Date().getFullYear()).slice(-2)}/`}
+          onTry={numberDialog.retry}
+          onClose={() => setNumberDialog(null)}
+        />
+      )}
       {showStepCommentModal && (
         <Modal
           title={stepMove.title}

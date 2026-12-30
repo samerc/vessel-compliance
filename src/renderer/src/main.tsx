@@ -23,6 +23,7 @@ import { AuthProvider } from './contexts/AuthProvider'
 import { ThemeProvider } from './contexts/ThemeProvider'
 import { ToastProvider } from './contexts/ToastProvider'
 import { DialogHost } from './components/DialogRoot'
+import DisabledReason from './components/DisabledReason'
 
 // Up / Down and the mouse wheel never change a number field (amounts, rates, days): too easy to
 // do by accident. Capture phase, so a component that stops the key event cannot skip this
@@ -51,6 +52,7 @@ createRoot(document.getElementById('root')!).render(
         <ToastProvider>
           <App />
           <DialogHost />
+          <DisabledReason />
         </ToastProvider>
       </ThemeProvider>
     </AuthProvider>

@@ -8,6 +8,8 @@ import {
   type ReactNode
 } from 'react'
 import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from 'lucide-react'
+import { askFor } from '../utils/askFor'
+import { permissionLabel } from '../../../shared/requests'
 import { ToastContext, type ToastAction, type ToastType } from './ToastContext'
 
 interface Toast {
@@ -46,7 +48,20 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
 
   const showError = useCallback(
     (message: string) => {
-      showToast(message, 'error')
+      const keys = /^Permission required: (.+)$/.exec(message)?.[1].split(' or ')
+      if (!keys) return showToast(message, 'error')
+      const names = keys.map((k) => `"${permissionLabel(k)}"`).join(' or ')
+      showToast(`You need the permission ${names}`, 'error', {
+        label: 'Ask for it',
+        onClick: async () => {
+          try {
+            if (await askFor({ what: `give the permission ${names}` }))
+              showToast('Your request was sent', 'success')
+          } catch (e) {
+            showToast((e instanceof Error && e.message) || 'The request was not sent', 'error')
+          }
+        }
+      })
     },
     [showToast]
   )
@@ -96,11 +111,11 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
       const now = Date.now()
       if (lastUnhandled.current.msg === msg && now - lastUnhandled.current.at < 3000) return
       lastUnhandled.current = { msg, at: now }
-      showToast(msg, 'error')
+      showError(msg)
     }
     window.addEventListener('unhandledrejection', onUnhandled)
     return () => window.removeEventListener('unhandledrejection', onUnhandled)
-  }, [showToast])
+  }, [showError])
 
   const dismissToast = (id: string): void => {
     setToasts((prev) => prev.filter((t) => t.id !== id))

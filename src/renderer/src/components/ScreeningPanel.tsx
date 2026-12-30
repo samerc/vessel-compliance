@@ -118,12 +118,15 @@ async function downloadReport(s: SanctionsScreening): Promise<void> {
  */
 export function ScreeningPanel({
   screening,
+  error,
   running,
   onRun,
   onChange,
   blockingText
 }: {
   screening: SanctionsScreening | null
+  /** Why the check could not start at all */
+  error?: string
   running: boolean
   onRun: () => void
   onChange: (s: SanctionsScreening) => void
@@ -169,6 +172,7 @@ export function ScreeningPanel({
   return (
     <section
       aria-label="Sanctions check"
+      data-at="screening"
       style={{
         border: `1px solid ${tone}`,
         borderRadius: '10px',
@@ -207,6 +211,11 @@ export function ScreeningPanel({
         </button>
       </div>
 
+      {!screening && !running && error && (
+        <p role="alert" style={{ margin: 0, fontSize: '0.86rem', color: 'var(--danger)' }}>
+          The check could not start: {error}. Press Screen again.
+        </p>
+      )}
       {screening && !running && (
         <>
           <p style={{ margin: 0, fontSize: '0.86rem', color: tone }}>

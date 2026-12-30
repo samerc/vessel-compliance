@@ -839,16 +839,10 @@ export default function QuotationList({
             toggleSelectId(q.id)
             return
           }
-          if (q.lockedBy && q.lockedBy !== user?.id) {
-            showError(`This quotation is locked by ${q.lockedByName || 'another user'}`)
-            return
-          }
-          // In the order shown, grouped or not; those locked by someone else do not open
+          // In the order shown, grouped or not. One that someone else is editing opens read-only
           const shown = groupedRows ? groupedRows.flatMap(([, rows]) => rows) : data.rows
           startTrail(
-            shown
-              .filter((r) => !r.lockedBy || r.lockedBy === user?.id)
-              .map((r) => ({ type: 'quotation', id: r.id })),
+            shown.map((r) => ({ type: 'quotation', id: r.id })),
             { type: 'quotation', id: q.id },
             { partial: data.total > data.rows.length }
           )

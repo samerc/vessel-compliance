@@ -48,6 +48,8 @@ Fixed hex is still right for **identity colors** that must not follow the theme:
 
 ---
 
+**Greyed-out buttons**: `disabled={x}` always comes with `title={x ? 'why, and what to do' : undefined}` (busy states and paging excepted). See "No dead ends" in `.claude/docs/app.md`.
+
 ## 1. CSS Variables (Theme Tokens)
 
 Always use CSS variables — never hardcode colors for themeable surfaces.

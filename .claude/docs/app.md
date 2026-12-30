@@ -75,6 +75,15 @@ The first page (tab id still `dashboard`, menu label "Home"; `components/HomePag
 - `showUndo` (ToastContext): policy status (one or several), cancelling a hand-filled policy, a value changed on the policy card, deleting a quotation (to the recycle bin). `utils/usePolicyStatus.ts` holds the policy status part. Undo of a cancellation or of a deleted policy goes through `policy_undo` (policies.md, Mistakes).
 - Several at once: Home "Late" > Bulk select > Not renewed (sets them Expired), and tick boxes on Renewals > Expired.
 
+### No dead ends (user rules, 2026-12-30)
+
+1. Every window can be closed without losing what was typed. 2. Every "you can't" has a button to the fix. 3. Warn, don't block: go on with a reason, which is recorded. 4. When a file, folder or Excel fails there is a manual way. 5. What only others may do has a button that asks them. 6. Every block is explained, a greyed-out button says why. Real stops: a confirmed sanctions match, changing a signed policy, the same number twice, a war policy without its approved declaration (setting).
+
+- `pointAt('x')` (`utils/pointAt.ts`) scrolls to `data-at="x"`, marks and focuses it.
+- `utils/keptWork.ts` keeps a long form on the PC (`keptKey(form, userId, record)`).
+- `askFor({ what, permission? })` (`utils/askFor.ts`) sends a request to those with the permission, else the administrators. "Permission required" errors offer it by themselves (ToastProvider).
+- **Greyed-out buttons**: give the reason in `title`; `DisabledReason` shows it as a message when the button is pressed. For a permission use `needsPermission('quotations:edit')` (`shared/requests.ts`): the message then offers "Ask for it".
+
 ### Right-click Menu
 Spelling suggestions for a word underlined in red (Chromium's checker, `dictionarySuggestions`), "Add to the dictionary" (kept per PC), then Cut / Copy / Paste / Select All (`context-menu` in main/index.ts)
 

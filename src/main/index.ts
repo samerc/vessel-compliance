@@ -127,6 +127,7 @@ import {
   getPolicyCover,
   getPolicyReview,
   markPolicyReviewed,
+  skipPolicyReview,
   openPolicyCover
 } from './mysql/policyCover'
 import { clearUnsentDate } from './mysql/quotationSent'
@@ -179,6 +180,12 @@ import { searchSanctions, stopSanctionsSearchProcess } from './sanctions/searchP
 import type { SanctionsEntity } from './sanctions/SanctionsDatabase'
 import { normalizeText } from './sanctions/normalize'
 import type { ParsedDefect } from './workers/defectParser'
+import {
+  KEEP_REGISTER_ROW,
+  QUOTATION_NUMBER,
+  REGISTER_PROBLEM,
+  type HelpRequest
+} from '../shared/requests'
 import { findYearFolder, prepareYearFolder, writeIntoFolder, exportFolderFor } from './policyFolder'
 import {
   documentYears,
@@ -398,7 +405,10 @@ function isSharedPath(userPath: string): boolean {
 }
 
 /** Assign quotation number via registry Excel (if configured) or DB fallback */
-async function assignQuotationNumberViaRegistry(quotationId: string): Promise<string> {
+async function assignQuotationNumberViaRegistry(
+  quotationId: string,
+  own?: string
+): Promise<string> {
   const registryPath = await db.getSetting('quotationRegistryPath')
   if (!registryPath) {
     // No registry configured — use DB-based numbering
@@ -408,13 +418,15 @@ async function assignQuotationNumberViaRegistry(quotationId: string): Promise<st
   // Registry serials come from the Excel file (read last serial, append row): serialise across
   // users so two approvals cannot take the same number
   return db.withNamedLock('vc_quotation_registry', () =>
-    assignRegistryNumberLocked(quotationId, registryPath)
+    assignRegistryNumberLocked(quotationId, registryPath, own)
   )
 }
 
 async function assignRegistryNumberLocked(
   quotationId: string,
-  registryPath: string
+  registryPath: string,
+  /** The register cannot be used: a number the user took there by hand, or KEEP_REGISTER_ROW */
+  own?: string
 ): Promise<string> {
   const resolvedPath = resolveFilePath(registryPath)
 
@@ -428,6 +440,20 @@ async function assignRegistryNumberLocked(
   if (q.referenceNumber && /[/-]R\d+$/.test(q.referenceNumber)) {
     await db.updateQuotation(quotationId, { status: 'approved' })
     return q.referenceNumber
+  }
+
+  const numbered = !!q.referenceNumber?.startsWith('Q/')
+  if (own && numbered) return q.referenceNumber!
+  if (own) {
+    const number = own.trim().toUpperCase()
+    const [, yy, serial] = QUOTATION_NUMBER.exec(number) || []
+    if (!serial) throw new Error('A quotation number is like Q/N/P/26/2100')
+    if (number.split('/')[2] !== (q.quotationTypeCode || 'P'))
+      throw new Error(`This quotation is of the type ${q.quotationTypeCode}: ${number} is not`)
+    const by = await db.quotationSerialUsedBy(quotationId, yy, Number(serial))
+    if (by) throw new Error(`The number ${Number(serial)} is already used (${by})`)
+    await db.updateQuotation(quotationId, { referenceNumber: number })
+    return number
   }
 
   // Get vessels, assureds, customer info
@@ -469,7 +495,7 @@ async function assignRegistryNumberLocked(
       broker
     }
     // Approved before and opened again to be edited: same number, its row brought up to date
-    if (q.referenceNumber?.startsWith('Q/')) {
+    if (numbered && q.referenceNumber) {
       if (!(await db.isQuotationNumberShared(quotationId, q.referenceNumber)))
         await updateRegistryRow(resolvedPath, q.referenceNumber, row)
       return q.referenceNumber
@@ -487,10 +513,7 @@ async function assignRegistryNumberLocked(
 
     return result.reference
   } catch (err) {
-    throw new Error(
-      `Failed to write to quotation registry: ${errorMessage(err)}. Check the file is not open in Excel.`,
-      { cause: err }
-    )
+    throw new Error(`${REGISTER_PROBLEM}: ${errorMessage(err)}`, { cause: err })
   }
 }
 
@@ -7746,6 +7769,63 @@ app.whenReady().then(() => {
     }).catch(() => {})
     return { success: true }
   })
+  safeHandle('policy:setReviewSkipped', async (event, policyId: string, reason: string) => {
+    const user = await requirePermission(event, 'policies:manage', 'policies:sign')
+    const why = String(reason || '')
+      .trim()
+      .slice(0, 2000)
+    if (why.length < 5) throw new Error('Write the reason for going ahead without a review')
+    await skipPolicyReview(db, String(policyId), user.fullName || user.username, why)
+    const p = await db.getPolicyDocumentById(String(policyId))
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'OVERRIDE',
+      module: 'Policies',
+      entityType: 'policy_document',
+      entityId: String(policyId),
+      entityName: p?.policyNumber || String(policyId),
+      details: `Went ahead without a review of policy ${p?.policyNumber || ''}: ${why}`
+    }).catch(() => {})
+    return { success: true }
+  })
+  // Someone who can do it is asked, with a link to the record
+  safeHandle('help:sendRequest', async (event, req: HelpRequest) => {
+    const user = requireSession(event)
+    const what = String(req?.what || '')
+      .trim()
+      .slice(0, 300)
+    if (!what) throw new Error('Say what is needed')
+    const note = String(req.note || '')
+      .trim()
+      .slice(0, 1000)
+    const title = `${user.fullName || user.username} asks: ${what}`.slice(0, 250)
+    const link = [req.linkType || undefined, req.linkId || undefined] as const
+    if (req.permission)
+      await db.notifyUsersWithPermission(
+        String(req.permission),
+        'workflow_action_needed',
+        title,
+        note || undefined,
+        ...link,
+        user.id
+      )
+    else
+      for (const id of await db.getAdminIds())
+        if (id !== user.id)
+          await db.notifyUser(id, 'workflow_action_needed', title, note || undefined, ...link)
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'REQUEST',
+      module: 'Requests',
+      entityType: req.linkType || 'request',
+      entityId: req.linkId || '',
+      entityName: what,
+      details: `Asked for: ${what}${note ? ` (${note})` : ''}`
+    }).catch(() => {})
+    return { success: true }
+  })
   safeHandle('policy:createRevision', async (event, policyId: string) => {
     const session = requireSession(event)
     await requirePermission(event, 'policies:manage')
@@ -8647,6 +8727,22 @@ app.whenReady().then(() => {
   safeHandle('quotation:heartbeat', async (event, id: string) => {
     const user = requireSession(event)
     return db.quotationHeartbeat(id, user.id)
+  })
+  // Whoever has it open is asked to close it
+  safeHandle('quotation:sendCloseRequest', async (event, id: string) => {
+    const user = requireSession(event)
+    const lock = await db.getQuotationLock(String(id))
+    if (!lock.lockedBy || lock.lockedBy === user.id) return { asked: null }
+    const q = await db.getQuotation(String(id))
+    await db.notifyUser(
+      lock.lockedBy,
+      'workflow_action_needed',
+      `${user.fullName || user.username} needs quotation ${q?.referenceNumber || ''}: close it when you are done`,
+      undefined,
+      'quotation',
+      String(id)
+    )
+    return { asked: lock.lockedByName }
   })
   safeHandle('quotation:forceUnlock', async (event, id: string) => {
     await requirePermission(event, 'admin:settings')
@@ -9773,13 +9869,13 @@ app.whenReady().then(() => {
 
   safeHandle(
     'workflow:moveQuotation',
-    async (event, quotationId: string, toStepId: string, comment?: string) => {
+    async (event, quotationId: string, toStepId: string, comment?: string, own?: string) => {
       const user = requireSession(event)
       // One move per quotation at a time (user 2026-11-03: a double click on Confirm reserved two
       // registry numbers). The second call waits, then sees the new step and is refused
       return db.withNamedLock(
         `vc_qmove_${quotationId}`,
-        () => moveQuotationLocked(user, quotationId, toStepId, comment),
+        () => moveQuotationLocked(user, quotationId, toStepId, comment, own),
         60
       )
     }
@@ -9807,7 +9903,8 @@ app.whenReady().then(() => {
     user: ReturnType<typeof requireSession>,
     quotationId: string,
     toStepId: string,
-    comment?: string
+    comment?: string,
+    own?: string
   ): Promise<{ success: true }> => {
     // Get current step
     const transitions = await db.getWorkflowTransitions()
@@ -9864,7 +9961,7 @@ app.whenReady().then(() => {
     let assignedRef: string | undefined
     if (toApproved) {
       try {
-        assignedRef = await assignQuotationNumberViaRegistry(quotationId)
+        assignedRef = await assignQuotationNumberViaRegistry(quotationId, own)
       } catch (e) {
         throw new Error(errorMessage(e) || 'Failed to assign quotation number', { cause: e })
       }
@@ -9905,7 +10002,7 @@ app.whenReady().then(() => {
       entityType: 'quotation',
       entityId: quotationId,
       entityName: assignedRef || '',
-      details: `${reopened ? 'Reopened for editing: moved' : 'Moved'} to ${toStep?.name || 'unknown'}${comment ? ': ' + comment : ''}`
+      details: `${reopened ? 'Reopened for editing: moved' : 'Moved'} to ${toStep?.name || 'unknown'}${comment ? ': ' + comment : ''}${own ? (own === KEEP_REGISTER_ROW ? ' (its row in the register was not updated)' : ' (number typed by hand)') : ''}`
     }).catch(() => {})
     // Notify users with relevant permissions about workflow transitions
     try {
@@ -9985,10 +10082,10 @@ app.whenReady().then(() => {
     return { success: true }
   }
 
-  safeHandle('workflow:assignQuotationNumber', async (event, quotationId: string) => {
+  safeHandle('workflow:assignQuotationNumber', async (event, quotationId: string, own?: string) => {
     const user = await requirePermission(event, 'quotations:approve')
     return db.withNamedLock(`vc_qmove_${quotationId}`, async () => {
-      const ref = await assignQuotationNumberViaRegistry(quotationId)
+      const ref = await assignQuotationNumberViaRegistry(quotationId, own)
       // Approved is a step of the workflow too: left at Draft it would ask to be approved again
       const approved = (await db.getWorkflowSteps()).find(
         (s) => s.name.toLowerCase() === 'approved'
@@ -11666,13 +11763,13 @@ app.whenReady().then(() => {
       const suggested = vesselFolderFrom([docs.folder, ...docs.candidates], name)
       return { folder: null, papers: [], suggestedFolder: suggested }
     }
-    return { folder, papers: await wordPapersIn(folder) }
+    return { folder, ...(await wordPapersIn(folder)) }
   })
   safeHandle('wordPolicy:read', async (event, vesselId: string, number: string) => {
     await requirePermission(event, 'policies:manage')
     const folder = await wordPolicyFolder(String(vesselId))
     if (!folder) throw new Error('The vessel has no folder yet')
-    return readWordPapers((await wordPapersIn(folder)).filter((p) => p.number === number))
+    return readWordPapers((await wordPapersIn(folder)).papers.filter((p) => p.number === number))
   })
   safeHandle('wordPolicy:text', async (event, data: Uint8Array): Promise<string> => {
     await requirePermission(event, 'policies:manage')
@@ -11693,7 +11790,7 @@ app.whenReady().then(() => {
   safeHandle('wordPolicy:openFile', async (event, vesselId: string, name: string) => {
     await requirePermission(event, 'policies:manage')
     const folder = await wordPolicyFolder(String(vesselId))
-    const paper = folder && (await listWordPapers(folder)).find((p) => p.name === name)
+    const paper = folder && (await listWordPapers(folder)).papers.find((p) => p.name === name)
     if (!paper) throw new Error('The file is no longer in the folder')
     const err = await shell.openPath(paper.path)
     if (err) throw new Error(err)

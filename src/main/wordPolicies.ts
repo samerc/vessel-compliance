@@ -1,7 +1,7 @@
 import { readdir, stat } from 'fs/promises'
 import { join } from 'path'
-import type { WordFile, WordPaper } from '../shared/wordPolicy'
-import { isWordPaper, numberInName } from '../shared/wordPolicy'
+import type { WordFile, WordPaper, WordPolicyFolder } from '../shared/wordPolicy'
+import { isDraftNumber, isWordFile, numberInName } from '../shared/wordPolicy'
 import { forkWorker } from './workerProcess'
 import type { WordText } from './workers/wordReader'
 
@@ -16,7 +16,9 @@ const YEARS = 2
 const MAX_FILES = 40
 
 /** The papers in the vessel's two newest years, the last saved first */
-export async function listWordPapers(vesselFolder: string): Promise<WordPaper[]> {
+export async function listWordPapers(
+  vesselFolder: string
+): Promise<Required<Pick<WordPolicyFolder, 'papers' | 'looked' | 'others'>>> {
   const entries = await readdir(vesselFolder, { withFileTypes: true })
   const years = entries.filter((e) => e.isDirectory() && YEAR_RE.test(e.name))
   const newest = [...new Set(years.map((e) => YEAR_RE.exec(e.name)![1]))].sort().slice(-YEARS)
@@ -30,7 +32,7 @@ export async function listWordPapers(vesselFolder: string): Promise<WordPaper[]>
       const files = folder ? await readdir(dir, { withFileTypes: true }) : entries
       return Promise.all(
         files
-          .filter((f) => f.isFile() && isWordPaper(f.name))
+          .filter((f) => f.isFile() && isWordFile(f.name))
           .map(async (f) => {
             const path = join(dir, f.name)
             const modified = (await stat(path)).mtime.toISOString()
@@ -39,7 +41,15 @@ export async function listWordPapers(vesselFolder: string): Promise<WordPaper[]>
       )
     })
   )
-  return found.flat().sort((a, b) => b.modified.localeCompare(a.modified))
+  const all = found.flat().sort((a, b) => b.modified.localeCompare(a.modified))
+  // Drafts share their unfinished number: an older year's are another policy
+  const own = (p: WordPaper): boolean =>
+    !isDraftNumber(p.number) || p.folder === all.find((x) => x.number === p.number)!.folder
+  return {
+    papers: all.filter((p) => p.number && own(p)),
+    looked: folders,
+    others: all.filter((p) => !p.number).map((p) => p.name)
+  }
 }
 
 export function readWordTexts(sources: (string | Uint8Array)[]): Promise<WordText[]> {

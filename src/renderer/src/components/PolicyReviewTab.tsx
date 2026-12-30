@@ -254,9 +254,15 @@ export default function PolicyReviewTab({
                     {formatDate(review.reviewedAt)}
                   </>
                 ) : (
-                  <span className="muted">Not reviewed yet</span>
+                  <span className="muted">Not reviewed{signed ? '' : ' yet'}</span>
                 )}
               </div>
+              {review.wentAhead && (
+                <div style={{ color: 'var(--warning)', marginTop: '4px' }}>
+                  <b>{review.wentAhead.by}</b> went ahead without a review on{' '}
+                  {formatDate(review.wentAhead.at)}: {review.wentAhead.reason}
+                </div>
+              )}
               {review.valid && !signed && (
                 <div style={{ color: 'var(--success)', marginTop: '4px' }}>
                   <CheckCircle2 size={14} /> Ready to be printed

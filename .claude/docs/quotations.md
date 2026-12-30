@@ -335,6 +335,8 @@ Prevents concurrent editing of the same quotation:
 - **List indicator**: Lock icon next to reference number in QuotationList
 - **No updated_at change**: Lock/unlock uses `updated_at = updated_at` to prevent list reordering
 
+**Opened by someone else (2026-12-30)**: the list opens it read-only. "Ask them to close it" sends the person a message; the editor looks every 10 seconds and opens the quotation for editing, freshly loaded, as soon as it is free.
+
 ### Quotation Lock Heartbeat
 
 - **Heartbeat**: Pings every 2 min to refresh `locked_at` while editor is open
@@ -357,6 +359,8 @@ Prevents concurrent editing of the same quotation:
 - **Applied to**: Sum insured amount, per-vessel amounts, Section 2 amount, premium, deductible amounts
 
 ### Quotation Registry (Excel-Based Numbering)
+
+**Register not usable while approving** (open in Excel, folder offline; message starts with `REGISTER_PROBLEM`): `QuotationNumberDialog` offers Try again, or a number the user took from the register (checked: form, type, year, serial not used), or for a number it already has "Approve without the register" (its row stays as it was).
 
 Excel registry file for quotation numbering and logging:
 - **Path**: Configurable in Admin Panel → File Paths → Quotation Registry

@@ -137,6 +137,7 @@ import VesselFoldersModal from './VesselFoldersModal'
 import VesselQuotationsView from './VesselQuotationsView'
 import ReceiptManager from './ReceiptManager'
 import { ok, asArray } from '../utils/ipc'
+import { askFor } from '../utils/askFor'
 import { useUnsavedGuard, leaveThen } from '../utils/useUnsavedGuard'
 import { confirmDialog } from './DialogHost'
 import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../../shared/policyNumber'
@@ -1259,6 +1260,20 @@ export default function VesselDetail({
     loadDynamicPolicies()
   }
 
+  const handleAskDelete = async (): Promise<void> => {
+    try {
+      if (
+        await askFor({
+          what: `delete vessel ${vessel.name}`,
+          linkType: 'vessel',
+          linkId: vessel.id
+        })
+      )
+        showSuccess('The administrators were asked')
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'The request was not sent')
+    }
+  }
   const handleDeleteVessel = async (e: React.MouseEvent): Promise<void> => {
     e.preventDefault()
     e.stopPropagation()
@@ -2457,9 +2472,16 @@ export default function VesselDetail({
                         {vesselActive ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
                         {vesselActive ? 'Set inactive' : 'Set active'}
                       </button>
-                      {user?.role === 'admin' && (
+                      {user?.role === 'admin' ? (
                         <button onClick={handleDeleteVessel} className="danger">
                           <Trash size={16} /> Delete vessel
+                        </button>
+                      ) : (
+                        <button
+                          title="Only an administrator deletes a vessel: they get your message"
+                          onClick={() => void handleAskDelete()}
+                        >
+                          <Trash size={16} /> Ask to delete it...
                         </button>
                       )}
                     </div>

@@ -112,7 +112,8 @@ export async function screenParties(opts: {
 }): Promise<SanctionsScreening> {
   const parties = await resolveParties(opts.input)
   const stored = await db.getSanctionsSubjects(parties)
-  await sanctionsService.whenReady()
+  // Lists that do not load leave the parties unchecked (ERROR), never the step without an answer
+  await sanctionsService.whenReady().catch(() => {})
   const listsAt = lastListUpdate()
   const settings = await db.getComplianceScheduleSettings()
   const threshold = (settings.threshold || 85) / 100

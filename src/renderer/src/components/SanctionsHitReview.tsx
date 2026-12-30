@@ -10,6 +10,7 @@ import { Modal, Spinner } from './ui'
 import SanctionsReviewDetail from './SanctionsReviewDetail'
 import { promptDialog } from './DialogHost'
 import { useAuth } from '../contexts/AuthContext'
+import { askFor } from '../utils/askFor'
 import { useToast } from '../contexts/ToastContext'
 import { asArray } from '../utils/ipc'
 
@@ -37,6 +38,20 @@ export default function SanctionsHitReview({
   const [vessels, setVessels] = useState<Vessel[]>([])
   const [entities, setEntities] = useState<Entity[]>([])
   const [assureds, setAssureds] = useState<VesselAssured[]>([])
+
+  const ask = async (): Promise<void> => {
+    try {
+      if (
+        await askFor({
+          what: `review the sanctions hits of ${parties.map((p) => p.name).join(', ')}`,
+          permission: 'compliance:clear'
+        })
+      )
+        showSuccess('Compliance was asked')
+    } catch (e) {
+      showError((e instanceof Error && e.message) || 'The request was not sent')
+    }
+  }
 
   const partyKeys = parties.map((p) => `${p.kind}:${p.id}`).join('|')
   // One review per party: the main process merges its pending results (shared/sanctionsMerge)
@@ -168,7 +183,10 @@ export default function SanctionsHitReview({
           {!canReview && (
             <p style={{ marginTop: 0, fontSize: '0.85rem', color: 'var(--warning)' }}>
               You can look at the hits, but clearing or sanctioning needs the &quot;clear sanctions
-              hits&quot; permission: ask a Compliance user.
+              hits&quot; permission.{' '}
+              <button className="btn-secondary btn-sm" onClick={() => void ask()}>
+                Ask Compliance to review them
+              </button>
             </p>
           )}
           <SanctionsReviewDetail

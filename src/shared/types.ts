@@ -3097,6 +3097,8 @@ export interface PolicyReview {
   reviewedAt: string | null
   /** Reviewed, and nothing of the policy changed since */
   valid: boolean
+  /** Not reviewed, but someone went ahead with a reason (and nothing changed since) */
+  wentAhead: { by: string; at: string; reason: string } | null
   changedSince: QuotationChange[]
   /** The policy's own cover against the quotation the client received */
   coverChanges: QuotationChange[]

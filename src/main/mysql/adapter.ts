@@ -2199,6 +2199,17 @@ export class MySQLAdapter {
              ADD INDEX idx_pd_cover_quotation (cover_quotation_id)`
         )
       }
+      // Signed without a review: who went ahead, why, and what the policy said then
+      const [skipCols] = await this.pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM policy_documents LIKE 'review_skip_reason'"
+      )
+      if (skipCols.length === 0)
+        await this.pool.query(
+          `ALTER TABLE policy_documents
+             ADD COLUMN review_skip_by VARCHAR(255) NULL,
+             ADD COLUMN review_skip_at TIMESTAMP NULL DEFAULT NULL,
+             ADD COLUMN review_skip_reason TEXT NULL, ADD COLUMN review_skip_content MEDIUMTEXT NULL`
+        )
 
       // Migration: list entries a reviewer cleared for an entity / vessel, so the weekly check
       // flags only new hits instead of the same ones every week
@@ -24451,13 +24462,24 @@ export class MySQLAdapter {
       (p) => p.kind === 'name' && MySQLAdapter.tidyName(p.name).toLowerCase() === name.toLowerCase()
     )
     const clear = party?.status === 'CLEAR'
+    const toReview = party?.status === 'REVIEW'
     const created = await this.addEntity({
       name,
       type: 'company',
-      ofacStatus: clear ? 'CLEARED' : 'PENDING',
-      ofacMatchFound: false,
-      ofacCheckedAt: clear ? party?.checkedAt || undefined : undefined
+      ofacStatus: clear ? 'CLEARED' : toReview ? 'POTENTIAL_MATCH' : 'PENDING',
+      ofacMatchFound: toReview,
+      ofacCheckedAt: clear || toReview ? party?.checkedAt || undefined : undefined
     })
+    // Its possible match waits for Compliance under the company too, not only under the typed name
+    if (toReview && party?.id)
+      await this.pool!.execute(
+        `INSERT INTO compliance_check_results
+           (id, log_id, entity_type, entity_id, entity_name, match_score, match_details, status, created_at)
+         SELECT UUID(), log_id, 'entity', ?, ?, match_score, match_details, 'pending_review', created_at
+           FROM compliance_check_results
+          WHERE entity_type = 'name' AND entity_id = ? AND status = 'pending_review'`,
+        [created.id, name, party.id]
+      )
     await this.logActivity({
       userId: who.userId,
       username: who.username || '',
@@ -28209,6 +28231,28 @@ export class MySQLAdapter {
   }
 
   /** Two quotations were given the same number in November 2026: its register row is not one's own */
+  /** The quotation that has this serial of the year already, whatever its type (revisions of the
+   *  same number are one quotation) */
+  async quotationSerialUsedBy(
+    quotationId: string,
+    yy: string,
+    serial: number
+  ): Promise<string | null> {
+    const [rows] = await this.pool!.query<RowDataPacket[]>(
+      `SELECT reference_number AS ref FROM quotations
+        WHERE id <> ? AND reference_number REGEXP ? LIMIT 1`,
+      [quotationId, `^Q/[A-Z]/[^/]+/${yy}/0*${serial}([^0-9]|$)`]
+    )
+    return rows[0]?.ref || null
+  }
+
+  async getAdminIds(): Promise<string[]> {
+    const [rows] = await this.pool!.query<RowDataPacket[]>(
+      "SELECT id FROM users WHERE role = 'admin'"
+    )
+    return rows.map((r) => String(r.id))
+  }
+
   async isQuotationNumberShared(quotationId: string, reference: string): Promise<boolean> {
     if (!this.pool) return false
     const [rows] = await this.pool.query<RowDataPacket[]>(

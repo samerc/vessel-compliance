@@ -1629,6 +1629,10 @@ export interface Api {
   ) => Promise<{ success: boolean; lockedBy?: string; lockedByName?: string }>
   quotationUnlock: (id: string) => Promise<void>
   quotationHeartbeat: (id: string) => Promise<{ success: boolean }>
+  /** The user who has it open gets a message; `asked` = who, null when nobody has it any more */
+  quotationSendCloseRequest: (id: string) => Promise<{ asked: string | null }>
+  /** Asks whoever can do it (a permission, else the administrators) */
+  helpSendRequest: (req: import('../shared/requests').HelpRequest) => Promise<{ success: true }>
   quotationForceUnlock: (id: string) => Promise<void>
   quotationGetLock: (
     id: string
@@ -2238,9 +2242,14 @@ export interface Api {
   workflowMoveQuotation: (
     quotationId: string,
     toStepId: string,
-    comment?: string
+    comment?: string,
+    /** Approving without the register: a number typed by hand, or KEEP_REGISTER_ROW */
+    ownNumber?: string
   ) => Promise<{ success: boolean }>
-  workflowAssignQuotationNumber: (quotationId: string) => Promise<{ referenceNumber: string }>
+  workflowAssignQuotationNumber: (
+    quotationId: string,
+    ownNumber?: string
+  ) => Promise<{ referenceNumber: string }>
   workflowGetQuotationLog: (quotationId: string) => Promise<QuotationWorkflowLog[]>
   workflowGetReachableSteps: (quotationId: string) => Promise<WorkflowStep[]>
 
@@ -2318,6 +2327,7 @@ export interface Api {
   policyResetCover: (id: string) => Promise<{ success: true }>
   policyGetReview: (id: string) => Promise<PolicyReview>
   policyApproveReview: (id: string, token: string) => Promise<{ success: true }>
+  policySetReviewSkipped: (id: string, reason: string) => Promise<{ success: true }>
   policySignByHand: (id: string) => Promise<{ success: true; policyNumber: string }>
   /** Admin only: a signed policy back to unsigned (reason logged) */
   policyUnlockSigned: (id: string, reason: string) => Promise<{ success: true }>

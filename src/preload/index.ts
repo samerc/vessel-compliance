@@ -1132,6 +1132,8 @@ const api: Api = {
   quotationLock: (id: string) => ipcRenderer.invoke('quotation:lock', id),
   quotationUnlock: (id: string) => ipcRenderer.invoke('quotation:unlock', id),
   quotationHeartbeat: (id: string) => ipcRenderer.invoke('quotation:heartbeat', id),
+  quotationSendCloseRequest: (id: string) => ipcRenderer.invoke('quotation:sendCloseRequest', id),
+  helpSendRequest: (req) => ipcRenderer.invoke('help:sendRequest', req),
   quotationForceUnlock: (id: string) => ipcRenderer.invoke('quotation:forceUnlock', id),
   quotationGetLock: (id: string) => ipcRenderer.invoke('quotation:getLock', id),
   addQuotation: (q) => ipcRenderer.invoke('db:addQuotation', q),
@@ -1429,10 +1431,14 @@ const api: Api = {
   workflowUpdateTransition: (id: string, updates) =>
     ipcRenderer.invoke('workflow:updateTransition', id, updates),
   workflowDeleteTransition: (id: string) => ipcRenderer.invoke('workflow:deleteTransition', id),
-  workflowMoveQuotation: (quotationId: string, toStepId: string, comment?: string) =>
-    ipcRenderer.invoke('workflow:moveQuotation', quotationId, toStepId, comment),
-  workflowAssignQuotationNumber: (quotationId: string) =>
-    ipcRenderer.invoke('workflow:assignQuotationNumber', quotationId),
+  workflowMoveQuotation: (
+    quotationId: string,
+    toStepId: string,
+    comment?: string,
+    ownNumber?: string
+  ) => ipcRenderer.invoke('workflow:moveQuotation', quotationId, toStepId, comment, ownNumber),
+  workflowAssignQuotationNumber: (quotationId: string, ownNumber?: string) =>
+    ipcRenderer.invoke('workflow:assignQuotationNumber', quotationId, ownNumber),
   workflowGetQuotationLog: (quotationId: string) =>
     ipcRenderer.invoke('workflow:getQuotationLog', quotationId),
   workflowGetReachableSteps: (quotationId: string) =>
@@ -1523,6 +1529,8 @@ const api: Api = {
   policyGetReview: (id: string) => ipcRenderer.invoke('policy:getReview', id),
   policyApproveReview: (id: string, token: string) =>
     ipcRenderer.invoke('policy:approveReview', id, token),
+  policySetReviewSkipped: (id: string, reason: string) =>
+    ipcRenderer.invoke('policy:setReviewSkipped', id, reason),
   policySignByHand: (id: string) => ipcRenderer.invoke('policy:signByHand', id),
   policyUnlockSigned: (id: string, reason: string) =>
     ipcRenderer.invoke('policy:unlockSigned', id, reason),

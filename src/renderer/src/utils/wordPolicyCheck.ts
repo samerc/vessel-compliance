@@ -12,6 +12,7 @@ import {
   checkPapers,
   insuredOf,
   periodIn,
+  isDraftNumber,
   policiesOf,
   sameName,
   type CheckLine,
@@ -202,7 +203,17 @@ async function checkRecord(
   const records = asArray<VesselDynamicPolicy>(
     await window.api.getVesselDynamicPolicies(ctx.record.vessel.id)
   )
-  const record = records.find((r) => (r.policyNumber || '').trim() === number)
+  const period = periodIn(policy)
+  const record =
+    records.find((r) => (r.policyNumber || '').trim() === number) ||
+    // A draft has no number of its own yet: the policy of its type that starts the same day
+    (isDraftNumber(number) && period
+      ? records.find(
+          (r) =>
+            (r.policyNumber || '').trim()[0]?.toUpperCase() === number[0] &&
+            recordDate(r, 'inception') === period.from
+        )
+      : undefined)
   if (!record) return []
   const out: CheckLine[] = []
   const add = (
@@ -222,7 +233,6 @@ async function checkRecord(
       expected: same ? '' : `${expected} on the vessel`
     })
   }
-  const period = periodIn(policy)
   const [from, to] = [recordDate(record, 'inception'), recordDate(record, 'end')]
   if (period && from && to)
     add(

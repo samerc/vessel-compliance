@@ -4,7 +4,7 @@ import WarDeclarations from './WarDeclarations'
 import CompareAlternatives from './CompareAlternatives'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
 import { beforeConversion } from '../utils/doubleCover'
-import { confirmDialog } from './DialogHost'
+import { choiceDialog, confirmDialog } from './DialogHost'
 import { declarationFor, type WarDeclaration } from '../../../shared/warDeclaration'
 import {
   ArrowLeft,
@@ -74,12 +74,14 @@ import { parsePeriodStart } from '../../../shared/periodText'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
 import { ADDED_WARRANTY_PREFIX, resolvePolicySurveyWarranty } from '../utils/surveyWarrantyText'
 import { captureQuotationBaseline } from '../utils/policyQuotationSync'
-import { formatDate } from '../utils/dateUtils'
+import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { MoneyInput } from './quotation-tabs/shared'
 import { isPiLike } from '../../../shared/quotationTypes'
 import { TypeChip, Combobox, DateInput } from './ui'
-import { useUnsavedGuard } from '../utils/useUnsavedGuard'
+import { useAuth } from '../contexts/AuthContext'
+import { forgetWork, keepWork, keptKey, readKept } from '../utils/keptWork'
+import { pointAt } from '../utils/pointAt'
 import { htmlToPlainText } from '../utils/htmlToDocx'
 import { ScreeningPanel } from './ScreeningPanel'
 import BlueCardPeriod from './BlueCardPeriod'
@@ -137,6 +139,14 @@ interface InsuredRow {
   addressId: string // id of a picked existing entity_address, '' when typing a new one
   isNew: boolean // true when addressText is a new address to save back to the entity
 }
+
+/** What is missing, and the `data-at` of the field to fill in */
+interface Problem {
+  text: string
+  at: string
+}
+/** "Insured and bank": the folders of the policies are chosen there, after the period */
+const FOLDER_STEP = 3
 
 interface WizardData {
   // Step 1
@@ -443,6 +453,14 @@ function quoteHasBroker(q: Quotation | null, rows: InsuredRow[]): boolean {
   return rows.some((r) => /broker/i.test(r.role || ''))
 }
 
+interface KeptSetup {
+  /** What the setup started with then */
+  fresh: string
+  data: WizardData
+  overrides: Record<string, Partial<WizardData>>
+  step: number
+}
+
 export default function PolicySetupWizard({
   quotationId,
   onComplete,
@@ -625,6 +643,9 @@ export default function PolicySetupWizard({
   // clear, or gone ahead with a reason; only a confirmed match stops it
   const [screening, setScreening] = useState<SanctionsScreening | null>(null)
   const [screeningRunning, setScreeningRunning] = useState(false)
+  const [screeningError, setScreeningError] = useState('')
+  // What stops the user, said beside the buttons
+  const [problem, setProblem] = useState<Problem | null>(null)
   const isWar = quotation?.quotationTypeCode === 'W'
   const declarations = useWarDeclarations(isWar ? qVessels.flatMap((v) => v.vesselId || []) : [])
   const declarationOf = (vid: string): WarDeclaration | null =>
@@ -644,7 +665,51 @@ export default function PolicySetupWizard({
   // Leaving (Back to Quotation, sidebar, Ctrl+K) asks first once the user changed anything
   // or moved past the first step
   const [touched, setTouched] = useState(false)
-  useUnsavedGuard(!loading && (touched || currentStepIndex > 0))
+  // Leaving loses nothing: what was entered is kept on this PC and is there when the user comes
+  // back. `fresh` = what the setup starts with; when that changed meanwhile, the user chooses
+  const { user } = useAuth()
+  const workKey = keptKey('policy-setup', user?.id, quotationId)
+  const [fresh, setFresh] = useState<string | null>(null)
+  const [kept, setKept] = useState<{ at: number; work: KeptSetup; used: boolean } | null>(null)
+  const applyKept = (work: KeptSetup): void => {
+    setData(work.data)
+    setOverrides(work.overrides)
+    setTouched(true)
+    // The checks of the last step are made again
+    setCurrentStep(work.step === 5 ? FOLDER_STEP : work.step)
+  }
+  useEffect(() => {
+    if (loading) return
+    // Once the loaded values are in place
+    const timer = setTimeout(() => {
+      const start = JSON.stringify([data, overrides])
+      setFresh(start)
+      const found = readKept<KeptSetup>(workKey)
+      if (!found) return
+      const same = found.value.fresh === start
+      setKept({ at: found.at, work: found.value, used: same })
+      if (same) applyKept(found.value)
+    })
+    return () => clearTimeout(timer)
+    // Only when the quotation is loaded: `data` is then what the setup starts with
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, workKey])
+  useEffect(() => {
+    if (loading || !fresh || !(touched || currentStepIndex > 0) || convertingRef.current) return
+    keepWork<KeptSetup>(workKey, { fresh, data, overrides, step: currentStep })
+  }, [loading, fresh, touched, currentStep, currentStepIndex, data, overrides, workKey])
+  const startAgain = (): void => {
+    forgetWork(workKey)
+    setKept(null)
+    if (kept?.used && fresh) {
+      const [d, o] = JSON.parse(fresh)
+      setData(d)
+      setOverrides(o)
+      setCurrentStep(steps[0])
+      setProblem(null)
+    }
+    setTouched(false)
+  }
 
   // A different quotation shows the loading state again (reset during render, not in the effect)
   const [loadedFor, setLoadedFor] = useState(quotationId)
@@ -1430,36 +1495,42 @@ export default function PolicySetupWizard({
   }
 
   // Validation per step
-  const validateStep = (step: number, d: WizardData = data): string | null => {
+  const validateStep = (step: number, d: WizardData = data): Problem | null => {
     switch (step) {
       case 0: // Vessel & Alternative
-        if (d.selectedVesselIds.length === 0) return 'Select at least one vessel'
-        if (hasAlts && !d.selectedAltId) return 'Please select an alternative'
+        if (d.selectedVesselIds.length === 0)
+          return { text: 'Select at least one vessel', at: 'vessels' }
+        if (hasAlts && !d.selectedAltId)
+          return { text: 'Please select an alternative', at: 'alternative' }
         if (hasAlts && d.selectedVesselIds.length === 1) {
           const qv = qvOf(d.selectedVesselIds[0])
           const alt = allAlts.find((a) => a.id === d.selectedAltId)
           if (qv && alt && !altCovers(alt, qv.id))
-            return `${alt.label || 'This alternative'} is not for this vessel: choose its own`
+            return {
+              text: `${alt.label || 'This alternative'} is not for this vessel: choose its own`,
+              at: 'alternative'
+            }
         }
         if (lolOptions.length > 1 && !d.selectedLolOptionId)
-          return 'Please select a limit of liability option'
+          return { text: 'Please select a limit of liability option', at: 'lol' }
         return null
       case 1: // Period & Premium
-        if (!d.inceptionDate) return 'Inception date is required'
-        if (!d.expiryDate) return 'Expiry date is required'
-        if (!d.inceptionTime) return 'Inception time is required'
-        if (!d.expiryTime) return 'Expiry time is required'
-        if (!d.timezone.trim()) return 'Timezone is required'
+        if (!d.inceptionDate) return { text: 'Inception date is required', at: 'inception' }
+        if (!d.expiryDate) return { text: 'Expiry date is required', at: 'expiry' }
+        if (!d.inceptionTime) return { text: 'Inception time is required', at: 'inceptionTime' }
+        if (!d.expiryTime) return { text: 'Expiry time is required', at: 'expiryTime' }
+        if (!d.timezone.trim()) return { text: 'Timezone is required', at: 'timezone' }
         {
           const bad = periodProblem(d, formatDate)
-          if (bad) return bad
+          if (bad) return { text: bad, at: 'expiry' }
         }
-        if (d.totalPremium <= 0) return 'Premium must be greater than 0'
+        if (d.totalPremium <= 0) return { text: 'Premium must be greater than 0', at: 'premium' }
         return validateStep(2, d) // instalments are on the same step
       case 2: // Instalments
-        if (d.instalmentDates.some((d) => !d)) return 'All instalment dates are required'
+        if (d.instalmentDates.some((d) => !d))
+          return { text: 'All instalment dates are required', at: 'instalments' }
         if (d.instalmentAmounts.some((a) => !a || a <= 0))
-          return 'All instalment amounts must be greater than 0'
+          return { text: 'All instalment amounts must be greater than 0', at: 'instalments' }
         {
           const bad = instalmentProblem(
             d.instalmentDates.map((dueDate, i) => ({
@@ -1470,13 +1541,16 @@ export default function PolicySetupWizard({
             null,
             formatDate
           )
-          if (bad) return bad
+          if (bad) return { text: bad, at: 'instalments' }
         }
         if (isMultiSelection) {
           const zero = d.selectedVesselIds.find((vid) => !(d.vesselPremiums[vid] > 0))
           if (zero) {
             const qv = qVessels.find((v) => (v.vesselId || v.id) === zero)
-            return `Premium for ${(qv?.name || qv?.vesselLabel || 'a vessel').toUpperCase()} must be greater than 0`
+            return {
+              text: `Premium for ${(qv?.name || qv?.vesselLabel || 'a vessel').toUpperCase()} must be greater than 0`,
+              at: 'premium'
+            }
           }
         }
         return null
@@ -1487,18 +1561,27 @@ export default function PolicySetupWizard({
         )
         if (noInsured) {
           const qv = qVessels.find((v) => (v.vesselId || v.id) === noInsured)
-          return `Add the insured for ${(qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()}`
+          return {
+            text: `Add the insured for ${(qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()}`,
+            at: 'insured'
+          }
         }
-        if (!d.bankId && banks.length > 0) return 'Please select a bank'
+        if (!d.bankId && banks.length > 0) return { text: 'Please select a bank', at: 'bank' }
         if (d.commissionEnabled && !(Number(d.commissionPercent) > 0))
-          return 'Enter the commission %, or untick "Include commission"'
+          return {
+            text: 'Enter the commission %, or untick "Include commission"',
+            at: 'commission'
+          }
         if ((quotation?.premiumCurrency || 'USD') !== baseCurrency && !(Number(d.exchangeRate) > 0))
-          return `Enter the exchange rate (${quotation?.premiumCurrency || 'USD'} to ${baseCurrency})`
+          return {
+            text: `Enter the exchange rate (${quotation?.premiumCurrency || 'USD'} to ${baseCurrency})`,
+            at: 'exchangeRate'
+          }
         return null
       }
       case 4: // Blue Cards
         if (!d.blueCardNone && d.blueCards.length === 0)
-          return 'Please select blue cards or choose "None"'
+          return { text: 'Please select blue cards or choose "None"', at: 'blueCards' }
         return null
       default:
         return null
@@ -1507,25 +1590,48 @@ export default function PolicySetupWizard({
 
   // Every vessel is checked on its own values (one policy each); the error names the vessel and
   // shows its view
-  const checkStep = (step: number): string | null => {
+  const checkStep = (step: number): Problem | null => {
     if (!isMultiSelection) return validateStep(step, data)
-    if (step === 0 && data.selectedVesselIds.length === 0) return 'Select at least one vessel'
+    if (step === 0 && data.selectedVesselIds.length === 0)
+      return { text: 'Select at least one vessel', at: 'vessels' }
     const errors = data.selectedVesselIds.map((vid) => validateStep(step, viewFor(vid)))
     // Missing on every vessel: it is filled in once, for all of them
-    if (scope === 'all' && errors[0] && errors.every((e) => e === errors[0])) return errors[0]
+    if (scope === 'all' && errors[0] && errors.every((e) => e?.text === errors[0]!.text))
+      return errors[0]
     const at = errors.findIndex(Boolean)
-    if (at < 0) return null
+    const found = errors[at]
+    if (!found) return null
     const vid = data.selectedVesselIds[at]
     setScope(vid)
-    return `${vesselName(vid)}: ${errors[at]}`
+    return { ...found, text: `${vesselName(vid)}: ${found.text}` }
   }
 
-  const handleNext = (): void => {
-    const error = checkStep(currentStep)
-    if (error) {
-      showError(error)
-      return
+  /** Says what is missing beside the buttons and takes the user to it, on its own step */
+  const stopAt = (found: Problem, step: number = currentStep): void => {
+    setProblem(found)
+    if (step !== currentStep) setCurrentStep(step)
+    pointAt(found.at)
+  }
+
+  /** December: a policy starting in a year without a folder asks which one to use */
+  const yearProblem = async (): Promise<Problem | null> => {
+    for (const vid of data.selectedVesselIds) {
+      const base = (data.policyFolders[vid] || '').trim()
+      const start = startYearOf(viewFor(vid).inceptionDate)
+      if (!base || data.policyFolderYears[folderKey(vid, base, start)]) continue
+      const place = await window.api.policyPreviewFolder(base, start)
+      if (place && !isIpcError(place) && place.askYears)
+        return { text: `Choose the year folder of ${vesselName(vid)}`, at: `year-${vid}` }
     }
+    return null
+  }
+
+  const handleNext = async (): Promise<void> => {
+    const found =
+      checkStep(currentStep) ||
+      (currentStep === FOLDER_STEP ? await yearProblem().catch(() => null) : null)
+    if (found) return stopAt(found)
+    setProblem(null)
     const nextIndex = currentStepIndex + 1
     if (nextIndex < steps.length) setCurrentStep(steps[nextIndex])
     if (steps[nextIndex] === 5) void runScreening()
@@ -1534,6 +1640,7 @@ export default function PolicySetupWizard({
   const runScreening = async (): Promise<void> => {
     if (!quotation) return
     setScreening(null)
+    setScreeningError('')
     setScreeningRunning(true)
     try {
       // The insureds as edited here (the quotation's vessels, assureds and customer are added
@@ -1561,7 +1668,7 @@ export default function PolicySetupWizard({
         })
       )
     } catch (err) {
-      showError((err instanceof Error && err.message) || 'The sanctions check failed')
+      setScreeningError((err instanceof Error && err.message) || 'The sanctions check failed')
     } finally {
       setScreeningRunning(false)
     }
@@ -1569,6 +1676,7 @@ export default function PolicySetupWizard({
 
   const handleBack = (): void => {
     const prevIndex = currentStepIndex - 1
+    setProblem(null)
     if (prevIndex >= 0) setCurrentStep(steps[prevIndex])
   }
 
@@ -1576,41 +1684,53 @@ export default function PolicySetupWizard({
     const targetIndex = steps.indexOf(step)
     if (targetIndex < 0) return
     // Only allow going to completed steps
-    if (targetIndex < currentStepIndex) setCurrentStep(step)
+    if (targetIndex < currentStepIndex) {
+      setProblem(null)
+      setCurrentStep(step)
+    }
   }
 
   const handleConvert = async (): Promise<void> => {
     if (!quotation || convertingRef.current) return
     // Validate all steps
     for (const step of steps.slice(0, -1)) {
-      const error = checkStep(step)
-      if (error) {
-        showError(error)
-        setCurrentStep(step)
-        return
-      }
+      const found = checkStep(step)
+      if (found) return stopAt(found, step)
     }
-
     if (!screening || !screeningOk) {
-      showError(
-        'See the sanctions check on this page: review the possible matches or go ahead with a reason'
-      )
+      stopAt({
+        text: 'See the sanctions check: review the possible matches or go ahead with a reason',
+        at: 'screening'
+      })
       return
     }
     if (declarationsWaiting()) {
-      showError('The war declaration has to be approved before the policy is created')
+      stopAt({
+        text: 'The war declaration has to be approved before the policy is created',
+        at: 'declaration'
+      })
       return
     }
     const noFolder = data.selectedVesselIds.filter((vid) => !(data.policyFolders[vid] || '').trim())
     if (noFolder.length > 0) {
-      const names = noFolder.map((vid) => {
-        const qv = qVessels.find((v) => (v.vesselId || v.id) === vid)
-        return (qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()
-      })
-      showError(`Choose the folder of ${names.join(', ')}`)
-      document.getElementById(`policy-folder-${noFolder[0]}`)?.focus()
-      return
+      const answer = await choiceDialog(
+        `${noFolder.map(vesselName).join(', ')}: no folder is chosen. Without one, each export asks where to save. It can be set later on the policy (Actions, Set folder).`,
+        {
+          title: 'Policy folder',
+          options: [
+            { value: 'choose', label: 'Choose the folder' },
+            { value: 'later', label: 'Create without it' }
+          ]
+        }
+      )
+      if (answer !== 'later') {
+        if (answer) stopAt({ text: 'Choose the folder', at: `folder-${noFolder[0]}` }, FOLDER_STEP)
+        return
+      }
     }
+    const year = await yearProblem().catch(() => null)
+    if (year) return stopAt(year, FOLDER_STEP)
+    setProblem(null)
 
     convertingRef.current = true
     setConverting(true)
@@ -1621,12 +1741,6 @@ export default function PolicySetupWizard({
         const base = data.policyFolders[vid]
         const start = startYearOf(viewFor(vid).inceptionDate)
         const chosen = data.policyFolderYears[folderKey(vid, base, start)]
-        const place = chosen ? null : await window.api.policyPreviewFolder(base, start)
-        if (place && !isIpcError(place) && place.askYears) {
-          showError(`Choose the year folder of ${vesselName(vid)}`)
-          document.getElementById(`policy-folder-${vid}`)?.focus()
-          return
-        }
         folderYears[vid] = chosen || start
       }
       // Another policy of the cover for the same days is only said
@@ -1827,6 +1941,7 @@ export default function PolicySetupWizard({
         return
       }
       const policies = Array.isArray(result) ? result : []
+      forgetWork(workKey)
       // Each policy's year folder ({vessel folder}6)
       const folderErrors: string[] = []
       // The screening report PDF is built once, while the folders are set up
@@ -2026,6 +2141,34 @@ export default function PolicySetupWizard({
         From quotation <span className="mono">{quotation.referenceNumber}</span>
       </p>
 
+      {kept && (
+        <div className="note-bar" role="status">
+          <span>
+            {kept.used
+              ? `You started this policy on ${formatDateTime(new Date(kept.at))}: it goes on where you left it.`
+              : `You started this policy on ${formatDateTime(new Date(kept.at))}. The quotation, the vessel or the settings changed since.`}
+          </span>
+          {!kept.used && (
+            <button
+              className="btn-secondary btn-sm"
+              onClick={() => {
+                applyKept(kept.work)
+                setKept({ ...kept, used: true })
+              }}
+            >
+              Go on with what I entered
+            </button>
+          )}
+          <button className="btn-secondary btn-sm" onClick={startAgain}>
+            Start again
+          </button>
+          {kept.used && (
+            <button className="btn-ghost btn-sm" onClick={() => setKept(null)}>
+              OK
+            </button>
+          )}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
         {/* Steps */}
         <nav
@@ -2050,6 +2193,7 @@ export default function PolicySetupWizard({
                 onClick={() => (isCompleted ? goToStep(step) : undefined)}
                 aria-current={isCurrent ? 'step' : undefined}
                 disabled={!isCompleted && !isCurrent}
+                title={!isCompleted && !isCurrent ? 'Continue opens the steps in order' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'flex-start',
@@ -2118,7 +2262,10 @@ export default function PolicySetupWizard({
         >
           <div
             style={{ padding: '24px 28px', minHeight: '200px' }}
-            onChangeCapture={() => setTouched(true)}
+            onChangeCapture={() => {
+              setTouched(true)
+              setProblem(null)
+            }}
           >
             {isMultiSelection && currentStep !== 5 && (
               <VesselScopeBar
@@ -2134,17 +2281,19 @@ export default function PolicySetupWizard({
               />
             )}
             {isWar && (currentStep === 0 || currentStep === 5) && declarations.list && (
-              <WarDeclarations
-                quotationId={quotation.id}
-                rows={data.selectedVesselIds
-                  .map((vid) => ({
-                    vessel: { id: vid, name: vesselName(vid) },
-                    declaration: declarationOf(vid),
-                    start: viewFor(vid).inceptionDate || undefined
-                  }))
-                  .filter((r) => r.declaration || declarations.first)}
-                onChanged={() => void declarations.reload()}
-              />
+              <div data-at="declaration">
+                <WarDeclarations
+                  quotationId={quotation.id}
+                  rows={data.selectedVesselIds
+                    .map((vid) => ({
+                      vessel: { id: vid, name: vesselName(vid) },
+                      declaration: declarationOf(vid),
+                      start: viewFor(vid).inceptionDate || undefined
+                    }))
+                    .filter((r) => r.declaration || declarations.first)}
+                  onChanged={() => void declarations.reload()}
+                />
+              </div>
             )}
             {currentStep === 0 && (
               <StepVesselAlternative
@@ -2333,16 +2482,7 @@ export default function PolicySetupWizard({
               />
             )}
 
-            {currentStep === 5 && (
-              <ScreeningPanel
-                screening={screening}
-                running={screeningRunning}
-                onRun={() => void runScreening()}
-                onChange={setScreening}
-                blockingText="Create Policy"
-              />
-            )}
-            {currentStep === 5 && (
+            {currentStep === FOLDER_STEP && (
               <StepPolicyFolders
                 qVessels={qVessels}
                 selectedVesselIds={data.selectedVesselIds}
@@ -2351,6 +2491,16 @@ export default function PolicySetupWizard({
                 yearOf={(vid) => startYearOf(viewFor(vid).inceptionDate)}
                 inputStyle={inputStyle}
                 onUpdate={updateData}
+              />
+            )}
+            {currentStep === 5 && (
+              <ScreeningPanel
+                screening={screening}
+                error={screeningError}
+                running={screeningRunning}
+                onRun={() => void runScreening()}
+                onChange={setScreening}
+                blockingText="Create Policy"
               />
             )}
             {currentStep === 5 &&
@@ -2417,21 +2567,27 @@ export default function PolicySetupWizard({
                 </button>
               )}
             </div>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              Step {currentStepIndex + 1} of {steps.length}
-            </span>
+            {problem ? (
+              <button
+                type="button"
+                role="alert"
+                className="link-problem"
+                title="Show it"
+                onClick={() => pointAt(problem.at)}
+              >
+                <AlertTriangle size={14} /> {problem.text}
+              </button>
+            ) : (
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                Step {currentStepIndex + 1} of {steps.length}
+              </span>
+            )}
             <div>
               {isLastStep ? (
                 <button
-                  onClick={handleConvert}
-                  disabled={converting || screeningRunning || !screeningOk || declarationsWaiting()}
-                  title={
-                    !screeningOk
-                      ? 'See the sanctions check on this page: review the possible matches or go ahead with a reason'
-                      : declarationsWaiting()
-                        ? 'Waiting for the approval of the war declaration'
-                        : undefined
-                  }
+                  onClick={() => void handleConvert()}
+                  disabled={converting || screeningRunning}
+                  title={screeningRunning ? 'The sanctions check is running' : undefined}
                   className="btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
@@ -2440,7 +2596,7 @@ export default function PolicySetupWizard({
                 </button>
               ) : (
                 <button
-                  onClick={handleNext}
+                  onClick={() => void handleNext()}
                   className="btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
@@ -2723,7 +2879,7 @@ function StepVesselAlternative({
       </p>
 
       {/* Vessel list */}
-      <div style={{ marginBottom: hasAlts ? '24px' : '0' }}>
+      <div data-at="vessels" style={{ marginBottom: hasAlts ? '24px' : '0' }}>
         <label style={labelStyle}>Vessels</label>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {qVessels.map((v) => {
@@ -2823,7 +2979,7 @@ function StepVesselAlternative({
 
       {/* Alternative selection */}
       {hasAlts && (
-        <div>
+        <div data-at="alternative">
           <label style={labelStyle}>Select Alternative</label>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {allAlts.map((alt, idx) => (
@@ -2916,7 +3072,7 @@ function StepVesselAlternative({
 
       {/* LOL Option selection (P&I only, when multiple LOL options exist) */}
       {lolOptions.length > 1 && (
-        <div style={{ marginTop: '24px' }}>
+        <div data-at="lol" style={{ marginTop: '24px' }}>
           <label style={labelStyle}>Select Limit of Liability</label>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {lolOptions.map((opt, idx) => (
@@ -3023,7 +3179,7 @@ function StepPeriodPremium({
           marginBottom: '16px'
         }}
       >
-        <div>
+        <div data-at="inception">
           <label style={labelStyle}>Inception Date</label>
           <DateInput
             value={data.inceptionDate}
@@ -3035,12 +3191,13 @@ function StepPeriodPremium({
           <label style={labelStyle}>Time</label>
           <input
             type="time"
+            data-at="inceptionTime"
             value={data.inceptionTime}
             onChange={(e) => onUpdate({ inceptionTime: e.target.value })}
             style={inputStyle}
           />
         </div>
-        <div>
+        <div data-at="timezone">
           <label style={labelStyle}>Timezone</label>
           <Combobox
             aria-label="Timezone"
@@ -3067,7 +3224,7 @@ function StepPeriodPremium({
           marginBottom: '20px'
         }}
       >
-        <div>
+        <div data-at="expiry">
           <label style={labelStyle}>Expiry Date</label>
           <DateInput
             value={data.expiryDate}
@@ -3079,6 +3236,7 @@ function StepPeriodPremium({
           <label style={labelStyle}>Time</label>
           <input
             type="time"
+            data-at="expiryTime"
             value={data.expiryTime}
             onChange={(e) => onUpdate({ expiryTime: e.target.value })}
             style={inputStyle}
@@ -3177,7 +3335,7 @@ function StepInstalments({
       {/* Premium + number of instalments */}
       <div style={{ display: 'flex', gap: '28px', flexWrap: 'wrap', marginBottom: '20px' }}>
         {isMultiSelection ? (
-          <div style={{ flex: '1 1 320px', maxWidth: '420px' }}>
+          <div data-at="premium" style={{ flex: '1 1 320px', maxWidth: '420px' }}>
             <div style={labelUpper}>Payable Premium per Vessel</div>
             <div
               style={{
@@ -3259,7 +3417,7 @@ function StepInstalments({
             </p>
           </div>
         ) : (
-          <div>
+          <div data-at="premium">
             <div style={labelUpper}>Payable Premium</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', maxWidth: '300px' }}>
               <MoneyInput
@@ -3449,6 +3607,7 @@ function StepInstalments({
             {data.instalmentDates.map((date, i) => (
               <div
                 key={i}
+                data-at={i === 0 ? 'instalments' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -3765,6 +3924,7 @@ function StepDetails({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <input
               type="number"
+              data-at="commission"
               value={data.commissionPercent}
               onChange={(e) =>
                 onUpdate({
@@ -3789,6 +3949,7 @@ function StepDetails({
         </label>
         <input
           type="number"
+          data-at="exchangeRate"
           value={data.exchangeRate}
           onChange={(e) => {
             const n = parseFloat(e.target.value)
@@ -3816,7 +3977,7 @@ function StepDetails({
       </div>
 
       {/* Bank */}
-      <div style={{ marginBottom: '20px' }}>
+      <div data-at="bank" style={{ marginBottom: '20px' }}>
         <label style={labelStyle}>Bank</label>
         {banks.length > 0 ? (
           <select
@@ -3839,7 +4000,7 @@ function StepDetails({
       </div>
 
       {/* Insured & Addresses */}
-      <div>
+      <div data-at="insured">
         <label style={labelStyle}>Insured & Addresses</label>
         <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', margin: '0 0 10px' }}>
           These appear on the policy. Pick an existing address or add a new one (a new address is
@@ -4137,7 +4298,7 @@ function StepBlueCards({
   }
 
   return (
-    <div>
+    <div data-at="blueCards">
       <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Blue Cards</h2>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 16px' }}>
         Select which blue cards to issue for this P&I policy.
@@ -4695,7 +4856,7 @@ function StepPolicyFolders({
               )}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
-                  id={`policy-folder-${vid}`}
+                  data-at={`folder-${vid}`}
                   value={folders[vid] || ''}
                   onChange={(e) => setFolder(vid, e.target.value)}
                   placeholder="Choose the vessel's folder"
@@ -4726,32 +4887,34 @@ function StepPolicyFolders({
                 </div>
               )}
               {preview?.askYears && (
-                <YearFolderChoice
-                  name={`year-${vid}`}
-                  startYear={yearOf(vid)}
-                  years={preview.askYears}
-                  value={chosenYears[keyOf(vid)]}
-                  onChange={(y) =>
-                    onUpdate({
-                      policyFolderYears: {
-                        ...chosenYears,
-                        // The first answer is for every policy starting in that same year; each can
-                        // still be changed
-                        ...Object.fromEntries(
-                          selectedVesselIds
-                            .filter(
-                              (o) =>
-                                yearOf(o) === yearOf(vid) &&
-                                previews[o]?.askYears?.includes(y) &&
-                                !chosenYears[keyOf(o)]
-                            )
-                            .map((o) => [keyOf(o), y])
-                        ),
-                        [keyOf(vid)]: y
-                      }
-                    })
-                  }
-                />
+                <div data-at={`year-${vid}`}>
+                  <YearFolderChoice
+                    name={`year-${vid}`}
+                    startYear={yearOf(vid)}
+                    years={preview.askYears}
+                    value={chosenYears[keyOf(vid)]}
+                    onChange={(y) =>
+                      onUpdate({
+                        policyFolderYears: {
+                          ...chosenYears,
+                          // The first answer is for every policy starting in that same year; each can
+                          // still be changed
+                          ...Object.fromEntries(
+                            selectedVesselIds
+                              .filter(
+                                (o) =>
+                                  yearOf(o) === yearOf(vid) &&
+                                  previews[o]?.askYears?.includes(y) &&
+                                  !chosenYears[keyOf(o)]
+                              )
+                              .map((o) => [keyOf(o), y])
+                          ),
+                          [keyOf(vid)]: y
+                        }
+                      })
+                    }
+                  />
+                </div>
               )}
             </div>
           )
