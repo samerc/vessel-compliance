@@ -156,7 +156,7 @@ Vessel type stored as FK reference, not text. Renaming a type in settings auto-r
 
 - The class is `vessel_classifications` (vessel -> `classification_societies`, several = dual class). `vessels.classification_society` is a COPY the adapter rebuilds (`syncVesselClassText`: IACS first, abbreviations, " / ") on every `setVesselClassifications`, and for the linked vessels when a society is renamed / deleted (deleting a society now removes its links). Exports, reports, endorsement triggers and audit keep reading the copy. VesselDetail no longer saves a typed class (no link = no class); `createVesselFromQuotationVessel` links the quotation's class by name / abbreviation ("NK / INTLREG" = two links)
 - "TBA" (To Be Advised) is a list entry for quotations whose class is not given yet; it counts as no class in Data Quality
-- One-off data cleanup 2026-11 (lists merged, typed classes linked, registry numbers moved): scripts in the gitignored `data-fixes/`, run by the user on prod; review page with the decisions: claude.ai artifact (see memory project_vessel_data_cleanup)
+- One-off data cleanup 2026-11 (lists merged, typed classes linked, registry numbers moved): scripts in `Documents\Vessel Compliance archive\data-fixes` (moved out of the project 2026-12-30), run by the user on prod; review page with the decisions: claude.ai artifact (see memory project_vessel_data_cleanup)
 
 ### IMO and Registry No. (2026-11-30)
 
