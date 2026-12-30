@@ -4720,11 +4720,15 @@ function StepPolicyFolders({
                     onUpdate({
                       policyFolderYears: {
                         ...chosenYears,
-                        // The first answer is for the whole fleet; each can still be changed
+                        // The first answer is for every policy starting in that same year; each can
+                        // still be changed
                         ...Object.fromEntries(
                           selectedVesselIds
                             .filter(
-                              (o) => previews[o]?.askYears?.includes(y) && !chosenYears[keyOf(o)]
+                              (o) =>
+                                yearOf(o) === yearOf(vid) &&
+                                previews[o]?.askYears?.includes(y) &&
+                                !chosenYears[keyOf(o)]
                             )
                             .map((o) => [keyOf(o), y])
                         ),

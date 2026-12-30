@@ -3121,6 +3121,15 @@ export default function PolicyDetail({
                 </div>
               )}
 
+              {blueCards.length > 0 && validCards === 0 && policy.status === 'active' && (
+                <div className="bc-changed">
+                  <AlertTriangle size={16} />
+                  <span>
+                    The policy is in force and none of its blue cards is valid. Issue new ones.
+                  </span>
+                </div>
+              )}
+
               {/* Card type groups */}
               {CARD_TYPES.map((ct) => {
                 const cards = blueCardsByType[ct] || []
