@@ -97,6 +97,12 @@ const LoadingFallback = (): React.JSX.Element => (
   </div>
 )
 
+interface PolicyOpened {
+  policyId: string
+  fromVessel?: string
+  edit?: 'period' | 'insured'
+}
+
 function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard')
   const [dbConnected, setDbConnected] = useState<boolean | null>(null)
@@ -120,6 +126,9 @@ function App(): React.JSX.Element {
     'documents' | 'sanctions' | 'dataQuality'
   >('documents')
   const [selectedPolicyId, setSelectedPolicyId] = useState<string | null>(null)
+  // The policy opened from a vessel's page: Back returns there; `edit` opens it in its editor
+  const [policyOpened, setPolicyOpened] = useState<PolicyOpened | null>(null)
+  if (policyOpened && activeTab !== 'policy-detail') setPolicyOpened(null)
   const [initialQuotationId, setInitialQuotationId] = useState<string | null>(null)
   const [initialEntityId, setInitialEntityId] = useState<string | null>(null)
   // Set by Dashboard Quick Actions: the target page opens its create form once
@@ -608,8 +617,21 @@ function App(): React.JSX.Element {
 
   // Records opened from inside a panel (entity Business section): vessel, quotation or policy
   const onOpenRecord = useEffectEvent(
-    (type: string, id: string, section?: VesselTab, recordId?: string): void => {
-      if (type === 'vessel') {
+    (
+      type: string,
+      id: string,
+      section?: VesselTab,
+      recordId?: string,
+      opened?: Omit<PolicyOpened, 'policyId'>
+    ): void => {
+      if (type === 'policy' && opened?.fromVessel) {
+        leaveThen(() => {
+          clearTrail()
+          setPolicyOpened({ policyId: id, ...opened })
+          setSelectedPolicyId(id)
+          setActiveTab('policy-detail')
+        })
+      } else if (type === 'vessel') {
         leaveThen(() => {
           clearTrail()
           setNavigateToVesselId(id)
@@ -667,10 +689,16 @@ function App(): React.JSX.Element {
           section?: VesselTab
           recordId?: string
           trail?: number
+          edit?: PolicyOpened['edit']
+          fromVessel?: string
         }>
       ).detail
       if (d?.trail !== undefined) onTrailStep(d.trail, d.section)
-      else if (d?.id) onOpenRecord(d.type, d.id, d.section, d.recordId)
+      else if (d?.id)
+        onOpenRecord(d.type, d.id, d.section, d.recordId, {
+          edit: d.edit,
+          fromVessel: d.fromVessel
+        })
     }
     window.addEventListener('app-open-record', handler)
     return () => window.removeEventListener('app-open-record', handler)
@@ -1943,10 +1971,19 @@ function App(): React.JSX.Element {
                 <PolicyDetail
                   key={selectedPolicyId}
                   policyId={selectedPolicyId}
+                  startEdit={
+                    policyOpened?.policyId === selectedPolicyId ? policyOpened.edit : undefined
+                  }
+                  backLabel={policyOpened?.fromVessel ? 'Back to the vessel' : undefined}
                   onBack={() =>
                     leaveThen(() => {
                       setSelectedPolicyId(null)
-                      setActiveTab('policies-list')
+                      if (policyOpened?.fromVessel) {
+                        setNavigateToVesselId(policyOpened.fromVessel)
+                        setNavigateToVesselSection('policies')
+                        setNavigateBackTab(undefined)
+                        setActiveTab('vessels')
+                      } else setActiveTab('policies-list')
                     })
                   }
                   onNavigateToVessel={(vesselId) =>

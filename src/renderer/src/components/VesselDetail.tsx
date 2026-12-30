@@ -4683,12 +4683,14 @@ function DynamicPoliciesView({
   const linkedOf = (p: VesselDynamicPolicy | undefined): VesselDynamicPolicy | null =>
     p && p.policyDocumentId && p.linkedPolicyStatus ? p : null
   const editingPolicy = dynamicPolicies.find((x) => x.id === editingPolicyId)
-  const editingLinked = linkedOf(editingPolicy)
   /** The form sets a running policy to Cancelled: its window opens once the rest is saved */
   const formCancels =
     !!editingPolicy && formStatus === 'cancelled' && editingPolicy.status !== 'cancelled'
   const isPeriodChar = (name?: string): boolean =>
     /inception|start|end|expir/i.test(name || '') && !/premium|amount/i.test(name || '')
+  /** What a policy made in the app decides: changed on its page only */
+  const fromPolicy = (name: string): boolean =>
+    isPeriodChar(name) || /premium/i.test(name) || /^\s*(ncb|upcc)\s*$/i.test(name)
   const periodOf = (p: VesselDynamicPolicy): { inc?: string; end?: string } => ({
     inc: p.values?.find(
       (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
@@ -4697,10 +4699,13 @@ function DynamicPoliciesView({
       (v) => v.fieldType === 'date' && /end|expir/i.test(v.characteristicName || '')
     )?.valueDate
   })
-  const openLinkedPolicy = (p: VesselDynamicPolicy): void => {
+  /** `edit`: straight in the editor of the policy, at that part. Back returns to this vessel */
+  const openLinkedPolicy = (p: VesselDynamicPolicy, edit?: 'period' | 'insured'): void => {
     if (!p.policyDocumentId) return
     window.dispatchEvent(
-      new CustomEvent('app-open-record', { detail: { type: 'policy', id: p.policyDocumentId } })
+      new CustomEvent('app-open-record', {
+        detail: { type: 'policy', id: p.policyDocumentId, edit, fromVessel: vesselId }
+      })
     )
   }
 
@@ -4938,10 +4943,6 @@ function DynamicPoliciesView({
     const inverted = invertedAssuredDates(formAssureds)
     if (inverted) {
       showError(`${inverted.entityName}: the To date cannot be before the From date`)
-      return
-    }
-    if (formCancels && editingLinked?.linkedPolicyStatus === 'active') {
-      showError('This policy was made in the app: open it and cancel it on its page')
       return
     }
     const dateIn = (re: RegExp): string => {
@@ -5597,7 +5598,7 @@ function DynamicPoliciesView({
                               <div style={{ fontWeight: '500' }}>
                                 {kind &&
                                 hasPermission('policies:manage') &&
-                                !(linkedOf(p) && isPeriodChar(name)) ? (
+                                !(linkedOf(p) && fromPolicy(name)) ? (
                                   <InlineEdit
                                     kind={kind}
                                     label={name}
@@ -5663,7 +5664,12 @@ function DynamicPoliciesView({
                         {p.notes}
                       </p>
                     )}
-                    <PolicyAssuredList assureds={p.assureds} onAdd={() => openEditModal(p)} />
+                    <PolicyAssuredList
+                      assureds={p.assureds}
+                      onAdd={() =>
+                        linkedOf(p) ? openLinkedPolicy(p, 'insured') : openEditModal(p)
+                      }
+                    />
                     <PolicyEndorsements
                       policy={p}
                       onChanged={onReload}
@@ -5823,13 +5829,27 @@ function DynamicPoliciesView({
                         what="vessel, cover, period and number in one line"
                         label="Copy line"
                       />
-                      <button
-                        onClick={() => openEditModal(p)}
-                        className="btn-secondary"
-                        style={{ fontSize: '0.8rem', padding: '4px 12px' }}
-                      >
-                        Edit
-                      </button>
+                      {/* A policy made in the app is edited on its own page */}
+                      {linkedOf(p) ? (
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() => openLinkedPolicy(p, 'period')}
+                            className="btn-secondary"
+                            title="Edit the policy on its page"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            Edit policy
+                          </button>
+                        )
+                      ) : (
+                        <button
+                          onClick={() => openEditModal(p)}
+                          className="btn-secondary"
+                          style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                        >
+                          Edit
+                        </button>
+                      )}
                       <button
                         onClick={() => handleRenewPolicy(p)}
                         className="btn-primary"
@@ -5945,16 +5965,6 @@ function DynamicPoliciesView({
           }
         >
           <div>
-            {editingLinked && (
-              <p
-                className="field-hint"
-                role="note"
-                style={{ margin: '0 0 12px', fontSize: '0.8rem' }}
-              >
-                This record follows policy {editingLinked.linkedPolicyNumber || ''}: its number and
-                period come from the policy. Change them on the policy page.
-              </p>
-            )}
             <div className="form-grid cols-2">
               {!editingPolicyId && (
                 <Field label="Policy type" span="all">
@@ -5980,8 +5990,6 @@ function DynamicPoliciesView({
                   type="text"
                   value={formNumber}
                   onChange={(e) => setFormNumber(e.target.value)}
-                  readOnly={!!editingLinked}
-                  title={editingLinked ? 'From the policy' : undefined}
                 />
               </Field>
               <Field label="Status">
@@ -6163,10 +6171,6 @@ function DynamicPoliciesView({
                           onChange={(e) =>
                             setFormValues((prev) => ({ ...prev, [c.id]: e.target.value }))
                           }
-                          readOnly={!!editingLinked && isPeriodChar(c.name)}
-                          title={
-                            editingLinked && isPeriodChar(c.name) ? 'From the policy' : undefined
-                          }
                           min="1900-01-01"
                           max="2100-12-31"
                         />
@@ -6217,7 +6221,7 @@ function DynamicPoliciesView({
                       )}
                     </Field>
                   ))}
-                  {formShort.days > 0 && !editingLinked && (
+                  {formShort.days > 0 && (
                     <AnnualPremiumField
                       days={formShort.days}
                       charged={formShort.charged}
@@ -6226,7 +6230,7 @@ function DynamicPoliciesView({
                       onChange={setFormAnnual}
                     />
                   )}
-                  {!!(formShort.ncb || formShort.upcc) && !editingLinked && (
+                  {!!(formShort.ncb || formShort.upcc) && (
                     <BeforeDiscountField
                       short={formShort.days > 0}
                       payable={formShort.days ? formAnnual : formShort.charged}
@@ -6240,22 +6244,20 @@ function DynamicPoliciesView({
               </div>
             )}
 
-            {!editingLinked && (
-              <AcceptQuotation
-                vesselId={vesselId}
-                policyTypeId={formTypeId}
-                start={formStart}
-                policyId={editingPolicyId}
-                preselect={
-                  !editingPolicyId ||
-                  !hasRealPolicyNumber(
-                    dynamicPolicies.find((x) => x.id === editingPolicyId)?.policyNumber
-                  )
-                }
-                value={formAccepts}
-                onChange={setFormAccepts}
-              />
-            )}
+            <AcceptQuotation
+              vesselId={vesselId}
+              policyTypeId={formTypeId}
+              start={formStart}
+              policyId={editingPolicyId}
+              preselect={
+                !editingPolicyId ||
+                !hasRealPolicyNumber(
+                  dynamicPolicies.find((x) => x.id === editingPolicyId)?.policyNumber
+                )
+              }
+              value={formAccepts}
+              onChange={setFormAccepts}
+            />
 
             <div className="form-grid" style={{ marginTop: '14px' }}>
               <Field label="Notes" span="all">

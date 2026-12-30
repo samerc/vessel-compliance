@@ -129,6 +129,9 @@ import { useStickyBar } from '../utils/useStickyBar'
 interface PolicyDetailProps {
   policyId: string
   onBack: () => void
+  backLabel?: string
+  /** Opened to be edited: the editor opens at this part once the policy is read */
+  startEdit?: 'period' | 'insured'
   onNavigateToVessel?: (vesselId: string) => void
   onNavigateToQuotation?: (quotationId: string, policyContext?: PolicyContext) => void
   onNavigateToPolicy?: (policyId: string) => void
@@ -228,6 +231,8 @@ function formatPeriod(date?: string | null, time?: string | null): string {
 export default function PolicyDetail({
   policyId,
   onBack,
+  backLabel = 'Back to Policies',
+  startEdit,
   onNavigateToVessel,
   onNavigateToQuotation,
   onNavigateToPolicy
@@ -448,6 +453,7 @@ export default function PolicyDetail({
   // The section the editor opened at; null = reading
   const [editing, setEditing] = useState<PolicySection | null>(null)
   const isEditing = editing !== null
+  const editAsked = useRef(startEdit)
 
   // Supplementary data for editing
   const [banks, setBanks] = useState<
@@ -498,7 +504,7 @@ export default function PolicyDetail({
     Array<{ id: string; name: string; address?: string }>
   >([])
 
-  const { showError, showSuccess, showUndo } = useToast()
+  const { showToast, showError, showSuccess, showUndo } = useToast()
   const { hasPermission, user } = useAuth()
   const { theme } = useTheme()
   const isLight = theme === 'light' || theme === 'aurora'
@@ -608,6 +614,18 @@ export default function PolicyDetail({
       alive = false
     }
   }, [policyId, applyPolicyBundle, showError])
+
+  // Asked to be edited from the vessel's page; when it cannot be, the way on is said
+  useEffect(() => {
+    const at = editAsked.current
+    if (!at || !policy || policy.id !== policyId) return
+    editAsked.current = undefined
+    if (policy.status !== 'active')
+      showToast(`This policy is ${policy.status}: it can be read, not edited`, 'info')
+    else if (policy.signedAt)
+      showToast('This policy is signed: use New Revision or an Endorsement to make changes', 'info')
+    else if (hasPermission('policies:manage')) setEditing(at)
+  }, [policy, policyId, hasPermission, showToast])
 
   // An unsigned policy follows its quotation: look for quotation changes after each load
   useEffect(() => {
@@ -1901,7 +1919,7 @@ export default function PolicyDetail({
           onClick={onBack}
           className="btn-secondary"
           style={{ padding: '8px', display: 'flex', alignItems: 'center' }}
-          title="Back to Policies"
+          title={backLabel}
         >
           <ArrowLeft size={18} />
         </button>
