@@ -17,13 +17,26 @@ new area appears).
 
 | Area | File | Covers |
 |---|---|---|
-| Quotations | `.claude/docs/quotations.md` | types, editor tabs, premium / NCB / UPCC, warranties, subjectivities, hull / P&I / LOL alternatives, FD&D, cargo, war excess, standard texts, section order, exports, workflow, registry numbering, editing lock, recycle bin |
-| Policies | `.claude/docs/policies.md` | customer per policy, vessel policies + renewals page, converter wizard, policy / DA / CA exports, freezing and signed files, revisions, blue cards, signatures, T&C, signed scans, check before signing (Word), QR, QuickBooks, commissions, war declaration, policy numbers |
-| Compliance | `.claude/docs/compliance.md` | sanctions engine + search process, SIC list and letter OCR, weekly checks and review, Compliance Center tabs, Sanctions Search / Check Report, data validation |
-| Vessels | `.claude/docs/vessels.md` | vessel detail and tabs, documents and the annual rule, document history, audit log, vessel list / filters / compare, surveys, warranties, fleets, analytics, Directory and entity documents, flag states, address book |
-| App | `.claude/docs/app.md` | auth, RBAC, theme, Home, Ctrl+K and the feature registry, Settings hub, notifications, activity log, templates, wiki, reports and calculators, table / panel UI patterns, column prefs, file path mapping, What's New, hot-updates |
-| API | `.claude/docs/api.md` | the local API Claude / PST Reader sends vessels, surveys and policies to, the approval screen, its database user, setup |
-| Roadmap | `.claude/docs/roadmap.md` | the cohesion plan (risk case backbone, premium status, claims, tasks, compliance gates, document store, wording library, shared UI, server, test net) - discussed point by point, nothing approved until the user says so |
+| Quotations | `.claude/docs/quotations.md` | types, editor tabs, premium / NCB / UPCC, warranties, subjectivities, hull / P&I / LOL alternatives, FD&D, cargo, war excess, standard texts, section order, export, workflow and approval, accepted / lost, compare with policy, registry numbering, editing lock, recycle bin |
+| Policies | `.claude/docs/policies.md` | customer per policy, vessel policies + renewals page, converter wizard, Edit Policy and its own cover, Review, exports, freezing and signed files, revisions, renewing, blue cards, signatures, T&C, signed scans + email, endorsements, cancellation + reinsurer reminders, mistakes put back, check before signing (Word), war declaration, document design, policy numbers from the register, QR, QuickBooks, commissions |
+| Compliance | `.claude/docs/compliance.md` | sanctions engine + search process, SIC list and letter OCR, weekly checks and review, party screening at every step, Compliance Center tabs, Sanctions Search / Check Report, data validation |
+| Vessels | `.claude/docs/vessels.md` | vessel page and tabs, documents and the annual rule, filing and year folders, expiry read from the file, document history, audit log, vessel list / filters / compare, surveys, warranties, fleets, analytics, Directory and entity documents, assured history, vessel sold, flag states, address book |
+| App | `.claude/docs/app.md` | auth, RBAC, theme, Home, Ctrl+K and the feature registry, menu, window sizes, Settings hub, no dead ends + kept work, undo, notifications, activity log, templates, wiki, report builder, reports and calculators, table / panel patterns, column prefs, file path mapping, What's New, hot-updates |
+| API | `.claude/docs/api.md` | the local API Claude / PST Reader sends vessels, surveys, files, policies, draft quotations and changes to, the approval screen, its database user, setup |
+| Roadmap | `.claude/docs/roadmap.md` | the cohesion plan, with the status and decisions per point - what is on hold is not approved until the user says so |
+
+`HANDOFF.md` in the project root, when it is there (git-ignored, this PC only): where the last session stopped, what waits
+for the user, how to run the test copies. Read it at the start of a session and keep it up to date.
+
+## Standing Rules
+
+- **The repo is public**: no real vessel, company or client names, policy numbers, amounts or references in code, comments,
+  docs, tests or commit messages. Invented names only. Business files, `db/` and dumps are never committed.
+- **Pushing is not deploying**: users get a change only by `npm run deploy`, which needs the user's go-ahead each time.
+- **No dead ends**: every window can be left, every "you can't" says why and offers the way on, warnings let the user go on
+  with a reason (`.claude/docs/app.md`).
+- **Word policies and app policies live side by side** until the switch in 2027: a policy feature must work for both, or say
+  why not.
 
 ## Build and Development Commands
 
@@ -34,6 +47,7 @@ npm run build        # Full production build (typecheck + electron-vite build)
 npm run build:win    # Build Windows executable
 npm run build:mac    # Build macOS dmg
 npm run build:linux  # Build Linux packages
+npm run api:build    # Build the local API (out-api/), after a deploy that changes it
 npm run deploy       # Build + upload code-update.zip to GitHub as hot-update (see Hot-Update System in `.claude/docs/app.md`)
 ```
 
@@ -65,17 +79,18 @@ This is an Electron desktop application for maritime vessel compliance managemen
 - **Dependency placement**: `dependencies` = only what the MAIN process `require`s at runtime from the installed app (mysql2, better-sqlite3, bcryptjs, jszip, xlsx-js-style, docx, pdf-lib, pdf-parse, mammoth, electron-log, electron-updater, @electron-toolkit/utils, tesseract.js, @napi-rs/canvas). electron-vite externalizes these, so they come from the installer's node_modules: upgrading one only reaches users with a FULL installer, never a hot-update. Renderer-only libs and anything bundled into main (react, tiptap, lucide, jspdf, dompurify, qrcode, flag-icons, fuse.js, xml2js, electron-store) belong in `devDependencies` - they ship inside `out/` (and so in hot-updates), and keeping them out of `dependencies` keeps the installer small
 - pdf-parse 2.x (pdf.js 5). It runs ONLY inside utility processes started with `forkWorker` (`src/main/workerProcess.ts`), never in the main process
 - Vanilla CSS with glassmorphic design system and light/dark theme support
-- jsPDF + xlsx for report exports
+- jsPDF + xlsx-js-style for report exports, docx for quotations, policies and their papers (PDF by Word itself)
 - Built-in sanctions screening via local SQLite (better-sqlite3) + Fuse.js fuzzy search
 
 ### Key Patterns
-- **Database**: Auto-migrating schema in `src/main/mysql/adapter.ts` with schema defined in `schema.sql`
+- **Database**: Auto-migrating schema in `src/main/mysql/adapter.ts` with schema defined in `schema.sql`; larger parts have their own file beside it (`renewal.ts`, `policyCover.ts`, `policyUndo.ts`, `quotationChanges.ts`, `homeTodo.ts`...)
+- **Rules used by both processes**: pure functions in `src/shared/` (no Electron, no database), so the main process and the screen cannot disagree
 - **State**: React Context for auth (`AuthContext.tsx`), theme (`ThemeContext.tsx`), and notifications (`ToastContext.tsx`)
 - **IPC**: All database operations exposed through preload's `window.api` interface
 - **Types**: Shared interfaces in `src/shared/types.ts`
 
 ### Adding a New Feature (IPC Chain)
-Every new backend-connected feature must touch all 5 layers in order:
+Every new backend-connected feature must touch every layer, in order:
 1. `src/shared/types.ts` — add interfaces/types
 2. `src/main/mysql/adapter.ts` — add DB method
 3. `src/main/index.ts` — add `ipcMain.handle` / `safeHandle` IPC handler

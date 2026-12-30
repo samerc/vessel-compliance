@@ -10,7 +10,7 @@ Sanctions screening runs entirely within the Electron app — no external API de
 - **Database file**: `sanctions.db` stored alongside `db-config.json` in app data directory
 - **SQLite tables**: `entities` (the list entries, columns below) and `data_updates` (per source: last update, record count, release date)
 - **Entity columns**: source, source_id, entity_type, name, name_normalized, aliases (JSON), date_of_birth, nationality, addresses (JSON), identifications (JSON), programs (JSON), vessel_imo, remarks, listed_date, mother_name, father_name
-- **Search**: candidates from Fuse.js fuzzy matching + a SQL LIKE "contains" search (400 each), then EVERY candidate is scored by `matchScore.ts` (pure): whole words, not letters inside a word ("red" never matches "CREDISA"); close spellings get partial credit (squared word similarity); each word weighted by how rare it is in the lists (`wordWeight`, counts built with the index: "Shipping" / "Mohamad" count little); one common searched word against a longer name is marked down; best of name / aliases; a parent's name counts 0.7; exact IMO = 100%. Each result carries `matched_on` (field + value), shown on the Search page ("Matched on alias: ...", searched words highlighted). The caller's limit applies after scoring. Checked 2026-10-19 on all 2,144 Directory/vessel names at 85%: 56 substring false alarms gone, real matches the old search missed found (Prime Shipping, Zaas Shipping, White Shark)
+- **Search**: candidates from Fuse.js fuzzy matching + a SQL LIKE "contains" search (400 each), then EVERY candidate is scored by `matchScore.ts` (pure): whole words, not letters inside a word ("red" never matches "CREDISA"); close spellings get partial credit (squared word similarity); each word weighted by how rare it is in the lists (`wordWeight`, counts built with the index: "Shipping" / "Mohamad" count little); one common searched word against a longer name is marked down; best of name / aliases; a parent's name counts 0.7; exact IMO = 100%. Each result carries `matched_on` (field + value), shown on the Search page ("Matched on alias: ...", searched words highlighted). The caller's limit applies after scoring. Checked 2026-10-19 on all 2,144 Directory/vessel names at 85%: 56 substring false alarms gone, real matches the old search missed found
 - **Search page**: 3 letters minimum; results as a compact table per kind (the kind with the strongest match first): name (searched words highlighted) + "Matched on ...", list, born / nationality / IMO, programmes, score with band (90%+ Strong red, 80-89% Possible amber, else Weak grey); a row opens aliases + remarks. The type pills next to the result count scroll to their section. "More details" (date of birth or year, nationality, IMO; `utils/sanctionsDetails.ts`): a result whose listed year / nationality (word stem, two-letter codes read as countries) / IMO differs is left out with a "N left out - Show them" note, a matching one is ticked; the IMO is also searched on its own. The list chips show when each list was last updated (`sanctions:getStatus`, amber after 7 days). Recent searches: last 10 as chips (localStorage `sanctions_recent_u{userId}`). Export adds Matched on, Strength, Born, Nationality
 - **Data sources**: OFAC SDN (XML), EU OpenSanctions (CSV), UK FCDO via OpenSanctions (CSV — `gb_fcdo_sanctions`, reuses the EU simple-CSV parser), UN Consolidated (XML), ISF Lebanon (Excel), SIC (manual + Excel import)
 - **Parsers**: `parsers/ofacParser.ts`, `parsers/euParser.ts`, `parsers/unParser.ts`, `parsers/isfParser.ts`, `parsers/sicParser.ts`
@@ -19,8 +19,8 @@ Sanctions screening runs entirely within the Electron app — no external API de
 - **Shutdown**: `sanctionsService.close()` in `window-all-closed` handler
 - **Search process** (2026-10-19): `ofac:checkSanctions` and the weekly check call `searchSanctions` (`sanctions/searchProcess.ts`), which runs `SanctionsService.search` in a utility process (`workers/sanctionsSearch.ts`, own copy of the index from the same sanctions.db). A search takes 0.5-3 s; on the main process it froze the app (the weekly check of ~2,300 names made it stutter for 20+ minutes). Started on the first search (index build a few seconds), closed after 10 idle minutes; `SanctionsService.getDataVersion()` is bumped by every index (re)build / SIC patch and the process reloads when its copy is older. Started with `forkWorker` (same build, so it ships in hot-updates; until 2026-12-23 it could not start there and fell back); on failure (3 in a row = for the session) the search runs in the main process as before
 - **IPC**: `ofac:checkSanctions` uses the local lists (no HTTP calls)
-- **OfacService** (`src/renderer/src/services/OfacService.ts`) - thin wrapper calling IPC (unchanged)
-- **SanctionsModal** (`src/renderer/src/components/SanctionsModal.tsx`) - displays potential matches (unchanged)
+- **OfacService** (`src/renderer/src/services/OfacService.ts`) - thin wrapper calling IPC
+- **SanctionsModal** (`src/renderer/src/components/SanctionsModal.tsx`) - displays potential matches
 - **Status flow**: `PENDING` → `POTENTIAL_MATCH` (yellow, needs review) → `CLEARED` or `MATCH` (user decision)
 - Sanctions status pills use the shared `SanctionsBadge` (`components/ui/SanctionsBadge.tsx`); the local `OfacBadge` wrappers in VesselManager, EntityDirectory and EntityEditPanel only pass status, checking state and the review/recheck handlers
 - **Loading States**: OfacBadge shows "CHECKING..." spinner during searches
@@ -39,7 +39,7 @@ Local sanctions list managed manually within the app (source: Special Investigat
 - **SanctionsDatabase CRUD**: `getSicEntities()`, `getSicEntity(id)`, `insertSicEntity()`, `updateSicEntity()`, `deleteSicEntity()`
 - **IPC**: `sic:getEntities`, `sic:getEntity`, `sic:addEntity`, `sic:updateEntity`, `sic:deleteEntity`, `sic:import`, `sic:getRemarkTemplates`, `sic:setRemarkTemplates`
 - **UI**: SanctionsSearch page has two tabs — "Search" (existing) + "SIC List" (table with search, Import Excel, Templates, Add Entry). SIC source button (yellow `#ffd43b`) added to search source filters.
-- **Entry modal**: Does not close on outside click. Remark templates as chips above textarea with "Manage Templates" link.
+- **Entry modal**: remark templates as chips above the text box with a "Manage Templates" link.
 
 ### SIC Letter Import (scanned letters, OCR)
 
@@ -58,7 +58,7 @@ Imports the names listed in scanned SIC letters (image-only PDFs, or photos) ins
 ### Scheduled Compliance Checks
 Automated weekly sanctions screening for all entities and vessels:
 - **Scheduler** (`src/main/services/ComplianceScheduler.ts`): Background timer runs compliance checks on configured schedule
-- **Local search**: Uses `sanctionsService.search()` directly (no HTTP calls, no rate limiting needed)
+- **Local search**: `searchSanctions` in the search process, see Search process above (no HTTP calls)
 - **Settings** (Admin Panel): Enable/disable, day of week, time, match threshold (50-100%), include vessels, skip cleared
 - **Match Threshold**: Only matches above configured score (default 85%) are flagged as `POTENTIAL_MATCH`
 - **Results Storage**: `compliance_check_logs` table stores run history, `compliance_check_results` stores individual matches
@@ -105,8 +105,7 @@ Ad-hoc sanctions lookup page (`src/renderer/src/components/SanctionsSearch.tsx`)
 - **Per-User Threshold**: Minimum match threshold (10-95%) persisted to `users.sanctions_threshold` column
 - **IPC Handler**: `users:updateSanctionsThreshold` saves to DB and updates session cache
 - **Source Filters**: Toggle OFAC, UN, EU, UK, ISF sanctions lists independently
-- **Results**: Expandable cards with match score, aliases, remarks, source IDs
-- **Local search**: All searches run against local SQLite database via `SanctionsService.search()`
+- **Results**: see "Search page" under Sanctions Screening
 - **Tabs**: Search · SIC List · Check Report (see below)
 - **Update Lists button**: Header button downloads the latest OFAC/EU/UK/UN/ISF lists **one source at a time** with live per-source progress in the button label ("Updating EU (2/5)…") + final toast of total entities loaded. Available to any authenticated user — the `sanctions:refresh` IPC was relaxed from admin-only to `requireSession` (per-source `sanctions:refreshSource` stays admin, used by the Admin Panel).
 

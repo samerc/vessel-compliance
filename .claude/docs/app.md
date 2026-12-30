@@ -3,7 +3,7 @@
 Auth, RBAC, theme, Home, search and navigation, Settings hub, notifications, activity log, templates, wiki, reports and calculators, shared UI patterns, file paths, release / hot-update system. Read with the root CLAUDE.md (architecture, IPC chain, migrations, code style).
 
 ### Authentication & Security
-- **Session Management**: Window-based sessions in main process with 2-hour timeout and activity refresh
+- **Session Management**: window-based sessions in the main process, 30 days (user: keep it), renewed by use
 - **Rate Limiting**: 5 login attempts per 15-minute window before 15-minute account lockout
 - **Admin Protection**: Setup and configuration IPC handlers require admin session validation
 - **File Validation**: Backend validation of file extensions against admin-configured allowlists/blocklists
@@ -32,7 +32,7 @@ User groups and granular permissions:
 - **CSS Variables**: Theme styles use CSS custom properties (`var(--text-primary)`, `var(--bg-primary)`, etc.) that adapt to current theme
 - **Light Mode**: Activated by adding `.light` class to document.body, all components use theme-aware variables
 - **Two themes**: `light` and `dark`. Frost (`premium`) and Aurora (`aurora`) were retired in the redesign: still accepted as stored values, they render as dark and light (the user menu offers only Light / Dark)
-- **`isLight` check**: `theme === 'light' || theme === 'aurora'` — used across all 48+ components for conditional styling
+- **`isLight`** (`theme === 'light' || theme === 'aurora'`): only what is left in older components. New code uses the CSS variables, which follow the theme by themselves
 
 ### Home (to-do list, 2026-12-24)
 
@@ -62,7 +62,7 @@ The first page (tab id still `dashboard`, menu label "Home"; `components/HomePag
 - **What's New "Try it"**: `featureId` on a `WHATS_NEW` item, or `[try:feature-id]` at the end of a release-note line
 - **Sidebar menu** (App.tsx; shortened 2026-12-24, 21 entries to 15: the user found the app too crowded): Home, Recent, then **Underwriting** (Renewals, Quotations, Policies, Receipts), **Fleet** (Vessels, Surveys), **Compliance** (Compliance Center, Sanctions Search, Directory), **Reports & tools** (Reports, Calculators, Templates, Wiki); Settings at the bottom. Features & shortcuts opens from the user menu. Moved, not removed: Fleets + By customer = tabs of Vessels; Survey Follow-Up + Condition Surveys report = Surveys; Policy Alerts + Renewal Pipeline = Renewals; Fleet Analytics = a tab of Reports; Customer Compliance = Document Alerts > By customer > Full report; Activity Log + Claude Requests = Settings. A page opens for anyone who had one of its parts (Surveys with only reports:view shows By month; Renewals with only compliance:view shows the expired list). Receipts / Payments, War Breach, Report Builder, Templates stay (user: not used yet, may be later). `FEATURE_AREAS` in features.ts uses the same areas and order
 - **Window sizes** (UI pass 2026-12-24; real windows go from 1299x683 to 2560x1370, minimum 800x560, a saved size is cut to the screen it opens on): `TableWrap` (`components/ui`) fits list tables: `data-drop="1..n"` on a `<th>` = order in which columns are hidden, the note under the table names them with Show all; the last column stays pinned when the table still scrolls; the header sticks to the top of the window when it fits. The menu shows as icons under 1100 px (`useMediaQuery`; opening it there is not saved), Settings stays under the scrolling menu. `--page-pad` = the padding of `.main-content`, for whatever reaches the window edge. `.main-content` and `.settings-pane` are a size container named `main`: use `@container main (max-width: ...)`, not `@media`, for page layouts. `.page.wide` (1760) = list pages, `.page` (1400) = the rest. `.sticky-bar` + `useStickyBar` = top bar of a quotation / policy; what must stop under it uses `--sticky-top`. `.stat-strip` = figures above a list on one line. Smallest text 0.7rem
-- **Settings hub** (AdminPanel = the Settings page): one place for every setting. The left list is grouped (`SETTINGS_GROUPS`: Quotations & policies, Vessels & documents, Compliance, Users & access, Files, System) with a search box (section names + `SECTION_KEYWORDS`). Quotation Settings, Policy Settings & Banks, User Management, Activity Log and Claude Requests open INSIDE it (`HUB_PAGES`, outside the read-only fieldset, each with its own permission); a dot marks sections shared with regular users. The sidebar shows Settings when the user has admin:settings, fileManager:view, quotations:settings, admin:users, admin:activityLog or api:review. Quotation and policy settings open only here (no Settings toggle on their pages since 2026-12-24). Banks are managed only in Policy Settings
+- **Settings hub** (AdminPanel = the Settings page): one place for every setting. The left list is grouped (`SETTINGS_GROUPS`: Quotations & policies, Vessels & documents, Compliance, Users & access, Files, Activity, System) with a search box (section names + `SECTION_KEYWORDS`). Quotation Settings, Policy Settings & Banks, User Management, Activity Log and Claude Requests open INSIDE it (`HUB_PAGES`, outside the read-only fieldset, each with its own permission); a dot marks sections shared with regular users. The sidebar shows Settings when the user has admin:settings, fileManager:view, quotations:settings, admin:users, admin:activityLog or api:review. Quotation and policy settings open only here (no Settings toggle on their pages since 2026-12-24). Banks are managed only in Policy Settings
 - **First-run tip**: one-time Home banner about Ctrl+K and Features (`localStorage tip_discover_u{userId}`)
 
 ### Moving through records (2026-12-25)
@@ -96,22 +96,18 @@ Spelling suggestions for a word underlined in red (Chromium's checker, `dictiona
 
 ### Admin Panel
 
-System configuration page (`src/renderer/src/components/AdminPanel.tsx`), now the Settings hub (see Feature Registry & Navigation): a grouped, searchable section list on the left, the chosen section on the right. Sections:
+`src/renderer/src/components/AdminPanel.tsx` = the Settings hub (see Feature Registry & Navigation): a grouped, searchable section list on the left (`SETTINGS_GROUPS`, `sidebarSections`), the chosen section on the right.
 
-1. **Document Types**: CRUD with reorder and active/inactive toggle
-2. **Assured Roles**: CRUD for entity role types
-3. **Survey Types**: CRUD for condition survey types
-4. **Policy Types**: CRUD with reorder for vessel policy classifications
-5. **Scheduled Compliance Check**: Enable/disable, schedule, threshold, include vessels, skip cleared
-6. **Annual Doc Grace**: Annual document grace-window (days) for renewal compliance
-7. **File Upload Security**: Allowed/blocked file extensions for uploads
-8. **Report Settings**: Company name, logo, accent color used in PDF reports
-9. **Sanctions Data**: Per-source status cards (OFAC, EU, UK, UN, ISF) with entity count, last update, release date; per-source and bulk refresh buttons
-10. **File Manager**: Moved here from the top-level sidebar (section id `fileManager`, gated by `fileManager:view`, lazy-loaded). Not a menu item anymore.
-11. **Database Configuration**: View/change MySQL connection settings
+| Group | Sections |
+|---|---|
+| Quotations & policies | Quotation Settings, Policy Settings & Banks, Policy Types, Report Settings |
+| Vessels & documents | Document Types, Entity Document Types, Assured Roles, Vessel Types, Classification Societies, Survey Types, Annual Doc Grace |
+| Compliance | Compliance Schedule, Sanctions Data, Daily Alerts |
+| Users & access | User Management, User Groups, User Access, Notification Groups |
+| Files | File Manager, File Paths (also the quotation register and Hot Updates), File Upload Security |
+| Activity | Activity Log, Log Retention, Claude Requests |
+| System | Backup & Restore, Database |
 
-- **Collapsible Pattern**: Uses `collapsedSections` state (`Set<string>`) with `toggleSection` function; each section header has ChevronRight/ChevronDown toggle
-- **All sections collapsed by default**: Initial state includes all section IDs
 - **Report Settings**: stored in `app_settings` table under key `reportSettings` (JSON blob). IPC: `reportSettings:get` / `reportSettings:set`. Section id: `reportSettings`. Service: `ReportSettingsService` at `src/renderer/src/services/ReportSettingsService.ts` — `getReportSettings()` (cached), `saveReportSettings()`, `invalidateReportSettingsCache()`, `rgbToHex()`, `hexToRgb()`, `tintColor()`.
 
 ### Notification System
@@ -151,7 +147,7 @@ Unified template system (merged email + document):
 
 ### Wiki
 
-Knowledge base anyone can write (`components/wiki/`, Tools > Wiki, feature ids `wiki` / `wiki-new`): procedures, insurance terms, how the app works.
+Knowledge base anyone can write (`components/wiki/`, Reports & tools > Wiki, feature ids `wiki` / `wiki-new`): procedures, insurance terms, how the app works.
 - **Tables**: `wiki_topics` (title, category free text, tags JSON, body_html, body_text + folded `search_text`, `feature_id`, `revision`, soft delete `deleted_at`), `wiki_topic_versions` (every save; saves by the same person within 10 minutes update their last version), `wiki_attachments` (LINKS to files where they are, never copied; remapped by `remapAllFilePaths`), `wiki_comments` (one reply level). A starter topic "How to use the wiki" is seeded when the table is created
 - **Search** (`shared/wikiSearch.ts`, pure): `foldSearch` = lower case, accents and Arabic harakat / tatweel removed, hamza seats joined (أ إ آ ٱ -> ا, ؤ -> و, ئ -> ي), ى -> ي, ة -> ه, Arabic-Indic digits -> 0-9. Every searched word must be in the folded title / tags / text (`search_text LIKE`), ranked by `rankTopic` (title first), with `snippetText` around the first word; `highlightParts` marks hits in the list, the open topic uses the CSS Custom Highlight API (`::highlight(wiki-hit)`, the HTML is not changed). Ctrl+K shows wiki topics (`globalSearch` returns `wiki`)
 - **Arabic**: the editor's `autoDirection` gives every block `dir="auto"` (a paragraph starting in Arabic runs right to left); the read view adds it to HTML that lacks it (`wiki/autoDir.ts`, Word imports). IBM Plex Sans Arabic is bundled (arabic subset) and in `--font-family`, so Arabic anywhere in the app uses it
@@ -245,14 +241,14 @@ Extensible calculator section with sub-navigation for insurance calculation tool
 
 ### Table + Slide-in Panel UI Pattern
 
-Used across EntityDirectory, SurveyorDirectory, FleetManager (fleet view), and VesselHistoryView. Canonical pattern for list-detail pages:
+Used in EntityDirectory, SurveyorDirectory, FleetManager (fleet view) and AssuredManager. Canonical pattern for list-detail pages:
 
 - **Full-width table** on the left (`flex: 1`): `.table-wrap` > `table.data-table`, rows `className="clickable"` + `selected` for the open row
 - **Slide-in panel** on the right (fixed width, e.g. 380–400px): `background: 'var(--bg-card)'`, `border: '1px solid var(--glass-border-color)'`, `borderRadius: 12px`, `maxHeight: 'calc(100vh - 280px)'`, `overflowY: auto`
 - Panel header: gradient icon circle (40–44px, borderRadius 10), bold title, secondary subtitle, close X button
 - Clicking a table row opens the panel; clicking another row switches the panel content
 - Panel content is always derived from already-loaded data (no extra API calls on row click)
-- Stats strip above the table: 3–5 glass-card KPI cards with colored gradient icon circles
+- Figures above the table: `.stat-strip` (one line), no row of cards
 
 ### Column Preferences
 
@@ -272,12 +268,11 @@ Used across EntityDirectory, SurveyorDirectory, FleetManager (fleet view), and V
 - **Scrollbars**: Thin 6px, theme-aware
 - **Input Focus**: Accent border + glow ring
 - **Print CSS**: @media print styles for paper output
-- **Right-Click**: Context menu with Cut/Copy/Paste/Select All
 
 ### Number Input Behavior
 
 - **Spinners hidden**: CSS removes up/down arrow buttons from all `<input type="number">`
-- **Keyboard arrows blocked**: Global `keydown` handler prevents ArrowUp/ArrowDown on number inputs
+- **Keyboard arrows and the mouse wheel** never change a number field (capture-phase guard in `main.tsx`)
 - **Rich text paste**: RichTextEditor strips formatting on paste (plain text only)
 
 ### Window Preferences
@@ -349,7 +344,7 @@ Bootstrap + overlay architecture for code-only deployments without full installe
 - **Deploy command**: `npm run deploy` builds + uploads `code-update.zip` to GitHub via `gh` CLI
 - **Deploy script**: `scripts/deploy-update.js` — uses temp `.ps1` files, `--prerelease` flag, `--notes-file` for GitHub release
 - **Build numbers**: Auto-incrementing, version shown as `v7.6.7b3` format in sidebar
-- **Admin visibility**: Admin Panel → File Paths → Hot Updates section shows source/build/status
+- **Admin visibility**: Settings → File Paths → Hot Updates section shows source/build/status
 - **Workers** (2026-12-23): start every utility process with `forkWorker` (`src/main/workerProcess.ts`). It runs the running build's own copy through `workers/boot.ts`, which sets Node's module paths again: Electron clears NODE_PATH at process start, so a worker in the hot-update folder could not find mammoth / better-sqlite3. Before this the parser always came from the 8.1.0 installer (no text mode: types and vessels were never recognised from a document's content on installed PCs) and the sanctions search process failed and fell back to the main process. Exception: `sicOcr.js` still loads from the ASAR, so changes to it need an installer
 - **Isolation**: `electron-updater` configured with `allowPrerelease = false` + error handler ignores `code-latest`, so hot-updates and full updates do not interfere
 

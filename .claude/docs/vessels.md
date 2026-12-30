@@ -18,13 +18,12 @@ The premium in the summary, and the value and premium on the policy card, count 
 - **External Navigation**: `initialSection` prop allows navigating directly to any tab
 - **Navigation Chain**: App.tsx → VesselManager (initialVesselSection) → VesselDetail (initialSection)
 - **Section Values**: `'documents'`, `'assureds'`, `'surveys'`, `'policies'`, `'activity'`
-- **Auto-edit on add**: `VesselDetail` accepts `initialEditing?: boolean` prop → `useState(initialEditing)` opens in edit mode immediately. `VesselManager` sets `openInEditMode = true` after successful vessel creation; back handler resets it to `false`. Also requires `useEffect(() => { if (initialEditing) setIsEditing(true) }, [initialEditing])` to handle prop changes after mount.
-- **Searchable edit dropdowns**: Classification society and flag state fields use custom searchable dropdowns (`classSearch`, `flagDropdownOpen`, `flagSearch` states). Classification shows search input when `classSocieties.length > 6`; flag filters by name AND iso3Code. The flag `+` (add new) button is retained alongside the dropdown.
+- **Class and flag when editing**: class = `MultiSelect` (asks replace or add), flag = `Combobox`, found by name or ISO3 code, with a + beside it to add a missing one.
 - **Stale classification IDs**: The seeding `useEffect` checks `validIds.length === 0` (IDs that match current `classSocieties` list), not just `vesselClassificationIds.size === 0`. This handles the case where the junction table has IDs for societies that were deleted and re-added with new UUIDs.
 
 ### Vessel Activity Tab (Merged History + Timeline)
 
-Unified activity view inside `VesselDetail.tsx` (rendered when `detailView === 'activity'`). Replaces the old separate History and Timeline tabs (VesselHistoryView component removed):
+Unified activity view inside `VesselDetail.tsx` (rendered when `detailView === 'activity'`). 
 
 - **Merged data**: Aggregates audit log entries + timeline events (documents, policies, surveys, warranties, sanctions) into a single chronological view
 - **Audit entries**: Show old→new values with strikethrough styling + "by username"
@@ -33,11 +32,7 @@ Unified activity view inside `VesselDetail.tsx` (rendered when `detailView === '
 - **Layout**: Vertical timeline with month+year headers, colored icons per type
 - **Assured changes**: Assured Added/Removed/Role changes logged in vessel_audit_log with purple icon, clean titles without "changed" suffix
 
-From the former Vessel Timeline notes:
-- **Data sources**: Aggregates 6 sources (audit, documents, policies, surveys, warranties, sanctions)
-- **Merged Events**: Same-day same-type events grouped with count + expand
-- **Filters**: Type chips + date range (default last 12 months)
-- **Layout**: Vertical timeline with month+year headers, colored icons per type
+- **Same-day events of one type** are grouped with a count; the default range is the last 12 months
 
 ### Renaming linked files (2026-10-31)
 
@@ -46,12 +41,11 @@ A file linked to a vessel / entity document is renamed IN PLACE first (`nameLink
 - Not renamed: a file the app already links anywhere (vessel_documents, entity_documents, document_history: e.g. one letter linked to two types), so no other link breaks; a missing file; a file already carrying the name. Only NEW uploads (existing files were not renamed, user choice)
 - A failed rename (file open in another program, read-only folder) links the file under its own name; the handler returns `renameError` and the upload screens show it as a warning toast
 - Because names now differ per upload, a newer file no longer replaces the old one on disk, so Document History keeps real earlier files
-- Point 6 of the roadmap: renaming + filing several files + filing from anywhere (below), all built 2026-10-31
 
 ### Filing several documents at once (2026-10-31)
 
 `DocumentFiling.tsx` (one review window `FilingReview` for both ways in):
-- **Vessel page**: a drop bar on the Documents tab (both views, `documents:upload`) + "Choose files" (multi-select); the vessel is known, only types are guessed. Since 2026-12-04 the bar is hidden until the "File documents" toolbar button opens it (remembered per PC, localStorage vessel_doc_filing_open); files dropped while it is hidden go to the global filing window
+- **Vessel page**: a drop bar on the Documents tab (`documents:upload`) + "Choose files" (multi-select); the vessel is known, only types are guessed. Since 2026-12-04 the bar is hidden until the "File documents" toolbar button opens it (remembered per PC, localStorage vessel_doc_filing_open); files dropped while it is hidden go to the global filing window
 - **Anywhere** (`GlobalDocumentFiling`, mounted in App): App's window drop guard (which stops a dropped file opening as a page) sends files NO drop area took (`!e.defaultPrevented`) as `UNHANDLED_DROP_EVENT`; a hint shows while dragging files. Also opened empty by the Vessels page button "File documents" and Ctrl+K (action `file-documents`, `OPEN_FILING_EVENT`). The VESSEL of each file is guessed too (`guessVessel`): an IMO number (valid check digit) in the file name, then in the text; else the longest vessel name (3+ letters in the file name; in the text only 6+ letters or two words); same name on two vessels -> the active one, else no guess. Review rows get a Vessel column (picking another vessel loads its folder / custom types / current files via `docFiling:vesselInfo`); a folder line per vessel; filed per vessel; `DOCUMENTS_FILED_EVENT` reloads an open vessel page
 - One file uploaded or dropped on a document row goes the same way since 2026-12-23 (`linkUpload` -> `docFiling:file`): moved to the documents folder (asked once per vessel), renamed, linked. Never moved: a file already in that folder or below it, or one linked elsewhere (`isLinkedFile`: one DOC certificate used by several vessels)
 - Compliance rate of the vessel / fleet PDF and Excel reports counts only files that have not expired (`countsAsCompliant`, user 2026-12-23)
@@ -83,12 +77,12 @@ Vessel and entity documents keep their earlier files as LINKS (never copies; a f
 - A table row may have a place between its dates (St Kitts: issue date, place of issue, expiry); Panama's Spanish repeats are dropped. "Not later than" counts only in a sentence about validity
 - Tried 2026-12-23 on real certificates of 17 vessels, 16 flags. Handwritten or badly stamped dates stay empty
 
-### Vessel Document Expiry (Documents tab table; the card view `VesselDocumentsView` was removed 2026-12-04)
+### Vessel Document Expiry (Documents tab)
 
-- **Expiry clear button**: explicit `×` (`X` icon, 18px circle) button renders next to the expiry date input when a date is set; calls `updateVesselDocumentExpiry(..., null)` directly. Chromium date input native clear is unreliable for controlled React inputs.
+- **Expiry clear button**: an explicit × beside the date (`DateInput`) when one is set; calls `updateVesselDocumentExpiry(..., null)`.
 - **No dates popup for annual documents**: after linking a file of an `annualRenewal` type the dates popup (`DocumentDatesModal`) is skipped when the vessel has a P&I / H&M end date (received = today is set by the upload; a toast names the policy end date). Without a policy end date it still asks (the document's own date is then the fallback). The table view (VesselDetail `askDocDates`)
 - **No expiry inheritance**: `uploadDoc` sets `expiryDate: undefined` (not `existing?.expiryDate || undefined`) so a newly uploaded file never inherits the previous file's expiry date.
-- **Annual doc expiry row**: shows P&I date as a read-only cyan badge if found, plus an always-editable `<input type="date">` for the document's own stored expiry (with clear button). The doc's stored date is the fallback for compliance when no P&I policy end date is configured.
+- **Annual doc expiry row**: shows P&I date as a read-only cyan badge if found, plus an always-editable `DateInput` for the document's own stored expiry (with clear button). The doc's stored date is the fallback for compliance when no P&I policy end date is configured.
 
 ### Vessel Audit Log (`adapter.ts` — `updateVessel`)
 
@@ -124,8 +118,7 @@ For `annualRenewal = true` document types, the effective expiry is inherited fro
 - **Short-cycle rule**: if `(expiryDate − receivedDate) < 60 days`, the document is treated as **Compliant** even when it would otherwise be flagged "Expiring Soon". Rationale: a document placed today against a P&I policy expiring in 30 days was intentionally uploaded knowing its short remaining life.
 - **Helper**: `annualShortCycle(expiry, received)` — returns `true` if span < 60 days
 - **Applied in**: one shared rule in `utils/docStatus.ts` (`effectiveDocExpiry`, `getDocStatus`, `isDocExpired`) used by the vessel Documents tab, Home and the Compliance Center (they now count the same expired documents; "expiring soon" is 60 days on the vessel page, 30 in the Compliance Center). Home and the Compliance Center get each vessel's P&I / H&M end date from IPC `policies:getVesselPolicyExpiries`. `ReportService.ts` still has its own copy (exports unchanged)
-- **CRITICAL — loading order**: `dynamicPolicies` must be loaded inside `VesselDetail.loadData()` (not just on Policies/Surveys tab switch), otherwise `effectivePolicyExpiry` is always `undefined` when the Documents tab opens. The fix: add `getVesselDynamicPolicies(vessel.id)` to the supplementary try/catch blocks in `loadData()`.
-- **Editable date** (was the card view; removed 2026-12-04): annual doc expiry row showed a P&I reference badge (cyan, read-only) above an always-editable date input. The stored doc date is the fallback when no P&I policy end date exists; editing it does NOT override the P&I date for compliance (P&I still takes priority in `effectiveExpiry` calculation).
+- **Loading order**: the vessel's policies are loaded in `VesselDetail.loadData()` (not on the switch to the Policies or Surveys tab), or the Documents tab has no policy end date to work with.
 
 ### Vessel Active Status
 
@@ -192,8 +185,6 @@ No longer a page of its own (2026-10-17, it overlapped the Report Builder): `Ves
 - **Customer**: from the vessel's ACTIVE policies (`getAllVesselDynamicPolicies`, loaded once), never the legacy `vessels.customer_id`
 - **Saved views**: per computer (localStorage `vessel_filter_views`); Excel export; tick two results to Compare
 - **Navigation**: clicking a result opens the vessel; "Vessel list" goes back to the plain list
-- **Searchable MultiSelect**: `MultiSelectDropdown` component auto-shows an inline search input when `options.length > 6` (e.g. flag states list). Auto-focuses on open via `useEffect([open, showSearch])`. Filters by both `label` and `sublabel`. Clears search on close.
-- **Portal dropdowns**: Dropdowns rendered via `createPortal` to avoid clipping inside scrollable containers; positioned with `getBoundingClientRect` + flip-upward logic.
 
 ### Vessel Comparison
 
@@ -205,7 +196,7 @@ No longer a page of its own (2026-10-17, it overlapped the Report Builder): `Ves
 
 - **Vessel Table**: Multi-select with toolbar (Assign Fleet, Change Status, Export, Clear)
 - **Entity Table**: Multi-select with toolbar (Export, Delete, Clear)
-- **Hidden by Default**: "Select" toggle button shows/hides checkboxes
+- **Hidden by Default**: the "Bulk select" button shows the tick boxes, "Done" hides them
 
 ### Fleet Dropdown (Vessel List)
 
@@ -227,8 +218,8 @@ Vessel inspection tracking with defects management:
   - **Fields** (migration): `condition_surveys.survey_code`, `cover_line` (P&I / H&M, editable in the survey form, shown on the card); `survey_defects.report_ref`, `area` (filter in DefectManager + chip), `defect_kind` (`not_surveyed` = "Not surveyed / not tested", excluded from cover until tested; NOT severity Observation), `last_update`, `last_update_by`, `last_note`, `history` (shown when the defect is expanded)
   - **Notes**: defect notes get "Due condition: ...", "Reservation: ..." and "Text auto-generated, not the surveyor's wording" (Wording = Generated...); a re-import replaces only those lines. Deadlines / Alerts sheets become "Deadline T1 · date: ..." / "Alert A1 · date · kind: ..." lines in the notes of the vessel's latest survey of the file (alerts may be about the vessel); a re-import replaces lines of the same kind
   - **Documents** named in B11 are attached when they sit next to the Excel (path from the dropped file); missing ones are skipped silently; never attached twice
-- **Defect import process**: the parser runs in an Electron `utilityProcess`, NOT a worker thread - pdf.js in a main-process worker thread caused native crashes of the whole app on repeated PDF imports. pdf.js treats non-'browser' Electron processes as web pages, so `parser.ts` hides `process.type` before requiring pdf-parse. The parser loads from the installed ASAR, so parser changes only reach users with a FULL installer.
-- **Due event**: `survey_defects.due_event` (VARCHAR, nullable) holds an event deadline instead of a date ("At next dry dock"). Editable in DefectManager next to the due date (datalist suggestions), shown as "Due: ..." and never counted as overdue.
+- **Defect import process**: the parser runs in an Electron `utilityProcess`, NOT a worker thread - pdf.js in a main-process worker thread caused native crashes of the whole app on repeated PDF imports. pdf.js treats non-'browser' Electron processes as web pages, so `parser.ts` hides `process.type` before requiring pdf-parse. Since 2026-12-23 it runs from the running build (`forkWorker`, see app.md), so parser changes ship in hot-updates.
+- **Due event**: `survey_defects.due_event` (VARCHAR, nullable) holds an event deadline instead of a date ("At next dry dock"). Editable in DefectManager next to the due date (with suggestions), shown as "Due: ..." and never counted as overdue.
 - **Defects**: Each survey can have multiple defects (`DefectManager.tsx`) with severity (optional), status (OPEN/CLOSED), due dates. Due date can be cleared (passes `null` to adapter, not `undefined` which skips the update).
 - **Defect Notes**: Notes button visible for all defects with notes (not just closed), shows both general notes and closure notes
 - **Attachments**: Multiple file attachments per survey (reports, photos, certificates)

@@ -10,7 +10,7 @@ Single `policy_types` table serves both vessel policies and quotations. The `cod
 - **Unified**: `quotation_types` table is legacy — all CRUD methods (`getQuotationTypes`, `addQuotationType`, etc.) now read/write `policy_types` WHERE code IS NOT NULL
 - **`quotation_type_id`** on `quotations` table — now references `policy_types` rows (migrated from old `quotation_types` IDs)
 - **Auto-reference**: `Q/{code}/{YY}/{serial}` for DB-based (e.g. `Q/P/26/1`); `Q/{R|N}/{branch}/{YY}/{serial}` for registry-based
-- **Registry serial guard** (2026-12-10): the next registry serial = the HIGHEST serial in the year sheet's column D (any row, text serials too; it used to be the last row's) or the highest serial on any quotation of the year in the DB (`getMaxRegistrySerial`, deleted and revisions included), whichever is bigger, + 1. Why: on 19 Nov 2026 the prod register showed 2071 as its last serial although 2072-2090 had been issued (rows lost, likely an older copy saved over it), so 2072-2085 were handed out again (duplicates 2073, 2076, 2078, 2079, 2085)
+- **Registry serial guard** (2026-12-10): the next registry serial = the HIGHEST serial in the year sheet's column D (any row, text serials too; it used to be the last row's) or the highest serial on any quotation of the year in the DB (`getMaxRegistrySerial`, deleted and revisions included), whichever is bigger, + 1. Why: in Nov 2026 rows of the register were lost (likely an older copy saved over it) and some serials were handed out twice
 - **Starting serial**: Configurable per type in Quotation Settings → Quotation Types
 - **Admin Panel**: Policy Types section manages both policy and quotation types with name + code fields
 - **Renaming**: Renaming a type auto-reflects everywhere since all references are by UUID. The `code` field should NOT be renamed (drives application logic).
@@ -38,9 +38,9 @@ Quotation management system:
 - **QuotationEditor** (`src/renderer/src/components/QuotationEditor.tsx`): Create/edit quotation details with tabbed sections (Conditions, Warranties, Deductibles, Exclusions, etc.)
 - **QuotationList** (`src/renderer/src/components/QuotationList.tsx`): Quotation listing view
 - **Editor header**: the first row wraps (no overflow on small windows). The quotation name (`quotations.title`, e.g. the fleet name) is an inline input there (`.inline-combo`, shown uppercase); empty = the vessel names as placeholder. The list Vessel column shows the name with "N vessels" for a fleet when one is set (user 2026-11-02)
-- **QuotationSettings** (`src/renderer/src/components/QuotationSettings.tsx`): Two-tier navigation — category selector (General / P&I / H&M) on top, filtered tab chips below. General: Quotation Types, Warranties, Subjectivities, Trading Countries, Trading Warranty, Sanctions Versions, Standard Texts, Instalment Defaults, Section Order, Logo. P&I: Conditions, Deductibles, Exclusions, Limits of Liability, Addl. Clauses. H&M: Agreed Value, Clauses, Addl. Conditions.
+- **QuotationSettings** (`src/renderer/src/components/QuotationSettings.tsx`): see "Quotation Settings Organization" below
 - **RichTextEditor** (`src/renderer/src/components/RichTextEditor.tsx`): Rich text editing for quotation content
-- **Export**: `QuotationExportService.ts` with DOCX (`htmlToDocx.ts`) and PDF (`htmlToPdfText.ts`) export
+- **Export**: Word only (`exportQuotationToWord` in `QuotationExportService.ts`, `utils/htmlToDocx.ts`); there is no PDF export of a quotation. The sections below that name one layout mean the Word file
 - **Settings lists cache** (`quotation-tabs/masterDataCache.ts`): the editor tabs read settings lists once per editor session. Every successful save on a settings-list channel (`isSettingsListSave` in index.ts `safeHandle`: pi/hull/war/cargo/premium/survey templates/entity doc types without `Quotation` in the name, db document/vessel/quotation types, classification societies, subjectivities, `settings:set`) bumps `app_settings.quotation_settings_version`; on each tab switch the editor reads it (`checkSettingsVersion`) and, if it changed, clears the cache, remounts the tab and reloads its standard texts / sanctions versions (never the quotation itself). A new settings-list channel is covered when it follows that naming
 
 ### Vessel Tab: New Vessel form
@@ -54,7 +54,7 @@ Per-item vessel scoping for multi-vessel quotations:
 - **`vessel_scope TEXT DEFAULT NULL`** on all 8 quotation item tables (warranties, custom warranties, deductibles, text deductibles, subjectivities, clauses, additional clauses, exclusions)
 - **NULL scope = all vessels**; array of quotation_vessel IDs = specific vessels
 - **VesselScopeChips** (`src/renderer/src/components/VesselScopeChips.tsx`): Compact chip row rendered under each item when 2+ vessels. "All" button + per-vessel toggle buttons
-- **Export annotation**: `vesselScopeSuffix()` helper appends `(VESSEL NAME, VESSEL NAME)` to scoped items in PDF/DOCX
+- **Export annotation**: `vesselScopeSuffix()` helper appends `(VESSEL NAME, VESSEL NAME)` to scoped items
 - **Bulk set preservation**: SET methods (warranties, clauses, exclusions) that delete-and-reinsert read existing `vessel_scope` into a `scopeMap` before delete, then restore during re-insert
 - **Insureds are scoped by LABEL**, not id: `quotation_assureds.vessel_label` (V1, V2...). Reordering vessels (`reorderQuotationVessels`) relabels the vessels AND moves their insureds to the new labels in one transaction (temporary labels avoid swap mix-ups); deleting a vessel does the same for the remaining ones. Before 2026-12-17 the reorder relabelled only the vessels, so insureds jumped to another vessel
 - **Update methods**: `updateQuotationWarrantyVesselScope` / `updateQuotationClauseVesselScope` update by `quotation_id + pi_*_id` pair; `updateQuotationItemVesselScope` is generic with `allowedTables` whitelist
@@ -69,9 +69,9 @@ Premium management with per-vessel amounts, sequential discounts, and non-refund
 - **NCB (No Claims Bonus)**: Checkbox + percentage/amount + rich text. Export renders only the `ncbText` with `{ncb_amount}` and `{ncb_percent}` placeholders replaced. Ticking the box fills in the NCB template marked default (star) in Quotation Settings > General > NCB / UPCC (`premium_text_templates.is_default`, one per type); "Load from template..." above the text replaces it with any other template. The old Standard Texts fields ncbDefaultText / upccDefaultText are no longer shown or used: `migration_premium_default_template_v1` moved them once into a template named Default (or marked an identical existing one); an empty one (UPCC in prod) left no default (user 2026-11-02).
 - **UPCC (Upfront Continuity)**: Checkbox + percentage/amount + rich text. Same placeholder pattern (`{upcc_amount}`, `{upcc_percent}`). DB columns still named `cpc_*` (aliased to `upcc*` in adapter)
 - **Ticked with no wording**: the export check (`validateBeforeExport`) lists "NCB / UPCC is ticked but has no wording (Premium tab)" when the box is ticked and the text is blank (no starred template fills it), else the export printed the heading alone
-- **Per-vessel UPCC rate**: `quotation_vessels.upcc_percent` (NULL = the quotation's rate), the small % box beside each vessel's UPCC tick in the fleet premium table (percentage UPCC only). `computePayablePremium` uses it (`upccPercentFor`), so the converter, policy and QuickBooks follow; the quotation's `{upcc_percent}` prints "17.5% (12.5% for SAND WEAVER)" (`upccPercentText`), a policy prints its vessel's own rate. Copied with the quotation
+- **Per-vessel UPCC rate**: `quotation_vessels.upcc_percent` (NULL = the quotation's rate), the small % box beside each vessel's UPCC tick in the fleet premium table (percentage UPCC only). `computePayablePremium` uses it (`upccPercentFor`), so the converter, policy and QuickBooks follow; the quotation's `{upcc_percent}` prints "17.5% (12.5% for SEA EXAMPLE)" (`upccPercentText`), a policy prints its vessel's own rate. Copied with the quotation
 - **Sequential discount calculation**: `Payable = Technical × (1 - NCB%) × (1 - UPCC%)` — discounts applied multiplicatively, not additively
-- **Hull conditions saving and export**: every list saved as a whole (hull conditions and additional conditions, P&I clauses, warranties, exclusions, excluded countries, instalments, agreed value items, war conditions, survey warranties, cargo clauses) goes through `replaceQuotationList`: one transaction with the quotation row locked, in arrival order per quotation. A new list of this kind must use it. Hull, war, cargo and agreed value ticks run one after the other (`tickSaves`, `utils/useTickQueue`): three quick ticks used to leave three copies of every condition (DRAFT-H-0056, 2026-11-06). The export prints each condition once per alternative. A selected hull condition or additional condition whose wording holds its amount placeholder with no amount stops the export before any approval (`utils/hullConditionAmounts.ts`)
+- **Hull conditions saving and export**: every list saved as a whole (hull conditions and additional conditions, P&I clauses, warranties, exclusions, excluded countries, instalments, agreed value items, war conditions, survey warranties, cargo clauses) goes through `replaceQuotationList`: one transaction with the quotation row locked, in arrival order per quotation. A new list of this kind must use it. Hull, war, cargo and agreed value ticks run one after the other (`tickSaves`, `utils/useTickQueue`): three quick ticks used to leave three copies of every condition (2026-11-06). The export prints each condition once per alternative. A selected hull condition or additional condition whose wording holds its amount placeholder with no amount stops the export before any approval (`utils/hullConditionAmounts.ts`)
 - **Paste from email** (Vessels tab > New Vessel): the user pastes the vessel details a broker / owner sent; `utils/parseVesselText.ts` reads labelled values in any layout ("GT: 1,234", "Flag - Togo", "Built 1998/2012", label<tab>value tables, several pairs per line, a label alone on its line with the value below) plus "MV NAME", "IMO 1234567" and "Panamanian flag" without labels. Flag / type / class are matched to the app lists (flag by name, ISO3 code or adjective; class by name or abbreviation) or kept as written. A modal previews what was read; Fill sets only the fields found, the user checks and clicks Add Vessel (the IMO-in-registry check still runs). Labels it does not use (NT, DWT, owners, value...) only end the previous value. Offline, no AI. Types also match their description and broker words (Bulker = BC Bulk Carrier, Livestock = MLV); "Year" = built year; flag codes brokers use (SKN, STV...) and class short forms (NKK, DNV GL, LRS...) are mapped (2026-11-26). The vessel EDIT form on the Vessel tab has the same Flag / Vessel type pick-lists as New Vessel (it had plain text boxes); type lists search the description too. 2026-11-30: a type written without a label ("MV X, Roro-Passenger, Lebanon flag") is found by trying each comma part against the list; a label after a full stop ("IMO 7812945. Class INSB") counts; "IMO N°"; "Reg. No" / "Official No" fill Registry No.; broker words Roro-Passenger / RoPax, Cement (CEM), LPG carrier, chemical tanker. Quotation vessels have a Registry No. field (card shows "Reg. No.") Bare values are read too (`readBareValues`, 2026-12-29): "MV X, IMO 9123456 · Bulk Carrier · 2000 · 20,157 GT · Togo · NK", separated by a dot, comma, |, tab, dash or slash, but only on a line that also holds an IMO number, a tonnage or a vessel type (so an address or signature gives no flag or year).
 - **Vessel table in the export**: flag = the ISO3 code and class = the abbreviation for typed vessels too (a typed name / official name / code is looked up in the lists; was only for registry vessels)
 - **Deductible presets** (2026-12-10): Quotation Settings > P&I / FD&D > Deductibles > "Deductible presets" (`DeductiblePresets.tsx`): a named list of P&I amount deductibles (tick + amount + second amount), stored in the old unused `pi_deductible_sets` / `pi_deductible_set_items` (no FKs there, so deleting a preset deletes its items by hand; the items' currency column is ignored). Deductibles tab of a P&I quotation: an "Apply preset..." dropdown (plain select, user 2026-12-10) next to "Add deductible from settings" adds the preset's deductibles not yet on the quotation, in settings order, with its amounts in the QUOTATION currency; ones already there keep their values (nothing replaced or removed; toast counts both). Text deductibles are not in presets (defaults are added automatically already)
@@ -80,14 +80,14 @@ Premium management with per-vessel amounts, sequential discounts, and non-refund
 - **Increased Value (IV) payable**: NCB, UPCC and discounts apply to the IV premium as to H&M (`ivPayablePremium` / `quotationIvPayable` in shared/premium.ts). A percentage applies to both; a FIXED amount comes off H&M only, so H&M payable + IV payable = the payable of the two together, which is what the converter charges. The Premium tab summary and the quotation export show Section A, Section B and Total (alternatives and options get no total, they are choices); the fleet premium table (one or no alternative) still has no IV field
 - **Non-refundable**: Quotation-level choice via `nonRefundableType` ('first_instalment' | 'percentage' | null) + `nonRefundablePercent`. Replaces old per-instalment non-refundable fields
 - **Instalments**: Number + days from inception only (description field removed). Default days: 1→`[0]`, 2→`[0,180]`, 3→`[0,120,240]`, 4→`[0,90,180,270]`, 12→`[0,30,60...330]`; admin `InstalmentDefaults` settings take priority when configured
-- **Export premium table**: Premium section rendered as tables in PDF/DOCX for all cases except single plain premium. Multi-vessel, multi-alternative, and discount scenarios all use tabular format with label/amount columns. PDF uses autoTable with `didParseCell` for bold styling; DOCX uses `premCell`/`premRow`/`premTable` helpers for 2-column Table layout.
+- **Export premium table**: Premium section rendered as tables for all cases except single plain premium. Multi-vessel, multi-alternative, and discount scenarios all use tabular format with label/amount columns. `premCell` / `premRow` / `premTable` are the helpers.
 - **Per-vessel NCB/UPCC exclusion**: `ncb_excluded` and `upcc_excluded` booleans on `quotation_vessels`. Multi-vessel premium table shows inline checkboxes per vessel. Excluded vessels get plain "X per annum" in export; included vessels get Technical/Payable split. NCB/UPCC text sections append "Applicable to M/V ..." when some vessels excluded.
 
 ### Quotation Warranties System
 
 Tag-based warranty categorization with sets, custom warranties, type scope, and bulk management:
 
-- **Type Scope**: `type_scope` column on `pi_warranties` (`'pi'` | `'hull'` | `'both'`). Editor filters visible warranties by quotation type code. Admin UI shows scope selector and badge per warranty.
+- **Type Scope**: `type_scope` on `pi_warranties`, see "Warranty & Subjectivity Type Scope". Editor filters visible warranties by quotation type code. Admin UI shows scope selector and badge per warranty.
 - **Warranty Tags** (`pi_warranty_tags`): Admin-created category labels (e.g. "Cargo", "Navigation"). Managed in QuotationSettings Warranties tab.
 - **Warranty Sets** (`pi_warranty_sets`, `pi_warranty_set_items`): Named groups of warranties (e.g. "Default", "Cargo Warranties") with optional `default_selected` flag. Default sets are applied when the quotation is CREATED, see Quotation Defaults below; the tab still fills an empty older quotation on first open (only once the quotation type is known).
 - **Cargo Tag Auto-Linking**: In QuotationEditor, a tag named "Cargo" (case-insensitive) automatically includes warranties with `isCargoRelated = true` in its tab, even if they don't have the tag explicitly assigned via `tagIds`. The "Other" (untagged) tab excludes these to avoid duplication.
@@ -95,7 +95,7 @@ Tag-based warranty categorization with sets, custom warranties, type scope, and 
 - **Custom Warranties** (`quotation_custom_warranties`): Per-quotation ad-hoc warranties added inline in the selected list. Support add, edit, delete, reorder, and bulk import (paste with bullet extraction).
 - **Custom Warranty Input**: Auto-growing textarea (`resize: none`, dynamic height via `scrollHeight` on change, max 200px).
 - **Import Modal**: Bulk paste warranties with bullet/dash/number stripping, parse preview, then confirm to add as custom warranties.
-- **Selected Warranties Order**: `selectedWarrantyIds` array preserves selection order; reorderable via up/down arrows in the selected list.
+- **Selected Warranties Order**: `selectedWarrantyIds` array preserves selection order; drag by the handle to reorder
 - **Collapsible sections**: "Additional Text" and "Breach of Warranties" are separate collapsible sections in WarrantiesTab (not nested under Standard Texts)
 
 ### Quotation Defaults (at creation)
@@ -127,12 +127,12 @@ Section text templates stored in `pi_section_texts` (global defaults) with per-q
 
 H&M quotation type with agreed value, hull clauses, hull alternatives, and additional conditions:
 
-- **Agreed Value Tab** (`AgreedValueTab` in QuotationEditor): Amount + currency, template texts from `hull_agreed_value_texts`, custom texts, reorder, vessel scope. Stored in `quotation_agreed_value_items`.
-- **Hull Conditions Tab** (`HullConditionsTab` in QuotationEditor): Hull clause selector (from `hull_clauses`), clause conditions checkboxes (from `hull_clause_conditions`) with defaults auto-applied, text overrides, additional conditions (from `hull_additional_conditions`), vessel scope. Supports multiple alternatives.
+- **Agreed Value Tab** (`quotation-tabs/AgreedValueTab.tsx`): Amount + currency, template texts from `hull_agreed_value_texts`, custom texts, reorder, vessel scope. Stored in `quotation_agreed_value_items`.
+- **Hull Conditions Tab** (`quotation-tabs/HullConditionsTab.tsx`): Hull clause selector (from `hull_clauses`), clause conditions checkboxes (from `hull_clause_conditions`) with defaults auto-applied, text overrides, additional conditions (from `hull_additional_conditions`), vessel scope. Supports multiple alternatives.
 - **Hull tables**: `hull_clauses` (name, code), `hull_clause_conditions` (condition_number, text, default_selected), `hull_additional_conditions` (title, text, default_selected), `hull_agreed_value_texts` (text)
 - **Per-quotation tables**: `quotation_hull_conditions`, `quotation_hull_additional_conditions`, `quotation_agreed_value_items` — all FK to `quotations(id)` with vessel_scope support
-- **Export**: PDF and DOCX include agreed value section (amount + text items) and hull conditions section (clause + conditions + additional conditions)
-- **Additional condition/clause titles**: `title VARCHAR(255) NULL` on both `pi_additional_clauses` and `hull_additional_conditions`. Shown bold before code/text in settings and editor only — NOT rendered in exports (PDF/DOCX). Custom hull additional conditions (`quotation_hull_custom_conditions`) DO show their title in exports.
+- **Export**: includes agreed value section (amount + text items) and hull conditions section (clause + conditions + additional conditions)
+- **Additional condition/clause titles**: `title VARCHAR(255) NULL` on both `pi_additional_clauses` and `hull_additional_conditions`. Shown bold before code/text in settings and editor only — NOT rendered in exports. Custom hull additional conditions (`quotation_hull_custom_conditions`) DO show their title in exports.
 
 ### Hull Alternatives
 
@@ -151,21 +151,12 @@ Multiple clause alternatives per hull quotation, each with its own conditions an
 - **IPC**: `hull:getQuotationAlternatives`, `hull:addQuotationAlternative`, `hull:updateQuotationAlternative`, `hull:deleteQuotationAlternative`, `hull:reorderQuotationAlternatives`
 - **Backward compat**: `hull_clause_id` on quotations kept; synced from `alternatives[0].hullClauseId` when single alternative
 
-### Quotation Type Scope
-
-Warranty and subjectivity filtering by quotation type:
-
-- **`QuotationTypeScope`** (`src/shared/types.ts`): `'pi' | 'hull' | 'both'`
-- **`type_scope`** column on `pi_warranties` and `pi_subjectivities` — default `'both'` for backward compatibility
-- **Admin UI**: Scope selector (P&I / Hull / Both) in QuotationSettings Warranties and Subjectivities tabs, with colored badge per item
-- **Editor filtering**: `visibleWarranties` / `visibleSubjectivities` filtered by `typeScope === 'both' || typeScope === typeCode`
-
 ### Trading Warranty Templates
 
 Admin-managed reusable text templates for the trading warranty intro section:
 
 - **Table**: `trading_warranty_templates` (id, name, text, order_index, created_at)
-- **Settings UI**: `TradingWarrantyTemplatesTab` in QuotationSettings (General category) with add/edit/delete/reorder, RichTextEditor for template text, name input
+- **Settings UI**: `TradingWarrantyTemplatesTab` in QuotationSettings (Trading > Templates) with add/edit/delete/reorder, RichTextEditor for template text, name input
 - **Editor**: Template selector dropdown above the trading warranty RichTextEditor. Selecting a template populates the text; users can modify or write new text freely.
 - **Custom wording hides default text**: When `tradingCustomMode` is enabled ("Use custom wording" checkbox), the standard "Trading Warranty Text" section is hidden. The `!quotation.tradingCustomMode` guard wraps the default text block in TradingTab.
 - **IPC**: `pi:getTradingWarrantyTemplates`, `pi:addTradingWarrantyTemplate`, `pi:updateTradingWarrantyTemplate`, `pi:deleteTradingWarrantyTemplate`, `pi:reorderTradingWarrantyTemplates`
@@ -195,12 +186,17 @@ Quotations LINK to settings items by id and show their wording live: P&I clauses
 
 ### Quotation Settings Organization
 
-Two-tier navigation in `QuotationSettings.tsx`:
+`QuotationSettings.tsx` (inside the Settings hub), category on top (`CATEGORIES`), its tabs below (`CATEGORY_TABS`):
 
-- **Top tier**: Segmented control — General (teal), P&I (blue `#6464ff`), H&M (pink `#ff64c8`)
-- **Bottom tier**: Tab chips filtered by active category, colored to match category accent
-- **Category mapping**: `CATEGORIES` array + `CATEGORY_TABS` record. Switching category auto-selects first tab.
-- **Scalability**: Adding a new quotation type only requires a new entry in `CATEGORIES` and `CATEGORY_TABS`
+| Category | Tabs |
+|---|---|
+| General | Quotation Types, Workflow, Section Order, Instalment Defaults, NCB / UPCC |
+| Wordings & lists | Standard Texts, Warranties, Subjectivities, Survey Warranties, Sanctions Versions |
+| Trading | Countries, Trading Warranty, Templates, Custom Texts |
+| P&I / FD&D | Conditions, Deductibles, Exclusions, Limits of Liability, Addl. Clauses |
+| H&M | Agreed Value, Clauses, Addl. Conditions |
+| War | Conditions, Settings |
+| Cargo | Conditions, Special Conditions, Law & Jurisdiction |
 
 ### P&I Alternatives
 
@@ -227,7 +223,7 @@ Per-quotation P&I alternatives (similar to hull):
 - **Priced per vessel**: when the clauses only give vessels their own wording (at most one shared clause, at most one own clause per vessel: `hullClausesPerVesselOnly` in shared/premium.ts) they are not alternatives: the Premium tab and the export use the vessels' own premiums (Technical / Payable per vessel), not one premium per clause. `vesselTechnical` already falls back to the vessel premium when the clause has none
 - **Placed by vessel chips**: an additional / custom condition whose vessel chips are exactly the vessels of one clause section prints inside that section (no "(VESSEL)" suffix); one linked in settings only to the shared clause prints under it, not under "Applicable to all vessels"
 - **`include_in_shared` toggle**: `include_in_shared TINYINT(1) DEFAULT 1` on `quotation_hull_alternatives`. When a vessel has an override, HullConditionsTab shows "Also include in shared conditions" toggle. When enabled (default), that vessel also appears in the shared section of the export. Toggle updates ALL alternatives for that `vesselScopeId` at once.
-- **`includeInShared` in export**: `sharedSectionVesselIds` = non-override vessels PLUS override vessels where `includeInShared !== false`. Override vessels with `includeInShared = false` appear only in their dedicated per-vessel section.
+- **`includeInShared` in export**: the shared section covers the non-override vessels PLUS override vessels where `includeInShared !== false`. Override vessels with `includeInShared = false` appear only in their dedicated per-vessel section.
 
 ### Survey Warranty Templates for Quotations
 
@@ -294,13 +290,13 @@ Multiple Limit of Liability options without full P&I alternatives:
 - **Export**: Alternatives listed first, a blank line, then the wording ("on all claims...") and the closing sentence. Premium section: bold `Limit : Premium` table (no per annum line)
 - **Clone/duplicate**: LOL options copied to new quotation
 
-### Warranty & Subjectivity Multi-Type Scope
+### Warranty & Subjectivity Type Scope
 
-Warranties and subjectivities can apply to multiple quotation types:
+Which quotation types a warranty or subjectivity is offered in:
 
-- **`type_scope` column**: VARCHAR(50), stores comma-separated values (e.g., `'pi,war'`, `'hull,war'`)
-- **UI**: Toggle chips (All / P&I / Hull / War / Cargo) in QuotationSettings — multiple selectable
-- **Filtering**: `typeScope.split(',').includes(typeCode)` throughout WarrantiesTab, SubjectivitiesTab, exports
+- **`type_scope` column** (`QuotationTypeScope`): comma-separated values (`pi`, `fdd`, `hull`, `war`, `cargo`; e.g. `'pi,war'`) or `all`
+- **UI**: Toggle chips in QuotationSettings — multiple selectable
+- **Filtering**: `inTypeScope(typeScope, typeCode)` in WarrantiesTab, SubjectivitiesTab, exports
 - **Display**: Separate colored pills per type (P&I=blue, Hull=pink, War=amber, Cargo=teal)
 
 ### Draft Reference Numbers
@@ -309,16 +305,16 @@ Draft quotation references include the policy type code:
 
 - **Format**: `DRAFT-{code}-{sequential}` (e.g., `DRAFT-P-0001`, `DRAFT-H-0002`, `DRAFT-W-0003`)
 - **Applied to**: new quotations, duplicates, revisions, renewals
-- **Revision suffix**: a revision keeps the original number + `-RN` (`Q/N/H/26/2085-R1`, `createQuotationRevision`); approving it writes no register row. The Word export prints the stored number once (`quotationRefText`; it used to add `/RN` again: "2085-R1/R1", fixed 2026-12-09)
+- **Revision suffix**: a revision keeps the original number + `-RN` (`Q/N/H/26/1234-R1`, `createQuotationRevision`); approving it writes no register row. The Word export prints the stored number once (`quotationRefText`; it used to add `/RN` again: "1234-R1/R1", fixed 2026-12-09)
 - **Backward compatible**: `startsWith('DRAFT-')` checks work for both old and new formats
 
 ### Custom Hull Additional Conditions
 
 Per-quotation free-text hull conditions (not from master settings list):
 - **Table**: `quotation_hull_custom_conditions` (id, quotation_id, text, title, order_index, vessel_scope, alternative_id)
-- **UI**: Custom conditions are merged into the **Additional Conditions** sub-tab in HullConditionsTab (the separate "Custom" tab was removed). One "Conditions Order" list shows additional + custom together with up/down reorder buttons (drag also works).
+- **UI**: Custom conditions are merged into the **Additional Conditions** sub-tab in HullConditionsTab (the separate "Custom" tab was removed). One "Conditions Order" list shows additional + custom together, reordered by dragging.
 - **Shared order namespace**: additional and custom conditions share ONE gap-free `order_index` sequence so they interleave. `mapAddForSave` always carries `order`; the reorder renumbers the FULL set (including hidden/orphaned additional) to avoid collisions; `addQuotationHullCustomCondition`/toggle assign order = max(additional+custom)+1; a normalize-on-load fixes legacy overlapping namespaces once.
-- **Export**: custom rendered as interleaved bullets with additional (by shared order) in BOTH quotation and policy exports — NOT appended as a separate trailing block. `getAddlBelonging` returns `'none'` (excluded) for additional conditions linked only to clauses no active alternative/IV uses (orphan hiding); the policy export mirrors this with an `activeClauseIds` filter.
+- **Export**: custom rendered as interleaved bullets with additional (by shared order) in BOTH quotation and policy exports — NOT appended as a separate trailing block. Additional conditions linked only to clauses no active alternative / IV uses are left out; the policy export mirrors this with an `activeClauseIds` filter.
 - **Bullet/list rendering**: `mpBullet`/`polMpBullet` bullet a leading intro `<p>` that precedes an embedded `<ul>/<ol>` (e.g. GA clause), and nest the list + closing paragraph under it via the `indentOffset` option on `parseHtmlToParagraphs`.
 - **Cloned**: On quotation duplicate/renewal via `cloneQuotationJunctions`
 
@@ -327,24 +323,13 @@ Per-quotation free-text hull conditions (not from master settings list):
 Prevents concurrent editing of the same quotation:
 - **Schema**: `locked_by VARCHAR(36)`, `locked_at DATETIME` on `quotations`
 - **Auto-lock**: QuotationEditor locks on mount, unlocks on unmount
-- **Blocked opening**: Locked quotations cannot be opened by other users (not read-only — fully blocked)
-- **Heartbeat**: Every 2 min refreshes `locked_at` to keep lock alive
-- **Inactivity detection**: After 10 min idle (no mouse/keyboard), heartbeat stops
-- **5-min expiry**: Safety net for crashes (reduced from 30 min)
+- **Opened by someone else** (2026-12-30): the list opens it read-only. "Ask them to close it" sends the person a message; the editor looks every 10 seconds and opens the quotation for editing, freshly loaded, as soon as it is free
+- **Heartbeat** (`quotation:heartbeat`): every 2 min refreshes `locked_at` to keep the lock alive
+- **Inactivity detection**: After 10 min idle (no mouse/keyboard), heartbeat stops; back from idle, the lock is asked for again
+- **5-min expiry**: Safety net for crashes
 - **Admin force-unlock**: `quotationForceUnlock` IPC; force-unlock button (X) in QuotationList
 - **List indicator**: Lock icon next to reference number in QuotationList
 - **No updated_at change**: Lock/unlock uses `updated_at = updated_at` to prevent list reordering
-
-**Opened by someone else (2026-12-30)**: the list opens it read-only. "Ask them to close it" sends the person a message; the editor looks every 10 seconds and opens the quotation for editing, freshly loaded, as soon as it is free.
-
-### Quotation Lock Heartbeat
-
-- **Heartbeat**: Pings every 2 min to refresh `locked_at` while editor is open
-- **Inactivity**: After 10 min idle (no mouse/keyboard), heartbeat stops
-- **Lock expiry**: 5 min (reduced from 30 min)
-- **Re-lock**: When user returns from idle, attempts to re-acquire lock
-- **Admin force-unlock**: Unlock button in QuotationList actions column (admin only), lock badge with username next to reference
-- **IPC**: `quotation:heartbeat`
 
 ### HullConditionsTab Compact Redesign
 
@@ -353,11 +338,6 @@ Prevents concurrent editing of the same quotation:
 - **Collapsible sections**: Conditions (expanded), Additional Conditions (collapsed), Custom Conditions (collapsed) — each with chevron + count badge
 - **Section dividers**: Thin 1px borders between sections
 
-### SumInsuredTab MoneyInput
-
-- **MoneyInput component**: Shows thousand separators when not focused, raw number while editing
-- **Applied to**: Sum insured amount, per-vessel amounts, Section 2 amount, premium, deductible amounts
-
 ### Quotation Registry (Excel-Based Numbering)
 
 **Register not usable while approving** (open in Excel, folder offline; message starts with `REGISTER_PROBLEM`): `QuotationNumberDialog` offers Try again, or a number the user took from the register (checked: form, type, year, serial not used), or for a number it already has "Approve without the register" (its row stays as it was).
@@ -365,9 +345,9 @@ Prevents concurrent editing of the same quotation:
 Excel registry file for quotation numbering and logging:
 - **Path**: Configurable in Admin Panel → File Paths → Quotation Registry
 - **Format**: `Q/{R|N}/{branch}/{YY}/{serial}` — R=Renewal, N=New, branch=P/H/W/C/F
-- **Serial**: Read from last row column D of current year sheet, incremented
+- **Serial**: see "Registry serial guard" at the top (highest of the sheet and the database, + 1)
 - **Row data**: Date, Quotation Type, Branch, Serial, Reference, Managers, Vessel, IMO, Type, Broker, Remarks
-- **Editing an approved quotation** (user 2026-12-25, `EditApprovedQuotation.tsx`): **Edit** in the green banner opens it again directly when it was never exported since its approval; otherwise it asks whether the client has it (marked as sent on the Renewals page: the revision comes first). No = back to the Draft step with the SAME number (register row kept, export snapshot cleared, no revision), a blue banner says who reopened it, and it has to be approved again (Approve again, or Approve & Export). Yes = a revision. With policies, or accepted, only the revision is offered; the server refuses to move a quotation with policies back. Moving Approved -> Draft from the step menu does the same (`reopened` in `moveQuotationLocked`; needs `quotations:edit`). The next approval keeps the number (`wasQuotationApproved` = its workflow log left Approved before) and brings managers, vessel, IMO, type and broker of its register row up to date (`updateRegistryRow`, written only when something changed, in the sheet of the number's year). While reopened, the number and New / Renewal cannot be changed
+- **Editing an approved quotation** (user 2026-12-25, `EditApprovedQuotation.tsx`): **Edit** in the green banner opens it again directly when it was never exported since its approval; otherwise it asks whether the client has it (marked as sent on the Renewals page: the revision comes first). No = back to the Draft step with the SAME number (register row kept, export snapshot cleared, no revision), a blue banner says who reopened it, and it has to be approved again (Approve again, or Approve & Export). Yes = a revision. With policies, or accepted, only the revision is offered; the server refuses to move a quotation with policies back. Moving Approved -> Draft from the step menu does the same (`reopened` in `moveQuotationLocked`; needs `quotations:edit`). The next approval keeps the number (its workflow log left Approved before) and brings managers, vessel, IMO, type and broker of its register row up to date (`updateRegistryRow`, written only when something changed, in the sheet of the number's year). While reopened, the number and New / Renewal cannot be changed
 - **A policy's own cover** is a hidden quotation row (`policy_cover = 1`, status `cover`, always with `deleted_at`): see policies.md, Edit Policy. A new quotation query that lists deleted rows must exclude `policy_cover`
 - **Sent to the client** (user 2026-12-25, `src/main/mysql/quotationSent.ts`): taken from the Renewals page, no mark on the quotation. The mark sits on the ENDING POLICY (status "Quotation sent" + `quotation_sent_date`), and the first export fills an empty date, so it counts for a revision only when the date is on or after THIS revision's last approval. `markedOn` = with a "sent" status, `outOn` = that date, else the approval, else the quotation date. New business has no renewal row: Edit asks. Reopening an exported quotation clears the date its export filled, unless the status says sent (`clearUnsentDate`). `renewedPolicySql` is the one match quotation -> renewed policy
 - **Validity** (Quotations page only, not Home: user): waiting + exported quotations show "Valid until / Validity ended" under the status (`outOn` + `validity_days`), amber in the last 3 days, red for 14 days after. The tab Validity ending (`viewFilter` `ending`, `validityEnding`) lists those two groups, without the ones answered (`UNANSWERED_SQL`, shared with Home). No validity, and no Ask for an answer on Home, once the renewal of every vessel is marked "Policy sent" (`policySent`)
@@ -411,13 +391,13 @@ Apart from `status` and the workflow step. SQL and rules in `src/main/mysql/quot
 - **Approved = read-only**: Green banner + pointer-events overlay blocks all interaction. "Create a new revision from the Actions menu"
 - **Status flow**: `draft` → `approved` (on approval) → `exported` (on export) → `converted` (on policy conversion) - set by the conversion once every vessel has a policy, back to `exported` if a policy is deleted
 - **Status badges**: Colored badges in QuotationList (draft=gray, approved=green, exported=teal, converted=purple)
-- **Locked quotations**: Blocked from opening entirely (not read-only, error toast)
 
 - **Every quotation has a step** (2026-10-31): revisions and copies start at the initial (Draft) step (`initialWorkflowStepId`; before, they had none). One-time `migration_quotation_steps_v1`: a quotation with a policy -> converted + Converted step; no step -> Draft (draft) / Approved (approved, exported) / Converted (converted); a draft sitting at Approved -> Draft
+
 ### Quotation Export Enhancements
 
 - **Revision display**: Centered "Rev.N" below title (not in title text)
-- **Reference**: Includes `/RN` suffix for revisions
+- **Reference**: the stored number as it is (a revision already ends in `-RN`)
 - **Export date**: Always today (not quotation creation date)
 - **Filename**: `{subject} - {type} Quote {year} - {broker}` — 1 vessel=name, 2=Name1 & Name2, 2+ same fleet=fleet, 3+ same manager=manager, else first and others
 - **Draft export**: Users without `quotations:approve` get toast "Exporting as draft"; users with permission get Approve & Export modal
@@ -445,7 +425,7 @@ Two checkbox-based notices in PremiumTab (non-cargo):
 - **Non-refundable default**: New quotations default to `nonRefundableType = 'first_instalment'`
 - **Default texts**: `outstandingPremiumDefaultText` and `fullPremiumLossDefaultText` configurable in Quotation Settings → Standard Texts → Premium section of `PISectionTexts`
 - **Settings**: Defaults in Policy Settings → Premium Intro
-- **Export**: Rendered after instalments in quotation (PDF/DOCX) and policy exports
+- **Export**: Rendered after instalments in the quotation and policy exports
 
 ### FD&D Quotations (code F)
 
@@ -508,9 +488,3 @@ Configurable subjectivity compliance period per quotation and policy:
 
 - **P&I Conditions**: Split into "Clauses" and "Additional Clauses" sub-tabs with count badges
 - **Hull Conditions**: Split into "Conditions", "Additional Conditions", and "Custom" sub-tabs with count badges
-
-### Deductible MoneyInput
-
-- **MoneyInput**: Shared component in `shared.tsx` — shows thousand separators when not focused, raw number while editing
-- **Applied to**: All deductible amount fields (primary, secondary, previous, per-vessel)
-- **Layout**: Previous amounts on dedicated second row below main amounts
