@@ -26,6 +26,7 @@ export type DialogRequest =
       message: string
       title?: string
       defaultValue: string
+      confirmLabel?: string
       resolve: (v: string | null) => void
     }
 
@@ -74,13 +75,14 @@ export function choiceDialog(message: string, opts: ChoiceOpts): Promise<string 
 export function promptDialog(
   message: string,
   defaultValue = '',
-  title?: string
+  title?: string,
+  confirmLabel?: string
 ): Promise<string | null> {
   return new Promise((resolve) => {
     if (!listener) {
       resolve(window.prompt(message, defaultValue))
       return
     }
-    listener({ kind: 'prompt', message, title, defaultValue, resolve })
+    listener({ kind: 'prompt', message, title, defaultValue, confirmLabel, resolve })
   })
 }

@@ -1004,7 +1004,7 @@ export default function PolicyRenewals({
             <button
               onClick={() => handleOpenNotes(r)}
               style={{
-                padding: '6px 9px',
+                padding: '6px 6px',
                 background: 'transparent',
                 border: 'none',
                 borderRight: '1px solid var(--glass-border-color)',
@@ -1065,7 +1065,7 @@ export default function PolicyRenewals({
                   setRenewRow(r)
                 }}
                 style={{
-                  padding: '6px 9px',
+                  padding: r.renewalQuotationId ? '6px 9px' : '6px 4px',
                   background: 'transparent',
                   border: 'none',
                   borderRight: '1px solid var(--glass-border-color)',
@@ -1074,7 +1074,8 @@ export default function PolicyRenewals({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '1px',
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
                   transition: 'background 0.12s'
                 }}
                 title={
@@ -1089,7 +1090,7 @@ export default function PolicyRenewals({
                   e.currentTarget.style.background = 'transparent'
                 }}
               >
-                <RefreshCw size={14} />
+                {r.renewalQuotationId ? <RefreshCw size={14} /> : 'Renew'}
               </button>
             )}
             <QuickLookButton type="vessel" id={r.vesselId} />
@@ -1097,7 +1098,7 @@ export default function PolicyRenewals({
             <button
               onClick={() => openVessel(r.vesselId)}
               style={{
-                padding: '6px 9px',
+                padding: '6px 6px',
                 background: 'transparent',
                 border: 'none',
                 cursor: 'pointer',

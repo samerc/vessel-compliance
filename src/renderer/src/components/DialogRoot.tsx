@@ -168,7 +168,7 @@ export function DialogHost(): ReactElement | null {
             }}
             className="btn-primary"
           >
-            OK
+            {req.confirmLabel || 'OK'}
           </button>
         </div>
       </div>

@@ -16945,7 +16945,10 @@ export class MySQLAdapter {
     const seen = new Set<string>()
     return (rows as RowDataPacket[])
       .filter((r) => !seen.has(r.id) && seen.add(r.id))
-      .map((r) => ({ id: r.id, name: r.name }))
+      .map((r) => ({
+        id: r.id,
+        name: /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(r.name) ? 'Deleted user' : r.name
+      }))
   }
 
   async getQuotationSavedFilters(userId: string): Promise<QuotationSavedFilter[]> {
@@ -17270,6 +17273,7 @@ export class MySQLAdapter {
       revisionNumber: Number(r.revisionNumber || 0),
       revisionGroupId: r.revisionGroupId || r.id,
       isLocked: Boolean(r.isLocked),
+      policyCover: Boolean(r.policyCover),
       exportSnapshot: r.exportSnapshotRaw || undefined,
       exportSnapshotRaw: undefined,
       insuredValueAmount: r.insured_value_amount != null ? Number(r.insured_value_amount) : null,
@@ -28325,10 +28329,16 @@ export class MySQLAdapter {
     const conn = await this.pool.getConnection()
     try {
       await conn.beginTransaction()
-      const [qRows] = await conn.query('SELECT workflow_step_id FROM quotations WHERE id = ?', [
-        quotationId
-      ])
-      const fromStepId = (qRows as RowDataPacket[])[0]?.workflow_step_id || null
+      const [qRows] = await conn.query(
+        `SELECT q.workflow_step_id, s.is_lock_point AS was_lock_point,
+                EXISTS(SELECT 1 FROM quotations n WHERE n.revision_group_id = q.revision_group_id
+                         AND n.revision_number > q.revision_number AND n.deleted_at IS NULL) AS older
+           FROM quotations q LEFT JOIN quotation_workflow_steps s ON s.id = q.workflow_step_id
+          WHERE q.id = ?`,
+        [quotationId]
+      )
+      const from = (qRows as RowDataPacket[])[0]
+      const fromStepId = from?.workflow_step_id || null
       // Validate a transition exists from current step to target step
       if (fromStepId) {
         const [transRows] = await conn.query(
@@ -28342,6 +28352,9 @@ export class MySQLAdapter {
       const params: SqlValue[] = [toStepId]
       if (isLockPoint) {
         updates.push('is_locked = TRUE')
+      } else if (from?.was_lock_point && !from.older) {
+        // Back from a step that locks (Sent): it stayed locked at Draft and nobody could edit it
+        updates.push('is_locked = FALSE')
       }
       params.push(quotationId)
       await conn.execute(`UPDATE quotations SET ${updates.join(', ')} WHERE id = ?`, params)
@@ -28406,6 +28419,40 @@ export class MySQLAdapter {
       [quotationId]
     )
     return rows as Row<QuotationWorkflowLog>[]
+  }
+
+  /** The steps a quotation can be moved to now: one move away (a longer path was offered and then
+   *  refused), and nothing after Approved while it is not approved: a draft went out as Sent
+   *  without an approval or a number */
+  async getOfferedSteps(
+    quotationId: string,
+    userPermissions: string[],
+    isAdmin = false
+  ): Promise<import('../../shared/types').WorkflowStep[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT workflow_step_id, status FROM quotations WHERE id = ?',
+      [quotationId]
+    )
+    const at = rows[0]?.workflow_step_id || null
+    const steps = await this.getReachableSteps(at, userPermissions, isAdmin)
+    if (!at) return steps
+    const next = new Set(
+      (await this.getWorkflowTransitions())
+        .filter(
+          (t) =>
+            t.fromStepId === at &&
+            (isAdmin || !t.permissionKey || userPermissions.includes(t.permissionKey))
+        )
+        .map((t) => t.toStepId)
+    )
+    const approved = (await this.getWorkflowSteps()).find(
+      (s) => s.name.toLowerCase() === 'approved'
+    )
+    const unapproved = rows[0]?.status === 'draft'
+    return steps.filter(
+      (s) => next.has(s.id) && !(unapproved && approved && s.order > approved.order)
+    )
   }
 
   async getReachableSteps(

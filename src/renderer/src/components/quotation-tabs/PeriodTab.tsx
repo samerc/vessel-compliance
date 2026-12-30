@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Quotation, QuotationVessel } from '../../../../shared/types'
-import { resolveEffectivePolicyExpiry } from '../../utils/policyUtils'
+import { resolveRenewalStart } from '../../utils/policyUtils'
 import { fmtNiceDate } from './sharedUtils'
 import { Field } from '../ui'
 
@@ -29,8 +29,13 @@ export default function PeriodTab({
         const dates: { label: string; date: string }[] = []
         for (const v of withVessel) {
           const policies = await window.api.getVesselDynamicPolicies(v.vesselId!)
-          const endDate = resolveEffectivePolicyExpiry(policies)
-          if (endDate) dates.push({ label: v.vesselLabel, date: endDate })
+          // The end of the policy it renews; a new cover follows the vessel's other policy
+          const start = resolveRenewalStart(
+            Array.isArray(policies) ? policies : [],
+            quotation.quotationTypeId,
+            quotation.renewedFromPolicyNumber
+          )
+          if (start) dates.push({ label: v.vesselLabel, date: start })
         }
         if (dates.length === 0) {
           setSuggestion('12 months from date to be advised')
@@ -49,7 +54,7 @@ export default function PeriodTab({
       }
     }
     void buildSuggestion()
-  }, [quotation.id])
+  }, [quotation.id, quotation.quotationTypeId, quotation.renewedFromPolicyNumber])
 
   const useSuggestion = (): void => {
     setQ((p) => ({ ...p, periodText: suggestion }))
@@ -85,7 +90,7 @@ export default function PeriodTab({
                 marginBottom: '3px'
               }}
             >
-              Auto-detected from P&I policies
+              From the policies of the vessel
             </div>
             <div style={{ fontSize: '0.85rem', color: 'var(--text-primary)' }}>
               {loading ? 'Loading…' : suggestion}

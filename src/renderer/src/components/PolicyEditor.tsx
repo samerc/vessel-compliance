@@ -35,12 +35,13 @@ import {
 import { breakdownText, formatAmount } from '../utils/policyAmounts'
 import { DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
 import { confirmLeave, useUnsavedGuard } from '../utils/useUnsavedGuard'
+import AddPolicyAssured from './AddPolicyAssured'
 import ChangeCover from './ChangeCover'
 import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import QuotationEditor from './QuotationEditor'
 import { getTabsForType, type EditorTab } from './quotation-tabs/editorTabs'
 import SectionOrderModal from './quotation-tabs/SectionOrderModal'
-import { DateInput, Field, MoneyInput, SaveStatus, Spinner } from './ui'
+import { Combobox, DateInput, Field, MoneyInput, SaveStatus, Spinner } from './ui'
 
 type OwnSection = 'period' | 'insured' | 'premium' | 'documents'
 /** Where the editor opens: one of the policy's own sections, or one of its cover */
@@ -187,6 +188,36 @@ const typing = (root: HTMLElement | null): boolean => {
     !!root?.contains(el) &&
     (el instanceof HTMLTextAreaElement ||
       (el instanceof HTMLInputElement && !['checkbox', 'radio', 'button'].includes(el.type)))
+  )
+}
+
+/** Another company of the Directory in place of this one. What is typed only searches: the name
+ *  on the policy changes when a company is picked */
+function CompanyPick({
+  name,
+  entities,
+  onPick
+}: {
+  name: string
+  entities: { id: string; name: string }[]
+  onPick: (e: { id: string; name: string }) => void
+}): React.JSX.Element {
+  const [typed, setTyped] = useState<string | null>(null)
+  return (
+    <Combobox
+      value={typed ?? name}
+      onInputChange={setTyped}
+      options={entities}
+      getKey={(x) => x.id}
+      getLabel={(x) => x.name}
+      onSelect={(x) => {
+        setTyped(null)
+        onPick(x)
+      }}
+      onBlur={() => setTyped(null)}
+      placeholder="Search a company..."
+      emptyText="Not in the Directory. Use Add insured for a new company"
+    />
   )
 }
 
@@ -581,6 +612,20 @@ export default function PolicyEditor({
     }))
   const removed = (what: string, back: Partial<Draft>): void =>
     showUndo(`${what} removed`, async () => set(back))
+  // A company is added with the form of the policy page: it can be new to the Directory too
+  const [adding, setAdding] = useState(false)
+  const added = async (name: string): Promise<void> => {
+    setAdding(false)
+    try {
+      const rows = ok(await window.api.policyGetAddresses(policy.id))
+      const next = draftOf(policy, [], asArray(rows)).addresses
+      saved.current = { ...saved.current, addresses: next }
+      set({ addresses: next })
+      showSuccess(`${name} added to the policy`)
+    } catch (e) {
+      showError(messageOf(e, 'The insured of the policy could not be read'))
+    }
+  }
   const [copyDates, setCopyDates] = useState(false)
   // Document Design's own choice, until this policy has one
   const [mergeByDefault, setMergeByDefault] = useState(OFFICE_DESIGN.mergeRoles)
@@ -654,14 +699,7 @@ export default function PolicyEditor({
       action={
         <button
           className="btn-secondary btn-sm"
-          onClick={() =>
-            set({
-              addresses: [
-                ...draft.addresses,
-                { entityId: '', entityName: '', role: '', addressText: '' }
-              ]
-            })
-          }
+          onClick={() => void save().then((done) => done && setAdding(true))}
         >
           <Plus size={13} /> Add insured
         </button>
@@ -691,23 +729,11 @@ export default function PolicyEditor({
             <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-end' }}>
               <div className="form-grid cols-2" style={{ flex: 1 }}>
                 <Field label="Name">
-                  <select
-                    value={a.entityId}
-                    onChange={(e) =>
-                      setAddress(idx, {
-                        entityId: e.target.value,
-                        entityName:
-                          entities.find((x) => x.id === e.target.value)?.name || a.entityName
-                      })
-                    }
-                  >
-                    <option value="">{a.entityName || 'Select a company...'}</option>
-                    {entities.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
-                      </option>
-                    ))}
-                  </select>
+                  <CompanyPick
+                    name={a.entityName}
+                    entities={entities}
+                    onPick={(x) => setAddress(idx, { entityId: x.id, entityName: x.name })}
+                  />
                 </Field>
                 <Field label="Role">
                   <input
@@ -1199,6 +1225,14 @@ export default function PolicyEditor({
           </div>
         )}
       </div>
+      {adding && (
+        <AddPolicyAssured
+          policy={policy}
+          addresses={draft.addresses.filter(filled) as PolicyDocAddress[]}
+          onAdded={(name) => void added(name)}
+          onClose={() => setAdding(false)}
+        />
+      )}
       {asking && cover && (
         <ChangeCover
           cover={cover}

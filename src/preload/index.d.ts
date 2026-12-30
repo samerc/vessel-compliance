@@ -2247,7 +2247,11 @@ export interface Api {
     comment?: string,
     /** Approving without the register: a number typed by hand, or KEEP_REGISTER_ROW */
     ownNumber?: string
-  ) => Promise<{ success: boolean }>
+  ) => Promise<{
+    success: boolean
+    /** The move made a revision, which is the one to open */
+    revisionId?: string
+  }>
   workflowAssignQuotationNumber: (
     quotationId: string,
     ownNumber?: string

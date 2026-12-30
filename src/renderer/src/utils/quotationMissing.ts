@@ -16,8 +16,34 @@ export async function quotationMissing(q: Quotation): Promise<string[]> {
   const out: string[] = []
   if (code !== 'C') {
     if (!q.periodText?.trim()) out.push('Period is not filled')
-    if (!q.sanctionsClauseVersion && !q.sanctionsTextOverride?.trim())
+    // War has its sanctions clause within the conditions
+    if (code !== 'W' && !q.sanctionsClauseVersion && !q.sanctionsTextOverride?.trim())
       out.push('Sanctions clause is not chosen')
+  }
+
+  // The standard ones are chosen when the section is opened: never opened, there are none
+  if (code === 'P' || code === 'H' || code === 'W') {
+    const [conditions, warranties, own] = await Promise.all([
+      code === 'P'
+        ? window.api.getQuotationClauses(q.id)
+        : code === 'W'
+          ? window.api.warGetQuotationWarConditions(q.id)
+          : Promise.all([
+              window.api.hullGetQuotationHullConditions(q.id),
+              window.api.hullGetQuotationCustomConditions(q.id)
+            ]).then((both) => (both.every(Array.isArray) ? both.flat() : null)),
+      window.api.getQuotationWarranties(q.id),
+      window.api.getQuotationCustomWarranties(q.id)
+    ])
+    // Not read is not the same as none
+    if (Array.isArray(conditions) && !conditions.length)
+      out.push('Conditions: none is chosen, open Conditions to get the standard ones')
+    if (Array.isArray(warranties) && Array.isArray(own) && !warranties.length && !own.length)
+      out.push(
+        code === 'W'
+          ? 'Warranties: none is chosen'
+          : 'Warranties: none is chosen, open Warranties to get the standard ones'
+      )
   }
 
   if (code === 'H') {

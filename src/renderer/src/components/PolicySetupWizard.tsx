@@ -59,11 +59,7 @@ import {
 import { asArray, isIpcError } from '../utils/ipc'
 import { isTba } from '../../../shared/tba'
 import { addressForRole, quotedAddress } from '../../../shared/assuredAddress'
-import {
-  resolveEffectivePolicyExpiry,
-  resolveRenewalStart,
-  typedPolicyStart
-} from '../utils/policyUtils'
+import { startBesideOtherCover, resolveRenewalStart, typedPolicyStart } from '../utils/policyUtils'
 import {
   addDaysISO,
   DEFAULT_TIMEZONE_OPTIONS,
@@ -471,6 +467,7 @@ export default function PolicySetupWizard({
   const { showSuccess, showError } = useToast()
 
   const [currentStep, setCurrentStep] = useState(0)
+  const top = useRef<HTMLDivElement>(null)
   const [loading, setLoading] = useState(true)
   const [converting, setConverting] = useState(false)
   // A double click on Create Policy must not create two policies
@@ -1019,8 +1016,7 @@ export default function PolicySetupWizard({
                 madeOn: quot.createdAt && new Date(quot.createdAt).toISOString()
               }) || resolveRenewalStart(pols, coverTypeId, quot.renewedFromPolicyNumber, false)
             if (own) fromRecord[vid] = own
-            const d =
-              declared[vid]?.fromDate || own || wording || resolveEffectivePolicyExpiry(pols)
+            const d = declared[vid]?.fromDate || own || wording || startBesideOtherCover(pols)
             if (d) startFor[vid] = d
           } catch {
             if (wording) startFor[vid] = wording
@@ -1634,6 +1630,8 @@ export default function PolicySetupWizard({
     setProblem(null)
     const nextIndex = currentStepIndex + 1
     if (nextIndex < steps.length) setCurrentStep(steps[nextIndex])
+    // The next step from its title, not from where the button of the last one was
+    requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }))
     if (steps[nextIndex] === 5) void runScreening()
   }
 
@@ -2105,14 +2103,18 @@ export default function PolicySetupWizard({
           {
             label: 'Blue cards',
             value:
-              view.blueCardNone || view.blueCards.length === 0 ? 'None' : view.blueCards.join(', ')
+              view.blueCards.length > 0
+                ? view.blueCards.join(', ')
+                : view.blueCardNone
+                  ? 'None'
+                  : '-'
           }
         ]
       : [])
   ]
 
   return (
-    <div style={{ padding: '24px 32px 40px', maxWidth: '1320px', margin: '0 auto' }}>
+    <div ref={top} style={{ padding: '24px 32px 40px', maxWidth: '1320px', margin: '0 auto' }}>
       {/* Cancel link */}
       <button
         onClick={onCancel}
@@ -2283,6 +2285,7 @@ export default function PolicySetupWizard({
             {isWar && (currentStep === 0 || currentStep === 5) && declarations.list && (
               <div data-at="declaration">
                 <WarDeclarations
+                  needed={declarations.first}
                   quotationId={quotation.id}
                   rows={data.selectedVesselIds
                     .map((vid) => ({
@@ -4839,7 +4842,7 @@ function StepPolicyFolders({
   const year = yearOf(selectedVesselIds[0] || '')
   return (
     <div style={{ marginBottom: '20px' }}>
-      <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem' }}>Policy folder</h3>
+      <h3 style={{ margin: '24px 0 6px', fontSize: '1.05rem' }}>Policy folder</h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
         The vessel&apos;s folder. The folder of the year the policy starts in is made inside it (for
         example {year}) and every export of this policy is saved there.
@@ -5323,6 +5326,9 @@ function StepReview({
                 {r.role || 'Insured'}: <strong>{r.entityName}</strong>
               </div>
             ))}
+          <div>
+            Customer: <strong>{quotation?.customerName || 'None on the quotation'}</strong>
+          </div>
           <div>
             Commission:{' '}
             <strong>

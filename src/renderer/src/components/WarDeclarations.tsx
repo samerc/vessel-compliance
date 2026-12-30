@@ -30,6 +30,7 @@ export default function WarDeclarations({
   rows,
   quotationId,
   policyId,
+  needed,
   onChanged,
   onLinkVessel
 }: {
@@ -37,6 +38,8 @@ export default function WarDeclarations({
   /** What a new declaration is made from */
   quotationId?: string
   policyId?: string
+  /** The policy cannot be created without it (a setting): said on the bar */
+  needed?: boolean
   onChanged: () => void
   /** A typed vessel needs a record first */
   onLinkVessel?: () => void
@@ -159,6 +162,9 @@ export default function WarDeclarations({
                 {vessel.name}
                 {d && `, ${formatDate(d.content.fromDate)} to ${formatDate(d.content.toDate)}`}
               </span>
+              {needed && !d?.approvedOn && (
+                <span>It has to be approved before the policy is created</span>
+              )}
               {d?.approvalNote && <span>{d.approvalNote}</span>}
               {remarks.length > 0 && <span>{remarks.join('; ')}</span>}
             </div>
@@ -180,7 +186,7 @@ export default function WarDeclarations({
                     disabled={busy}
                     onClick={() => setApproving({ d, on: localTodayISO(), note: '' })}
                   >
-                    Approved
+                    Mark as approved
                   </button>
                 )}
                 <button
@@ -197,7 +203,7 @@ export default function WarDeclarations({
                     disabled={busy}
                     onClick={() => void run(() => approve(d, null))}
                   >
-                    Not approved
+                    Take approval back
                   </button>
                 ) : (
                   <button

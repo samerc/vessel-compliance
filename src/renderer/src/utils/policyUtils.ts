@@ -121,7 +121,7 @@ export function typedPolicyStart(
 /**
  * Where a new policy of a cover starts for a vessel: the end of the policy the quotation renews
  * (by number), else the end of the vessel's active record of the same cover (the latest one).
- * A vessel with no record of the cover falls back to the P&I / Hull end (new business), unless
+ * A vessel with no record of the cover follows its P&I / Hull (startBesideOtherCover), unless
  * crossCoverFallback is false (the converter tries the quotation's own start date first).
  */
 export function resolveRenewalStart(
@@ -151,6 +151,17 @@ export function resolveRenewalStart(
     .sort()
   if (activeEnds.length > 0) return activeEnds[activeEnds.length - 1]
   if (sameType.length > 0 || !crossCoverFallback) return undefined
+  return startBesideOtherCover(policies)
+}
+
+/**
+ * Where a cover the vessel never had starts: with its P&I (else Hull) policy when that one has
+ * just started or starts later, else at its end. A War quotation made with a new P&I policy was
+ * offered a year late, at the end of the P&I.
+ */
+export function startBesideOtherCover(policies: VesselDynamicPolicy[]): string | undefined {
+  const start = resolveEffectivePolicyInception(policies)
+  if (start && dayOf(start) >= Date.now() / 86400000 - 31) return start.slice(0, 10)
   return resolveEffectivePolicyExpiry(policies)
 }
 

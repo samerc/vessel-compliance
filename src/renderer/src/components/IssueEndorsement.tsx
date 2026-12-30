@@ -949,6 +949,9 @@ export default function IssueEndorsement({
               {busy === PREVIEW ? <Loader2 size={16} className="spin" /> : <Eye size={16} />}{' '}
               {busy === PREVIEW ? busy : 'See the page'}
             </button>
+            <button className="btn-secondary" onClick={close}>
+              Close
+            </button>
             <button
               className="btn-secondary"
               disabled={!!busy || !ctx}

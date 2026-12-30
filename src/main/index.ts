@@ -964,6 +964,18 @@ function errorMessage(err: unknown): string | undefined {
   return undefined
 }
 
+/** A problem of Windows with a file, in plain words ("ENOENT: no such file or directory, open...") */
+function fileErrorText(err: unknown): string | undefined {
+  const { code, path: at } = (err || {}) as { code?: unknown; path?: unknown }
+  if (typeof code !== 'string' || typeof at !== 'string' || !at) return undefined
+  if (code === 'ENOENT' || code === 'ENOTDIR')
+    return `Not found: ${at}. It was moved or renamed, or the network drive is not connected`
+  if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')
+    return `Could not use ${at}. Close it if it is open, and check that you may write in this folder`
+  if (code === 'ENOSPC') return `The disk is full: ${at} could not be saved`
+  return undefined
+}
+
 // Safe IPC handler wrapper - catches errors and returns them as values
 // The renderer sends the arguments declared for this channel in src/preload/index.ts: each handler
 // annotates them (they are not validated at runtime).
@@ -1016,7 +1028,7 @@ function safeHandle<Args extends unknown[]>(
     } catch (error) {
       console.error(`IPC handler error[${channel}]: `, errorMessage(error) || error)
       // Sanitize error messages — don't expose SQL details or stack traces to renderer
-      const msg = errorMessage(error) || 'An unexpected error occurred'
+      const msg = fileErrorText(error) || errorMessage(error) || 'An unexpected error occurred'
       const safeMsg = msg.includes('ER_') || msg.includes('SQL') ? 'A database error occurred' : msg
       return { error: true, message: safeMsg }
     }
@@ -9915,27 +9927,35 @@ app.whenReady().then(() => {
     toStepId: string,
     comment?: string,
     own?: string
-  ): Promise<{ success: true }> => {
+  ): Promise<{ success: true; revisionId?: string }> => {
     // Get current step
     const transitions = await db.getWorkflowTransitions()
     const [qRows] = await db.pool!.query<RowDataPacket[]>(
-      `SELECT workflow_step_id, reference_number,
+      `SELECT workflow_step_id, reference_number, status,
               (SELECT COUNT(*) FROM policy_documents pd WHERE pd.quotation_id = q.id) AS policies
          FROM quotations q WHERE q.id = ?`,
       [quotationId]
     )
     const currentStepId = qRows[0]?.workflow_step_id
     const hadNumber = !String(qRows[0]?.reference_number || 'DRAFT-').startsWith('DRAFT-')
-    // Find valid path (BFS)
+    // The same steps the editor offers
     const userPerms = await db.resolveUserPermissions(user.id)
-    const reachable = await db.getReachableSteps(currentStepId, userPerms, user.role === 'admin')
-    if (!reachable.some((s) => s.id === toStepId)) throw new Error('Cannot transition to this step')
+    const reachable = await db.getOfferedSteps(quotationId, userPerms, user.role === 'admin')
+    if (!reachable.some((s) => s.id === toStepId))
+      throw new Error(
+        qRows[0]?.status === 'draft'
+          ? 'This quotation cannot go to this step now: it has to be approved first, or someone moved it. Open it again to see where it is'
+          : 'This quotation cannot go to this step now: someone may have moved it. Open it again to see where it is'
+      )
     // Check if any transition in the path requires auto-revision
     const directTransition = transitions.find(
       (t) => t.fromStepId === currentStepId && t.toStepId === toStepId
     )
-    if (directTransition?.autoCreateRevision) {
-      await db.createQuotationRevision(quotationId)
+    // Sent back to Draft: the revision is what is edited, the one the client has stays as it is
+    // (both moved before: the user was left in the old one, locked). Never approved: just back
+    if (directTransition?.autoCreateRevision && qRows[0]?.status !== 'draft') {
+      const revision = await db.createQuotationRevision(quotationId)
+      return { success: true, revisionId: revision.id }
     }
     const steps = await db.getWorkflowSteps()
     const toStep = steps.find((s) => s.id === toStepId)
@@ -9944,8 +9964,15 @@ app.whenReady().then(() => {
     // its row in the register (user 2026-12-25; before, the row was marked CANCELLED and the next
     // approval took a new number)
     const fromStep = steps.find((s) => s.id === currentStepId)
+    // (from Sent too: it was approved before)
+    const approvedOrder = steps.find((s) => s.name.toLowerCase() === 'approved')?.order
     const reopened =
-      !!toStep && fromStep?.name.toLowerCase() === 'approved' && toStep.order < fromStep.order
+      !!toStep &&
+      !!fromStep &&
+      approvedOrder !== undefined &&
+      qRows[0]?.status !== 'draft' &&
+      fromStep.order >= approvedOrder &&
+      toStep.order < approvedOrder
     if (reopened) {
       if (user.role !== 'admin' && !userPerms.includes('quotations:edit'))
         throw new Error('You do not have the permission to edit quotations')
@@ -10152,13 +10179,8 @@ app.whenReady().then(() => {
 
   safeHandle('workflow:getReachableSteps', async (event, quotationId: string) => {
     const user = requireSession(event)
-    const [qRows] = await db.pool!.query<RowDataPacket[]>(
-      'SELECT workflow_step_id FROM quotations WHERE id = ?',
-      [quotationId]
-    )
-    const currentStepId = qRows[0]?.workflow_step_id || null
     const userPerms = await db.resolveUserPermissions(user.id)
-    return db.getReachableSteps(currentStepId, userPerms, user.role === 'admin')
+    return db.getOfferedSteps(quotationId, userPerms, user.role === 'admin')
   })
 
   // Survey Warranty Templates (Quotation Settings)

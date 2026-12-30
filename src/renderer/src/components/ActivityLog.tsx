@@ -623,7 +623,7 @@ function ActivityLogView(): React.JSX.Element {
                         {entry.entityName && entry.entityId && openableType(entry.entityType) ? (
                           <button
                             type="button"
-                            className="link-button"
+                            className="link-btn"
                             title={`Open this ${openableType(entry.entityType)}`}
                             onClick={(e) => {
                               e.stopPropagation()

@@ -114,7 +114,7 @@ const statusColors: Record<string, { bg: string; text: string }> = {
 }
 
 // Export checks shown as dots on the sections they concern
-const warningTab = (w: string): EditorTab | null => {
+const warningTab = (w: string, code?: string): EditorTab | null => {
   if (w.startsWith('Sanctions: assured')) return 'insured'
   if (w.startsWith('Sanctions: vessel')) return 'vessel'
   if (w.startsWith('Premium')) return 'premium'
@@ -123,7 +123,9 @@ const warningTab = (w: string): EditorTab | null => {
   if (w.startsWith('Sum Insured')) return 'sumInsured'
   if (w.startsWith('Insured Value')) return 'insuredValue'
   if (w.startsWith('Increased Value')) return 'agreedValue'
-  if (w.startsWith('Conditions')) return 'hullConditions'
+  if (w.startsWith('Conditions'))
+    return code === 'W' ? 'warConditions' : code === 'H' ? 'hullConditions' : 'conditions'
+  if (w.startsWith('Warranties')) return 'warranties'
   if (w.startsWith('Deductibles')) return 'deductibles'
   if (w.startsWith('Period')) return 'period'
   if (w.startsWith('Sanctions clause')) return 'sanctions'
@@ -411,7 +413,8 @@ export default function QuotationEditor({
   /** Edit on an approved quotation: this one again, or a revision when it was sent */
   const editApproved = async (): Promise<void> => {
     const policies = asArray(await window.api.policyGetForQuotation(q.id).catch(() => []))
-    if (!draftStep || policies.length || outcome?.outcome === 'accepted')
+    // At Sent the client has it: a revision
+    if (!draftStep || lockedByStep || policies.length || outcome?.outcome === 'accepted')
       await handleCreateRevision()
     // Never exported since its approval: the client cannot have it
     else if (q.status === 'approved') await reopenApproved()
@@ -583,6 +586,12 @@ export default function QuotationEditor({
   }
 
   const isLocked = q.isLocked === true
+  // Locked by its workflow step (Sent), not because a later revision replaced it
+  const lockedByStep =
+    isLocked &&
+    q.status !== 'converted' &&
+    q.workflowStepName?.toLowerCase() !== 'converted' &&
+    !revisions.some((r) => (r.revisionNumber || 0) > (q.revisionNumber || 0))
 
   const openDeleteModal = async (): Promise<void> => {
     const groupId = q.revisionGroupId || q.id
@@ -700,10 +709,15 @@ export default function QuotationEditor({
         return notMoved(ipcMessage(result) || 'Failed to move', (n) =>
           handleMoveToStep(stepId, comment, done, n)
         )
-      showSuccess(done)
+      showSuccess(result.revisionId ? 'Revision created: change it here' : done)
       setShowStepMenu(false)
       setShowStepCommentModal(null)
       setStepComment('')
+      if (result.revisionId && onOpenQuotation) {
+        const revision = await window.api.getQuotation(result.revisionId)
+        if (revision && !hasIpcError(revision)) onOpenQuotation(revision)
+        return null
+      }
       // Reload quotation to get updated step
       const fullQ = await window.api.getQuotation(q.id)
       if (fullQ && !hasIpcError(fullQ)) {
@@ -998,7 +1012,7 @@ export default function QuotationEditor({
       if (!alive) return
       const byTab: Partial<Record<EditorTab, string[]>> = {}
       for (const w of ws) {
-        const k = warningTab(w)
+        const k = warningTab(w, q.quotationTypeCode)
         if (k) (byTab[k] ||= []).push(w)
       }
       setTabWarnings(byTab)
@@ -1040,6 +1054,33 @@ export default function QuotationEditor({
     q.warExcessAmount,
     q.warExcessRate
   ])
+
+  // The standard conditions and warranties are chosen when their section opens: its dot goes with
+  // that save, not at the next change of section
+  const filledOnOpen =
+    ['conditions', 'hullConditions', 'warConditions', 'warranties'].includes(activeTab) &&
+    !!tabWarnings[activeTab]
+  useEffect(() => {
+    if (!filledOnOpen) return
+    let alive = true
+    let t: ReturnType<typeof setTimeout>
+    const onSaved = (): void => {
+      clearTimeout(t)
+      t = setTimeout(async () => {
+        const left = await quotationMissing(q).catch(() => null)
+        if (!alive || !left) return
+        const here = left.filter((w) => warningTab(w, q.quotationTypeCode) === activeTab)
+        setTabWarnings((prev) => ({ ...prev, [activeTab]: here.length ? here : undefined }))
+      }, 300)
+    }
+    onSaved()
+    window.addEventListener('vc-save-end', onSaved)
+    return () => {
+      alive = false
+      clearTimeout(t)
+      window.removeEventListener('vc-save-end', onSaved)
+    }
+  }, [filledOnOpen, activeTab, q])
   const askedPremium = q.warExcessEnabled ? warPremium : quotedPremium(q, [])
 
   const doExport = async (
@@ -1113,7 +1154,7 @@ export default function QuotationEditor({
     const ok = await runExportWithValidation(q, format, 'direct')
     if (!ok) return
     try {
-      await doExport(q, format, `${format.toUpperCase()} exported`)
+      await doExport(q, format, `Exported to ${format === 'word' ? 'Word' : format.toUpperCase()}`)
     } catch (err) {
       showError((err instanceof Error && err.message) || `${format.toUpperCase()} export failed`)
     }
@@ -1147,7 +1188,11 @@ export default function QuotationEditor({
         const newSteps = await window.api.workflowGetReachableSteps(fullQ.id)
         setReachableSteps(Array.isArray(newSteps) ? newSteps : [])
         // Export with updated data
-        await doExport(fullQ, format, `Approved and ${format.toUpperCase()} exported`)
+        await doExport(
+          fullQ,
+          format,
+          `Approved and exported to ${format === 'word' ? 'Word' : format.toUpperCase()}`
+        )
       }
     } catch (err) {
       const message = (err instanceof Error && err.message) || 'Failed to approve and export'
@@ -1181,7 +1226,11 @@ export default function QuotationEditor({
       await handleExportAsDraft(format)
     } else {
       try {
-        await doExport(q, format, `${format.toUpperCase()} exported`)
+        await doExport(
+          q,
+          format,
+          `Exported to ${format === 'word' ? 'Word' : format.toUpperCase()}`
+        )
       } catch (err) {
         showError((err instanceof Error && err.message) || `${format.toUpperCase()} export failed`)
       }
@@ -1901,7 +1950,7 @@ export default function QuotationEditor({
                     ? 'This quotation has been converted to a policy (read-only).'
                     : olderRevision
                       ? 'This is an older revision (read-only). Switch to the latest revision to make changes.'
-                      : 'This quotation is locked (read-only).'
+                      : `This quotation is at the step ${q.workflowStepName || 'Sent'}, so it is read-only.`
               }
             : neverApproved
               ? {
@@ -1965,6 +2014,20 @@ export default function QuotationEditor({
                 Ask them to close it
               </button>
             )}
+            {lockedByStep && !isApproved && !isLockedByOther && draftStep && (
+              <button
+                className="btn-secondary btn-sm"
+                onClick={() =>
+                  void handleMoveToStep(
+                    draftStep.id,
+                    undefined,
+                    'Back to draft: you can edit it again'
+                  )
+                }
+              >
+                Back to draft
+              </button>
+            )}
             {neverApproved && !isLocked && !isLockedByOther && hasPermission('quotations:edit') && (
               <button className="btn-secondary btn-sm" onClick={() => void backToDraft()}>
                 Back to draft
@@ -1973,7 +2036,7 @@ export default function QuotationEditor({
             {isApproved &&
               !neverApproved &&
               q.status !== 'converted' &&
-              !isLocked &&
+              (!isLocked || lockedByStep) &&
               !isLockedByOther &&
               !policyContext &&
               hasPermission('quotations:edit') && (
@@ -2802,6 +2865,16 @@ export default function QuotationEditor({
           {(showStepCommentModal === approvedStep?.id ||
             showStepCommentModal === reviewStep?.id) && (
             <>
+              {Object.values(tabWarnings).some((w) => w?.length) && (
+                <div style={{ marginBottom: 14, fontSize: '0.85rem', lineHeight: 1.6 }}>
+                  <b style={{ color: 'var(--warning)' }}>Check before you go on</b>
+                  <ul style={{ margin: '4px 0 0', padding: '0 0 0 20px', listStyle: 'disc' }}>
+                    {Object.values(tabWarnings).flatMap((ws) =>
+                      (ws || []).map((w) => <li key={w}>{w}</li>)
+                    )}
+                  </ul>
+                </div>
+              )}
               <QuotationChanges quotationId={q.id} />
               {q.isRenewal && <PolicyDifferencesNote quotationId={q.id} />}
             </>

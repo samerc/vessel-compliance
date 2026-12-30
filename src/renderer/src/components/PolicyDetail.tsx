@@ -745,14 +745,18 @@ export default function PolicyDetail({
       setReadTab('review')
     }
     if (answer !== 'skip') return false
-    const reason = (
-      await promptDialog(
-        'Kept with the policy and in the activity log.',
-        '',
-        'Why without a review?'
-      )
-    )?.trim()
-    if (!reason) return false
+    const typed = await promptDialog(
+      'Kept with the policy and in the activity log.',
+      '',
+      'Why without a review?',
+      'Go ahead'
+    )
+    if (typed === null) return false
+    const reason = typed.trim()
+    if (!reason) {
+      showError('It needs a reason: nothing was done')
+      return false
+    }
     try {
       await window.api.policySetReviewSkipped(policyId, reason)
       setReviewOf({ id: policyId, review: ok(await window.api.policyGetReview(policyId)) })
@@ -4258,7 +4262,7 @@ export default function PolicyDetail({
               title={hasPermission('policies:sign') ? undefined : needsPermission('policies:sign')}
               onClick={() => void handleSignPolicy()}
             >
-              <PenTool size={18} />
+              <PenTool size={18} style={{ flexShrink: 0 }} />
               <span>
                 <strong>Sign in the app</strong>
                 <br />
@@ -4272,15 +4276,35 @@ export default function PolicyDetail({
             <button
               className="btn-secondary"
               style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
+              disabled={!!pdfBusy}
+              title={pdfBusy ? 'A PDF is being made, wait a moment' : undefined}
+              onClick={() => {
+                setShowSignModal(false)
+                void handleExportForSigning()
+              }}
+            >
+              <Printer size={18} style={{ flexShrink: 0 }} />
+              <span>
+                <strong>Print it to sign by hand</strong>
+                <br />
+                <span className="muted" style={{ fontSize: '0.8rem' }}>
+                  A PDF to print and sign, with the right page total. Once it is signed and scanned,
+                  come back here.
+                </span>
+              </span>
+            </button>
+            <button
+              className="btn-secondary"
+              style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
               disabled={!hasPermission('policies:manage')}
               title={
                 !hasPermission('policies:manage') ? needsPermission('policies:manage') : undefined
               }
               onClick={() => void handleSignByHand()}
             >
-              <Paperclip size={18} />
+              <Paperclip size={18} style={{ flexShrink: 0 }} />
               <span>
-                <strong>Signed by hand...</strong>
+                <strong>Already signed by hand...</strong>
                 <br />
                 <span className="muted" style={{ fontSize: '0.8rem' }}>
                   Pick the scan of the signed policy: the T&amp;C (if the policy type has one) are
@@ -4692,7 +4716,7 @@ export default function PolicyDetail({
               {cancelMode !== 'instalment' && (
                 <div style={{ marginBottom: '16px' }}>
                   <div className="form-grid cols-2">
-                    <Field label="Cancellation effective date">
+                    <Field label="Cancellation effective date" required>
                       <DateInput
                         value={cancelDate}
                         onChange={(e) => setCancelDate(e.target.value)}

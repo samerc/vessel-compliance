@@ -56,10 +56,10 @@ export default function AssignPolicyNumber({
 
   return (
     <Modal title="Policy number" width={480} guard onClose={() => !busy && onClose(null)}>
-      <p style={{ marginTop: 0, fontSize: '0.86rem' }}>
+      <p style={{ margin: '0 0 14px', fontSize: '0.86rem' }}>
         {options?.typed
           ? `The vessel's record already has ${options.typed}: use it, or take a new one.`
-          : 'The policy stays editable until it is signed.'}
+          : 'The policy needs its number before it is printed or signed. It stays editable until it is signed.'}
       </p>
       <button
         className={options?.typed ? 'btn-secondary' : 'btn-primary'}

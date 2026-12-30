@@ -721,7 +721,15 @@ export async function quotationFacts(pool: Pool, id: string, taken?: TakenChoice
       place(c),
       c.text
     )
-  for (const c of warConditions) byText('Conditions', c, c.text_override || c.m_text)
+  // The listed areas and the T&C come from War Settings, by one placeholder each
+  const readable = (t: unknown): unknown =>
+    typeof t === 'string'
+      ? t
+          .replace(/\{jwla_code\}/g, 'JWLA')
+          .replace(/\{jwla_date\}/g, '(date)')
+          .replace(/\{tc_text\}/g, 'Terms & Conditions')
+      : t
+  for (const c of warConditions) byText('Conditions', c, readable(c.text_override || c.m_text))
   for (const c of cargoClauses) {
     const text = c.text_override || c.m_text
     add(

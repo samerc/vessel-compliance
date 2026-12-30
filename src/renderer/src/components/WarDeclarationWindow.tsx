@@ -141,6 +141,11 @@ export default function WarDeclarationWindow({
     ? REFERENCES.filter((k) => !content[k].trim()).map((k) => DECLARATION_LABELS[k])
     : []
   const lists = content ? listedAreasDiffer(content) : ''
+  // Something to fill in there: the closed section opens by itself
+  const hiddenEmpty =
+    !!content &&
+    (!content.wording.trim() || !content.vesselName.trim() || !content.reinsured.trim())
+  const [openMore, setOpenMore] = useState(false)
   const problem = !content ? 'Loading' : declarationProblem(content) || place.problem
 
   const save = async (): Promise<void> => {
@@ -334,11 +339,25 @@ export default function WarDeclarationWindow({
               {lists && area('trading', 2, lists)}
             </div>
           </div>
-          <details className="form-section">
+          <details
+            className="form-section"
+            open={openMore || hiddenEmpty}
+            onToggle={(e) => setOpenMore(e.currentTarget.open)}
+          >
             <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Vessel and wording</summary>
             <div className="form-grid cols-2" style={{ marginTop: 12 }}>
               {VESSEL.map(input)}
-              {TEXTS.filter(([k]) => !(lists && k === 'trading')).map(([k, rows]) => area(k, rows))}
+              {TEXTS.filter(([k]) => !(lists && k === 'trading')).map(([k, rows]) =>
+                area(
+                  k,
+                  rows,
+                  k === 'wording' && !content.wording.trim()
+                    ? picked && !loaded?.fresh.wording.trim()
+                      ? 'The quotation has no conditions. Choose them there, or type them here.'
+                      : 'Type the conditions of the cover'
+                    : undefined
+                )
+              )}
             </div>
           </details>
           <div className="form-section">
