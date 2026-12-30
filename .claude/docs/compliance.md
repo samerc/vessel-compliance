@@ -38,7 +38,7 @@ Local sanctions list managed manually within the app (source: Special Investigat
 - **Remark templates**: Stored in `app_settings` key `sic_remark_templates` (JSON array of `{label, text}`). 3 defaults seeded on first load. Managed via Templates modal in SIC List tab. Shown as clickable chips in entry add/edit modal.
 - **SanctionsDatabase CRUD**: `getSicEntities()`, `getSicEntity(id)`, `insertSicEntity()`, `updateSicEntity()`, `deleteSicEntity()`
 - **IPC**: `sic:getEntities`, `sic:getEntity`, `sic:addEntity`, `sic:updateEntity`, `sic:deleteEntity`, `sic:import`, `sic:getRemarkTemplates`, `sic:setRemarkTemplates`
-- **UI**: SanctionsSearch page has two tabs — "Search" (existing) + "SIC List" (table with search, Import Excel, Templates, Add Entry). SIC source button (yellow `#ffd43b`) added to search source filters.
+- **UI**: SanctionsSearch page, tab "SIC List" (table with search, Import Excel, Templates, Add Entry). SIC source button (yellow `#ffd43b`) added to search source filters.
 - **Entry modal**: remark templates as chips above the text box with a "Manage Templates" link.
 
 ### SIC Letter Import (scanned letters, OCR)

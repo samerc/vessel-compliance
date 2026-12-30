@@ -78,7 +78,7 @@ This is an Electron desktop application for maritime vessel compliance managemen
 - Electron 44 (Node 24). Vite stays on 7 (electron-vite 5 supports up to Vite 7), TypeScript on 5.9 and ESLint on 9 (typescript-eslint / eslint-plugin-react not yet compatible with newer)
 - **Dependency placement**: `dependencies` = only what the MAIN process `require`s at runtime from the installed app (mysql2, better-sqlite3, bcryptjs, jszip, xlsx-js-style, docx, pdf-lib, pdf-parse, mammoth, electron-log, electron-updater, @electron-toolkit/utils, tesseract.js, @napi-rs/canvas). electron-vite externalizes these, so they come from the installer's node_modules: upgrading one only reaches users with a FULL installer, never a hot-update. Renderer-only libs and anything bundled into main (react, tiptap, lucide, jspdf, dompurify, qrcode, flag-icons, fuse.js, xml2js, electron-store) belong in `devDependencies` - they ship inside `out/` (and so in hot-updates), and keeping them out of `dependencies` keeps the installer small
 - pdf-parse 2.x (pdf.js 5). It runs ONLY inside utility processes started with `forkWorker` (`src/main/workerProcess.ts`), never in the main process
-- Vanilla CSS with glassmorphic design system and light/dark theme support
+- Vanilla CSS with design tokens (solid surfaces, thin borders) and light / dark themes
 - jsPDF + xlsx-js-style for report exports, docx for quotations, policies and their papers (PDF by Word itself)
 - Built-in sanctions screening via local SQLite (better-sqlite3) + Fuse.js fuzzy search
 
@@ -148,5 +148,5 @@ On first launch, admin enters MySQL credentials which are saved to `db-config.js
 - Migration function: `initSchema()` in `adapter.ts` runs `runMigrations()` only when the code changed: a SHA-1 of schema.sql + the MySQLAdapter class source is stored in `app_settings.schema_fingerprint` after a successful run (one PC migrates at a time, named lock `vc_schema_migrate`). Any adapter change re-runs it once per deploy. Never put per-start work (cleanups, caches) in `runMigrations`
 - Pattern: `SHOW COLUMNS FROM table` → check if column exists → `ALTER TABLE ADD COLUMN` if missing
 - All new columns must be **nullable** or have a **DEFAULT** value — never add `NOT NULL` without a default, as older versions may INSERT without the new column
-- Add new table migrations before the `} catch (error)` block at the end of `initSchema()`
+- Add new migrations at the end of `runMigrations()`, before its `} catch (error)` block
 - Use unique variable names per migration block (block-scoped `const [cols]` repeated = TS2451 error)

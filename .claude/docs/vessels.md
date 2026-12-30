@@ -234,7 +234,7 @@ Cross-vessel warranty and endorsement tracking system:
 - **SurveyFollowUp** (`src/renderer/src/components/SurveyFollowUp.tsx`): the Due (list) and Endorsements to send tabs of the Surveys page (`SurveysPage.tsx`: Due with List / By month, Endorsements to send, Survey reports = `ConditionSurveyList`). Chips Active / Overdue / Survey carried out / All with counts. Search, pagination (25/page), sortable columns, and resizable columns. Sort + column widths persisted in localStorage. Compact table styling.
 - **Tables**: `survey_warranties` (id, survey_id, vessel_id, description, deadline_type, deadline_date, deadline_voyage, reference_number, status, notes), `warranty_reminders` (id, warranty_id, sent_at, next_reminder_date, notes)
 - **Endorsements Due**: Computed from surveys with open defects past their due date; displayed in a dedicated tab
-- **IPC Handlers**: `survey_warranty:getByVessel`, `survey_warranty:getAll`, `survey_warranty:create`, `survey_warranty:update`, `survey_warranty:delete`, `survey_warranty:getReminders`, `survey_warranty:addReminder`, `survey_warranty:getEndorsementsDue`
+- **IPC Handlers**: `survey_warranty:getByVessel`, `survey_warranty:getAll`, `survey_warranty:create`, `survey_warranty:update`, `survey_warranty:delete`, `survey_warranty:getReminders`, `survey_warranty:logReminder`, `survey_warranty:getEndorsementsDue`
 - **SQL alias rule**: All `sw.*` / `swr.*` wildcard selects must use explicit `column AS camelCaseName` aliases — MySQL returns raw snake_case, but TypeScript interfaces expect camelCase
 - **Convert to Survey vs Link to Survey** (WarrantyManager, on a `pending` warranty): "Convert to Survey" creates a NEW condition survey and links it (status → `survey_done`); "Link to Survey" opens a searchable picker of the vessel's EXISTING condition surveys (date/type/surveyor/reference) and links the chosen one (sets `condition_survey_id` + status `survey_done`). Both reuse `getConditionSurveys`/`getSurveyors`/`surveyWarrantyUpdate`.
 
@@ -324,7 +324,7 @@ Redesigned to table + slide-in panel layout:
 
 ### Entity Addresses
 
-- **Table**: `entity_addresses` (id, entity_id, label, address_text)
+- **Table**: `entity_addresses` (id, entity_id, label, address_line1...): the whole address, with its line breaks, is in `address_line1`; the other columns stay empty
 - **Per-Vessel-Role**: `vessel_assureds.address_id` links to specific address
 - **Add from Policy**: Addresses entered in policy editing sync back to entity
 - **Remap**: File path remap extended to entity documents

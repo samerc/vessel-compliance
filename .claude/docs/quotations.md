@@ -102,7 +102,7 @@ Tag-based warranty categorization with sets, custom warranties, type scope, and 
 
 A new quotation (`addQuotation` -> `applyNewQuotationDefaults` in adapter.ts) starts with what its tabs used to fill in only when first opened, so a quotation exported without visiting a tab is complete:
 - **Warranties** (types with a Warranties tab: P, H, W, F, L): the default-selected warranty sets, warranties in the type's scope, settings order
-- **Trading countries** (types with a Trading tab: P, F, H): the excluded / DDQ list, `defaultTradingCountries` (shared/quotationTypes.ts, also used by the tab for an empty older quotation): `default_excluded_countries_{code}` setting, else the settings list for the type (Hull: Israel + DDQ only)
+- **Trading countries** (types with a Trading tab: P, F, H): the excluded / DDQ list, `defaultTradingCountries` (shared/quotationTypes.ts, also used by the tab for an empty older quotation): `default_excluded_countries_{code}` setting, else the settings list for the type (Hull: Iran, Israel and the DDQ list)
 - **P&I / FD&D**: all conditions offered for the type (P&I only; FD&D starts with none), default additional-clause sets then individually default clauses, text deductibles marked default (with their default values)
 - **Subjectivities order** (SubjectivitiesTab): drag a row by its handle and drop it on another row (a line shows where it lands; the row being edited is not draggable), or focus the handle and use Up / Down. Only the rows between the old and new position get a new `order`. No up / down arrow buttons
 - **Subjectivities filled automatically**: a master subjectivity whose linked document types are missing / expiring on the vessels or assureds, every one with NO linked document, and all of them when no registry vessel is linked; never those marked "Only by hand" (`pi_subjectivities.manual_only`, one-click chip in Quotation Settings > Subjectivities), which Select All skips too
@@ -335,7 +335,6 @@ Prevents concurrent editing of the same quotation:
 
 - **Single card**: Merged 3 separate glass-cards into one with 16px padding
 - **Compact HullConditionPicker**: Single-line rows with accordion expand (one at a time) for override/amount/scope
-- **Collapsible sections**: Conditions (expanded), Additional Conditions (collapsed), Custom Conditions (collapsed) — each with chevron + count badge
 - **Section dividers**: Thin 1px borders between sections
 
 ### Quotation Registry (Excel-Based Numbering)
@@ -358,7 +357,6 @@ Excel registry file for quotation numbering and logging:
 - Before 2026-12-25 leaving Approved released the number, marked the row CANCELLED and the next approval took a new number; moving to Sent did that too (now it keeps number and status)
 - **Year sheets**: Auto-created when year changes
 - **Fallback**: DB counter used if no registry path configured
-- **File locked**: Approval fails with error if Excel is open
 - **Saved, then hung** (2026-12-22): Excel can save the row and then hang on closing until the PowerShell script times out (30 s). `assignRegistryNumber` then re-reads the year sheet (`registryHasReference`): when the row with its reference is there, the number is kept and the approval goes on; only a row that is really missing fails the approval. Before, the approval failed, the row stayed in the register with no quotation, and the retry took the next serial
 - **Write method**: Uses Excel COM via PowerShell to preserve tables/formulas/formatting. Falls back to `xlsx-js-style` if Excel is not installed. Reads still use `xlsx-js-style`. Everything is async (Excel COM takes seconds and the file is on a share; a sync call froze the app), reads parse only the current year's sheet, and the CANCELLED mark takes the same named lock as approvals (`vc_quotation_registry`)
 - **IPC**: `quotationRegistry:getPath`, `quotationRegistry:setPath`, `quotationRegistry:browse`
@@ -388,7 +386,7 @@ Apart from `status` and the workflow step. SQL and rules in `src/main/mysql/quot
 - **Single initial**: Setting a step as initial unsets all others
 - **Transaction**: Workflow move (update + log insert) wrapped in transaction, validates transition exists
 - **Workflow log**: History button in editor shows transition log dropdown
-- **Approved = read-only**: Green banner + pointer-events overlay blocks all interaction. "Create a new revision from the Actions menu"
+- **Approved = read-only**: green banner, nothing can be changed. Its **Edit** button opens the quotation again or makes a revision (see "Editing an approved quotation" under Quotation Registry)
 - **Status flow**: `draft` → `approved` (on approval) → `exported` (on export) → `converted` (on policy conversion) - set by the conversion once every vessel has a policy, back to `exported` if a policy is deleted
 - **Status badges**: Colored badges in QuotationList (draft=gray, approved=green, exported=teal, converted=purple)
 
@@ -487,4 +485,4 @@ Configurable subjectivity compliance period per quotation and policy:
 ### Conditions Sub-Tabs
 
 - **P&I Conditions**: Split into "Clauses" and "Additional Clauses" sub-tabs with count badges
-- **Hull Conditions**: Split into "Conditions", "Additional Conditions", and "Custom" sub-tabs with count badges
+- **Hull Conditions**: Split into "Conditions" and "Additional Conditions" (custom ones are in its list) with count badges

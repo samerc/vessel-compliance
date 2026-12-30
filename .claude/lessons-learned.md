@@ -17,7 +17,7 @@ Raw queries used for audit log comparison do not — causing `String("4737.00") 
 TypeScript interfaces use camelCase (`surveyId`, `deadlineType`).
 **Rule**: never use wildcard selects for tables whose columns are referenced in typed interfaces. Always write explicit `col AS camelCaseName` aliases.
 
-### initSchema() — unique variable names per migration block
+### runMigrations() — unique variable names per migration block
 Block-scoped `const [arCols]` repeated across multiple migration blocks causes TS2451 (duplicate identifier).
 **Rule**: use unique names per block, e.g. `const [wbCols]`, `const [sfCols]`.
 
@@ -232,5 +232,5 @@ The buffer helper returns `fileName` with no `.docx` (the PDF+T&C path re-derive
 - **`convertQuotationToPolicy` must fill every blue-card field itself** — the INSERT originally set only type/dates, so port_of_registry, owner_entity_id/name/address (and addressed-to for BBC/WRC) came out blank. The window for new blue cards resolves these; the conversion does the same in the main process (flag_state_ports default/single port; registered-owner assured + entity_addresses).
 - **Quotation and Policy exports must order sections identically** — they diverged on deductibles: the quotation put the aggregate "When one incident…" clause right after the deductibles table, the policy put it after the text deductibles. When touching one export's section order, check the other (deductibles, exclusions, LOL, hull conditions all have parallel builders).
 - **Entity/insured addresses are stored entirely in `address_line1`** — the entry UI is a single "Full address" textarea; `address_line2`/`city`/`country`/`postal_code` columns exist but are never populated. Newlines ARE preserved, so reading only `address_line1` gives the whole (possibly multi-line) address. Don't "fix" a reader to compose the structured columns — they're empty.
-- **The policy setup wizard defaults inception from the vessel's EXISTING policy expiry** (`resolveEffectivePolicyExpiry`), NOT the quotation's `periodText` (free text like "12 months from July 3, 2026"). If a vessel already has a policy running to next year, a fresh conversion pre-fills next year's inception — expected, and editable on Step 2.
+- **The policy setup takes the start from the policy it renews first**, then from the date in the quotation's period wording (`parsePeriodStart`). When the two differ it says so and the user chooses: a start in next year is not a bug
 - **Empty-paragraph spacers stack in DOCX exports** — `mp()` turns blank source lines into empty paragraphs, and explicit `emptyP()` spacers add more, so sections doubled up blank lines (LOL section). Tag empties in a WeakSet and run the section content through a collapse pass (drop leading/duplicate/trailing empties).
