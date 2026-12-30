@@ -721,15 +721,7 @@ export async function quotationFacts(pool: Pool, id: string, taken?: TakenChoice
       place(c),
       c.text
     )
-  // The listed areas and the T&C come from War Settings, by one placeholder each
-  const readable = (t: unknown): unknown =>
-    typeof t === 'string'
-      ? t
-          .replace(/\{jwla_code\}/g, 'JWLA')
-          .replace(/\{jwla_date\}/g, '(date)')
-          .replace(/\{tc_text\}/g, 'Terms & Conditions')
-      : t
-  for (const c of warConditions) byText('Conditions', c, readable(c.text_override || c.m_text))
+  for (const c of warConditions) byText('Conditions', c, c.text_override || c.m_text)
   for (const c of cargoClauses) {
     const text = c.text_override || c.m_text
     add(
@@ -857,6 +849,16 @@ export async function keepApprovedContent(pool: Pool, id: string): Promise<void>
   )
 }
 
+/** War conditions name the listed areas and the T&C by a placeholder. Only what is shown is made
+ *  readable: the facts are kept as they are at the approval and at a policy's review */
+const withoutPlaceholders = <T>(changes: T): T =>
+  JSON.parse(
+    JSON.stringify(changes)
+      .replace(/\{jwla_code\}/g, 'JWLA')
+      .replace(/\{jwla_date\}/g, '(date)')
+      .replace(/\{tc_text\}/g, 'Terms & Conditions')
+  )
+
 /** What changed since the last approval, or since the revision before. null = nothing to compare */
 export async function quotationChanges(pool: Pool, id: string): Promise<QuotationChanges | null> {
   const [[q]] = await pool.query<Row[]>(
@@ -879,5 +881,5 @@ export async function quotationChanges(pool: Pool, id: string): Promise<Quotatio
     : Number(prev?.n)
       ? `revision R${prev.n}`
       : 'the original quotation'
-  return { since, changes: compareFacts(before, after) }
+  return { since, changes: withoutPlaceholders(compareFacts(before, after)) }
 }
