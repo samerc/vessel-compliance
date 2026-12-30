@@ -1501,14 +1501,14 @@ export default function PolicySetupWizard({
   const checkStep = (step: number): string | null => {
     if (!isMultiSelection) return validateStep(step, data)
     if (step === 0 && data.selectedVesselIds.length === 0) return 'Select at least one vessel'
-    for (const vid of data.selectedVesselIds) {
-      const err = validateStep(step, viewFor(vid))
-      if (err) {
-        setScope(vid)
-        return `${vesselName(vid)}: ${err}`
-      }
-    }
-    return null
+    const errors = data.selectedVesselIds.map((vid) => validateStep(step, viewFor(vid)))
+    // Missing on every vessel: it is filled in once, for all of them
+    if (scope === 'all' && errors[0] && errors.every((e) => e === errors[0])) return errors[0]
+    const at = errors.findIndex(Boolean)
+    if (at < 0) return null
+    const vid = data.selectedVesselIds[at]
+    setScope(vid)
+    return `${vesselName(vid)}: ${errors[at]}`
   }
 
   const handleNext = (): void => {
@@ -1590,12 +1590,14 @@ export default function PolicySetupWizard({
       showError('The war declaration has to be approved before the policy is created')
       return
     }
-    const noFolder = data.selectedVesselIds.find((vid) => !(data.policyFolders[vid] || '').trim())
-    if (noFolder) {
-      const qv = qVessels.find((v) => (v.vesselId || v.id) === noFolder)
-      showError(
-        `Choose the folder of ${(qv?.name || qv?.vesselLabel || 'every vessel').toUpperCase()}`
-      )
+    const noFolder = data.selectedVesselIds.filter((vid) => !(data.policyFolders[vid] || '').trim())
+    if (noFolder.length > 0) {
+      const names = noFolder.map((vid) => {
+        const qv = qVessels.find((v) => (v.vesselId || v.id) === vid)
+        return (qv?.name || qv?.vesselLabel || 'the vessel').toUpperCase()
+      })
+      showError(`Choose the folder of ${names.join(', ')}`)
+      document.getElementById(`policy-folder-${noFolder[0]}`)?.focus()
       return
     }
 
@@ -1611,6 +1613,7 @@ export default function PolicySetupWizard({
         const place = chosen ? null : await window.api.policyPreviewFolder(base, start)
         if (place && !isIpcError(place) && place.askYears) {
           showError(`Choose the year folder of ${vesselName(vid)}`)
+          document.getElementById(`policy-folder-${vid}`)?.focus()
           return
         }
         folderYears[vid] = chosen || start
@@ -1941,7 +1944,16 @@ export default function PolicySetupWizard({
       label: selectedVesselNames.length > 1 ? 'Vessels' : 'Vessel',
       value: selectedVesselNames.length ? selectedVesselNames.join(', ') : 'None selected'
     },
-    ...(hasAlts ? [{ label: 'Alternative', value: selectedAlt?.label || '-' }] : []),
+    ...(hasAlts
+      ? [
+          {
+            label: 'Alternative',
+            value: selectedAlt
+              ? selectedAlt.label || `Alternative ${allAlts.indexOf(selectedAlt) + 1}`
+              : '-'
+          }
+        ]
+      : []),
     {
       label: 'Period',
       value:
@@ -4668,6 +4680,7 @@ function StepPolicyFolders({
               )}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
+                  id={`policy-folder-${vid}`}
                   value={folders[vid] || ''}
                   onChange={(e) => setFolder(vid, e.target.value)}
                   placeholder="Choose the vessel's folder"
@@ -4704,7 +4717,20 @@ function StepPolicyFolders({
                   years={preview.askYears}
                   value={chosenYears[keyOf(vid)]}
                   onChange={(y) =>
-                    onUpdate({ policyFolderYears: { ...chosenYears, [keyOf(vid)]: y } })
+                    onUpdate({
+                      policyFolderYears: {
+                        ...chosenYears,
+                        // The first answer is for the whole fleet; each can still be changed
+                        ...Object.fromEntries(
+                          selectedVesselIds
+                            .filter(
+                              (o) => previews[o]?.askYears?.includes(y) && !chosenYears[keyOf(o)]
+                            )
+                            .map((o) => [keyOf(o), y])
+                        ),
+                        [keyOf(vid)]: y
+                      }
+                    })
                   }
                 />
               )}
@@ -4967,7 +4993,7 @@ function StepReview({
             {editLink(0)}
           </div>
           <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>
-            {selectedAlt.label || 'Alternative'}
+            {selectedAlt.label || `Alternative ${allAlts.indexOf(selectedAlt) + 1}`}
             {altPrice(selectedAlt) != null
               ? ` — ${quotation.premiumCurrency || 'USD'} ${altPrice(selectedAlt)!.toLocaleString()}`
               : ''}
@@ -5107,6 +5133,14 @@ function StepReview({
           {editLink(3)}
         </div>
         <div style={{ fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+          {data.selectedVesselIds
+            .flatMap((vid) => data.insuredByVessel[vid] || [])
+            .filter((r) => r.entityName.trim())
+            .map((r, i) => (
+              <div key={i}>
+                {r.role || 'Insured'}: <strong>{r.entityName}</strong>
+              </div>
+            ))}
           <div>
             Commission:{' '}
             <strong>

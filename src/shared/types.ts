@@ -286,6 +286,8 @@ export interface SaleCancellation {
   policyDocId: string | null
   /** Issue the cancellation endorsement with its debit / credit advice (app policies only) */
   issueAdvice: boolean
+  /** They are written next, in the endorsement window */
+  endorsementLater?: boolean
   effectiveDate: string
   returnPremium: number
   currency: string
@@ -3367,6 +3369,10 @@ export interface PolicyCancelOptions {
   reason?: string
   /** Kept on the policy, not printed */
   note?: string
+  /** Its endorsement is written next, in the endorsement window: none is made here */
+  endorsementLater?: boolean
+  /** Line added to the notes of its record on the vessel, read back for that endorsement */
+  recordNote?: string
   /** Records of the vessel's other policies that wait for their own broker or client */
   waiting?: string[]
   /** only used to name the policy in the activity log */

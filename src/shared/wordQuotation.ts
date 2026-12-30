@@ -333,6 +333,20 @@ export function quotationForVessel(text: string, vessel: string, fleet: string[]
     .join('\n')
 }
 
+/** The premium of a policy, and its insured value or limit */
+export const amountsOf = (
+  policy: string,
+  debit: string
+): { premium: number | null; value: number | null } => ({
+  premium:
+    amountOf(policy, /\bPremium\s+of\b/) ??
+    amountOf(debit, /^[ \t]*(?:TOTAL\s+)?(?:DEPOSIT\s+)?PREMIUM(?!\s+PAYMENT)\b/),
+  value: amountOf(
+    policy,
+    /^[ \t]*(?:AGREED\s+INSURED|INSURED\s+VALUE|AGREED\s+VALUE|SUM\s+INSURED|LIMIT\s+OF\s+LIABILITY)\b/
+  )
+})
+
 /** When the quotation says the cover starts */
 export function startOfQuotation(text: string): string | null {
   const line = /^Period\s+([^\n]+)/im.exec(text)?.[1] || ''
@@ -390,9 +404,7 @@ export function compareMoney(policy: string, debit: string, quotation: string): 
   ): void => {
     out.push({ level: same ? 'ok' : level, group, label, where: 'Policy', says, expected })
   }
-  const premium =
-    amountOf(policy, /\bPremium\s+of\b/) ??
-    amountOf(debit, /^[ \t]*(?:TOTAL\s+)?(?:DEPOSIT\s+)?PREMIUM(?!\s+PAYMENT)\b/)
+  const { premium, value } = amountsOf(policy, debit)
   const annual = annualOf(debit) ?? annualOf(policy)
   if (premium && q.premiums.length > 0) {
     const n = annual || premium
@@ -405,10 +417,6 @@ export function compareMoney(policy: string, debit: string, quotation: string): 
       `${q.premiums.map(money).join(' or ')}${before ? ' (the policy has it before the discount)' : ''}`
     )
   }
-  const value = amountOf(
-    policy,
-    /^[ \t]*(?:AGREED\s+INSURED|INSURED\s+VALUE|AGREED\s+VALUE|SUM\s+INSURED|LIMIT\s+OF\s+LIABILITY)\b/
-  )
   if (value && q.values.length > 0)
     add(
       near(q.values, value) || near([q.values.reduce((s, x) => s + x, 0)], value),

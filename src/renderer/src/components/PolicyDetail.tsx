@@ -54,6 +54,17 @@ import {
 import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
+import EndorsedReturn from './EndorsedReturn'
+import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
+import { beforeCancelled } from '../utils/policyAssureds'
+import {
+  endorsedPremiums,
+  endorsedReturn,
+  money,
+  NOT_CALCULATED,
+  withEndorsedReturn,
+  type EndorsedPremium
+} from '../utils/cancellationChoice'
 import EndorsedFigures from './EndorsedFigures'
 import { effectOf, type EndorsementEffect } from '../../../shared/endorsementPage'
 import type { DiscountGiven, GivenDiscount } from '../utils/premiumCalc'
@@ -349,6 +360,12 @@ export default function PolicyDetail({
   const [cancelReason, setCancelReason] = useState('')
   const [cancelNote, setCancelNote] = useState('')
   const [cancelling, setCancelling] = useState(false)
+  // Premium of the endorsements: counted in the return when ticked
+  const [cancelEndorsed, setCancelEndorsed] = useState<EndorsedPremium[]>([])
+  const [cancelWithEndorsed, setCancelWithEndorsed] = useState(false)
+  // The cancellation endorsement, written once the policy is cancelled
+  const [endorse, setEndorse] = useState<EndorsementStart | null>(null)
+  const [endorsementsRead, setEndorsementsRead] = useState(0)
   // The vessel's records: is this one waiting for its client, and which others are active
   const [vesselRecords, setVesselRecords] = useState<VesselDynamicPolicy[]>([])
   const [noReminder, setNoReminder] = useState<string[]>([])
@@ -527,6 +544,12 @@ export default function PolicyDetail({
     setCancelTime((policy?.inceptionTime || '12:00').slice(0, 5))
     setCancelNote('')
     setNoReminder([])
+    setCancelWithEndorsed(false)
+    setCancelEndorsed([])
+    window.api
+      .endorsementList(policyId)
+      .then((l) => setCancelEndorsed(endorsedPremiums(asArray(l))))
+      .catch(() => {})
     // The vessel was sold and its client cancels only now: often from that day, not always
     if (ownRecord?.waitingSince) {
       setCancelMode('date')
@@ -1343,7 +1366,11 @@ export default function PolicyDetail({
       ? Math.round((policy.premiumAmount - commissionAmount) * 100) / 100
       : null
 
+  // With a premium by endorsement, the policy's own figures say whose they are
+  const ownFigure = endorsementEffects.some((e) => e.premium) ? ' of the policy' : ''
+
   const canAddAssured = !isSigned && policy.status === 'active' && hasPermission('policies:manage')
+  const validCards = blueCards.filter((c) => c.status === 'active').length
   const canChangeCover =
     !isSigned &&
     policy.status === 'active' &&
@@ -1524,13 +1551,13 @@ export default function PolicyDetail({
   }
 
   // The office gives the number once the policy is reviewed; it stays editable until signed
-  const handleAssignNumber = async (): Promise<void> => {
-    if (assigningNumber) return
+  const handleAssignNumber = async (): Promise<boolean> => {
+    if (assigningNumber) return false
     const go = await confirmDialog(
       'Give this policy its policy number now? The number cannot be taken back. The policy stays editable until it is signed.',
       { title: 'Assign policy number', confirmLabel: 'Assign number', isDangerous: false }
     )
-    if (!go) return
+    if (!go) return false
     setAssigningNumber(true)
     try {
       const r = await window.api.policyAssignNumber(policyId)
@@ -1541,8 +1568,10 @@ export default function PolicyDetail({
         })
       )
       await loadData()
+      return true
     } catch (err) {
       showError(errMessage(err, 'Failed to assign the policy number'))
+      return false
     } finally {
       setAssigningNumber(false)
     }
@@ -1618,6 +1647,15 @@ export default function PolicyDetail({
     if (!(await isReviewed('it is signed'))) return
     setSigning(true)
     try {
+      if (!ok(await window.api.signatureGet())) {
+        const pick = await confirmDialog(
+          'You have no signature in the app yet. Choose the picture of it now, then the policy is signed.',
+          { title: 'Your signature', confirmLabel: 'Choose the picture', isDangerous: false }
+        )
+        const file = pick ? await window.api.dialogOpenImageFile() : null
+        if (!file || !user) return
+        await window.api.signatureUploadForUser(user.id, file.filePath)
+      }
       const result: {
         success: boolean
         error?: unknown
@@ -2000,7 +2038,7 @@ export default function PolicyDetail({
                 style={{ ...headerBtnStyle }}
                 onClick={handleExportBundle}
                 disabled={exportingBundle}
-                title="Policy, debit and credit advice and every active blue card in one ZIP"
+                title="Policy, debit and credit advice and every active blue card, saved in the policy folder"
               >
                 <Files size={16} /> {exportingBundle ? 'Exporting...' : 'Export All'}
               </button>
@@ -2485,7 +2523,7 @@ export default function PolicyDetail({
                 key: 'blueCards',
                 label: 'Blue Cards',
                 icon: <CreditCard size={15} />,
-                count: blueCards.length,
+                count: validCards,
                 hidden: !isPIType
               },
               {
@@ -2736,7 +2774,7 @@ export default function PolicyDetail({
                     )}
                     {policy.commissionPercent != null && policy.commissionPercent > 0 && (
                       <div>
-                        <div style={labelStyle}>Commission</div>
+                        <div style={labelStyle}>Commission{ownFigure}</div>
                         <div style={valueStyle}>
                           {policy.commissionPercent}%
                           {commissionAmount != null && (
@@ -2749,7 +2787,7 @@ export default function PolicyDetail({
                     )}
                     {netPremium != null && (
                       <div>
-                        <div style={labelStyle}>Net premium</div>
+                        <div style={labelStyle}>Net premium{ownFigure}</div>
                         <div
                           style={{
                             ...valueStyle,
@@ -2819,7 +2857,7 @@ export default function PolicyDetail({
                   {instalments.length > 0 && (
                     <div style={{ marginTop: '8px' }}>
                       <div className="field-label" style={{ marginBottom: '8px' }}>
-                        Instalments
+                        Instalments{ownFigure}
                       </div>
                       {(() => {
                         // Compact: currency once in the headings, one line per cell, and the
@@ -3018,8 +3056,9 @@ export default function PolicyDetail({
               <div style={cardHeaderStyle}>
                 <CreditCard size={18} style={{ color: 'var(--accent-primary)' }} />
                 <span style={cardTitleStyle}>Blue Cards</span>
-                {blueCards.length > 0 && (
+                {validCards > 0 && (
                   <span
+                    title="Valid now"
                     style={{
                       padding: '2px 10px',
                       borderRadius: '10px',
@@ -3029,7 +3068,7 @@ export default function PolicyDetail({
                       color: 'var(--accent-primary)'
                     }}
                   >
-                    {blueCards.length}
+                    {validCards}
                   </span>
                 )}
                 {blueCards.some((c) => c.status === 'active') && (
@@ -3050,7 +3089,7 @@ export default function PolicyDetail({
                     padding: '5px 12px',
                     fontSize: '0.75rem',
                     fontWeight: 600,
-                    display: 'flex',
+                    display: policy.status === 'cancelled' ? 'none' : 'flex',
                     alignItems: 'center',
                     gap: '5px'
                   }}
@@ -3141,7 +3180,8 @@ export default function PolicyDetail({
                             style={{
                               padding: '3px 10px',
                               fontSize: '0.72rem',
-                              marginLeft: '4px'
+                              marginLeft: '4px',
+                              display: policy.status === 'cancelled' ? 'none' : undefined
                             }}
                             onClick={() => openIssueModal(ct)}
                             disabled={!hasPermission('policies:manage')}
@@ -3224,7 +3264,9 @@ export default function PolicyDetail({
                                   color: isActive ? '#00c864' : '#999'
                                 }}
                               >
-                                {card.status}
+                                {isSuperseded && policy.status === 'cancelled'
+                                  ? 'cancelled'
+                                  : card.status}
                               </span>
                               {isActive && <Check size={14} style={{ color: '#00c864' }} />}
                             </div>
@@ -3945,7 +3987,9 @@ export default function PolicyDetail({
                 <span style={cardTitleStyle}>Endorsements</span>
               </div>
               <EndorsementManager
-                key={addEndorsementNonce}
+                key={`${addEndorsementNonce}-${endorsementsRead}`}
+                onAssignNumber={isDraftNumber ? handleAssignNumber : undefined}
+                onNumbered={() => setAddEndorsementNonce((n) => n + 1)}
                 policyDocId={policyId}
                 vesselId={policy.vesselId}
                 policyNumber={policy.policyNumber}
@@ -4067,7 +4111,7 @@ export default function PolicyDetail({
             </button>
           }
         >
-          <p className="muted" style={{ marginTop: 0, fontSize: '0.85rem' }}>
+          <p className="muted" style={{ margin: '0 0 14px', fontSize: '0.85rem' }}>
             After signing the policy can no longer be edited: changes need a New Revision or an
             Endorsement.
           </p>
@@ -4076,11 +4120,7 @@ export default function PolicyDetail({
               className="btn-secondary"
               style={{ justifyContent: 'flex-start', textAlign: 'left', padding: '12px 14px' }}
               disabled={!hasPermission('policies:sign')}
-              title={
-                hasPermission('policies:sign')
-                  ? undefined
-                  : 'Needs the signing permission and an uploaded signature'
-              }
+              title={hasPermission('policies:sign') ? undefined : 'Needs the signing permission'}
               onClick={() => void handleSignPolicy()}
             >
               <PenTool size={18} />
@@ -4088,8 +4128,9 @@ export default function PolicyDetail({
                 <strong>Sign in the app</strong>
                 <br />
                 <span className="muted" style={{ fontSize: '0.8rem' }}>
-                  Your signature image goes on the policy
-                  {isDraftNumber ? ' and the policy number is assigned' : ''}.
+                  {hasPermission('policies:sign')
+                    ? `Your signature image goes on the policy${isDraftNumber ? ' and the policy number is assigned' : ''}.`
+                    : 'Only for users with the signing permission.'}
                 </span>
               </span>
             </button>
@@ -4259,6 +4300,28 @@ export default function PolicyDetail({
                 : policy.inceptionDate?.slice(0, 10) || ''
               : cancelDate
 
+          const endorsedBack =
+            cancelMode === 'none'
+              ? 0
+              : endorsedReturn(
+                  cancelEndorsed,
+                  policy,
+                  effectiveDate,
+                  cancelMode === 'date' ? cancelTime : policy.inceptionTime
+                )
+          if (cancelWithEndorsed && effectiveDate)
+            ({
+              returnPremium,
+              returnCommission,
+              instalments: returnInstalments
+            } = withEndorsedReturn(
+              { returnPremium, returnCommission, instalments: returnInstalments },
+              endorsedBack,
+              commPct
+            ))
+          // The endorsement refers to the number of the policy and is kept on its vessel record
+          const writesNext = !!ownRecord && !isDraftNumber
+
           const others = ownRecord?.waitingSince
             ? []
             : othersRunning(
@@ -4286,7 +4349,26 @@ export default function PolicyDetail({
               const content =
                 `<p>It is hereby agreed that the above-mentioned policy is cancelled effective ${cancellationWhen(effectiveDate, cancelMode === 'instalment' ? null : cancelTime)}.</p>` +
                 (cancelRes ? reclaimSentence(cancelRes, currency) : '')
+              const extra = [
+                cancelMode === 'date' && cancelRes
+                  ? `${cancelRes.remainingDays}/${cancelRes.totalDays} days`
+                  : returnInstalments.length > 0 &&
+                    `instalments ${returnInstalments.map((i) => i.instalmentNumber).join(', ')}`,
+                cancelWithEndorsed && 'with its endorsements'
+              ]
+                .filter(Boolean)
+                .join(', ')
+              const why = cancelReason.trim()
               await window.api.endorsementCancelPolicy(policyId, {
+                endorsementLater: writesNext,
+                recordNote:
+                  `Cancelled ${formatDate(effectiveDate)}${cancelMode === 'instalment' ? '' : ` ${cancelTime}`}: ${why.replace(/\.$/, '')}.` +
+                  (cancelMode === 'none'
+                    ? NOT_CALCULATED
+                    : ` Return premium ${currency} ${money(returnPremium)} (${extra || 'nothing left to return'}).` +
+                      (commPct > 0
+                        ? ` Commission ${commPct}% = ${currency} ${money(returnCommission)}.`
+                        : '')),
                 effectiveDate: effectiveDate || new Date().toISOString().slice(0, 10),
                 endorsementContent: content,
                 returnPremium,
@@ -4308,9 +4390,43 @@ export default function PolicyDetail({
                   { docId: policyId },
                   { sent: {}, reason: '', quick: true }
                 )
+                setEndorse(null)
                 await loadData()
               })
               setShowCancelModal(false)
+              if (writesNext && ownRecord)
+                setEndorse({
+                  policyId: ownRecord.id,
+                  date: effectiveDate || localTodayISO(),
+                  before: ownRecord.waitingSince
+                    ? beforeCancelled(
+                        effectiveDate,
+                        ownRecord.waitingSince,
+                        asArray(
+                          await window.api.getVesselNameHistory(policy.vesselId).catch(() => [])
+                        ),
+                        policy.vesselName || ''
+                      )
+                    : undefined,
+                  cancel: {
+                    reason: why,
+                    time: cancelMode === 'instalment' ? undefined : cancelTime,
+                    returns: {
+                      [ownRecord.id]:
+                        cancelMode !== 'none' && returnPremium > 0
+                          ? {
+                              amount: returnPremium,
+                              commission: commPct || null,
+                              instalments: returnInstalments.map((i) => ({
+                                date: (i.dueDate || '').slice(0, 10),
+                                amount: i.premiumAmount
+                              })),
+                              dueDates: []
+                            }
+                          : null
+                    }
+                  }
+                })
               // Reload to reflect cancelled status
               loadData()
             } catch (err) {
@@ -4547,6 +4663,18 @@ export default function PolicyDetail({
                 </div>
               )}
 
+              {cancelMode !== 'none' && (
+                <div style={{ fontSize: '0.82rem', marginBottom: '12px' }}>
+                  <EndorsedReturn
+                    list={cancelEndorsed}
+                    part={endorsedBack}
+                    on={cancelWithEndorsed}
+                    currency={currency}
+                    onChange={setCancelWithEndorsed}
+                  />
+                </div>
+              )}
+
               {nrPart && cancelMode !== 'none' && (
                 <div style={{ marginBottom: '12px', fontSize: '0.82rem' }}>
                   <div style={{ color: 'var(--text-secondary)' }}>
@@ -4725,6 +4853,21 @@ export default function PolicyDetail({
             </Modal>
           )
         })()}
+
+      {endorse && (
+        <IssueEndorsement
+          vesselId={policy.vesselId}
+          start={endorse}
+          onChanged={() => void refreshQuietly()}
+          onClose={() => {
+            setEndorse(null)
+            // Its list is read again, with no window open
+            setAddEndorsementNonce(0)
+            setEndorsementsRead((n) => n + 1)
+            setReadTab('endorsements')
+          }}
+        />
+      )}
 
       {/* Export overlay: blocks the page until the PDF + T&C is built (cannot be closed) */}
       {(exportingPdfTC || pdfBusy) && (

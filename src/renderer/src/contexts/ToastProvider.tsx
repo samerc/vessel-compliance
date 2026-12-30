@@ -27,7 +27,11 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
       // (e.g. exporting multiple blue cards), producing duplicate React keys that leave
       // toasts stuck on screen.
       const id = `toast-${Date.now()}-${idCounter.current++}`
-      setToasts((prev) => [...prev, { id, message, type, action }])
+      // The same message again replaces the first one instead of piling up
+      setToasts((prev) => [
+        ...prev.filter((t) => t.message !== message || t.type !== type || t.action || action),
+        { id, message, type, action }
+      ])
 
       // Auto-dismiss after 5 seconds, 10 with a button to press
       setTimeout(
@@ -149,9 +153,9 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
       {children}
       {/* Toast Container */}
       <div
+        className="toast-container"
         style={{
           position: 'fixed',
-          bottom: '24px',
           right: '24px',
           display: 'flex',
           flexDirection: 'column',
@@ -181,7 +185,15 @@ export function ToastProvider({ children }: { children: ReactNode }): ReactEleme
               }}
             >
               {getIcon(toast.type)}
-              <span style={{ flex: 1, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflowWrap: 'anywhere',
+                  fontSize: '0.9rem',
+                  color: 'var(--text-primary)'
+                }}
+              >
                 {toast.message}
               </span>
               {toast.action && (

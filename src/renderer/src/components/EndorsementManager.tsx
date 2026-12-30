@@ -38,6 +38,8 @@ import {
 import { StrMoneyInput } from './quotation-tabs/shared'
 import { confirmDialog } from './DialogHost'
 import { localTodayISO } from '../../../shared/renewal'
+import { openCancellation } from '../../../shared/policyUndo'
+import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 
 /** A new endorsement's date: today on this computer, kept inside the policy period (a policy
@@ -68,6 +70,9 @@ interface EndorsementManagerProps {
   premiumCurrency?: string
   initialAddMode?: boolean
   initialContent?: string
+  /** The policy has a draft number: gives it one, true = done */
+  onAssignNumber?: () => Promise<boolean>
+  onNumbered?: () => void
   /** Told how many endorsements the policy has (tab counts) */
   onCount?: (n: number) => void
 }
@@ -144,7 +149,12 @@ function calcProRata(
 interface EndorsementPageData {
   endorsements: PolicyEndorsement[]
   templates: EndorsementTemplate[]
-  policyData: { inceptionDate: string; expiryDate: string; commissionPercent: number } | null
+  policyData: {
+    inceptionDate: string
+    expiryDate: string
+    commissionPercent: number
+    status?: string
+  } | null
   policyInstalments: Array<{ instalmentNumber: number; dueDate: string }>
 }
 
@@ -162,7 +172,8 @@ async function fetchEndorsementPageData(policyDocId: string): Promise<Endorsemen
       ? {
           inceptionDate: policy.inceptionDate || '',
           expiryDate: policy.expiryDate || '',
-          commissionPercent: Number(policy.commissionPercent) || 0
+          commissionPercent: Number(policy.commissionPercent) || 0,
+          status: policy.status
         }
       : null,
     policyInstalments: Array.isArray(polInst)
@@ -180,6 +191,8 @@ export default function EndorsementManager({
   premiumCurrency,
   initialAddMode,
   initialContent,
+  onAssignNumber,
+  onNumbered,
   onCount
 }: EndorsementManagerProps): React.JSX.Element {
   const { showSuccess, showError } = useToast()
@@ -194,6 +207,7 @@ export default function EndorsementManager({
     inceptionDate: string
     expiryDate: string
     commissionPercent: number
+    status?: string
   } | null>(null)
   const [policyInstalments, setPolicyInstalments] = useState<
     Array<{ instalmentNumber: number; dueDate: string }>
@@ -252,13 +266,37 @@ export default function EndorsementManager({
 
   /** The endorsement window, for this policy's record on the vessel */
   const [issuing, setIssuing] = useState<EndorsementStart | null>(null)
+  /** Cancelled, its endorsement not written yet */
+  const uncancelled =
+    policyData?.status === 'cancelled' &&
+    !openCancellation(
+      endorsements.map((e) => ({
+        number: e.endorsementNumber,
+        subject: e.isCancellation ? 'Cancellation' : e.subject || ''
+      }))
+    )
   const openWindow = async (edit?: PolicyEndorsement): Promise<void> => {
     try {
+      // The page is read again under its number, and the window opens in it
+      if (onAssignNumber && !edit) {
+        if (await onAssignNumber()) onNumbered?.()
+        return
+      }
       const records = await window.api.getVesselDynamicPolicies(vesselId)
       const record = (Array.isArray(records) ? records : []).find(
         (r) => r.policyDocumentId === policyDocId
       )
-      if (record) setIssuing({ policyId: record.id, edit })
+      if (record && !edit && uncancelled && record.status === 'cancelled')
+        setIssuing({
+          policyId: record.id,
+          date: record.cancelledOn || undefined,
+          cancel: {
+            reason: record.cancelReason || '',
+            time: timeInNotes(record.notes),
+            returns: { [record.id]: creditInNotes(record.notes) }
+          }
+        })
+      else if (record) setIssuing({ policyId: record.id, edit })
       else
         showError(
           'This policy has no record on the vessel page: use the form with premium and conditions'
@@ -885,7 +923,7 @@ export default function EndorsementManager({
               cursor: 'pointer'
             }}
           >
-            <Plus size={14} /> Add Endorsement
+            <Plus size={14} /> {uncancelled ? 'Cancellation endorsement' : 'Add Endorsement'}
           </button>
         )}
       </div>

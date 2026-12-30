@@ -268,6 +268,8 @@ export default function CancelVesselPolicy({
                     policy={policy}
                     choice={choice}
                     result={result}
+                    date={date}
+                    time={time}
                     commissionOptional
                     onChange={(change) => setChoice((c) => (c ? { ...c, ...change } : c))}
                   />

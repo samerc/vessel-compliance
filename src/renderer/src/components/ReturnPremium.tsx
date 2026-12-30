@@ -1,9 +1,14 @@
-import type { SalePolicy } from '../../../shared/types'
+import { useEffect } from 'react'
+import type { PolicyEndorsement, SalePolicy } from '../../../shared/types'
 import { StrMoneyInput } from './quotation-tabs/shared'
 import type { GivenDiscount } from '../utils/premiumCalc'
 import { RECLAIM_BASIS_LABEL, type CancellationResult } from '../utils/cancellationCalc'
+import { asArray } from '../utils/ipc'
+import EndorsedReturn from './EndorsedReturn'
 import {
   daysText,
+  endorsedPart,
+  endorsedPremiums,
   money,
   nrPartOf,
   premiumPaid,
@@ -18,16 +23,36 @@ export default function ReturnPremium({
   policy: p,
   choice: c,
   result: res,
+  date,
+  time,
   commissionOptional = false,
   onChange
 }: {
   policy: SalePolicy
   choice: PolicyChoice
   result: CancellationResult | null
+  /** Of the cancellation */
+  date: string
+  time: string
   /** No credit advice goes out: a missing commission is not an error */
   commissionOptional?: boolean
   onChange: (change: Partial<PolicyChoice>) => void
 }): React.JSX.Element {
+  const recordId = p.vesselPolicyId
+  const read = !!c.endorsed
+  useEffect(() => {
+    if (!recordId || read) return
+    let alive = true
+    window.api
+      .endorsementOfRecord(recordId)
+      .then((l) => alive && onChange({ endorsed: endorsedPremiums(asArray<PolicyEndorsement>(l)) }))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+    // Read once per policy
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordId, read])
   const cur = p.currency || 'USD'
   const label = p.policyNumber || 'No number'
   const hasGiven = parseFloat(c.ncb.value) > 0 || parseFloat(c.upcc.value) > 0
@@ -42,6 +67,8 @@ export default function ReturnPremium({
               (res.reclaimBasis === 'onRisk'
                 ? ` (${money(res.given.total)} x ${daysText(res.onRiskDays)}/${daysText(res.totalDays)} days on risk)`
                 : '')}{' '}
+          {c.withEndorsed &&
+            ` with the endorsements ${cur} ${money(endorsedPart(p, c, date, time))}`}{' '}
           ={' '}
           <strong style={{ color: res.returnPremium <= 0 ? 'var(--danger)' : undefined }}>
             return premium {cur} {money(res.returnPremium)}
@@ -59,6 +86,13 @@ export default function ReturnPremium({
           {c.action === 'quiet' ? ' (the policy is still set to cancelled)' : ''}
         </div>
       )}
+      <EndorsedReturn
+        list={c.endorsed || []}
+        part={endorsedPart(p, c, date, time)}
+        on={!!c.withEndorsed}
+        currency={cur}
+        onChange={(withEndorsed) => onChange({ withEndorsed })}
+      />
       {hasGiven && !p.policyDocId && !p.afterDiscount && (
         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
           <input

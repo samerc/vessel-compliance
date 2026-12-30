@@ -1,7 +1,10 @@
-import type { SalePolicy } from '../../../shared/types'
+import type { PolicyEndorsement, SalePolicy } from '../../../shared/types'
+import { isReinstatement } from '../../../shared/policyUndo'
 import { round2, type GivenDiscount } from './premiumCalc'
 import {
+  atTime,
   calcCancellation,
+  daysBetween,
   nonRefundablePart,
   parseGivenText,
   type CancellationResult,
@@ -46,6 +49,81 @@ export interface PolicyChoice {
   premiumIsBefore: boolean
   /** Commission %, as typed (asked for when a broker policy has none) */
   commission: string
+  /** What its endorsements charged or gave back; undefined = not read yet */
+  endorsed?: EndorsedPremium[]
+  /** The part of them that was not run goes back too */
+  withEndorsed?: boolean
+}
+
+/** The premium of an endorsement; negative = it gave back */
+export interface EndorsedPremium {
+  number: number
+  subject: string
+  date: string
+  amount: number
+}
+
+/** The issued endorsements with a premium. A cancellation and what withdrew it cancel out */
+export const endorsedPremiums = (list: PolicyEndorsement[]): EndorsedPremium[] =>
+  list
+    .filter(
+      (e) =>
+        (e.status === 'exported' || !!e.signedAt) &&
+        !e.isCancellation &&
+        !e.page?.reinstate &&
+        !isReinstatement(e.subject) &&
+        !!Number(e.premiumAmount) &&
+        !!e.effectiveDate
+    )
+    .map((e) => ({
+      number: e.endorsementNumber,
+      subject: e.subject || '',
+      date: String(e.effectiveDate).slice(0, 10),
+      amount: Number(e.premiumAmount)
+    }))
+
+/** Their part from the cancellation to the end of the policy */
+export function endorsedReturn(
+  list: EndorsedPremium[],
+  policy: Pick<SalePolicy, 'inceptionTime' | 'expiryDate' | 'expiryTime'>,
+  date: string,
+  time?: string | null
+): number {
+  const end = atTime(policy.expiryDate || '', policy.expiryTime)
+  return round2(
+    list.reduce((sum, e) => {
+      const all = daysBetween(atTime(e.date, policy.inceptionTime), end)
+      const left = Math.min(all, daysBetween(atTime(date, time), end))
+      return sum + (all > 0 && date ? round2((e.amount * left) / all) : 0)
+    }, 0)
+  )
+}
+
+/** The return of the policy with that of its endorsements, on the last instalment */
+export function withEndorsedReturn<
+  T extends Pick<CancellationResult, 'returnPremium' | 'returnCommission' | 'instalments'>
+>(res: T, extra: number, commissionPct: number): T {
+  if (!extra) return res
+  const returnPremium = Math.max(0, round2(res.returnPremium + extra))
+  const last = res.instalments[res.instalments.length - 1]
+  const premiumAmount = last ? round2(last.premiumAmount + extra) : 0
+  return {
+    ...res,
+    returnPremium,
+    returnCommission: round2((returnPremium * commissionPct) / 100),
+    // Less than the last one: credited as a whole
+    instalments:
+      premiumAmount > 0
+        ? [
+            ...res.instalments.slice(0, -1),
+            {
+              ...last,
+              premiumAmount,
+              commissionAmount: round2((premiumAmount * commissionPct) / 100)
+            }
+          ]
+        : []
+  }
 }
 
 /** The non-refundable part of a policy made in the app (none for one entered on the vessel) */
@@ -106,8 +184,8 @@ export const returnFor = (
   c: PolicyChoice,
   date: string,
   time: string
-): CancellationResult | null =>
-  calcCancellation({
+): CancellationResult | null => {
+  const res = calcCancellation({
     annualPremium: premiumPaid(p, c),
     inceptionDate: p.inceptionDate || '',
     inceptionTime: periodTimes(p).from,
@@ -122,6 +200,25 @@ export const returnFor = (
     instalments: c.action === 'leave' ? [] : c.instalments,
     nonRefundable: c.refundNR ? null : nrPartOf(p, c)
   })
+  return res && c.withEndorsed
+    ? withEndorsedReturn(res, endorsedPart(p, c, date, time), parseFloat(c.commission) || 0)
+    : res
+}
+
+export const endorsedPart = (
+  p: SalePolicy,
+  c: PolicyChoice,
+  date: string,
+  time: string
+): number => {
+  const { from, to } = periodTimes(p)
+  return endorsedReturn(
+    c.endorsed || [],
+    { inceptionTime: from, expiryDate: p.expiryDate, expiryTime: to },
+    date,
+    time
+  )
+}
 
 /** The instalments of a policy typed in Word, from its signed scan */
 export const dueInstalments = (p: SalePolicy): PolicyChoice['instalments'] =>
@@ -154,6 +251,7 @@ export const returnNote = (res: CancellationResult | null, c: PolicyChoice, cur:
               ? ` for ${daysText(res.onRiskDays)} days on risk (of ${money(res.given.total)} given)`
               : '')
           : '') +
+        (c.withEndorsed ? ', with its endorsements' : '') +
         ').' +
         (parseFloat(c.commission) > 0
           ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`

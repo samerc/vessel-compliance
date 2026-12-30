@@ -198,10 +198,15 @@ export function calcCancellation(i: CancellationInput): CancellationResult | nul
   const nrNums = new Set(i.nonRefundable?.instalmentNumbers || [])
   const refundable = (i.instalments || []).filter((x) => !nrNums.has(x.instalmentNumber))
   const refundableAnnual = nrNums.size > 0 ? cap : i.annualPremium
-  const instalments =
+  const spread =
     refundable.length > 0 && returnPremium > 0
       ? distributeInstalments(returnPremium, refundableAnnual, refundable, commissionPct)
       : []
+  // The last ones of the policy, under their own numbers
+  const instalments = spread.map((x, n) => ({
+    ...x,
+    instalmentNumber: refundable[refundable.length - spread.length + n].instalmentNumber
+  }))
   return {
     totalDays: days2(totalMin),
     remainingDays: days2(remainingMin),

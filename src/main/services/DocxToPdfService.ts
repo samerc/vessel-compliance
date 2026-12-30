@@ -1,9 +1,9 @@
-import { execFile } from 'child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { promisify } from 'util'
 import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 // Static imports only: a dynamic import() of a package fails on PCs running a hot-update
 // (no node_modules there; NODE_PATH is honoured by require, not by import())
 import JSZip from 'jszip'
@@ -42,58 +42,120 @@ export async function convertDocxToPdf(docxPath: string): Promise<string> {
   )
 }
 
-async function convertViaWord(docxPath: string, pdfPath: string): Promise<void> {
-  const absDocx = path.resolve(docxPath).replace(/\//g, '\\')
-  const absPdf = path.resolve(pdfPath).replace(/\//g, '\\')
-  const tmpScript = path.join(os.tmpdir(), `vc_convert_${Date.now()}.ps1`)
+// One Word for the conversions that follow each other (a policy, its T&C, the count): starting and
+// closing it took longer than the conversion. It closes after a few seconds without work, and at
+// once when the app closes (its input ends). The answer comes as soon as the PDF is saved.
+const WORD_IDLE_MS = 5000
+const WORD_TIMEOUT_MS = 240000
+// Each line in = base64 of "docx\npdf" (paths are data, never code); each line out = OK or ERR
+const WORD_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  '$word = New-Object -ComObject Word.Application',
+  '$word.Visible = $false',
+  // Word asks the default printer about every page it writes: with a network printer a 21 page
+  // T&C took 67 s instead of 22. The local PDF printer is used for this Word session only (the
+  // last argument leaves the Windows default printer alone); a PC without it keeps the default.
+  'try {',
+  '    $none = [Type]::Missing',
+  '    $word.WordBasic.FilePrintSetup("Microsoft Print to PDF", $none, $none, 1)',
+  '} catch { }',
+  'try {',
+  '    while ($null -ne ($line = [Console]::In.ReadLine())) {',
+  '        $doc = $null',
+  '        try {',
+  '            $in, $out = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line)) -split "`n"',
+  '            $doc = $word.Documents.Open($in)',
+  '            $doc.SaveAs2($out, 17)',
+  '            $answer = "OK"',
+  '        } catch {',
+  '            $answer = "ERR " + ($_.Exception.Message -replace "\\s+", " ")',
+  '        }',
+  '        if ($doc) { try { $doc.Close([ref]$false) } catch { } }',
+  '        [Console]::Out.WriteLine($answer)',
+  '        [Console]::Out.Flush()',
+  '    }',
+  '} finally {',
+  // A document the user opened meanwhile can land in this Word: it is shown, never closed
+  '    if ($word.Documents.Count -gt 0) { $word.Visible = $true } else { $word.Quit([ref]$false) }',
+  '    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null',
+  '}'
+].join('\n')
 
-  // Paths are passed as -File parameters (bound literally, not parsed as PowerShell)
-  const script = [
-    'param([string]$InPath, [string]$OutPath)',
-    '$ErrorActionPreference = "Stop"',
-    '$word = New-Object -ComObject Word.Application',
-    '$word.Visible = $false',
-    'try {',
-    // Word asks the default printer about every page it writes: with a network printer a 21 page
-    // T&C took 67 s instead of 22. The local PDF printer is used for this Word session only (the
-    // last argument leaves the Windows default printer alone); a PC without it keeps the default.
-    '    try {',
-    '        $none = [Type]::Missing',
-    '        $word.WordBasic.FilePrintSetup("Microsoft Print to PDF", $none, $none, 1)',
-    '    } catch { }',
-    '    $doc = $word.Documents.Open($InPath)',
-    '    $doc.SaveAs2($OutPath, 17)',
-    '    $doc.Close([ref]$false)',
-    '} finally {',
-    '    $word.Quit([ref]$false)',
-    '    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null',
-    '}'
-  ].join('\n')
+interface WordHelper {
+  child: ChildProcessWithoutNullStreams
+  /** The conversion under way */
+  answer: ((line: string) => void) | null
+  fail: ((e: Error) => void) | null
+  idle: NodeJS.Timeout | null
+}
+let word: WordHelper | null = null
+let wordQueue: Promise<unknown> = Promise.resolve()
 
-  fs.writeFileSync(tmpScript, script, 'utf-8')
-  try {
-    await execFileAsync(
-      'powershell',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        tmpScript,
-        '-InPath',
-        absDocx,
-        '-OutPath',
-        absPdf
-      ],
-      { timeout: 240000, windowsHide: true }
-    )
-  } finally {
+function startWord(): WordHelper {
+  const script = path.join(os.tmpdir(), `vc_word_${randomUUID()}.ps1`)
+  fs.writeFileSync(script, WORD_SCRIPT, 'utf-8')
+  const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
+    windowsHide: true
+  })
+  const helper: WordHelper = { child, answer: null, fail: null, idle: null }
+  let out = ''
+  let err = ''
+  child.stdout.on('data', (d) => {
+    out += d
+    const lines = out.split(/\r?\n/)
+    out = lines.pop() || ''
+    for (const l of lines) if (/^(OK|ERR )/.test(l)) helper.answer?.(l)
+  })
+  child.stderr.on('data', (d) => (err = (err + d).slice(-2000)))
+  // Ended while it is written to: told by 'close'
+  child.stdin.on('error', () => {})
+  const ended = (message: string): void => {
+    if (word === helper) word = null
+    if (helper.idle) clearTimeout(helper.idle)
     try {
-      fs.unlinkSync(tmpScript)
+      fs.unlinkSync(script)
     } catch {
-      /* ignore */
+      /* gone already */
+    }
+    helper.fail?.(new Error(message))
+  }
+  child.on('error', (e) => ended(e.message))
+  child.on('close', () => ended(err.trim() || 'Word closed'))
+  return helper
+}
+
+function convertViaWord(docxPath: string, pdfPath: string): Promise<void> {
+  const full = (p: string): string => path.resolve(p).replace(/\//g, '\\')
+  const job = async (): Promise<void> => {
+    const helper = (word ??= startWord())
+    if (helper.idle) clearTimeout(helper.idle)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const line = await new Promise<string>((resolve, reject) => {
+        helper.answer = resolve
+        helper.fail = reject
+        timer = setTimeout(() => {
+          if (word === helper) word = null
+          helper.child.kill()
+          reject(new Error('Word did not answer'))
+        }, WORD_TIMEOUT_MS)
+        helper.child.stdin.write(
+          Buffer.from(`${full(docxPath)}\n${full(pdfPath)}`, 'utf8').toString('base64') + '\n'
+        )
+      })
+      if (line !== 'OK') throw new Error(line.slice(4))
+    } finally {
+      clearTimeout(timer)
+      helper.answer = helper.fail = null
+      helper.idle = setTimeout(() => {
+        if (word === helper) word = null
+        helper.child.stdin.end()
+      }, WORD_IDLE_MS)
     }
   }
+  const run = wordQueue.then(job)
+  wordQueue = run.catch(() => {})
+  return run
 }
 
 async function convertViaLibreOffice(docxPath: string, pdfPath: string): Promise<void> {

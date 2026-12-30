@@ -2,10 +2,11 @@ import type {
   Quotation,
   QuotationVessel,
   VesselAssured,
+  VesselDynamicPolicy,
   VesselQuotationRow
 } from '../../../shared/types'
 import type { ScanPageReading } from '../../../shared/scanReading'
-import { readScannedVessel } from '../../../shared/scanVessel'
+import { readScannedVessel, wrongImoOf } from '../../../shared/scanVessel'
 import { addressForRole, sameRole } from '../../../shared/assuredAddress'
 import {
   checkPapers,
@@ -18,6 +19,7 @@ import {
   type WordPart
 } from '../../../shared/wordPolicy'
 import {
+  amountsOf,
   compareClauses,
   compareMoney,
   quotationForVessel,
@@ -31,6 +33,8 @@ import {
 import { isCareOfRole } from './policyAssureds'
 import { loadAssuredLists, type AssuredLists } from './assuredDraft'
 import { asArray, ok } from './ipc'
+import { formatDate } from './dateUtils'
+import { recordDate } from './scanPolicyForm'
 import {
   compareWithScan,
   letters,
@@ -105,6 +109,18 @@ function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[])
   const { different, fill } = compareWithScan(record, scan)
   if (scan.imo && record.now.imoNumber && scan.imo !== record.now.imoNumber)
     add('diff', 'vessel', 'IMO number', scan.imo, `${record.now.imoNumber} on the vessel`)
+  for (const part of [policy, ...parts.filter((p) => p.kind === 'card')]) {
+    const typed = wrongImoOf(part.text)
+    if (typed && typed !== record.now.imoNumber)
+      out.push({
+        level: 'diff',
+        group: 'vessel',
+        label: 'IMO number',
+        where: part === policy ? 'Policy' : 'Blue Card',
+        says: `${typed}, which is not a valid IMO number`,
+        expected: record.now.imoNumber ? `${record.now.imoNumber} on the vessel` : ''
+      })
+  }
   for (const d of different) add('diff', 'vessel', d.label, d.scan, `${d.now} on the vessel`)
   const wrong = new Set(different.map((d) => d.label))
   const told: [string, string, string][] = [
@@ -173,6 +189,73 @@ function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[])
     if (address && a.address && !sameAddress(address, a.address))
       add('look', 'insured', `Address of ${a.name}`, a.address, `${address} in the Directory`)
   }
+  return out
+}
+
+/** Without a quotation: the period, premium and value of the policy's record on the vessel */
+async function checkRecord(
+  ctx: WordCheckContext,
+  number: string,
+  policy: string,
+  debit: string
+): Promise<CheckLine[]> {
+  const records = asArray<VesselDynamicPolicy>(
+    await window.api.getVesselDynamicPolicies(ctx.record.vessel.id)
+  )
+  const record = records.find((r) => (r.policyNumber || '').trim() === number)
+  if (!record) return []
+  const out: CheckLine[] = []
+  const add = (
+    same: boolean,
+    group: CheckLine['group'],
+    label: string,
+    says: string,
+    expected: string,
+    level: CheckLine['level'] = 'diff'
+  ): void => {
+    out.push({
+      level: same ? 'ok' : level,
+      group,
+      label,
+      where: 'Policy',
+      says,
+      expected: same ? '' : `${expected} on the vessel`
+    })
+  }
+  const period = periodIn(policy)
+  const [from, to] = [recordDate(record, 'inception'), recordDate(record, 'end')]
+  if (period && from && to)
+    add(
+      period.from === from && period.to === to,
+      'period',
+      'Period',
+      `${formatDate(period.from)} to ${formatDate(period.to)}`,
+      `${formatDate(from)} to ${formatDate(to)}`
+    )
+  const sum = (name: RegExp): number =>
+    (record.values || [])
+      .filter((v) => name.test((v.characteristicName || '').trim()))
+      .reduce((t, v) => t + (Number(v.valueAmount) || 0), 0)
+  const text = (n: number): string => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  // The premium is rounded to divide into its instalments
+  const near = (list: number[], n: number): boolean => list.some((x) => Math.abs(x - n) <= 3)
+  const { premium, value } = amountsOf(policy, debit)
+  const own = sum(/^(?:h&m |iv |war )?premium$/i)
+  const known = [own, Number(record.premiumBeforeDiscount), Number(record.annualPremium)].filter(
+    (n) => n > 0
+  )
+  if (premium && own)
+    // Some records have it before the NCB
+    add(near(known, premium), 'money', 'Premium', text(premium), text(own), 'look')
+  const main = sum(/^(?:limit of liability|sum insured|h&m value)$/i)
+  if (value && main)
+    add(
+      near([main, main + sum(/^iv value$/i)], value),
+      'money',
+      number[0] === 'P' ? 'Limit of liability' : 'Insured value',
+      text(value),
+      text(main)
+    )
   return out
 }
 
@@ -263,9 +346,10 @@ export async function checkWordPolicy(
       says: `could not read: ${unread.join(', ')}`,
       expected: ''
     })
+  const debit = mine.parts.find((p) => p.kind === 'debit' && !p.endorsement)
+  if (!quotationId) out.push(...(await checkRecord(ctx, number, policy.text, debit?.text || '')))
   if (quotationId) {
     const text = await textOfQuotation(quotationId, ctx.record.vessel.id)
-    const debit = mine.parts.find((p) => p.kind === 'debit' && !p.endorsement)
     out.push(...compareMoney(policy.text, debit?.text || '', text))
     out.push(...compareClauses(policy.text, text))
   }

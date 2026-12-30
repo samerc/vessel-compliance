@@ -99,6 +99,8 @@ export interface EndorsementStart {
   edit?: PolicyEndorsement
 }
 
+const PREVIEW = 'Preparing the page...'
+
 type CardsToReplace = { policyId?: string; record?: CardRecord; date: string }
 
 interface Row {
@@ -205,7 +207,13 @@ export default function IssueEndorsement({
           (start.cancel?.returns || start.reinstate?.charges)?.[p.record.id]
         const credit = (p: EndorsablePolicy): PremiumDraft | null => {
           const d = creditOf(p, back(p))
-          return d && start.reinstate ? { ...d, isReturn: false } : d
+          return d && start.reinstate
+            ? {
+                ...d,
+                isReturn: false,
+                payments: d.payments.map((x) => ({ ...x, date: x.date || start.date || '' }))
+              }
+            : d
         }
         setRows(
           mine.map((policy) => ({
@@ -235,6 +243,10 @@ export default function IssueEndorsement({
           }))
         )
         const base = edit?.page ? draftOf(edit.page) : { ...emptyDraft(), stamps: c.stamps || null }
+        // A policy that has not started yet: from its first day
+        const from = mine.find((p) => p.record.id === opened)?.heading.from
+        if (!edit && from && base.dates[0].date < from)
+          base.dates = [{ ...base.dates[0], date: from }]
         const d: EndorsementDraft = {
           ...base,
           ...(start.fields && { fields: start.fields }),
@@ -342,7 +354,10 @@ export default function IssueEndorsement({
   }
   const premiumStart = (r: Row): PremiumDraft => ({
     ...newPremium(r.policy.premium),
-    ...(draft.cancel && { isReturn: true })
+    // Payable from the day it takes effect, until another date is given
+    ...(draft.cancel
+      ? { isReturn: true }
+      : { payments: [{ date: draft.dates[0].date, amount: null }] })
   })
   const toggle = (key: string): void => {
     const next = new Set(open)
@@ -540,7 +555,7 @@ export default function IssueEndorsement({
       showError(problem)
       return
     }
-    setBusy('Preparing the page...')
+    setBusy(PREVIEW)
     try {
       const { previewEndorsement } = await import('../services/PolicyExportService')
       const data = await previewEndorsement(pageOf(r), r.number)
@@ -781,14 +796,19 @@ export default function IssueEndorsement({
               disabled={!!busy || !active.length}
               onClick={() => void showPreview(active[0])}
             >
-              <Eye size={16} /> See the page
+              {busy === PREVIEW ? <Loader2 size={16} className="spin" /> : <Eye size={16} />}{' '}
+              {busy === PREVIEW ? busy : 'See the page'}
             </button>
             <button className="btn-secondary" disabled={!!busy || !ctx} onClick={saveDraft}>
               Save draft
             </button>
             <button className="btn-primary" disabled={!!busy || !ctx} onClick={() => void create()}>
-              {busy ? <Loader2 size={16} className="spin" /> : <FileText size={16} />}{' '}
-              {busy || 'Create Word'}
+              {busy && busy !== PREVIEW ? (
+                <Loader2 size={16} className="spin" />
+              ) : (
+                <FileText size={16} />
+              )}{' '}
+              {busy === PREVIEW ? 'Create Word' : busy || 'Create Word'}
             </button>
           </>
         }
@@ -1115,8 +1135,12 @@ export default function IssueEndorsement({
             <div className="form-section">
               <h4 className="form-section-title">Effective date</h4>
               {draft.dates.map((d, i) => {
-                const set = (p: Partial<typeof d>): void =>
+                const set = (p: Partial<typeof d>): void => {
                   change({ dates: draft.dates.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+                  const day = p.date
+                  if (!i && day)
+                    setRows((l) => l.map((r) => ({ ...r, premium: moved(r.premium, d.date, day) })))
+                }
                 return (
                   <div key={i} className="end-date">
                     <DateInput
@@ -1432,6 +1456,12 @@ const creditOf = (
         ...(back.instalments.length > 0 && { payments: back.instalments })
       }
     : null
+
+/** The payment that is due on the effective date follows it */
+const moved = (p: PremiumDraft | null, from: string, to: string): PremiumDraft | null =>
+  p && !p.isReturn
+    ? { ...p, payments: p.payments.map((x) => (x.date === from ? { ...x, date: to } : x)) }
+    : p
 
 /** A company of the Directory with its address, when none is given */
 const addressed =

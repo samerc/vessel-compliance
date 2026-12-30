@@ -6,6 +6,7 @@ import {
 } from '../../../shared/endorsementPage'
 import { round2 } from '../../../shared/premium'
 import { formatDate } from '../utils/dateUtils'
+import { formatAmount } from '../utils/policyAmounts'
 
 const latest = (
   effects: EndorsementEffect[],
@@ -55,7 +56,7 @@ export default function EndorsedFigures({
             {premium ? 'Premium with endorsements' : 'Premium of the endorsements'}
           </div>
           <div style={valueStyle}>
-            {moneyText(round2((premium?.amount || 0) + change), paid[0].currency)}{' '}
+            {formatAmount(round2((premium?.amount || 0) + change), paid[0].currency)}{' '}
             <span className="muted">
               (
               {paid

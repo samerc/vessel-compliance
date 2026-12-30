@@ -7978,7 +7978,8 @@ app.whenReady().then(() => {
     return db.uploadUserSignature(user.id, buf, fileName)
   })
   safeHandle('signature:uploadForUser', async (event, userId: string, filePath: string) => {
-    await requirePermission(event, 'admin:settings')
+    const me = requireSession(event)
+    await requirePermission(event, userId === me.id ? 'policies:sign' : 'admin:settings')
     if (!filePath || !existsSync(filePath)) throw new Error('File not found')
     const buf = readFileSync(filePath)
     const fileName = basename(filePath)

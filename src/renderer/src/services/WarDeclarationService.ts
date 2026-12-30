@@ -20,7 +20,13 @@ import {
 } from '../../../shared/warDeclaration'
 import { parsePeriodStart } from '../../../shared/periodText'
 import { vesselNumber } from '../../../shared/vesselNumbers'
-import type { PIWarranty, VesselAssured, WarCondition, WarSettings } from '../../../shared/types'
+import type {
+  PIWarranty,
+  VesselAssured,
+  VesselDynamicPolicy,
+  WarCondition,
+  WarSettings
+} from '../../../shared/types'
 import {
   DEFAULT_TIMEZONE_OPTIONS,
   defaultExpiry,
@@ -30,6 +36,7 @@ import { asArray, ok } from '../utils/ipc'
 import { stripHtml } from '../utils/htmlToPdfText'
 import { isCareOfRole } from '../utils/policyAssureds'
 import { resolveRenewalStart } from '../utils/policyUtils'
+import { recordDate } from '../utils/scanPolicyForm'
 import { loadVesselRecord } from '../utils/scanVessel'
 import { loadAssuredLists } from '../utils/assuredDraft'
 import { getReportSettings } from './ReportSettingsService'
@@ -184,18 +191,40 @@ function fromCover(data: PolicyExportData): DeclarationContent {
   }
 }
 
-/** No quotation in the app: the vessel's record and the standard war texts; the value is typed */
-async function fromVessel(vesselId: string): Promise<DeclarationContent> {
-  const [record, links, lists, conditions, warranties, warRead, report, types] = await Promise.all([
-    loadVesselRecord(vesselId),
-    window.api.getVesselAssureds(vesselId),
-    loadAssuredLists(),
-    window.api.warGetConditions(),
-    window.api.piGetWarranties(),
-    window.api.warGetSettings(),
-    getReportSettings(),
-    window.api.getVesselTypes()
+/** The insured value of the vessel's war policy, the running one first */
+async function valueOnVessel(vesselId: string): Promise<string> {
+  const [policies, war] = await Promise.all([
+    window.api.getVesselDynamicPolicies(vesselId),
+    warTypeId()
   ])
+  const last = asArray<VesselDynamicPolicy>(policies)
+    .filter((p) => p.policyTypeId === war)
+    .sort(
+      (a, b) =>
+        Number(b.status === 'active') - Number(a.status === 'active') ||
+        recordDate(b, 'end').localeCompare(recordDate(a, 'end'))
+    )[0]
+  const value = Number(
+    last?.values?.find((v) => /^sum insured$/i.test((v.characteristicName || '').trim()))
+      ?.valueAmount || 0
+  )
+  return value > 0 ? amount(last?.currency || 'USD', value) : ''
+}
+
+/** No quotation in the app: the vessel's record and the standard war texts */
+async function fromVessel(vesselId: string): Promise<DeclarationContent> {
+  const [record, links, lists, conditions, warranties, warRead, report, types, insuredValue] =
+    await Promise.all([
+      loadVesselRecord(vesselId),
+      window.api.getVesselAssureds(vesselId),
+      loadAssuredLists(),
+      window.api.warGetConditions(),
+      window.api.piGetWarranties(),
+      window.api.warGetSettings(),
+      getReportSettings(),
+      window.api.getVesselTypes(),
+      valueOnVessel(vesselId).catch(() => '')
+    ])
   if (!record || !Array.isArray(links) || !Array.isArray(conditions) || !Array.isArray(warranties))
     throw new Error('The vessel could not be loaded')
   const war = ok(warRead)
@@ -221,7 +250,7 @@ async function fromVessel(vesselId: string): Promise<DeclarationContent> {
       .join('\n'),
     vesselName: vessel.name.toUpperCase(),
     imo: vesselNumber(now.imoNumber, now.registryNumber).text,
-    insuredValue: '',
+    insuredValue,
     built: now.builtYear || '',
     gt: now.grossTonnage ? Number(now.grossTonnage).toLocaleString('en-US') : '',
     type: type?.description?.trim() || vessel.vesselType || '',

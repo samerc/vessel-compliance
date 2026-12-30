@@ -197,9 +197,12 @@ export default function VesselSoldModal({
     return !!a && a !== 'leave' && a !== 'wait'
   })
   const waiting = policies.filter((p) => choices[keyOf(p)]?.action === 'wait')
-  // Those typed in Word have their cancellation endorsement written next
+  // Their cancellation endorsement is written next; one made in the app only when it is asked for
   const typed = toCancel.filter(
-    (p) => !p.policyDocId && p.vesselPolicyId && hasRealPolicyNumber(p.policyNumber || '')
+    (p) =>
+      p.vesselPolicyId &&
+      hasRealPolicyNumber(p.policyNumber || '') &&
+      !(p.policyDocId && choices[keyOf(p)]?.action === 'quiet')
   )
   // A DA / CA needs an amount: missing premium / dates, or a reclaim above the return, stop it
   const blocked = toCancel.filter((p) => {
@@ -301,11 +304,12 @@ export default function VesselSoldModal({
         const note =
           `Cancelled ${formatDate(date)} ${time}: vessel sold.` +
           returnNote(res, c, cur) +
-          (advice ? ' DA/CA issued.' : '')
+          (advice && !typed.includes(p) ? ' DA/CA issued.' : '')
         return {
           vesselPolicyId: p.vesselPolicyId,
           policyDocId: p.policyDocId,
           issueAdvice: advice,
+          endorsementLater: typed.includes(p),
           effectiveDate: date,
           returnPremium: res?.returnPremium || 0,
           currency: cur,
@@ -658,7 +662,14 @@ function SalePolicyCard({
               No return premium: the policy&apos;s notes say it was not calculated.
             </span>
           ) : (
-            <ReturnPremium policy={p} choice={c} result={res} onChange={onChange} />
+            <ReturnPremium
+              policy={p}
+              choice={c}
+              result={res}
+              date={saleAt.slice(0, 10)}
+              time={saleAt.slice(11, 16)}
+              onChange={onChange}
+            />
           )}
         </div>
       )}

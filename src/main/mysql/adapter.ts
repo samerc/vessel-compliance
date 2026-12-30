@@ -10309,6 +10309,7 @@ export class MySQLAdapter {
         isProRata: true,
         annualPremium: c.annualPremium,
         reason: SOLD_REASON,
+        endorsementLater: c.endorsementLater,
         createdBy: userId
       })
     } else if (c.policyDocId) {
@@ -18494,7 +18495,8 @@ export class MySQLAdapter {
       `SELECT COALESCE(MAX(CAST(SUBSTRING(policy_number, 6) AS UNSIGNED)), 0) as maxSerial
              FROM policy_documents WHERE LENGTH(policy_number) >= 9 AND policy_number REGEXP '^[A-Z][0-9]{4,}'`
     )
-    let nextSerial = ((serialRow as RowDataPacket[])[0]?.maxSerial || 0) + 1
+    // The driver gives this sum of an UNSIGNED as text: "1" + 1 was 11
+    let nextSerial = Number((serialRow as RowDataPacket[])[0]?.maxSerial || 0) + 1
     if (nextSerial > 99999) {
       const [countRow] = await this.pool.query(
         'SELECT COUNT(*) as cnt FROM policy_documents WHERE policy_number NOT LIKE ?',
@@ -31722,6 +31724,8 @@ export class MySQLAdapter {
       reason?: string
       /** Kept on the policy, not printed */
       note?: string
+      endorsementLater?: boolean
+      recordNote?: string
       createdBy: string
     }
   ): Promise<string> {
@@ -31750,49 +31754,51 @@ export class MySQLAdapter {
         /* ignore */
       }
 
-      // 2. Create cancellation endorsement
-      const nextNum = await this.getNextEndorsementNumber(policyDocId)
-      const endorsementId = uuidv4()
-      await conn.execute(
-        `INSERT INTO policy_endorsements (id, policy_doc_id, endorsement_number, effective_date,
-                 affects_debit_advice, is_pro_rata, is_cancellation, annual_premium,
-                 premium_amount, premium_currency, commission_percent, created_by)
-                 VALUES (?, ?, ?, ?, 1, ?, 1, ?, ?, ?, ?, ?)`,
-        [
-          endorsementId,
-          policyDocId,
-          nextNum,
-          options.effectiveDate,
-          options.isProRata ? 1 : 0,
-          options.annualPremium ?? null,
-          -Math.abs(options.returnPremium),
-          options.premiumCurrency,
-          options.commissionPercent,
-          options.createdBy
-        ]
-      )
-
-      // 3. Set endorsement section
-      await conn.execute(
-        `INSERT INTO endorsement_sections (id, endorsement_id, section_key, section_title, content, is_enabled, is_full_width, order_index)
-                 VALUES (?, ?, 'general', 'General', ?, 1, 1, 0)`,
-        [uuidv4(), endorsementId, options.endorsementContent]
-      )
-
-      // 4. Set endorsement instalments
-      for (const inst of options.instalments) {
+      // 2. Create cancellation endorsement, unless it is written next in the endorsement window
+      const endorsementId = options.endorsementLater ? '' : uuidv4()
+      if (endorsementId) {
+        const nextNum = await this.getNextEndorsementNumber(policyDocId)
         await conn.execute(
-          `INSERT INTO endorsement_instalments (id, endorsement_id, instalment_number, due_date, premium_amount, commission_amount)
-                     VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO policy_endorsements (id, policy_doc_id, endorsement_number, effective_date,
+                   affects_debit_advice, is_pro_rata, is_cancellation, annual_premium,
+                   premium_amount, premium_currency, commission_percent, created_by)
+                   VALUES (?, ?, ?, ?, 1, ?, 1, ?, ?, ?, ?, ?)`,
           [
-            uuidv4(),
             endorsementId,
-            inst.instalmentNumber,
-            inst.dueDate,
-            inst.premiumAmount,
-            inst.commissionAmount
+            policyDocId,
+            nextNum,
+            options.effectiveDate,
+            options.isProRata ? 1 : 0,
+            options.annualPremium ?? null,
+            -Math.abs(options.returnPremium),
+            options.premiumCurrency,
+            options.commissionPercent,
+            options.createdBy
           ]
         )
+
+        // 3. Set endorsement section
+        await conn.execute(
+          `INSERT INTO endorsement_sections (id, endorsement_id, section_key, section_title, content, is_enabled, is_full_width, order_index)
+                   VALUES (?, ?, 'general', 'General', ?, 1, 1, 0)`,
+          [uuidv4(), endorsementId, options.endorsementContent]
+        )
+
+        // 4. Set endorsement instalments
+        for (const inst of options.instalments) {
+          await conn.execute(
+            `INSERT INTO endorsement_instalments (id, endorsement_id, instalment_number, due_date, premium_amount, commission_amount)
+                       VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+              uuidv4(),
+              endorsementId,
+              inst.instalmentNumber,
+              inst.dueDate,
+              inst.premiumAmount,
+              inst.commissionAmount
+            ]
+          )
+        }
       }
 
       // 5. Cancel the policy document
@@ -31842,8 +31848,9 @@ export class MySQLAdapter {
         )
         for (const r of records) {
           await conn.execute(
-            'UPDATE vessel_dynamic_policies SET cancelled_on = ?, cancel_reason = ? WHERE id = ?',
-            [options.effectiveDate, options.reason || null, r.id]
+            `UPDATE vessel_dynamic_policies SET cancelled_on = ?, cancel_reason = ?,
+                    notes = NULLIF(CONCAT_WS('\\n', NULLIF(notes, ''), ?), '') WHERE id = ?`,
+            [options.effectiveDate, options.reason || null, options.recordNote || null, r.id]
           )
           await syncCancellation(conn, r.id)
         }

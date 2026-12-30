@@ -211,13 +211,17 @@ export default function WarDeclarationWindow({
       closeOnOverlay={false}
       footer={
         <>
+          {content && problem && (
+            <span className="muted" style={{ marginRight: 'auto', fontSize: '0.84rem' }}>
+              {problem}
+            </span>
+          )}
           <button className="btn-secondary" onClick={onClose}>
             Cancel
           </button>
           <button
             className="btn-primary"
             disabled={!!problem || saving}
-            title={problem || undefined}
             onClick={() => void save()}
           >
             {saving ? 'Saving...' : replaces ? 'Reissue' : 'Make the declaration'}

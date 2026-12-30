@@ -197,7 +197,7 @@ export default function VesselDetail({
   }, [vessel.id, vesselDocs])
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const [fileStatus, setFileStatus] = useState<Record<string, boolean>>({})
-  const [vesselActive, setVesselActive] = useState(vessel.isActive)
+  const vesselActive = vessel.isActive
   const [activating, setActivating] = useState(false)
   const [showFolders, setShowFolders] = useState(false)
   const [showRemapModal, setShowRemapModal] = useState(false)
@@ -1253,7 +1253,6 @@ export default function VesselDetail({
 
   const applyVesselActive = async (newStatus: boolean, policyIds?: string[]): Promise<void> => {
     await window.api.bulkSetVesselStatus([vessel.id], newStatus, policyIds)
-    setVesselActive(newStatus)
     setVessel((v) => ({ ...v, isActive: newStatus }))
     showSuccess(`Vessel is now ${newStatus ? 'ACTIVE' : 'INACTIVE'}`)
     // Refresh policies so cascade changes (active ↔ inactive) are reflected immediately
@@ -5398,7 +5397,11 @@ function DynamicPoliciesView({
                         fontWeight: 600
                       }}
                     >
-                      {p.linkedPolicySigned ? 'Signed policy' : 'Draft policy'}
+                      {p.linkedPolicySigned
+                        ? 'Signed policy'
+                        : hasRealPolicyNumber(p.linkedPolicyNumber)
+                          ? 'Not signed'
+                          : 'Draft policy'}
                     </span>
                   )}
                   {p.status === 'active' && p.renewedByPolicyId && (
@@ -5678,7 +5681,7 @@ function DynamicPoliciesView({
                           </button>
                         </>
                       )}
-                      {p.policyNumber &&
+                      {hasRealPolicyNumber(p.linkedPolicyNumber || p.policyNumber) &&
                         p.status !== 'cancelled' &&
                         hasPermission('policies:manage') && (
                           <button
@@ -5691,8 +5694,7 @@ function DynamicPoliciesView({
                           </button>
                         )}
                       {p.status === 'cancelled' &&
-                        !linkedOf(p) &&
-                        hasRealPolicyNumber(p.policyNumber) &&
+                        hasRealPolicyNumber(p.linkedPolicyNumber || p.policyNumber) &&
                         // Put back without its paper and cancelled again: a new one is needed
                         (!openCancellation(p.endorsements || []) ||
                           (/^Put back in force from /m.test(p.notes || '') &&

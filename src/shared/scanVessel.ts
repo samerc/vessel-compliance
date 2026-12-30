@@ -48,6 +48,13 @@ export function imosOf(text: string): string[] {
   return [...new Set(found.filter(validImo))]
 }
 
+/** What is written after "IMO" when it is no IMO number: a digit missing, or one mistyped */
+export function wrongImoOf(text: string): string {
+  if (imosOf(text).length) return ''
+  const m = /\bIMO\b[^\d\n]{0,14}?(\d(?: ?\d){4,9})(?!\d)/i.exec(text)
+  return m ? m[1].replace(/ /g, '') : ''
+}
+
 /** What stands behind a blue card's label, without the colon or what it was misread as */
 function cardValue(text: string, label: RegExp): string | null {
   const m = new RegExp(`^\\W{0,3}${label.source}(.*)$`, 'im').exec(text)
