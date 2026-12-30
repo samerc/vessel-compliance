@@ -1195,11 +1195,61 @@ export async function exportQuotationToWord(quotation: Quotation): Promise<void>
   await saveFile(blob, fileName)
 }
 
-/** The quotation as a Word file, not saved anywhere */
+/** A quotation as it stands with one of its alternatives */
+function withAlternative(data: QuotationData, id: string): QuotationData {
+  const own = (altId?: string | null): boolean => !altId || altId === id
+  const of = <T extends { alternativeId?: string | null }>(list: T[]): T[] =>
+    list.filter((x) => own(x.alternativeId))
+  const { quotation: q } = data
+  const pi = data.piAlternatives.find((a) => a.id === id)
+  const hull = data.hullAlternatives.find((a) => a.id === id)
+  const premiums = [...data.piAltVesselPremiums, ...data.hullAltVesselPremiums].filter(
+    (p) => p.alternativeId === id && p.premiumAmount != null
+  )
+  return {
+    ...data,
+    // Its own figures, as the quotation's
+    quotation: {
+      ...q,
+      premiumAmount: (pi || hull)?.premiumAmount ?? q.premiumAmount,
+      limitOfLiabilityAmount: pi?.lolAmount ?? q.limitOfLiabilityAmount,
+      limitOfLiabilityCurrency: (pi?.lolAmount && pi.lolCurrency) || q.limitOfLiabilityCurrency,
+      agreedValue: hull?.agreedValue ?? q.agreedValue
+    },
+    quotationVessels: data.quotationVessels.map((v) => ({
+      ...v,
+      premiumAmount:
+        premiums.find((p) => p.quotationVesselId === v.id)?.premiumAmount ?? v.premiumAmount
+    })),
+    piAlternatives: data.piAlternatives.filter((a) => a.id === id),
+    piAltVesselPremiums: of(data.piAltVesselPremiums),
+    hullAlternatives: data.hullAlternatives.filter((a) => a.id === id || a.vesselScopeId),
+    hullAltVesselPremiums: of(data.hullAltVesselPremiums),
+    selectedClauseIds: data.selectedClauseIds.filter(
+      (c) => !data.clauseAltIds[c]?.length || data.clauseAltIds[c].some(own)
+    ),
+    selectedWarrantyIds: data.selectedWarrantyIds.filter((w) => own(data.warrantyAltIds[w])),
+    additionalClauses: of(data.additionalClauses),
+    customWarranties: of(data.customWarranties),
+    deductibles: of(data.deductibles),
+    textDeductibles: of(data.textDeductibles),
+    selectedExclusions: of(data.selectedExclusions),
+    customExclusions: of(data.customExclusions),
+    hullConditions: of(data.hullConditions),
+    hullAdditionalConditions: of(data.hullAdditionalConditions),
+    hullCustomConditions: of(data.hullCustomConditions),
+    surveyWarranties: of(data.surveyWarranties)
+  }
+}
+
+/** The quotation as a Word file, not saved anywhere. `onlyRead`: made to be compared, so its
+ *  wordings are not frozen; `alternativeId`: with that alternative alone */
 export async function quotationWord(
-  quotation: Quotation
+  quotation: Quotation,
+  { onlyRead = false, alternativeId }: { onlyRead?: boolean; alternativeId?: string | null } = {}
 ): Promise<{ blob: Blob; fileName: string }> {
-  const data = await gatherData(quotation)
+  const all = await gatherData(quotation, { keepSnapshot: !onlyRead })
+  const data = alternativeId ? withAlternative(all, alternativeId) : all
   const vName = vesselName(data)
   const selectedClauses = data.allClauses.filter((c) => data.selectedClauseIds.includes(c.id))
   void data.selectedWarrantyIds // warranties resolved in renderWarBullets

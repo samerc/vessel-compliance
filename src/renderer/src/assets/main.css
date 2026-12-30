@@ -2866,6 +2866,19 @@ fieldset {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+.policy-compare-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.policy-compare-unread > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
 .word-check-same summary {
   font-size: 0.85rem;
   cursor: pointer;

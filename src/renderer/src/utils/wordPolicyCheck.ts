@@ -90,6 +90,53 @@ const sameAddress = (a: string, b: string): boolean => {
   return both / Math.min(x.size, y.size) >= 0.7
 }
 
+interface Named {
+  name: string
+  role: string
+}
+/** The companies of one list that are not in the other, with their roles */
+export function compareInsured(
+  a: Named[],
+  b: Named[],
+  flags: VesselRecord['lists']['flags']
+): { onlyA: Named[]; onlyB: Named[]; rolesOnly: boolean } {
+  // "Managers / Operators" may be two roles on the other side
+  const split = (l: Named[], other: Named[]): Named[] =>
+    l.flatMap((x) => {
+      const roles = x.role.split(/\s*\/\s*/)
+      return roles.length > 1 && !other.some((o) => sameRole(o.role, x.role))
+        ? roles.map((role) => ({ ...x, role }))
+        : [x]
+    })
+  const [mine, theirs] = [split(a, b), split(b, a)]
+  const isThis = (x: Named, y: Named): boolean => sameCompany(x.name, y.name, flags)
+  const both = (x: Named, y: Named): boolean => isThis(x, y) && sameRole(x.role, y.role)
+  const onlyA = mine.filter((x) => !theirs.some((y) => both(x, y)))
+  const onlyB = theirs.filter((y) => !mine.some((x) => both(x, y)))
+  return {
+    onlyA,
+    onlyB,
+    // The same companies, one with another role: often on purpose
+    rolesOnly:
+      onlyA.every((x) => theirs.some((y) => isThis(x, y))) &&
+      onlyB.every((y) => mine.some((x) => isThis(x, y)))
+  }
+}
+
+/** Without the share "(100%)" and the country behind the name */
+function sameCompany(a: string, b: string, flags: VesselRecord['lists']['flags']): boolean {
+  const bare = (n: string): string =>
+    splitPlace(
+      n
+        .replace(/\s*\(\d{1,3}\s?%\)/g, '')
+        .replace(/([-,]\s*)the\s+/i, '$1')
+        .trim(),
+      flags
+    ).name
+  const [x, y] = [bare(a), bare(b)]
+  return sameName(x, y) || letters(x) === letters(y)
+}
+
 /** Against the vessel's record */
 function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[]): CheckLine[] {
   const out: CheckLine[] = []
@@ -153,19 +200,8 @@ function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[])
       : [a]
   })
   if (insured.length === 0 || own.length === 0) return out
-  // Without the share "(100%)" and the country behind the name
-  const bare = (n: string): string =>
-    splitPlace(
-      n
-        .replace(/\s*\(\d{1,3}\s?%\)/g, '')
-        .replace(/([-,]\s*)the\s+/i, '$1')
-        .trim(),
-      record.lists.flags
-    ).name
-  const isThis = (l: VesselAssured, a: (typeof insured)[number]): boolean => {
-    const [x, y] = [bare(l.entityName || ''), bare(a.name)]
-    return sameName(x, y) || letters(x) === letters(y)
-  }
+  const isThis = (l: VesselAssured, a: (typeof insured)[number]): boolean =>
+    sameCompany(l.entityName || '', a.name, record.lists.flags)
   const extra = insured.filter((a) => !own.some((l) => isThis(l, a) && sameRole(l.role, a.role)))
   const gone = own.filter((l) => !insured.some((a) => isThis(l, a) && sameRole(l.role, a.role)))
   const line = (n: string, r: string): string => `${n}${r ? ` as ${r}` : ''}`
@@ -269,10 +305,13 @@ async function checkRecord(
   return out
 }
 
-const docxText = async (q: Quotation): Promise<string> => {
+export const docxText = async (q: Quotation, alternativeId?: string | null): Promise<string> => {
   const { quotationWord } = await import('../services/QuotationExportService')
   // Without what changed since last year, which is not a term of the cover
-  const { blob } = await quotationWord({ ...q, renewedFromPolicyId: null } as Quotation)
+  const { blob } = await quotationWord({ ...q, renewedFromPolicyId: null } as Quotation, {
+    onlyRead: true,
+    alternativeId
+  })
   return ok(await window.api.wordPolicyText(new Uint8Array(await blob.arrayBuffer())))
 }
 const quotationTexts = new Map<string, Promise<string>>()

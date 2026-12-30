@@ -15,6 +15,7 @@ import {
   Pencil
 } from 'lucide-react'
 import QuotationChanges from './QuotationChanges'
+import QuotationVsPolicy, { PolicyDifferencesNote } from './QuotationVsPolicy'
 import { LostQuotationModal, QuotationOutcomeBar } from './QuotationOutcome'
 import { useQuotationOutcome } from '../utils/useQuotationOutcome'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
@@ -39,6 +40,7 @@ import {
   Trash2,
   ChevronDown,
   GitBranch,
+  GitCompare,
   RefreshCw,
   Lock,
   MoreHorizontal,
@@ -206,6 +208,7 @@ export default function QuotationEditor({
   >([])
   const [showStepMenu, setShowStepMenu] = useState(false)
   const [showActionsMenu, setShowActionsMenu] = useState(false)
+  const [comparing, setComparing] = useState(false)
   const { info: outcome, reload: reloadOutcome } = useQuotationOutcome(quotation.id)
   const [showLost, setShowLost] = useState(false)
   const [linkingVessels, setLinkingVessels] = useState(false)
@@ -2485,6 +2488,10 @@ export default function QuotationEditor({
               isApproved &&
               q.workflowStepName?.toLowerCase() !== 'converted' &&
               hasPermission('quotations:edit')
+            const canCompare =
+              hasPermission('quotations:edit') ||
+              hasPermission('quotations:approve') ||
+              hasPermission('policies:manage')
             return (
               <>
                 {!policyContext && canAsk && canEdit && !isLocked && (
@@ -2494,6 +2501,15 @@ export default function QuotationEditor({
                     title="Ask someone who can approve quotations"
                   >
                     <Shield size={15} /> Send for approval
+                  </button>
+                )}
+                {!policyContext && canCompare && (
+                  <button
+                    onClick={() => setComparing(true)}
+                    className="btn-secondary btn-sm"
+                    title="What differs from the policy the vessel has now"
+                  >
+                    <GitCompare size={15} /> Compare with policy
                   </button>
                 )}
                 {!policyContext && canExport && (
@@ -2741,6 +2757,7 @@ export default function QuotationEditor({
           onClose={() => setNumberDialog(null)}
         />
       )}
+      {comparing && <QuotationVsPolicy quotationId={q.id} onClose={() => setComparing(false)} />}
       {showStepCommentModal && (
         <Modal
           title={stepMove.title}
@@ -2783,7 +2800,12 @@ export default function QuotationEditor({
           }
         >
           {(showStepCommentModal === approvedStep?.id ||
-            showStepCommentModal === reviewStep?.id) && <QuotationChanges quotationId={q.id} />}
+            showStepCommentModal === reviewStep?.id) && (
+            <>
+              <QuotationChanges quotationId={q.id} />
+              {q.isRenewal && <PolicyDifferencesNote quotationId={q.id} />}
+            </>
+          )}
           <Field label={stepMove.noteNeeded ? 'What has to be changed' : 'Comment'}>
             <textarea
               value={stepComment}
@@ -2865,7 +2887,12 @@ export default function QuotationEditor({
               ? 'This quotation is a draft: it has to be approved before it goes to the client. It keeps its number.'
               : 'This quotation still has a draft reference number. Would you like to approve it first to assign an official number?'}
           </p>
-          {hasPermission('quotations:approve') && <QuotationChanges quotationId={q.id} />}
+          {hasPermission('quotations:approve') && (
+            <>
+              <QuotationChanges quotationId={q.id} />
+              {q.isRenewal && <PolicyDifferencesNote quotationId={q.id} />}
+            </>
+          )}
         </Modal>
       )}
 

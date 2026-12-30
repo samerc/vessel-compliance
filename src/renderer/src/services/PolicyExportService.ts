@@ -4770,6 +4770,10 @@ function polGetDefaultOpeningClause(typeCode: string): string {
 
 // ==================== Policy Document Export ====================
 
+/** The policy as it prints, not saved anywhere */
+export const policyWordBytes = (policyId: string): Promise<Uint8Array> =>
+  polInTurn(async () => new Uint8Array((await capturePolicyDocxBuffer(policyId)).buffer))
+
 export function exportPolicyDocx(policyId: string): Promise<void> {
   return polInTurn(() => buildPolicyDocx(policyId))
 }

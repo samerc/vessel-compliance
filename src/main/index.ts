@@ -11761,8 +11761,10 @@ app.whenReady().then(() => {
       throw new Error(`The folder ${folder} cannot be reached. Check the network, then try again.`)
     return listWordPapers(folder)
   }
+  // A quotation is compared with the policy too
+  const WORD_READERS = ['policies:manage', 'quotations:edit', 'quotations:approve']
   safeHandle('wordPolicy:list', async (event, vesselId: string): Promise<WordPolicyFolder> => {
-    await requirePermission(event, 'policies:manage')
+    await requirePermission(event, ...WORD_READERS)
     const folder = await wordPolicyFolder(String(vesselId))
     if (!folder) {
       const docs = await db.getVesselDocumentsFolder(vesselId)
@@ -11773,13 +11775,13 @@ app.whenReady().then(() => {
     return { folder, ...(await wordPapersIn(folder)) }
   })
   safeHandle('wordPolicy:read', async (event, vesselId: string, number: string) => {
-    await requirePermission(event, 'policies:manage')
+    await requirePermission(event, ...WORD_READERS)
     const folder = await wordPolicyFolder(String(vesselId))
     if (!folder) throw new Error('The vessel has no folder yet')
     return readWordPapers((await wordPapersIn(folder)).papers.filter((p) => p.number === number))
   })
   safeHandle('wordPolicy:text', async (event, data: Uint8Array): Promise<string> => {
-    await requirePermission(event, 'policies:manage')
+    await requirePermission(event, ...WORD_READERS)
     const [text] = await readWordTexts([data])
     if ('error' in text) throw new Error(text.error)
     return text.body
