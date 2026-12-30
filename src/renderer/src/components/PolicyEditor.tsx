@@ -159,6 +159,18 @@ const datesBad = (d: Draft): string | null => {
   return missing.length ? `Fill in the due date of instalment ${missing.join(', ')}` : null
 }
 
+/** The last copy being dropped: the policy may be opened again meanwhile */
+let dropping: Promise<void> = Promise.resolve()
+
+const coverChangesOf = async (policyId: string): Promise<string | null> => {
+  try {
+    const review = ok(await window.api.policyGetReview(policyId))
+    return review ? JSON.stringify(review.coverChanges) : null
+  } catch {
+    return null
+  }
+}
+
 const messageOf = (e: unknown, fallback: string): string =>
   (e instanceof Error && e.message) || fallback
 
@@ -241,6 +253,13 @@ export default function PolicyEditor({
   const mine = useRef(0)
   const pending = useRef(0)
   const coverTouched = useRef(false)
+  // The copy of the cover was made here: what the policy had chosen before, and how it differed
+  // from the quotation when it was made
+  const madeHere = useRef<{
+    subjectivities: string[] | null
+    surveys: PolicyDocument['surveyWarrantyTexts']
+    changes: Promise<string | null>
+  } | null>(null)
   useEffect(() => {
     const begin = (): void => {
       pending.current++
@@ -298,7 +317,7 @@ export default function PolicyEditor({
       const fresh = ok(await window.api.policyGetById(id))
       // A premium typed here answers the one the cover asked for
       if ('premiumAmount' in fields && offered.current && fresh) {
-        await applyQuotationChanges(fresh, [], offered.current, [])
+        await applyQuotationChanges(fresh, [], offered.current, [], true)
         setOffer(null)
       }
       if (fresh) setPolicy(fresh)
@@ -350,8 +369,35 @@ export default function PolicyEditor({
       }
     }
   }
+  /** What is done once, on closing: a copy of the cover that was only looked at goes away again */
+  const finish = async (): Promise<void> => {
+    await addressesToDirectory()
+    const made = madeHere.current
+    madeHere.current = null
+    if (!made) return
+    const drop = async (): Promise<void> => {
+      // The field just left in a cover section is still being saved
+      await new Promise((r) => setTimeout(r, 150))
+      for (let i = 0; i < 100 && pending.current > 0; i++)
+        await new Promise((r) => setTimeout(r, 50))
+      const asMade = await made.changes
+      if (coverTouched.current || asMade === null) return
+      if ((await coverChangesOf(opened.id)) !== asMade) return
+      await window.api.policyResetCover(opened.id)
+      // What the policy had chosen of its quotation comes back with it
+      if (made.subjectivities || made.surveys)
+        ok(
+          await window.api.policyUpdate(opened.id, {
+            selectedSubjectivityIds: made.subjectivities,
+            surveyWarrantyTexts: made.surveys
+          })
+        )
+    }
+    dropping = drop().catch(() => {})
+    await dropping
+  }
   const leave = useEffectEvent(() => {
-    void save().then(addressesToDirectory)
+    void save().then(finish)
   })
   useEffect(() => () => leave(), [])
 
@@ -368,8 +414,6 @@ export default function PolicyEditor({
   const [asking, setAsking] = useState<PolicySection | null>(null)
   const [opening, setOpening] = useState(false)
   const busyOpening = useRef(false)
-  // The copy was made here: dropped again when nothing was changed in it
-  const madeHere = useRef(false)
   const [section, setSection] = useState<PolicySection>(
     start.startsWith('cover:') ? 'period' : start
   )
@@ -379,7 +423,8 @@ export default function PolicyEditor({
     setOpening(true)
     try {
       await save()
-      const own = !!policy.coverQuotationId
+      await dropping
+      const before = ok(await window.api.policyGetById(policy.id)) || policy
       const coverId = await window.api.policyChangeCover(policy.id, withIds)
       const [q, fresh] = await Promise.all([
         window.api.getQuotation(coverId),
@@ -387,7 +432,14 @@ export default function PolicyEditor({
       ])
       if (!q || isIpcError(q) || !fresh || isIpcError(fresh))
         throw new Error('The cover could not be read')
-      madeHere.current = !own && withIds.length === 0
+      madeHere.current =
+        before.coverQuotationId || withIds.length > 0
+          ? null
+          : {
+              subjectivities: before.selectedSubjectivityIds,
+              surveys: before.surveyWarrantyTexts,
+              changes: coverChangesOf(policy.id)
+            }
       coverTouched.current = false
       setPolicy(fresh)
       setCoverQ(q)
@@ -462,7 +514,7 @@ export default function PolicyEditor({
         return [p, asArray(i), asArray(a)]
       }
       const [p, i] = await read()
-      await applyQuotationChanges(p, i, offer, take ? ['premium'] : [])
+      await applyQuotationChanges(p, i, offer, take ? ['premium'] : [], true)
       setOffer(null)
       const [np, ni, na] = await read()
       const next = draftOf(np, ni, na)
@@ -486,16 +538,7 @@ export default function PolicyEditor({
     try {
       if (!(await save())) return
       if (!(await confirmLeave())) return
-      // The field just left in a cover section is still being saved
-      await new Promise((r) => setTimeout(r, 150))
-      for (let i = 0; i < 100 && pending.current > 0; i++)
-        await new Promise((r) => setTimeout(r, 50))
-      await addressesToDirectory()
-      if (madeHere.current && !coverTouched.current) {
-        const review = await window.api.policyGetReview(opened.id)
-        if (review && !isIpcError(review) && review.coverChanges.length === 0)
-          await window.api.policyResetCover(opened.id)
-      }
+      await finish()
       onDone()
     } catch (e) {
       showError(messageOf(e, 'The policy could not be closed'))
@@ -882,6 +925,20 @@ export default function PolicyEditor({
     </Panel>
   )
 
+  const daysField = (
+    <Field
+      label="Subjectivities to be complied with within (days)"
+      hint='0 prints "prior inception"'
+    >
+      <input
+        type="number"
+        min={0}
+        style={{ maxWidth: '120px' }}
+        value={draft.subjectivityDays}
+        onChange={(e) => set({ subjectivityDays: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+      />
+    </Field>
+  )
   const documentsPanel = (
     <Panel title="Documents">
       <div className="form-grid" style={{ gridTemplateColumns: '1fr', gap: '18px' }}>
@@ -924,6 +981,8 @@ export default function PolicyEditor({
             placeholder={coverQ?.upccTitle || DEFAULT_UPCC_TITLE}
           />
         </Field>
+        {/* Without the right to change the cover there is no Subjectivities section */}
+        {!cover && daysField}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <button className="btn-secondary" onClick={() => setOrdering(true)}>
             <LayoutList size={14} /> Order of the sections
@@ -1063,24 +1122,7 @@ export default function PolicyEditor({
           {section === 'insured' && insuredPanel}
           {section === 'premium' && premiumPanel}
           {section === 'documents' && documentsPanel}
-          {section === 'cover:subjectivities' && (
-            <Panel title="Time to comply">
-              <Field
-                label="Subjectivities to be complied with within (days)"
-                hint='0 prints "prior inception"'
-              >
-                <input
-                  type="number"
-                  min={0}
-                  style={{ maxWidth: '120px' }}
-                  value={draft.subjectivityDays}
-                  onChange={(e) =>
-                    set({ subjectivityDays: Math.max(0, parseInt(e.target.value, 10) || 0) })
-                  }
-                />
-              </Field>
-            </Panel>
-          )}
+          {section === 'cover:subjectivities' && <Panel title="Time to comply">{daysField}</Panel>}
         </div>
         {opening && (
           <div className="glass-card policy-editor-wait">

@@ -26,7 +26,7 @@ export default function ChangeCover({
   }
   return (
     <Modal
-      title="Change cover"
+      title="Who gets the change?"
       icon={<Shield size={18} />}
       onClose={onClose}
       width={520}

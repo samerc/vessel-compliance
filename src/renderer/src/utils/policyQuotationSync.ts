@@ -427,10 +427,16 @@ export async function applyQuotationChanges(
   policy: PolicyDocument,
   instalments: PolicyDocInstalment[],
   found: QuotationChanges,
-  keys: QuotationChangeKey[]
+  keys: QuotationChangeKey[],
+  /** Only the premium was asked: the other changes stay open */
+  premiumOnly = false
 ): Promise<void> {
   const { view } = found
-  const now = { ...view.baseline, vessel: parseBaseline(policy.quotationBaseline)?.vessel }
+  const before = parseBaseline(policy.quotationBaseline)
+  const now =
+    premiumOnly && before
+      ? { ...before, premium: view.baseline.premium }
+      : { ...view.baseline, vessel: before?.vessel }
   const fields: Record<string, unknown> = {}
   let premium = policy.premiumAmount
   if (keys.includes('premium')) {
