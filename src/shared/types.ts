@@ -2267,6 +2267,8 @@ export interface PolicyEndorsement {
   exportedAt: string | null
   signedBy: string | null
   signedAt: string | null
+  /** hand = signed in ink, its scan is filed; null = with the signature picture */
+  signedMethod?: 'hand' | null
   createdBy: string | null
   createdAt: string
   updatedAt: string

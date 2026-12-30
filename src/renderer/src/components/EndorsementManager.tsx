@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Loader2,
   PenTool,
+  ScanLine,
   FileText,
   Check,
   DollarSign
@@ -40,6 +41,7 @@ import { confirmDialog } from './DialogHost'
 import { localTodayISO } from '../../../shared/renewal'
 import { openCancellation } from '../../../shared/policyUndo'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
+import { openSignedScan } from '../utils/openSignedScan'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 
 /** A new endorsement's date: today on this computer, kept inside the policy period (a policy
@@ -1786,6 +1788,15 @@ export default function EndorsementManager({
                     }}
                   >
                     <PenTool size={14} />
+                  </button>
+                )}
+                {canManage && !end.signedBy && end.status !== 'earlier' && (
+                  <button
+                    onClick={() => openSignedScan(() => void loadData())}
+                    className="btn-ghost btn-sm"
+                    title="Signed on paper: file its signed scan"
+                  >
+                    <ScanLine size={14} /> Signed by hand...
                   </button>
                 )}
                 {canManage &&

@@ -9,16 +9,19 @@ const ScanStart = lazy(() => import('./ScanStart'))
 
 export default function GlobalScan(): React.JSX.Element | null {
   const { hasPermission } = useAuth()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<{ onSaved?: () => void } | null>(null)
   useEffect(() => {
-    const onOpen = (): void => setOpen(true)
+    const onOpen = (e: Event): void => {
+      const { onSaved } = (e as CustomEvent<{ onSaved?: () => void } | null>).detail || {}
+      setOpen({ onSaved })
+    }
     window.addEventListener(OPEN_SCAN_EVENT, onOpen)
     return () => window.removeEventListener(OPEN_SCAN_EVENT, onOpen)
   }, [])
   if (!open || !hasPermission('policies:manage')) return null
   return (
     <Suspense fallback={null}>
-      <ScanStart onClose={() => setOpen(false)} />
+      <ScanStart onSaved={open.onSaved} onClose={() => setOpen(null)} />
     </Suspense>
   )
 }

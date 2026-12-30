@@ -10980,7 +10980,9 @@ app.whenReady().then(() => {
     chosenFolder?: string | null,
     when?: SignedScanWhen,
     /** Also a policy made in the app (an endorsement of it) */
-    anyPolicy = false
+    anyPolicy = false,
+    /** The signed scan of an endorsement: kept beside the policy the app made */
+    inOwnFolder = false
   ): Promise<ScanPlaced> => {
     const record =
       typeof of === 'object'
@@ -11032,6 +11034,19 @@ app.whenReady().then(() => {
           },
           startYear,
           askYears: null
+        }
+      }
+      if (inOwnFolder && record.policyDocumentId) {
+        const stored = await db.getPolicyExportFolder(record.policyDocumentId)
+        const own = stored && open(stored)
+        if (own && existsSync(own)) {
+          const folder = basename(own).toLowerCase() === 'pdf' ? own : join(own, 'PDF')
+          return {
+            record,
+            place: { folder, base: dirname(own), exists: existsSync(folder) },
+            startYear,
+            askYears: null
+          }
         }
       }
       if (record.vesselFolder) return placeIn(policyBaseFolder(open(record.vesselFolder)))
@@ -11633,7 +11648,7 @@ app.whenReady().then(() => {
       await requirePermission(event, 'policies:manage')
       return signedScanTargetOf(
         vesselPolicyId,
-        await signedScanTarget(vesselPolicyId, chosenFolder, when)
+        await signedScanTarget(vesselPolicyId, chosenFolder, when, true, true)
       )
     }
   )
@@ -11662,7 +11677,9 @@ app.whenReady().then(() => {
     ])
     return {
       currency: record.currency,
-      fields: signedScanFields(characteristics, values),
+      appPolicy: !!record.policyDocumentId,
+      // A policy of the app has its own values
+      fields: record.policyDocumentId ? [] : signedScanFields(characteristics, values),
       suggestedFolder: docs
         ? vesselFolderFrom([docs.folder, ...docs.candidates], record.vesselName)
         : null,
@@ -11733,6 +11750,8 @@ app.whenReady().then(() => {
     record: ScanRecord
     place: ScanPlace
     create: SignedScanNewPolicy | null
+    /** Endorsements of a policy of the app: signed by hand with this scan */
+    signs: PolicyEndorsement[]
     parts: (Parameters<typeof buildParts>[1][number] & { endorsement: boolean })[]
   }> => {
     const create = req.vesselPolicyId ? null : req.create || null
@@ -11740,7 +11759,9 @@ app.whenReady().then(() => {
     const { record, place, placeError, startYear, askYears } = await signedScanTarget(
       create || (req.vesselPolicyId as string),
       chosenFolder,
-      req.when
+      req.when,
+      true,
+      true
     )
     if (!place) throw new Error(placeError || 'Choose the policy folder first')
     if (askYears && !req.when?.years?.[startYear])
@@ -11764,6 +11785,31 @@ app.whenReady().then(() => {
     // Two policy documents under one number would each get the T&C with its own page total
     if (req.parts.filter((p) => typeOf(p.typeId).kind === 'policy').length > 1)
       throw new Error(`${record.policyNumber} has two policy documents: check the document types`)
+
+    const signs: PolicyEndorsement[] = []
+    if (record.policyDocumentId) {
+      if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy'))
+        throw new Error(
+          `${record.policyNumber} was made in the app: file its signed scan on its page, with Sign, Signed by hand`
+        )
+      const scanned = req.parts.filter((p) => typeOf(p.typeId).kind === 'endorsement')
+      if (!scanned.length)
+        throw new Error(`The scan holds no endorsement of ${record.policyNumber}, made in the app`)
+      const own = await db.getEndorsementsOfRecord(req.vesselPolicyId as string)
+      for (const p of scanned) {
+        const no = parseInt(String(p.endorsementNumber || '').replace(/^\D+/, ''), 10)
+        const e = own.find((x) => x.endorsementNumber === no)
+        if (!e)
+          throw new Error(
+            `${record.policyNumber} has no endorsement No. ${p.endorsementNumber} in the app: check the number`
+          )
+        if (e.signedAt && e.signedMethod !== 'hand')
+          throw new Error(`Endorsement No. ${no} is already signed in the app`)
+        if (e.signedAt || e.status === 'earlier') continue
+        await assertEndorsementScreened(e)
+        signs.push(e)
+      }
+    }
 
     // The T&C of this cover goes behind the policy, numbered after its pages
     let tc: NonNullable<Parameters<typeof buildParts>[1][number]['tc']> | null = null
@@ -11792,6 +11838,7 @@ app.whenReady().then(() => {
       record,
       place,
       create,
+      signs,
       parts: req.parts.map((p) => {
         const type = typeOf(p.typeId)
         if (type.kind === 'endorsement' && !(p.endorsementNumber?.trim() && p.subject?.trim()))
@@ -11855,6 +11902,7 @@ app.whenReady().then(() => {
     const batch = Date.now()
     const written: string[] = []
     const added: string[] = []
+    const signedNow: string[] = []
     const saved: { id: string; paths: string[] }[] = []
     try {
       for (const [i, p] of prepared.entries()) {
@@ -11887,7 +11935,10 @@ app.whenReady().then(() => {
           id,
           record.vesselId,
           canonicalizeFilePath(place.folder),
-          canonicalizeFilePath(place.base)
+          // The app's policy can be anywhere: the vessel keeps its folder
+          record.policyDocumentId && record.vesselFolder
+            ? record.vesselFolder
+            : canonicalizeFilePath(place.base)
         )
         saved.push({ id, paths })
       }
@@ -11917,6 +11968,15 @@ app.whenReady().then(() => {
           instalments: dates.length ? dates : info.instalments
         })
       }
+      for (const p of prepared)
+        for (const e of p.signs) {
+          signedNow.push(e.id)
+          await db.updateEndorsement(e.id, {
+            signedBy: user.id,
+            signedAt: new Date().toISOString(),
+            signedMethod: 'hand'
+          })
+        }
     } catch (err) {
       for (const f of written) {
         try {
@@ -11926,6 +11986,10 @@ app.whenReady().then(() => {
         }
       }
       for (const id of added) await db.deleteVesselDynamicPolicy(id).catch(() => {})
+      for (const id of signedNow)
+        await db
+          .updateEndorsement(id, { signedBy: null, signedAt: null, signedMethod: null })
+          .catch(() => {})
       throw err
     }
 
@@ -11934,7 +11998,7 @@ app.whenReady().then(() => {
       const { record, place, create } = prepared[i]
       const { parts, fill: asked } = req.policies[i]
       let fillError: string | undefined
-      if (!create)
+      if (!create && !record.policyDocumentId)
         try {
           // Only the period and premium of this policy type, and only where they are empty
           const fields = signedScanFields(
@@ -11960,7 +12024,7 @@ app.whenReady().then(() => {
           fillError = (err as Error).message
         }
       const accepts = req.policies[i].acceptedQuotationId
-      if (accepts !== undefined)
+      if (accepts !== undefined && !record.policyDocumentId)
         try {
           await acceptQuotation(user, id, accepts ? String(accepts) : null)
         } catch (err) {
@@ -11978,6 +12042,21 @@ app.whenReady().then(() => {
         entityName: record.policyNumber,
         details: `${create ? 'Added' : 'Filed the signed scan of'} ${record.policyNumber} (${record.vesselName})${create ? ' from its signed scan' : ''}: ${paths.map((p) => basename(p)).join('; ')}`
       }).catch(() => {})
+      for (const e of prepared[i].signs) {
+        await db
+          .noticeSignedEndorsement(e)
+          .catch((err) => console.error('Reinsurer notice not made:', err))
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'SIGN',
+          module: 'Policies',
+          entityType: 'endorsement',
+          entityId: e.id,
+          entityName: `Endorsement No. ${e.endorsementNumber}`,
+          details: `Recorded endorsement No. ${e.endorsementNumber} of ${record.policyNumber} as signed by hand`
+        }).catch(() => {})
+      }
       for (const [k, part] of parts.entries())
         if (prepared[i].parts[k].endorsement) {
           // A recent one the app did not write; an old paper being filed was told long ago

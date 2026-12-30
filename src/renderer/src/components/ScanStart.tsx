@@ -66,7 +66,14 @@ interface PolicyData {
  * A signed scan opened outside a vessel page: its pages say which vessel it is. One that is not in
  * the app is added first, its form filled from the pages; then the scan window files the policies.
  */
-export default function ScanStart({ onClose }: { onClose: () => void }): React.JSX.Element {
+export default function ScanStart({
+  onSaved,
+  onClose
+}: {
+  /** The page behind shows what was filed: it is told, and no vessel opens */
+  onSaved?: () => void
+  onClose: () => void
+}): React.JSX.Element {
   const { showError, showSuccess } = useToast()
   const { hasPermission } = useAuth()
   const canAdd = hasPermission('vessels:create')
@@ -104,7 +111,9 @@ export default function ScanStart({ onClose }: { onClose: () => void }): React.J
   const finish = (): void => {
     const id = savedId.current || addedId
     onClose()
-    if (id)
+    if (onSaved && !addedId) {
+      if (savedId.current) onSaved()
+    } else if (id)
       window.dispatchEvent(
         new CustomEvent('app-open-record', { detail: { type: 'vessel', id, section: 'policies' } })
       )

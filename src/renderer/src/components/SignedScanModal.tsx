@@ -821,6 +821,7 @@ export default function SignedScanModal({
     // A pro-rata policy: its yearly premium, where the record has none
     const annual =
       recordId &&
+      !target?.appPolicy &&
       !(target?.typeCode === 'H' && values?.increasedValue) &&
       values?.currency === target?.currency &&
       !records.find((r) => r.id === recordId)?.annualPremium
@@ -837,6 +838,7 @@ export default function SignedScanModal({
     const shortScan = shortPeriodDays(values?.inception, values?.end) > 0
     const beforeDiscount =
       rec &&
+      !target?.appPolicy &&
       !rec.premiumBeforeDiscount &&
       premiumField &&
       (premiumField.current === null || premiumField.current === values?.premium)
@@ -896,13 +898,17 @@ export default function SignedScanModal({
                       ? `${of}${targets[slot.key].error}`
                       : !target
                         ? 'Loading the policy...'
-                        : policyParts[0] && tc?.kind === 'html'
-                          ? `${of}this cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan.`
-                          : !target.folder
-                            ? target.folderError || 'Choose the policy folder.'
-                            : target.askYears && !folderYears[target.startYear]
-                              ? 'Choose the year folder.'
-                              : ''
+                        : target.appPolicy && policyParts[0]
+                          ? `${of}${number} was made in the app: file its signed scan on its page, with Sign, Signed by hand.`
+                          : target.appPolicy && !kept.some((p) => p.type?.kind === 'endorsement')
+                            ? `${of}the scan holds no endorsement of ${number}, made in the app.`
+                            : policyParts[0] && tc?.kind === 'html'
+                              ? `${of}this cover's T&C is written in the app. Upload its Word file in Policy Settings, T&C Templates, to add it to a scan.`
+                              : !target.folder
+                                ? target.folderError || 'Choose the policy folder.'
+                                : target.askYears && !folderYears[target.startYear]
+                                  ? 'Choose the year folder.'
+                                  : ''
     return {
       slot,
       recordId,
@@ -1519,7 +1525,7 @@ export default function SignedScanModal({
                       onCreateCustomer={onCreateCustomer}
                     />
                   )}
-              {reading === null && (
+              {reading === null && v.target && !v.target.appPolicy && (
                 <AcceptQuotation
                   vesselId={vesselId}
                   policyTypeId={existing?.policyTypeId || v.slot.typeId}

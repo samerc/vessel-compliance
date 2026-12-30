@@ -7676,7 +7676,7 @@ async function buildEndorsementDocx(policyId: string, endorsementId: string): Pr
     header: polSt(data, 'docHeader') || '',
     headerSpacing: data.sectionTexts.docHeaderSpacing,
     settings: data.frozen?.exportSettings || {},
-    signature: endorsement.signedAt ? sigBuf : null
+    signature: endorsement.signedAt && endorsement.signedMethod !== 'hand' ? sigBuf : null
   })
   const vName = page.vesselName
   const endFile = {
@@ -8479,9 +8479,10 @@ async function buildEndorsementAdvice(
     (e) => e.endorsementNumber < endorsement.endorsementNumber
   )
   const page = endorsement.page || endorsementPageOf(data, endorsement, before, sections)
-  const { sigBuf } = endorsement.signedAt
-    ? await polLoadSignature(policyId, data.signatureSnapshot)
-    : { sigBuf: null }
+  const { sigBuf } =
+    endorsement.signedAt && endorsement.signedMethod !== 'hand'
+      ? await polLoadSignature(policyId, data.signatureSnapshot)
+      : { sigBuf: null }
   const { frozen } = data
   const paid = Number(endorsement.premiumAmount) || 0
   const premium: EndorsementPremium = page.premium || {

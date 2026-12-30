@@ -462,8 +462,8 @@ const ENDORSEMENT_COLUMNS = `id, policy_doc_id AS policyDocId, vessel_policy_id 
   is_cancellation AS isCancellation, annual_premium AS annualPremium,
   premium_amount AS premiumAmount, premium_currency AS premiumCurrency,
   commission_percent AS commissionPercent, status, exported_at AS exportedAt,
-  signed_by AS signedBy, signed_at AS signedAt, created_by AS createdBy, created_at AS createdAt,
-  updated_at AS updatedAt, screen_parties AS screenParties`
+  signed_by AS signedBy, signed_at AS signedAt, signed_method AS signedMethod,
+  created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, screen_parties AS screenParties`
 
 const CANCELLED_STAYS = 'A cancelled policy is put back with its button Put back in force'
 
@@ -6034,6 +6034,20 @@ export class MySQLAdapter {
         if ((smCol as RowDataPacket[]).length === 0) {
           await this.pool.query(
             'ALTER TABLE policy_documents ADD COLUMN signed_method VARCHAR(8) NULL'
+          )
+        }
+      } catch {
+        /* idempotent migration: already applied or not applicable */
+      }
+
+      // The same for an endorsement: the scan of one signed by hand
+      try {
+        const [emCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM policy_endorsements LIKE 'signed_method'"
+        )) as QueryRows
+        if ((emCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE policy_endorsements ADD COLUMN signed_method VARCHAR(8) NULL'
           )
         }
       } catch {
@@ -31394,6 +31408,7 @@ export class MySQLAdapter {
       exportedAt: string | null
       signedBy: string | null
       signedAt: string | null
+      signedMethod: 'hand' | null
       screenParties: ScreeningPartyInput[] | null
     }>
   ): Promise<void> {
@@ -31456,6 +31471,10 @@ export class MySQLAdapter {
     if (updates.signedAt !== undefined) {
       fields.push('signed_at = ?')
       values.push(toDbDateTime(updates.signedAt))
+    }
+    if (updates.signedMethod !== undefined) {
+      fields.push('signed_method = ?')
+      values.push(updates.signedMethod)
     }
     if (fields.length === 0) return
     values.push(id)

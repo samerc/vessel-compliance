@@ -5651,17 +5651,23 @@ function DynamicPoliciesView({
                           <ExternalLink size={14} /> Open policy
                         </button>
                       )}
-                      {!linkedOf(p) && hasPermission('policies:manage') && (
-                        <button
-                          onClick={() => openSignedScan(p.id, p.policyNumber)}
-                          className="btn-secondary"
-                          title="Split the signed scan (policy, advices, blue cards, endorsements), name the files and save them in the policy folder"
-                          style={{ fontSize: '0.8rem', padding: '4px 12px' }}
-                        >
-                          <ScanLine size={14} /> Signed scan
-                        </button>
-                      )}
-                      {!linkedOf(p) && p.signedFolder && hasPermission('policies:manage') && (
+                      {(!linkedOf(p) ||
+                        // The app's policy is signed on its page; its endorsements can come back
+                        // signed by hand
+                        p.endorsements?.some((e) => e.state === 'issued' || e.state === 'draft')) &&
+                        hasPermission('policies:manage') && (
+                          <button
+                            onClick={() =>
+                              openSignedScan(p.id, p.linkedPolicyNumber || p.policyNumber)
+                            }
+                            className="btn-secondary"
+                            title="Split the signed scan (policy, advices, blue cards, endorsements), name the files and save them in the policy folder"
+                            style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+                          >
+                            <ScanLine size={14} /> Signed scan
+                          </button>
+                        )}
+                      {p.signedFolder && hasPermission('policies:manage') && (
                         <>
                           <button
                             onClick={() => openSignedFiles(p.id)}
