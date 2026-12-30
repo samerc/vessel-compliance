@@ -11043,7 +11043,7 @@ app.whenReady().then(() => {
           const folder = basename(own).toLowerCase() === 'pdf' ? own : join(own, 'PDF')
           return {
             record,
-            place: { folder, base: dirname(own), exists: existsSync(folder) },
+            place: { folder, base: policyBaseFolder(own), exists: existsSync(folder) },
             startYear,
             askYears: null
           }
@@ -11942,6 +11942,15 @@ app.whenReady().then(() => {
         )
         saved.push({ id, paths })
       }
+      for (const p of prepared)
+        for (const e of p.signs) {
+          signedNow.push(e.id)
+          await db.updateEndorsement(e.id, {
+            signedBy: user.id,
+            signedAt: new Date().toISOString(),
+            signedMethod: 'hand'
+          })
+        }
       for (const [i, { id, paths }] of saved.entries()) {
         const names = paths.map((x) => basename(x))
         const info = parseSignedScanInfo(prepared[i].record.signedInfo)
@@ -11968,15 +11977,6 @@ app.whenReady().then(() => {
           instalments: dates.length ? dates : info.instalments
         })
       }
-      for (const p of prepared)
-        for (const e of p.signs) {
-          signedNow.push(e.id)
-          await db.updateEndorsement(e.id, {
-            signedBy: user.id,
-            signedAt: new Date().toISOString(),
-            signedMethod: 'hand'
-          })
-        }
     } catch (err) {
       for (const f of written) {
         try {
