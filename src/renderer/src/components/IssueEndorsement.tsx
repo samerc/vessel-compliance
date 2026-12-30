@@ -11,6 +11,9 @@ import {
   closingCase,
   ENDORSED_FIELDS,
   INSURED_VALUES,
+  TEXT_SECTIONS,
+  hasText,
+  type TextSectionKey,
   endorsementBody,
   endorsementProblem,
   endorsementSubject,
@@ -350,6 +353,7 @@ export default function IssueEndorsement({
             ...(d.ends.length || d.starts.length ? ['companies'] : []),
             ...(d.paragraphs.length || d.extra ? ['text'] : []),
             ...(Object.keys(d.values).length ? ['values'] : []),
+            ...TEXT_SECTIONS.flatMap((s) => (d.sections?.[s.key] ? [s.key] : [])),
             ...(edit?.page?.premium || mine.some((p) => credit(p)) ? ['premium'] : [])
           ])
         )
@@ -512,12 +516,15 @@ export default function IssueEndorsement({
       ? { isReturn: true }
       : { payments: [{ date: draft.dates[0].date, amount: null }] })
   })
+  const setSection = (key: TextSectionKey, html: string): void =>
+    change({ sections: { ...draft.sections, [key]: html } })
   const toggle = (key: string): void => {
     const next = new Set(open)
     if (next.delete(key)) {
       if (key === 'companies') change({ ends: [], starts: [] })
       else if (key === 'text') change({ paragraphs: [], extra: '' })
       else if (key === 'values') change({ values: {} })
+      else if (TEXT_SECTIONS.some((s) => s.key === key)) setSection(key as TextSectionKey, '')
       else if (key === 'premium') setPremiums(() => null)
       else change({ fields: { ...draft.fields, [key]: '' } })
     } else {
@@ -535,6 +542,9 @@ export default function IssueEndorsement({
         return `Enter the new ${k.label.toLowerCase()}, or click ${k.label} again to take it out`
     if (open.has('values') && !Object.values(draft.values).some(Boolean))
       return 'Enter the new insured value, or click Insured value again to take it out'
+    for (const s of TEXT_SECTIONS)
+      if (open.has(s.key) && !hasText(draft.sections?.[s.key]))
+        return `Write the new ${s.label.toLowerCase()}, or click ${s.label} again to take them out`
     if (open.has('premium') && !active.some((r) => r.premium))
       return 'Enter the premium, or click Premium again to take it out'
     for (const [i, page] of pages.entries()) {
@@ -730,14 +740,12 @@ export default function IssueEndorsement({
     onClose()
   }
 
-  const saveWording = async (kind: WordingCase, text: string): Promise<void> => {
+  const saveWording = async (kind: WordingCase | TextSectionKey, text: string): Promise<void> => {
     const name = (await promptDialog('Name of this wording'))?.trim()
     if (!name) return
     try {
       await window.api.endorsementAddTemplate({ name, sectionKey: kind, content: text })
-      const list = asArray(await window.api.endorsementGetTemplates()).filter((t) =>
-        t.sectionKey.startsWith('end_')
-      )
+      const list = asArray(await window.api.endorsementGetTemplates())
       setCtx((c) => c && { ...c, wordings: list })
       showSuccess(`Wording "${name}" saved`)
     } catch (e) {
@@ -1089,7 +1097,8 @@ export default function IssueEndorsement({
                     : [
                         ...CHIPS,
                         { key: 'companies', label: 'Owners, managers...' },
-                        ...(valueKinds.length ? [{ key: 'values', label: 'Insured value' }] : [])
+                        ...(valueKinds.length ? [{ key: 'values', label: 'Insured value' }] : []),
+                        ...TEXT_SECTIONS
                       ]),
                   { key: 'premium', label: draft.cancel ? 'Credit premium' : 'Premium' },
                   { key: 'text', label: 'Other text' }
@@ -1262,6 +1271,56 @@ export default function IssueEndorsement({
                   </button>
                 </>
               )}
+              {TEXT_SECTIONS.filter((s) => open.has(s.key)).map((s) => {
+                const own = draft.sections?.[s.key] || ''
+                const saved = ctx.wordings.filter(
+                  (w) => w.sectionKey === s.key || w.sectionKey === 'general'
+                )
+                return (
+                  <div key={s.key} className="end-wording">
+                    <div className="end-wording-top">
+                      <label>New {s.label.toLowerCase()}</label>
+                      {saved.length > 0 && (
+                        <select
+                          aria-label={`Saved texts: ${s.label}`}
+                          value=""
+                          onChange={(e) => {
+                            const w = saved.find((x) => x.id === e.target.value)
+                            if (w) setSection(s.key, hasText(own) ? own + w.content : w.content)
+                          }}
+                        >
+                          <option value="">Add a saved text...</option>
+                          {saved.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {hasText(own) && !saved.some((w) => w.content === own) && (
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick={() => void saveWording(s.key, own)}
+                        >
+                          <Save size={14} /> Save this text
+                        </button>
+                      )}
+                    </div>
+                    <RichTextEditor
+                      value={own}
+                      onChange={(html) => setSection(s.key, html)}
+                      minHeight={90}
+                    />
+                    {active.length > 1 && (
+                      <p className="muted" style={{ margin: '4px 0 0' }}>
+                        It goes on {active.map((r) => r.policy.label).join(' and ')}. For one of
+                        them only, make a separate endorsement.
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
               {open.has('text') && (
                 <div style={{ marginTop: 14 }}>
                   {paragraphs.map((w) => {

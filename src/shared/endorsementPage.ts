@@ -45,6 +45,8 @@ export interface EndorsementPage {
   fields: Partial<Record<EndorsedField, string>>
   /** The same on the vessel before: a policy not signed yet is still printed as it started */
   was?: Partial<Record<EndorsedField, string>>
+  /** New conditions, warranties, deductibles (HTML), each under its heading */
+  sections?: TextSections
   /** New insured values, in the currency of the policy */
   values?: InsuredValues
   currency?: string
@@ -75,6 +77,19 @@ export interface EndorsementPage {
   /** It withdraws a cancellation that was sent: the policy is in force again */
   reinstate?: boolean
 }
+
+export type TextSectionKey = 'conditions' | 'warranties' | 'deductibles'
+export type TextSections = Partial<Record<TextSectionKey, string>>
+export const TEXT_SECTIONS: { key: TextSectionKey; label: string }[] = [
+  { key: 'conditions', label: 'Conditions' },
+  { key: 'warranties', label: 'Warranties' },
+  { key: 'deductibles', label: 'Deductibles' }
+]
+/** Rich text with something to read in it */
+export const hasText = (html: string | null | undefined): boolean =>
+  !!(html || '').replace(/<[^>]*>|&nbsp;|\s/g, '')
+const sectionsOf = (page: Pick<EndorsementPage, 'sections'>): typeof TEXT_SECTIONS =>
+  TEXT_SECTIONS.filter((s) => hasText(page.sections?.[s.key]))
 
 export type InsuredValueKey = 'hm' | 'iv' | 'war' | 'limit'
 export type InsuredValues = Partial<Record<InsuredValueKey, number>>
@@ -524,7 +539,7 @@ export function leadCase(page: EndorsementPage): WordingCase | null {
   const fields = fieldsOf(page).length
   const { ends, starts } = page
   // A premium alone, or with free text: "the cover has been amended as follows:"
-  const values = valuesOf(page).length > 0
+  const values = valuesOf(page).length > 0 || sectionsOf(page).length > 0
   if (!fields && !ends.length && !starts.length) return page.premium || values ? 'end_many' : null
   if (values) return 'end_many'
   if (!fields && !ends.length) return 'end_add'
@@ -745,9 +760,15 @@ export function endorsementBody(page: EndorsementPage): {
         title: v.title,
         lines: [moneyText(page.values?.[v.key] || 0, page.currency || 'USD')]
       })
+    for (const s of sectionsOf(page))
+      blocks.push({
+        kind: 'htmlRow',
+        title: s.label.toUpperCase(),
+        html: page.sections?.[s.key] || ''
+      })
   }
   for (const text of page.paragraphs) if (text.trim()) blocks.push({ kind: 'text', text })
-  if (page.extra.replace(/<[^>]*>|&nbsp;|\s/g, '')) blocks.push({ kind: 'html', html: page.extra })
+  if (hasText(page.extra)) blocks.push({ kind: 'html', html: page.extra })
   const p = page.premium
   if (p) {
     const text = p.text.trim() || firstOf(premiumCase(p.isReturn, !!page.cancel))
@@ -795,7 +816,15 @@ export const closingText = (
 export function endorsementSubject(
   page: Pick<
     EndorsementPage,
-    'insured' | 'fields' | 'ends' | 'starts' | 'premium' | 'values' | 'cancel' | 'reinstate'
+    | 'insured'
+    | 'fields'
+    | 'ends'
+    | 'starts'
+    | 'premium'
+    | 'values'
+    | 'sections'
+    | 'cancel'
+    | 'reinstate'
   >
 ): string {
   if (page.cancel) return 'Cancellation'
@@ -808,7 +837,8 @@ export function endorsementSubject(
       [
         ...(roles.length > 3 ? ['Insured'] : roles),
         ...fieldsOf(page).map((f) => f.subject),
-        ...valuesOf(page).map((v) => v.subject)
+        ...valuesOf(page).map((v) => v.subject),
+        ...sectionsOf(page).map((s) => s.label)
       ],
       ' & '
     ) || (page.premium ? `${page.premium.isReturn ? 'Return' : 'Additional'} Premium` : '')

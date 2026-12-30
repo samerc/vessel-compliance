@@ -26,6 +26,8 @@ import {
   type EndorsementDate,
   type EndorsementPage,
   type EndorsementPremium,
+  hasText,
+  type TextSections,
   type InsuredValues,
   type WordingCase
 } from '../../../shared/endorsementPage'
@@ -316,9 +318,7 @@ export async function loadEndorsementContext(
     policies,
     banks: bankList,
     stamps: stampsSetting(typeof stamps === 'string' ? stamps : null),
-    wordings: templates
-      .filter((t) => t.sectionKey.startsWith('end_'))
-      .sort((a, b) => a.orderIndex - b.orderIndex)
+    wordings: [...templates].sort((a, b) => a.orderIndex - b.orderIndex)
   }
 }
 
@@ -353,6 +353,8 @@ export interface EndorsementDraft {
   fields: Partial<Record<EndorsedField, string>>
   /** New insured values: each policy takes those of its type */
   values: InsuredValues
+  /** New conditions, warranties, deductibles (HTML); not in work kept before 2026-12-31 */
+  sections?: TextSections
   ends: EndorsedCompany[]
   starts: EndorsedCompany[]
   /** Wordings the user chose or edited, with their {placeholders} */
@@ -437,6 +439,9 @@ export function pageFor(
         draft.values[v.key]
       ])
     ),
+    sections: Object.fromEntries(
+      Object.entries(draft.sections || {}).filter(([, html]) => hasText(html))
+    ),
     currency: policy.premium.currency,
     ends: draft.ends.filter((e) => heading.insured.some((c) => sameAssured(c, e))),
     starts: draft.starts
@@ -469,6 +474,7 @@ export function draftOf(page: EndorsementPage): EndorsementDraft {
     dates: page.dates,
     fields: page.fields,
     values: page.values || {},
+    sections: page.sections || {},
     ends: page.ends,
     starts: page.starts,
     texts: {

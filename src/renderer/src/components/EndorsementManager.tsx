@@ -72,7 +72,6 @@ interface EndorsementManagerProps {
   policyNumber: string
   premiumCurrency?: string
   initialAddMode?: boolean
-  initialContent?: string
   /** The policy has a draft number: gives it one, true = done */
   onAssignNumber?: () => Promise<boolean>
   onNumbered?: () => void
@@ -194,7 +193,6 @@ export default function EndorsementManager({
   vesselId,
   premiumCurrency,
   initialAddMode,
-  initialContent,
   onAssignNumber,
   onNumbered,
   onCount
@@ -303,9 +301,11 @@ export default function EndorsementManager({
           }
         })
       else if (record) setIssuing({ policyId: record.id, edit })
+      // No record on the vessel page: the older form needs none
+      else if (!cancelled) await handleAdd()
       else
         showError(
-          'This policy has no record on the vessel page: use the form with premium and conditions'
+          'This policy is not on the vessel page. Add it there (Policies, Add Policy), then make the cancellation endorsement'
         )
     } catch {
       showError('The endorsement could not be opened')
@@ -330,15 +330,15 @@ export default function EndorsementManager({
         sections: ENDORSEMENT_PRESET_SECTIONS.map((s, i) => ({
           sectionKey: s.key,
           sectionTitle: s.title,
-          content: initialContent || '',
-          isEnabled: s.key === 'interest' && !!initialContent,
+          content: '',
+          isEnabled: false,
           isFullWidth: false,
           orderIndex: i
         }))
       }
       setEditState(newEdit)
       setIsEditing(true)
-      setExpandedSections(initialContent ? new Set(['interest']) : new Set())
+      setExpandedSections(new Set())
       setShowInstalments(false)
     } catch {
       showError('Failed to get endorsement number')
@@ -350,7 +350,7 @@ export default function EndorsementManager({
   const handleAddRef = useRef<() => Promise<void>>(handleAdd)
   const initialAddDone = useRef(false)
   useEffect(() => {
-    handleAddRef.current = initialContent ? handleAdd : () => openWindow()
+    handleAddRef.current = () => openWindow()
   })
   useEffect(() => {
     if (initialAddMode && !loading && canManage && !initialAddDone.current) {
@@ -916,16 +916,6 @@ export default function EndorsementManager({
             {endorsements.length} Endorsement{endorsements.length !== 1 ? 's' : ''}
           </span>
         </div>
-        {canManage && !isEditing && !cancelled && (
-          <button
-            className="btn-secondary btn-sm"
-            style={{ marginLeft: 'auto', marginRight: 8 }}
-            title="An endorsement that changes the premium, with its debit and credit advice"
-            onClick={() => void handleAdd()}
-          >
-            With premium...
-          </button>
-        )}
         {canManage && !isEditing && (!cancelled || uncancelled) && (
           <button
             onClick={() => void openWindow()}
