@@ -1,5 +1,5 @@
-import { readdir, stat } from 'fs/promises'
-import { join } from 'path'
+import { access, readdir, stat } from 'fs/promises'
+import { join, parse } from 'path'
 import type { WordFile, WordPaper, WordPolicyFolder } from '../shared/wordPolicy'
 import { isDraftNumber, isWordFile, numberInName } from '../shared/wordPolicy'
 import { forkWorker } from './workerProcess'
@@ -14,6 +14,37 @@ const YEAR_RE = /^((?:19|20)\d\d)(?:\s*-\s*\d+)?$/
 /** Older years are signed long ago */
 const YEARS = 2
 const MAX_FILES = 40
+
+/** Servers and drives that gave no answer, until when they are not asked again */
+const away = new Map<string, number>()
+const asked = new Map<string, Promise<boolean>>()
+
+/**
+ * Whether the folder is there, without waiting long: a server that is off answers after half a
+ * minute, and existsSync would stop the whole app for that time. It is left alone for a minute then.
+ */
+export async function folderAnswers(folder: string, ms = 3000): Promise<boolean> {
+  const root = parse(folder).root.toLowerCase()
+  if ((away.get(root) || 0) > Date.now()) return false
+  // One question at a time for a folder: each one holds a thread until the server answers
+  const question =
+    asked.get(folder) ||
+    access(folder)
+      .then(
+        () => true,
+        () => false
+      )
+      .finally(() => asked.delete(folder))
+  asked.set(folder, question)
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), ms)
+  })
+  const answer = await Promise.race([question, late])
+  clearTimeout(timer)
+  if (answer === null) away.set(root, Date.now() + 60_000)
+  return answer === true
+}
 
 /** The papers in the vessel's two newest years, the last saved first */
 export async function listWordPapers(

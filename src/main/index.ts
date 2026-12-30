@@ -274,7 +274,7 @@ import {
   type DeclarationToIssue,
   type WarDeclaration
 } from '../shared/warDeclaration'
-import { listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
+import { folderAnswers, listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
 import {
   findExpiryDate,
   findScannedExpiry,
@@ -8384,7 +8384,9 @@ app.whenReady().then(() => {
         const papersOf = async (vesselId: string): Promise<WordPaper[]> => {
           const look = async (): Promise<WordPaper[]> => {
             const folder = await wordPolicyFolder(vesselId)
-            return folder ? (await listWordPapers(folder)).papers : []
+            return folder && (await folderAnswers(folder, 2000))
+              ? (await listWordPapers(folder)).papers
+              : []
           }
           return Promise.race([
             look().catch(() => []),
@@ -11825,8 +11827,8 @@ app.whenReady().then(() => {
     const kept = policies || (documents && vesselFolderOf(documents))
     return kept ? normalize(resolveFilePath(kept)) : null
   }
-  const wordPapersIn = (folder: string): ReturnType<typeof listWordPapers> => {
-    if (!existsSync(folder))
+  const wordPapersIn = async (folder: string): ReturnType<typeof listWordPapers> => {
+    if (!(await folderAnswers(folder, 8000)))
       throw new Error(`The folder ${folder} cannot be reached. Check the network, then try again.`)
     return listWordPapers(folder)
   }
@@ -11864,7 +11866,7 @@ app.whenReady().then(() => {
     await requirePermission(event, 'policies:manage')
     const id = String(vesselId)
     const folder = await wordPolicyFolder(id)
-    if (!folder || !existsSync(folder)) return []
+    if (!folder || !(await folderAnswers(folder))) return []
     const [{ papers }, checks, done] = await Promise.all([
       listWordPapers(folder),
       db.getWordPolicyChecks(id),
