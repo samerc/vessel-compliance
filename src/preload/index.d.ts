@@ -2303,7 +2303,14 @@ export interface Api {
   policyUpdateBlueCard: (id: string, data: PolicyBlueCardUpdate) => Promise<void>
   /** camelCase policy fields to write (the adapter maps each known key to its column) */
   policyUpdate: (id: string, fields: Record<string, unknown>) => Promise<void>
-  policyAssignNumber: (id: string) => Promise<{ success: true; policyNumber: string }>
+  /** `own` = typed by the user; without it the register gives the next one */
+  policyAssignNumber: (id: string, own?: string) => Promise<{ success: true; policyNumber: string }>
+  policyNumberOptions: (id: string) => Promise<import('../shared/policyNumber').PolicyNumberOptions>
+  policyRegistryGetPath: () => Promise<string>
+  policyRegistrySetPath: (path: string) => Promise<void>
+  policyRegistryCheck: (
+    path: string
+  ) => Promise<import('../shared/policyNumber').PolicyRegisterCheck>
   policyGetCover: (id: string) => Promise<PolicyCoverInfo>
   /** Opens the policy's own cover for changes (made the first time) and returns its id */
   policyChangeCover: (id: string, withIds: string[]) => Promise<string>

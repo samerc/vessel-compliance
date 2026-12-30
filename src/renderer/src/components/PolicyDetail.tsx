@@ -54,6 +54,7 @@ import {
 import { getReportSettings } from '../services/ReportSettingsService'
 import ConfirmationModal from './ConfirmationModal'
 import EndorsementManager from './EndorsementManager'
+import AssignPolicyNumber from './AssignPolicyNumber'
 import EndorsedReturn from './EndorsedReturn'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { beforeCancelled } from '../utils/policyAssureds'
@@ -351,7 +352,8 @@ export default function PolicyDetail({
   const [showQuotationChanges, setShowQuotationChanges] = useState(false)
   const [pickedChanges, setPickedChanges] = useState<QuotationChangeKey[]>([])
   const [applyingChanges, setApplyingChanges] = useState(false)
-  const [assigningNumber, setAssigningNumber] = useState(false)
+  /** The number window is open; `done` tells who asked whether the policy got one */
+  const [numbering, setNumbering] = useState<{ done: (ok: boolean) => void } | null>(null)
   const [showCancelModal, setShowCancelModal] = useState(false)
   const [cancelMode, setCancelMode] = useState<'instalment' | 'date' | 'none'>('instalment')
   const [cancelAfterInstalment, setCancelAfterInstalment] = useState(0)
@@ -1551,30 +1553,19 @@ export default function PolicyDetail({
   }
 
   // The office gives the number once the policy is reviewed; it stays editable until signed
-  const handleAssignNumber = async (): Promise<boolean> => {
-    if (assigningNumber) return false
-    const go = await confirmDialog(
-      'Give this policy its policy number now? The number cannot be taken back. The policy stays editable until it is signed.',
-      { title: 'Assign policy number', confirmLabel: 'Assign number', isDangerous: false }
-    )
-    if (!go) return false
-    setAssigningNumber(true)
-    try {
-      const r = await window.api.policyAssignNumber(policyId)
-      showSuccess(`Policy number ${r.policyNumber} assigned`)
+  const handleAssignNumber = (): Promise<boolean> =>
+    new Promise((resolve) => setNumbering({ done: resolve }))
+  const onNumberClosed = async (number: string | null): Promise<void> => {
+    const { done } = numbering || {}
+    setNumbering(null)
+    if (number) {
+      showSuccess(`Policy number ${number} assigned`)
       window.dispatchEvent(
-        new CustomEvent('vc-policy-number', {
-          detail: { id: policyId, policyNumber: r.policyNumber }
-        })
+        new CustomEvent('vc-policy-number', { detail: { id: policyId, policyNumber: number } })
       )
       await loadData()
-      return true
-    } catch (err) {
-      showError(errMessage(err, 'Failed to assign the policy number'))
-      return false
-    } finally {
-      setAssigningNumber(false)
     }
+    done?.(!!number)
   }
 
   // Admin only: a policy signed by mistake goes back to unsigned (the reason is logged)
@@ -1604,10 +1595,12 @@ export default function PolicyDetail({
   const handleSignByHand = async (): Promise<void> => {
     setShowSignModal(false)
     if (isDraftNumber) {
-      await alertDialog(
-        'This policy still has a draft number. Assign the policy number, export it for signing, and pick the signed scan after.',
-        { title: 'Signed by hand' }
-      )
+      // The signed paper must carry it: numbered now, then exported, signed and scanned
+      if (await handleAssignNumber())
+        await alertDialog(
+          'The policy has its number now. Export it for signing, then come back here with the signed scan.',
+          { title: 'Signed by hand' }
+        )
       return
     }
     if (!(await isReviewed('it is signed'))) return
@@ -1647,6 +1640,7 @@ export default function PolicyDetail({
   const handleSignPolicy = async (): Promise<void> => {
     setShowSignModal(false)
     if (!(await isReviewed('it is signed'))) return
+    if (isDraftNumber && !(await handleAssignNumber())) return
     setSigning(true)
     try {
       if (!ok(await window.api.signatureGet())) {
@@ -1724,14 +1718,9 @@ export default function PolicyDetail({
   // Wet-ink signing: print this PDF (its footer counts the T&C pages), sign, scan, then add the
   // T&C to the scan below
   const handleExportForSigning = async (): Promise<void> => {
-    if (isDraftNumber) {
-      await alertDialog(
-        'This policy still has a draft number. Assign the policy number first, so the copy that is signed carries it.',
-        { title: 'Export for signing' }
-      )
-      return
-    }
     if (!(await isReviewed('it is printed for signing'))) return
+    // The copy that is signed carries the number
+    if (isDraftNumber && !(await handleAssignNumber())) return
     if (!(await confirmExport('policy for signing'))) return
     setPdfBusy('Preparing the policy for signing. Please wait...')
     try {
@@ -2112,7 +2101,6 @@ export default function PolicyDetail({
                             setShowActionsMenu(false)
                             void handleAssignNumber()
                           }}
-                          disabled={assigningNumber}
                           title="Give the policy its policy number (it stays editable until signed)"
                           style={actionItemStyle}
                           className="hover-effect"
@@ -4140,7 +4128,7 @@ export default function PolicyDetail({
                 <br />
                 <span className="muted" style={{ fontSize: '0.8rem' }}>
                   {hasPermission('policies:sign')
-                    ? `Your signature image goes on the policy${isDraftNumber ? ' and the policy number is assigned' : ''}.`
+                    ? `Your signature image goes on the policy${isDraftNumber ? '; it gets its number first' : ''}.`
                     : 'Only for users with the signing permission.'}
                 </span>
               </span>
@@ -4163,6 +4151,10 @@ export default function PolicyDetail({
             </button>
           </div>
         </Modal>
+      )}
+
+      {numbering && (
+        <AssignPolicyNumber policyId={policyId} onClose={(n) => void onNumberClosed(n)} />
       )}
 
       {confirmation.show && (

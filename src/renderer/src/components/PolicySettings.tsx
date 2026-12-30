@@ -42,6 +42,7 @@ import { BC_DEFAULTS } from '../services/policyExportDefaults'
 import { sanitizeHtml } from '../utils/sanitize'
 import { ok, isIpcError } from '../utils/ipc'
 import { confirmDialog } from './DialogHost'
+import PolicyRegisterCard from './PolicyRegisterCard'
 import { Modal, Field, useDragSort, DragHandle, moveInArray } from './ui'
 import type {
   TcTemplateMeta,
@@ -800,6 +801,7 @@ function PolicyNumbersTab({
           </span>
         )}
       </div>
+      <PolicyRegisterCard />
     </div>
   )
 }

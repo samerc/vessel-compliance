@@ -288,7 +288,7 @@ import { SOLD_REASON } from '../../shared/cancellation'
 import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
 import { purgeUnusedCover, remapCovers, remapSectionOrder } from './policyCover'
 import type { PremiumBreakdown } from '../../shared/premium'
-import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../../shared/policyNumber'
+import type { PolicyRegisterRow } from '../services/PolicyRegistryService'
 import { defaultTradingCountries, inTypeScope, isPiLike } from '../../shared/quotationTypes'
 import {
   htmlToSearchText,
@@ -18468,99 +18468,130 @@ export class MySQLAdapter {
     )
   }
 
-  async assignPolicyNumber(policyId: string): Promise<string> {
-    return this.withNamedLock('vc_policy_number', () => this.assignPolicyNumberLocked(policyId))
+  /** Every number the app knows of: its own policies and those typed on the vessels */
+  async getUsedPolicyNumbers(): Promise<string[]> {
+    if (!this.pool) return []
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT policy_number AS n FROM policy_documents WHERE policy_number NOT LIKE 'POL-DRAFT-%'
+        UNION SELECT policy_number FROM vessel_dynamic_policies WHERE policy_number IS NOT NULL`
+    )
+    return rows.map((r) => String(r.n || '').trim())
   }
 
-  private async assignPolicyNumberLocked(policyId: string): Promise<string> {
+  /** A policy still on its draft number, with what the register's row holds; the premium is the
+   *  one of the vessel's record (before NCB / UPCC). null = it has its number */
+  async getPolicyToNumber(policyId: string): Promise<{
+    draft: string
+    letter: string
+    /** The number typed on the vessel's record of this policy */
+    typed: string | null
+    row: Omit<PolicyRegisterRow, 'date'>
+  } | null> {
     if (!this.pool) throw new Error('DB not connected')
-    const [pRows] = await this.pool.query(
-      'SELECT pd.policy_number, pd.quotation_id FROM policy_documents pd WHERE pd.id = ?',
+    const [[p]] = await this.pool.query<RowDataPacket[]>(
+      `SELECT pd.policy_number AS number, pt.code, pt.name AS cover, v.name AS vessel,
+              v.imo_number AS imo, vt.name AS vesselType, q.reference_number AS quotation,
+              COALESCE(pd.cover_quotation_id, pd.quotation_id) AS coverId,
+              LEFT(pd.inception_date, 10) AS dateFrom, LEFT(pd.expiry_date, 10) AS dateTo,
+              COALESCE(ce.name, qe.name) AS broker, vdp.id AS recordId, vdp.policy_number AS typed,
+              COALESCE(vdp.currency, q.premium_currency) AS currency
+         FROM policy_documents pd
+         LEFT JOIN quotations q ON q.id = pd.quotation_id
+         LEFT JOIN policy_types pt ON pt.id = q.quotation_type_id
+         LEFT JOIN vessels v ON v.id = pd.vessel_id
+         LEFT JOIN vessel_types vt ON vt.id = v.vessel_type_id
+         LEFT JOIN vessel_dynamic_policies vdp ON vdp.policy_document_id = pd.id
+         LEFT JOIN entities ce ON ce.id = vdp.customer_entity_id
+         LEFT JOIN entities qe ON qe.id = q.customer_entity_id
+        WHERE pd.id = ? LIMIT 1`,
       [policyId]
     )
-    const row = (pRows as RowDataPacket[])[0]
-    if (!row) throw new Error('Policy not found')
-
-    // Only assign if currently a POL-DRAFT number
-    if (row.policy_number && !String(row.policy_number).startsWith('POL-DRAFT-')) {
-      return row.policy_number // Already has a real number
-    }
-
-    // Get quotation type code
-    let typeCode = 'P'
-    if (row.quotation_id) {
-      const [qRows] = await this.pool.query(
-        `SELECT qt.code FROM quotations q
-                 JOIN policy_types qt ON q.quotation_type_id = qt.id
-                 WHERE q.id = ?`,
-        [row.quotation_id]
-      )
-      typeCode = (qRows as RowDataPacket[])[0]?.code || 'P'
-    }
-
-    // Policy number: type + 4-digit code (Policy Settings, e.g. {YY}20 -> 2620) + serial
-    const invertedYear = policyNumberCode(
-      await this.getSetting(POLICY_NUMBER_CODE_KEY).catch(() => null),
-      new Date().getFullYear()
+    if (!p) throw new Error('Policy not found')
+    if (!String(p.number || '').startsWith('POL-DRAFT-')) return null
+    const [[money]] = await this.pool.query<RowDataPacket[]>(
+      `SELECT SUM(v.value_amount) AS premium FROM vessel_policy_values v
+         JOIN policy_type_characteristics c ON c.id = v.characteristic_id
+        WHERE v.policy_id = ? AND c.field_type = 'amount' AND c.name LIKE '%premium%'`,
+      [p.recordId || '']
     )
-
-    // Get next serial number
-    const [serialRow] = await this.pool.query(
-      `SELECT COALESCE(MAX(CAST(SUBSTRING(policy_number, 6) AS UNSIGNED)), 0) as maxSerial
-             FROM policy_documents WHERE LENGTH(policy_number) >= 9 AND policy_number REGEXP '^[A-Z][0-9]{4,}'`
+    const [[insured]] = await this.pool.query<RowDataPacket[]>(
+      `SELECT a.name FROM quotation_assureds a WHERE a.quotation_id = ?
+        ORDER BY (UPPER(TRIM(a.name)) = 'TBA'), (LOWER(COALESCE(a.role, '')) LIKE '%manager%') DESC,
+                 a.order_index LIMIT 1`,
+      [p.coverId || '']
     )
-    // The driver gives this sum of an UNSIGNED as text: "1" + 1 was 11
-    let nextSerial = Number((serialRow as RowDataPacket[])[0]?.maxSerial || 0) + 1
-    if (nextSerial > 99999) {
-      const [countRow] = await this.pool.query(
-        'SELECT COUNT(*) as cnt FROM policy_documents WHERE policy_number NOT LIKE ?',
-        ['POL-DRAFT-%']
-      )
-      nextSerial = ((countRow as RowDataPacket[])[0]?.cnt || 0) + 1
+    const typed = String(p.typed || '')
+      .trim()
+      .toUpperCase()
+    return {
+      draft: p.number,
+      letter: p.code || 'P',
+      typed: /^[A-Z]\d{8}$/.test(typed) ? typed : null,
+      row: {
+        cover: p.cover || '',
+        vessel: p.vessel || '',
+        imo: String(p.imo || ''),
+        vesselType: p.vesselType || '',
+        insured: insured?.name || '',
+        broker: p.broker || '',
+        from: p.dateFrom || '',
+        to: p.dateTo || '',
+        premium: Number(money?.premium) || null,
+        currency: p.currency || '',
+        quotation: p.quotation || ''
+      }
     }
+  }
 
-    const policyNumber = typeCode + invertedYear + String(nextSerial).padStart(4, '0')
-    await this.pool.execute('UPDATE policy_documents SET policy_number = ? WHERE id = ?', [
-      policyNumber,
-      policyId
-    ])
-    // Its earlier revisions (never signed: they still carry the same draft number) take the
-    // number too, so they stay one policy: deleting this revision brings the previous one back
-    if (row.policy_number && String(row.policy_number).startsWith('POL-DRAFT-'))
-      await this.pool.execute(
-        'UPDATE policy_documents SET policy_number = ? WHERE policy_number = ? AND id <> ?',
-        [policyNumber, row.policy_number, policyId]
-      )
-    // The vessel's policy record still shows the draft number the conversion gave it (or a
-    // number typed by hand, or a renewal "please verify" one): the policy's number is the one
-    await this.pool.execute(
-      'UPDATE vessel_dynamic_policies SET policy_number = ? WHERE policy_document_id = ?',
-      [policyNumber, policyId]
+  /** Where a number is used already: "MV ONE", null = free for this policy */
+  async policyNumberUsedBy(number: string, policyId: string): Promise<string | null> {
+    if (!this.pool) return null
+    const [[r]] = await this.pool.query<RowDataPacket[]>(
+      `SELECT v.name FROM policy_documents pd LEFT JOIN vessels v ON v.id = pd.vessel_id
+        WHERE pd.policy_number = ? AND pd.id <> ?
+        UNION ALL
+       SELECT v.name FROM vessel_dynamic_policies d JOIN vessels v ON v.id = d.vessel_id
+        WHERE d.policy_number = ? AND NOT (d.policy_document_id <=> ?) LIMIT 1`,
+      [number, policyId, number, policyId]
     )
+    return r ? String(r.name || 'another policy') : null
+  }
 
-    // Also update any blue cards that reference the old draft number
-    const oldNumber = row.policy_number
-    if (oldNumber) {
-      const [bcRows] = await this.pool.query(
+  /** Gives a draft its number: the revisions of the same draft, the vessel's record and the blue
+   *  cards take it too, all or nothing */
+  async setPolicyNumber(policyId: string, draft: string, number: string): Promise<void> {
+    await this.inTransaction(async (conn) => {
+      // Its earlier revisions (never signed: they still carry the same draft number) stay one
+      // policy: deleting this revision brings the previous one back
+      const [done] = await conn.query<ResultSetHeader>(
+        'UPDATE policy_documents SET policy_number = ? WHERE policy_number = ?',
+        [number, draft]
+      )
+      if (!done.affectedRows) throw new Error('The policy got its number meanwhile')
+      await conn.query(
+        'UPDATE vessel_dynamic_policies SET policy_number = ? WHERE policy_document_id = ?',
+        [number, policyId]
+      )
+      const [cards] = await conn.query<RowDataPacket[]>(
         'SELECT id, card_type, card_number FROM policy_blue_cards WHERE policy_doc_id = ?',
         [policyId]
       )
-      for (const bc of bcRows as RowDataPacket[]) {
+      for (const bc of cards) {
         // Keep reissue suffixes (e.g. "-2/BBC"): swap only the draft policy-number prefix
-        const oldCard = String(bc.card_number || '')
-        const newCardNumber = oldCard.startsWith(oldNumber)
-          ? policyNumber + oldCard.slice(oldNumber.length)
-          : policyNumber + '/' + bc.card_type
-        await this.pool.execute(
+        const old = String(bc.card_number || '')
+        await conn.query(
           `UPDATE policy_blue_cards
               SET card_number = ?, cancel_replace_text = REPLACE(cancel_replace_text, ?, ?)
             WHERE id = ?`,
-          [newCardNumber, oldNumber, policyNumber, bc.id]
+          [
+            old.startsWith(draft) ? number + old.slice(draft.length) : `${number}/${bc.card_type}`,
+            draft,
+            number,
+            bc.id
+          ]
         )
       }
-    }
-
-    return policyNumber
+    })
   }
 
   // ==================== Quotation Revisions & Duplication ====================

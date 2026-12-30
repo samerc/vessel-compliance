@@ -170,6 +170,9 @@ import { DailyAlertScheduler } from './services/DailyAlertScheduler'
 import { updateService } from './services/UpdateService'
 import { formatDateForMySQL } from './mysql/utils'
 import { assignRegistryNumber, updateRegistryRow } from './services/QuotationRegistryService'
+import { checkPolicyRegister, takePolicyNumber } from './services/PolicyRegistryService'
+import { POLICY_NUMBER_CODE_KEY, policyNumberCode } from '../shared/policyNumber'
+import type { PolicyNumberOptions, PolicyRegisterCheck } from '../shared/policyNumber'
 import { hotUpdateService } from './services/HotUpdateService'
 import { sanctionsService } from './sanctions/SanctionsService'
 import { searchSanctions, stopSanctionsSearchProcess } from './sanctions/searchProcess'
@@ -489,6 +492,53 @@ async function assignRegistryNumberLocked(
       { cause: err }
     )
   }
+}
+
+const POLICY_REGISTRY_KEY = 'policyRegistryPath'
+/** The code after the letter, of the year the policy is issued in */
+const policyCodeNow = async (): Promise<string> =>
+  policyNumberCode(await db.getSetting(POLICY_NUMBER_CODE_KEY), new Date().getFullYear())
+/** Numbers whose row is in the register but that could not be saved on their policy: the next try
+ *  uses them instead of taking one more */
+const takenNumbers = new Map<string, string>()
+
+/** The number of a policy: `own` = typed by the user, else the next one of the register, its row
+ *  filled. One user at a time */
+function givePolicyNumber(policyId: string, own?: string): Promise<string> {
+  return db.withNamedLock('vc_policy_number', async () => {
+    const p = await db.getPolicyToNumber(policyId)
+    if (!p) return (await db.getPolicyDocumentById(policyId))!.policyNumber
+    let number = String(own || '')
+      .trim()
+      .toUpperCase()
+    if (number) {
+      if (!/^[A-Z]\d{8}$/.test(number))
+        throw new Error('A policy number is a letter and 8 digits, like P26210001')
+      const by = await db.policyNumberUsedBy(number, policyId)
+      if (by) throw new Error(`${number} is already used (${by})`)
+    } else {
+      const path = await db.getSetting(POLICY_REGISTRY_KEY)
+      if (!path)
+        throw new Error('The register of policies is not set yet (Policy Settings, Policy Numbers)')
+      try {
+        number =
+          takenNumbers.get(policyId) ||
+          (await takePolicyNumber(
+            resolveFilePath(path),
+            p.letter,
+            await policyCodeNow(),
+            await db.getUsedPolicyNumbers(),
+            { ...p.row, date: new Date() }
+          ))
+      } catch (err) {
+        throw new Error(`No number was taken: ${errorMessage(err)}`, { cause: err })
+      }
+      takenNumbers.set(policyId, number)
+    }
+    await db.setPolicyNumber(policyId, p.draft, number)
+    takenNumbers.delete(policyId)
+    return number
+  })
 }
 
 // Force hardware acceleration even over Remote Desktop (RDP)
@@ -8003,14 +8053,10 @@ app.whenReady().then(() => {
     const sig = await db.getUserSignature(user.id)
     if (!sig) throw new Error('No signature uploaded. Please upload your signature first.')
     await assertPolicyReviewed(db, String(policyId))
+    const policyNumber = String((await db.getPolicyDocumentById(policyId))?.policyNumber || '')
+    if (policyNumber.startsWith('POL-DRAFT-'))
+      throw new Error('Assign the policy number before signing')
     await db.signPolicy(policyId, user.id)
-    // Assign real policy number if still a draft number
-    let policyNumber = policyId
-    try {
-      policyNumber = await db.assignPolicyNumber(policyId)
-    } catch (e) {
-      console.error('Failed to assign policy number:', e)
-    }
     db.logActivity({
       userId: user.id,
       username: user.username,
@@ -8022,14 +8068,22 @@ app.whenReady().then(() => {
     }).catch(() => {})
     return { success: true, policyNumber }
   })
+  safeHandle(
+    'policy:numberOptions',
+    async (event, policyId: string): Promise<PolicyNumberOptions> => {
+      await requirePermission(event, 'policies:manage')
+      const p = await db.getPolicyToNumber(String(policyId))
+      return { register: !!(await db.getSetting(POLICY_REGISTRY_KEY)), typed: p?.typed || null }
+    }
+  )
   // The real policy number, given before signing (the office reviews the numbered policy, then
-  // it is signed); signing a policy still on a draft number assigns one too
-  safeHandle('policy:assignNumber', async (event, policyId: string) => {
+  // it is signed). `own` = typed by the user, else the register gives it
+  safeHandle('policy:assignNumber', async (event, policyId: string, own?: string) => {
     const user = await requirePermission(event, 'policies:manage')
     const before = await db.getPolicyDocumentById(policyId)
     if (!before) throw new Error('Policy not found')
     if (before.status !== 'active') throw new Error('Only an active policy can get a number')
-    const policyNumber = await db.assignPolicyNumber(policyId)
+    const policyNumber = await givePolicyNumber(String(policyId), own)
     if (policyNumber !== before.policyNumber) {
       db.logActivity({
         userId: user.id,
@@ -8039,7 +8093,7 @@ app.whenReady().then(() => {
         entityType: 'policy_document',
         entityId: policyId,
         entityName: policyNumber,
-        details: `Assigned policy number ${policyNumber} (was ${before.policyNumber})`
+        details: `Assigned policy number ${policyNumber} (was ${before.policyNumber})${own ? ', typed by hand' : ', from the register'}`
       }).catch(() => {})
     }
     return { success: true, policyNumber }
@@ -9949,6 +10003,24 @@ app.whenReady().then(() => {
       filters: [{ name: 'Excel Files', extensions: ['xlsx'] }]
     })
     return result.canceled ? null : result.filePaths[0]
+  })
+
+  safeHandle('policyRegistry:getPath', async (event) => {
+    requireSession(event)
+    return (await db.getSetting(POLICY_REGISTRY_KEY)) || ''
+  })
+  safeHandle('policyRegistry:setPath', async (event, path: string) => {
+    await requirePermission(event, 'admin:settings')
+    await db.setSetting(POLICY_REGISTRY_KEY, String(path || '').trim())
+  })
+  // Reads it only: the sheet, the next number and the columns the app fills
+  safeHandle('policyRegistry:check', async (event, path: string): Promise<PolicyRegisterCheck> => {
+    await requirePermission(event, 'admin:settings')
+    return checkPolicyRegister(
+      resolveFilePath(String(path)),
+      await policyCodeNow(),
+      await db.getUsedPolicyNumbers()
+    )
   })
 
   safeHandle('workflow:getQuotationLog', async (event, quotationId: string) => {

@@ -323,3 +323,15 @@ How the policy, Debit Advice, Credit Advice and endorsements look. The default i
 - **Header spacing**: `spacingAfter: 0` on all document headers (policy, DA, CA, blue cards)
 - **QR Code**: Actual QR image via `qrcode` package, URL uses IMO number not policy number
 - **Draft policy numbers**: `POL-DRAFT-{code}-XXXX` format (includes type code)
+
+### Policy numbers from the register (user 2026-12-30: "very similar to the quotations")
+
+Policies of the app and those made in Word take their numbers from one Excel register (`policyRegistryPath`, Policy Settings > Policy Numbers, with **Check** = reads only: sheet, last and next number, columns filled). `givePolicyNumber` (`main/index.ts`, lock `vc_policy_number`) + `services/PolicyRegistryService.ts`.
+
+- **Next number**: letter + code of the year of issue (`policy_number_code`) + serial. One serial for all covers, running on from year to year (2520 0500 -> 2620 0501); only a new last pair of the code starts again (20 -> 21 after 9999). Highest in the register + 1, passing over serials the app knows but the register lacks (`nextPolicySerial`). Never the highest typed on a vessel: a typing error would move everyone's numbers
+- **Row**: columns found by their titles (`TITLES`), unknown ones stay empty, no number column = nothing written. The premium is the vessel record's (before NCB / UPCC). THE REAL FILE HAS NOT BEEN SEEN YET: check it with the Check button and add its titles
+- **Written by Excel only**. `assertNotOpen` first: Excel opening a file in use waits on a hidden question until the time is up (quotation register too)
+- **Never a dead end** (`AssignPolicyNumber.tsx`): the user can always type a number taken by hand; the one typed on the vessel's record is offered first. Sign, Signed by hand and Export for signing open the same window for a draft
+- A row written whose policy could not be saved is used by the next try (`takenNumbers`). `policy:sign` refuses a draft number
+- Tests: `test-env/setup-test-env.cjs` makes a test register and always sets the path to it
+- A cancelled policy has no "With premium..." / "Add Endorsement", only "Cancellation endorsement" while that one is missing

@@ -1,12 +1,12 @@
 import XLSX from 'xlsx-js-style'
 import { existsSync } from 'fs'
-import { readFile, writeFile, unlink } from 'fs/promises'
+import { open, readFile, writeFile, unlink } from 'fs/promises'
 import { tmpdir } from 'os'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { join } from 'path'
 
-// Everything here is async: the Excel COM calls take seconds (up to 30 s) and the registry is
+// Everything here is async: the Excel COM calls take seconds (up to 60 s) and the registry is
 // usually on a network share, so a synchronous call froze the whole app for every user action
 const execFileAsync = promisify(execFile)
 
@@ -37,30 +37,32 @@ const HEADERS = [
 
 // ── Excel COM availability check ──────────────────────────────────────────────
 
-let excelComAvailable: Promise<boolean> | null = null
+let excelInstalled: Promise<boolean> | null = null
 
-function checkExcelCom(): Promise<boolean> {
-  if (!excelComAvailable) {
-    excelComAvailable = execFileAsync(
-      'powershell',
-      [
-        '-NoProfile',
-        '-Command',
-        'New-Object -ComObject Excel.Application | ForEach-Object { $_.Quit() }'
-      ],
-      { timeout: 10000, windowsHide: true }
-    ).then(
-      () => true,
-      () => false
-    )
-  }
-  return excelComAvailable
+/** Whether Excel is installed. Only looked up: starting it can take over 10 seconds on a busy PC,
+ *  and giving up then meant "no Excel" until the app was closed. A failed look-up is not kept */
+export function checkExcelCom(): Promise<boolean> {
+  excelInstalled ??= execFileAsync(
+    'powershell',
+    ['-NoProfile', '-Command', "[bool][type]::GetTypeFromProgID('Excel.Application')"],
+    { timeout: 20000, windowsHide: true }
+  ).then(
+    ({ stdout }) => /true/i.test(String(stdout)),
+    () => {
+      excelInstalled = null
+      return true
+    }
+  )
+  return excelInstalled
 }
 
 // ── Read helpers (xlsx-js-style, non-destructive) ─────────────────────────────
 
 /** Workbook from the file, read without blocking (network share); `sheets` limits parsing */
-async function readWorkbook(filePath: string, opts: XLSX.ParsingOptions): Promise<XLSX.WorkBook> {
+export async function readWorkbook(
+  filePath: string,
+  opts: XLSX.ParsingOptions
+): Promise<XLSX.WorkBook> {
   return XLSX.read(await readFile(filePath), { ...opts, type: 'buffer' })
 }
 
@@ -97,7 +99,10 @@ function getLastSerial(ws: XLSX.WorkSheet): number {
 // it is written to a UTF-8 JSON file and read by the script as $d. Interpolating it into
 // '...' strings is unsafe — PowerShell also treats the curly quotes ‘ ’ ‚ ‛ as string
 // delimiters, so a name like O’BRIEN could break out of the string.
-async function runPowerShellScript(body: string, data: Record<string, unknown>): Promise<string> {
+export async function runPowerShellScript(
+  body: string,
+  data: Record<string, unknown>
+): Promise<string> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const tempFile = join(tmpdir(), `vc-registry-${stamp}.ps1`)
   const dataFile = join(tmpdir(), `vc-registry-${stamp}.json`)
@@ -113,7 +118,7 @@ async function runPowerShellScript(body: string, data: Record<string, unknown>):
     const { stdout } = await execFileAsync(
       'powershell',
       ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', tempFile, '-DataPath', dataFile],
-      { encoding: 'utf-8', timeout: 30000, windowsHide: true }
+      { encoding: 'utf-8', timeout: 60000, windowsHide: true }
     )
     return stdout.trim()
   } catch (err) {
@@ -122,6 +127,24 @@ async function runPowerShellScript(body: string, data: Record<string, unknown>):
   } finally {
     await unlink(tempFile).catch(() => {})
     await unlink(dataFile).catch(() => {})
+  }
+}
+
+/** A register someone has open in Excel cannot be saved: Excel waits on a hidden question until the
+ *  time is up. Said at once instead */
+export async function assertNotOpen(filePath: string): Promise<void> {
+  try {
+    await (await open(filePath, 'r+')).close()
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    throw new Error(
+      code === 'EBUSY'
+        ? 'the register is open in Excel, on this PC or another one'
+        : code === 'EPERM' || code === 'EACCES'
+          ? 'the register is open somewhere or cannot be changed by you'
+          : 'the register cannot be reached',
+      { cause: err }
+    )
   }
 }
 
@@ -384,6 +407,7 @@ export async function updateRegistryRow(
       { col: 10, value: data.broker }
     ].filter((c) => c.value.trim() !== at(r, c.col))
     if (!cells.length) return
+    await assertNotOpen(filePath)
     if (await checkExcelCom()) await setCellsViaCom(filePath, sheetName, r + 1, cells)
     else await setCellsViaXlsx(filePath, sheetName, r + 1, cells)
     return

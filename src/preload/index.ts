@@ -1510,7 +1510,12 @@ const api: Api = {
     ipcRenderer.invoke('policy:issueBlueCards', policyId, cards, before),
   policyUpdateBlueCard: (id: string, data) => ipcRenderer.invoke('policy:updateBlueCard', id, data),
   policyUpdate: (id: string, fields) => ipcRenderer.invoke('policy:update', id, fields),
-  policyAssignNumber: (id: string) => ipcRenderer.invoke('policy:assignNumber', id),
+  policyAssignNumber: (id: string, own?: string) =>
+    ipcRenderer.invoke('policy:assignNumber', id, own),
+  policyNumberOptions: (id: string) => ipcRenderer.invoke('policy:numberOptions', id),
+  policyRegistryGetPath: () => ipcRenderer.invoke('policyRegistry:getPath'),
+  policyRegistrySetPath: (path: string) => ipcRenderer.invoke('policyRegistry:setPath', path),
+  policyRegistryCheck: (path: string) => ipcRenderer.invoke('policyRegistry:check', path),
   policyGetCover: (id: string) => ipcRenderer.invoke('policy:getCover', id),
   policyChangeCover: (id: string, withIds: string[]) =>
     ipcRenderer.invoke('policy:editCover', id, withIds),

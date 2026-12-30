@@ -269,8 +269,9 @@ export default function EndorsementManager({
   /** The endorsement window, for this policy's record on the vessel */
   const [issuing, setIssuing] = useState<EndorsementStart | null>(null)
   /** Cancelled, its endorsement not written yet */
+  const cancelled = policyData?.status === 'cancelled'
   const uncancelled =
-    policyData?.status === 'cancelled' &&
+    cancelled &&
     !openCancellation(
       endorsements.map((e) => ({
         number: e.endorsementNumber,
@@ -898,7 +899,7 @@ export default function EndorsementManager({
             {endorsements.length} Endorsement{endorsements.length !== 1 ? 's' : ''}
           </span>
         </div>
-        {canManage && !isEditing && (
+        {canManage && !isEditing && !cancelled && (
           <button
             className="btn-secondary btn-sm"
             style={{ marginLeft: 'auto', marginRight: 8 }}
@@ -908,7 +909,7 @@ export default function EndorsementManager({
             With premium...
           </button>
         )}
-        {canManage && !isEditing && (
+        {canManage && !isEditing && (!cancelled || uncancelled) && (
           <button
             onClick={() => void openWindow()}
             style={{
