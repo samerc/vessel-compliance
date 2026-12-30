@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Check, CheckCircle2, Eye, Loader2, RefreshCw, Shield } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
@@ -29,6 +29,10 @@ export interface PolicyCheck {
   /** That it is not reviewed: the Review tab says so itself */
   review?: boolean
 }
+
+/** The documents already made for the policy as it is now (its token), so coming back to the tab
+ *  or going from one document to the other does not wait for Word again */
+let made: { key: string; docs: Partial<Record<DocKind, Uint8Array>> } = { key: '', docs: {} }
 
 const messageOf = (e: unknown, fallback: string): string =>
   (e instanceof Error && e.message) || fallback
@@ -107,15 +111,22 @@ export default function PolicyReviewTab({
     }
   }, [policy, instalments, addresses, review])
 
-  const show = async (which: DocKind): Promise<void> => {
+  const show = async (which: DocKind, again = false): Promise<void> => {
     if (making) return
     setKind(which)
     setMaking(true)
     setMakeError('')
     try {
-      const { previewPolicyDocument } = await import('../services/PolicyExportService')
-      const data = await previewPolicyDocument(policy.id, which)
-      const pdf = await pdfjs.getDocument({ data }).promise
+      const key = `${policy.id}|${token}`
+      let data = again || made.key !== key ? undefined : made.docs[which]
+      if (!data) {
+        const { previewPolicyDocument } = await import('../services/PolicyExportService')
+        data = await previewPolicyDocument(policy.id, which)
+        if (made.key !== key) made = { key, docs: {} }
+        made.docs[which] = data
+      }
+      // pdf.js takes the bytes it is given: a copy
+      const pdf = await pdfjs.getDocument({ data: data.slice() }).promise
       if (alive.current) setDoc({ pdf, token, kind: which })
       else void pdf.loadingTask.destroy()
     } catch (e) {
@@ -124,6 +135,18 @@ export default function PolicyReviewTab({
       if (alive.current) setMaking(false)
     }
   }
+
+  // Shown by itself when the tab opens, and again when the policy changed (once per version, so
+  // a failure is not tried over and over)
+  const tried = useRef('')
+  const showNow = useEffectEvent(() => {
+    if (tried.current === token) return
+    tried.current = token
+    void show(kind)
+  })
+  useEffect(() => {
+    if (token && !making) showNow()
+  }, [token, making])
 
   const approve = async (): Promise<void> => {
     if (!review || saving) return
@@ -170,7 +193,7 @@ export default function PolicyReviewTab({
           <button
             className="btn-secondary btn-sm"
             disabled={making || !review}
-            onClick={() => void show(kind)}
+            onClick={() => void show(kind, true)}
           >
             {making ? (
               <Loader2 size={14} className="spin" />
@@ -204,7 +227,7 @@ export default function PolicyReviewTab({
           <p className="muted">
             {making
               ? 'Word is preparing the pages. It takes a few seconds.'
-              : 'Read the document here exactly as it will be printed.'}
+              : 'The document as it will be printed.'}
           </p>
         )}
       </div>
