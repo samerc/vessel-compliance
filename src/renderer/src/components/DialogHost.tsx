@@ -21,7 +21,13 @@ export type DialogRequest =
   | { kind: 'confirm'; message: string; opts: ConfirmOpts; resolve: (v: boolean) => void }
   | { kind: 'alert'; message: string; opts: ConfirmOpts; resolve: () => void }
   | { kind: 'choice'; message: string; opts: ChoiceOpts; resolve: (v: string | null) => void }
-  | { kind: 'prompt'; message: string; defaultValue: string; resolve: (v: string | null) => void }
+  | {
+      kind: 'prompt'
+      message: string
+      title?: string
+      defaultValue: string
+      resolve: (v: string | null) => void
+    }
 
 let listener: ((req: DialogRequest) => void) | null = null
 
@@ -61,13 +67,20 @@ export function choiceDialog(message: string, opts: ChoiceOpts): Promise<string 
   })
 }
 
-/** In-app replacement for window.prompt — resolves the entered string or null if cancelled. */
-export function promptDialog(message: string, defaultValue = ''): Promise<string | null> {
+/**
+ * In-app replacement for window.prompt — resolves the entered string or null if cancelled.
+ * A short question is the heading itself; with `title` the message is the text under it.
+ */
+export function promptDialog(
+  message: string,
+  defaultValue = '',
+  title?: string
+): Promise<string | null> {
   return new Promise((resolve) => {
     if (!listener) {
       resolve(window.prompt(message, defaultValue))
       return
     }
-    listener({ kind: 'prompt', message, defaultValue, resolve })
+    listener({ kind: 'prompt', message, title, defaultValue, resolve })
   })
 }

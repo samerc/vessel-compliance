@@ -1581,7 +1581,9 @@ export default function PolicyDetail({
   const handleUnlockSigned = async (): Promise<void> => {
     if (!policy) return
     const reason = await promptDialog(
-      `Unlock signed policy ${policy.policyNumber}? It goes back to unsigned: it can be edited again, the frozen exports are dropped and it must be signed again. A signed policy is normally changed with an endorsement or a new revision.\n\nReason for unlocking:`
+      'It can be edited again and must be signed again; the frozen exports are dropped. A signed policy is normally changed with an endorsement or a new revision.\n\nReason for unlocking:',
+      '',
+      `Unlock ${policy.policyNumber}`
     )
     if (reason == null) return
     if (!reason.trim()) {
@@ -4894,7 +4896,7 @@ export default function PolicyDetail({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 9999
+            zIndex: 1150
           }}
         >
           <div

@@ -158,9 +158,10 @@ export function DialogHost(): ReactElement | null {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3>{req.message}</h3>
+          <h3>{req.title || req.message}</h3>
         </div>
         <div className="modal-body">
+          {req.title && <p style={{ margin: '0 0 12px', whiteSpace: 'pre-line' }}>{req.message}</p>}
           <input
             autoFocus
             type="text"

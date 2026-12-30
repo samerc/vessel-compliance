@@ -122,6 +122,8 @@ export default function RenewDialog({
   }
 
   const rows = plan?.candidates || []
+  // Those with nothing to renew from stay a choice of their own
+  const pickable = rows.filter((r) => r.source !== 'blank' || r.vdpId).map((r) => r.vesselId)
   const tickedRows = rows.filter((r) => ticked.includes(r.vesselId))
   const blocked = !plan || plan.blockers.length > 0 || ticked.length === 0
 
@@ -165,7 +167,17 @@ export default function RenewDialog({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ width: 32 }} />
+                  <th style={{ width: 32 }}>
+                    {pickable.length > 1 && (
+                      <input
+                        type="checkbox"
+                        aria-label="Renew all the vessels"
+                        title="All the vessels"
+                        checked={pickable.every((id) => ticked.includes(id))}
+                        onChange={(e) => setTicked(e.target.checked ? pickable : [vesselId])}
+                      />
+                    )}
+                  </th>
                   <th>Vessel</th>
                   <th>From</th>
                   <th>Ends</th>

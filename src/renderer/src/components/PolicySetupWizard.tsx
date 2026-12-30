@@ -3113,6 +3113,7 @@ function StepInstalments({
   /** A vessel's payable premium as quoted (option chosen), to flag a premium typed differently */
   quotedPayable: (vesselId: string) => number | null
 }): React.JSX.Element {
+  const instalmentTotal = round2(data.instalmentAmounts.reduce((s, a) => s + (a || 0), 0))
   const labelUpper: React.CSSProperties = {
     fontSize: '0.7rem',
     fontWeight: 700,
@@ -3509,9 +3510,12 @@ function StepInstalments({
           >
             <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
               Total
+              {isMultiSelection && round2(data.totalPremium - instalmentTotal) > 0.01
+                ? ', without the vessels that have their own instalments'
+                : ''}
             </span>
             <span style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--accent-primary)' }}>
-              {data.totalPremium.toLocaleString()} {quotation.premiumCurrency || 'USD'}
+              {instalmentTotal.toLocaleString()} {quotation.premiumCurrency || 'USD'}
             </span>
           </div>
 
