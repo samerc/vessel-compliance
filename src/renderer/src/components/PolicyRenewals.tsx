@@ -1958,7 +1958,7 @@ export default function PolicyRenewals({
           icon={<MessageSquare size={18} />}
           onClose={() => setNotesModal(null)}
           width={520}
-          closeOnOverlay={false}
+          guard
         >
           <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '64vh' }}>
             <div style={{ marginBottom: '16px', flexShrink: 0 }}>

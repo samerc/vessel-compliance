@@ -2215,7 +2215,7 @@ export default function FleetAnalytics(): React.JSX.Element {
           icon={<FileDown size={18} />}
           onClose={() => setExportModalOpen(false)}
           width={440}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setExportModalOpen(false)}>

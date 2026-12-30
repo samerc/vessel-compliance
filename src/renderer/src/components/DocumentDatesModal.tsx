@@ -90,7 +90,7 @@ export default function DocumentDatesModal({
       title="Document dates"
       icon={<CalendarClock size={18} />}
       onClose={onClose}
-      closeOnOverlay={false}
+      guard
       width={460}
       footer={
         <>

@@ -47,7 +47,7 @@ function PasteVesselModal({
       title="Paste vessel details"
       icon={<ClipboardPaste size={18} />}
       onClose={onClose}
-      closeOnOverlay={false}
+      guard
       width={640}
       footer={
         <>

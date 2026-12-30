@@ -1512,7 +1512,7 @@ export default function SanctionsSearch({
           icon={editingSic ? <Pencil size={18} /> : <Plus size={18} />}
           onClose={() => setShowSicModal(false)}
           width={560}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setShowSicModal(false)}>
@@ -1713,7 +1713,7 @@ export default function SanctionsSearch({
           icon={<Settings size={18} />}
           onClose={() => setShowTemplateManager(false)}
           width={620}
-          closeOnOverlay={false}
+          guard
         >
           {/* Existing templates */}
           <div

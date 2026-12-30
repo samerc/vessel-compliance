@@ -1206,7 +1206,7 @@ const FlagStateDirectory: React.FC<FlagStateDirectoryProps> = () => {
           icon={<Globe size={18} />}
           onClose={closeModal}
           width={520}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={closeModal} className="btn-secondary">

@@ -4013,7 +4013,7 @@ export default function VesselDetail({
           title="Add Flag State"
           onClose={() => setShowAddFlagModal(false)}
           width={420}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowAddFlagModal(false)} className="btn-secondary">
@@ -4118,7 +4118,7 @@ export default function VesselDetail({
           icon={<MessageSquare size={18} />}
           onClose={() => setShowNotesModal(false)}
           width={520}
-          closeOnOverlay={false}
+          guard
         >
           <p style={{ margin: '0 0 12px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
             {vessel.name}
@@ -5942,7 +5942,7 @@ function DynamicPoliciesView({
           title={editingPolicyId ? 'Edit Policy' : 'Add Policy'}
           onClose={() => setShowAddModal(false)}
           width={editingPolicyId ? 860 : 600}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowAddModal(false)} className="btn-secondary">
@@ -6416,7 +6416,7 @@ function VesselTemplateGenerateModal({
       icon={<FileText size={18} />}
       onClose={onClose}
       width={440}
-      closeOnOverlay={false}
+      guard
     >
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '12px' }}>
         Select a template to generate a document pre-filled with data for{' '}

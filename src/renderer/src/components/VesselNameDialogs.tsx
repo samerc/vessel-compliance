@@ -53,7 +53,7 @@ export function RenameVesselModal({
       title="Vessel name changed"
       onClose={onCancel}
       width={620}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onCancel}>

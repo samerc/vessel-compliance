@@ -30,14 +30,12 @@ interface ModalProps {
   /** Buttons for the footer row (right-aligned) */
   footer?: ReactNode
   width?: number | string
-  /** Set false for forms where a stray click must not lose input */
-  closeOnOverlay?: boolean
-  /** Escape and X ask first when something typed would be lost (default: every form, that is
-   *  `closeOnOverlay={false}`). False for a dialog that asks by itself */
+  /** For every form: Escape and X ask first when something typed would be lost */
   guard?: boolean
 }
 
-/** Standard modal: solid themed surface, header with close button, optional footer */
+/** Standard modal: solid themed surface, header with close button, optional footer. A click outside
+ *  never closes it (user 2026-12-30): only X, Escape and its buttons do */
 export default function Modal({
   title,
   icon,
@@ -45,8 +43,7 @@ export default function Modal({
   children,
   footer,
   width = 520,
-  closeOnOverlay = true,
-  guard = !closeOnOverlay
+  guard = false
 }: ModalProps): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   /** Fields of this dialog the user went into, with what they held then */
@@ -114,12 +111,7 @@ export default function Modal({
   }, [])
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => {
-        if (closeOnOverlay && e.target === e.currentTarget) onClose()
-      }}
-    >
+    <div className="modal-overlay">
       <div
         ref={dialogRef}
         className="modal-dialog"

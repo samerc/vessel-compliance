@@ -395,7 +395,7 @@ export default function SignedScanEmail({
       icon={<Mail size={18} />}
       onClose={onClose}
       width={1240}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <span className="muted" style={{ flex: 1, fontSize: '0.82rem' }} role="status">

@@ -239,7 +239,7 @@ export default function WarDeclarations({
           title={`Approved: ${approving.d.content.vesselName}`}
           icon={<CheckCircle size={18} />}
           onClose={() => setApproving(undefined)}
-          closeOnOverlay={false}
+          guard
           width={420}
           footer={
             <>

@@ -37,12 +37,7 @@ export default function QuotationNumberDialog({
   const typed = own.trim().toUpperCase()
   const right = QUOTATION_NUMBER.test(typed)
   return (
-    <Modal
-      title="Quotation number"
-      width={500}
-      closeOnOverlay={false}
-      onClose={() => !busy && onClose()}
-    >
+    <Modal title="Quotation number" width={500} guard onClose={() => !busy && onClose()}>
       <p role="alert" style={{ marginTop: 0, color: 'var(--danger)', fontSize: '0.86rem' }}>
         {problem}
       </p>

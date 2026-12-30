@@ -66,7 +66,7 @@ export default function ConfirmationModal({
   }, [onCancel, isDangerous])
 
   return (
-    <div role="presentation" className="modal-overlay" style={{ zIndex: 1200 }} onClick={onCancel}>
+    <div role="presentation" className="modal-overlay" style={{ zIndex: 1200 }}>
       <div
         ref={modalRef}
         role="dialog"
@@ -74,7 +74,6 @@ export default function ConfirmationModal({
         aria-labelledby="confirmation-modal-title"
         className="modal-dialog"
         style={{ width: 500 }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <h3 id="confirmation-modal-title">

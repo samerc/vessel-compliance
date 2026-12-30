@@ -208,7 +208,7 @@ export default function WarDeclarationWindow({
       icon={<FileCheck size={18} />}
       onClose={onClose}
       width={760}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           {content && problem && (

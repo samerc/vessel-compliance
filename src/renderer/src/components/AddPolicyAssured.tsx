@@ -204,8 +204,6 @@ export default function AddPolicyAssured({
       icon={<UserPlus size={18} />}
       onClose={onClose}
       width={720}
-      closeOnOverlay={false}
-      guard={false}
       footer={
         <>
           <button className="btn-secondary" disabled={busy} onClick={onClose}>

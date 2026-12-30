@@ -2230,7 +2230,7 @@ function TcTemplatesTab({
           icon={<FileText size={18} />}
           onClose={() => setEditing(null)}
           width={760}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setEditing(null)} className="btn-secondary">

@@ -332,7 +332,7 @@ function FilingReview({
       title={fixedVessel ? `File documents for ${fixedVessel.name}` : 'File documents'}
       icon={<Inbox size={18} />}
       onClose={() => !filing && onClose()}
-      closeOnOverlay={false}
+      guard
       width={fixedVessel ? 980 : 1180}
       footer={
         <>

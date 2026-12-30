@@ -755,12 +755,7 @@ export default function AssuredManager({
       </div>
 
       {formerOpen?.entityId && (
-        <Modal
-          title={formerOpen.entityName}
-          onClose={() => setFormerOpen(null)}
-          width={720}
-          closeOnOverlay={false}
-        >
+        <Modal title={formerOpen.entityName} onClose={() => setFormerOpen(null)} width={720} guard>
           <EntityEditPanel
             entityId={formerOpen.entityId}
             canManage={canManageAssureds}

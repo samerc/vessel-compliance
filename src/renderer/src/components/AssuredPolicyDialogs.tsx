@@ -178,7 +178,7 @@ export function RemoveAssuredModal({
       title={`Remove ${name} from ${vesselName}`}
       onClose={onClose}
       width={760}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={saving}>
@@ -306,7 +306,7 @@ export function AddAssuredToPoliciesModal({
       title={`Add ${entityName} to policies?`}
       onClose={onClose}
       width={760}
-      closeOnOverlay={false}
+      guard
       footer={
         <button
           className="btn-primary"

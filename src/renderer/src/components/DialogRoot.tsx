@@ -93,23 +93,8 @@ export function DialogHost(): ReactElement | null {
 
   if (req.kind === 'alert') {
     return (
-      <div
-        role="presentation"
-        className="modal-overlay"
-        style={{ zIndex: 1200 }}
-        onClick={() => {
-          const r = req
-          close()
-          r.resolve()
-        }}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="modal-dialog"
-          style={{ width: 500 }}
-          onClick={(e) => e.stopPropagation()}
-        >
+      <div role="presentation" className="modal-overlay" style={{ zIndex: 1200 }}>
+        <div role="dialog" aria-modal="true" className="modal-dialog" style={{ width: 500 }}>
           <div className="modal-header">
             <h3>
               <AlertTriangle size={18} color="var(--warning)" />
@@ -140,23 +125,8 @@ export function DialogHost(): ReactElement | null {
 
   // prompt
   return (
-    <div
-      role="presentation"
-      className="modal-overlay"
-      style={{ zIndex: 1200 }}
-      onClick={() => {
-        const r = req
-        close()
-        r.resolve(null)
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="modal-dialog"
-        style={{ width: 500 }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <div role="presentation" className="modal-overlay" style={{ zIndex: 1200 }}>
+      <div role="dialog" aria-modal="true" className="modal-dialog" style={{ width: 500 }}>
         <div className="modal-header">
           <h3>{req.title || req.message}</h3>
         </div>

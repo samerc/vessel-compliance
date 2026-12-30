@@ -834,7 +834,7 @@ function ReceiptModal({
       icon={<ReceiptIcon size={18} />}
       onClose={onClose}
       width={640}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={saving}>
@@ -1176,7 +1176,7 @@ function SettingsModal({ onClose }: { onClose: () => void }): React.JSX.Element 
       icon={<Settings size={18} />}
       onClose={onClose}
       width={420}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={saving}>

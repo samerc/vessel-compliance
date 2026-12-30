@@ -1325,7 +1325,7 @@ export default function FileManager(): React.JSX.Element {
           icon={<Edit3 size={18} />}
           onClose={() => setRenameModal(null)}
           width={480}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setRenameModal(null)}>
@@ -1377,7 +1377,7 @@ export default function FileManager(): React.JSX.Element {
           icon={<Move size={18} />}
           onClose={() => setMoveModal(null)}
           width={520}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setMoveModal(null)}>
@@ -1471,7 +1471,7 @@ export default function FileManager(): React.JSX.Element {
           icon={<FolderPlus size={18} />}
           onClose={() => setNewFolderModal(null)}
           width={480}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setNewFolderModal(null)}>
@@ -1670,7 +1670,7 @@ export default function FileManager(): React.JSX.Element {
           icon={<Settings size={18} />}
           onClose={() => setShowSettings(false)}
           width={520}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setShowSettings(false)}>

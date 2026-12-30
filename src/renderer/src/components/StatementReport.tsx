@@ -206,7 +206,7 @@ function StatementSettingsModal({
       icon={<Settings size={18} />}
       onClose={onClose}
       width={720}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>
@@ -1152,7 +1152,7 @@ export default function StatementReport(): React.JSX.Element {
           title="Move to a note"
           icon={<Scissors size={18} />}
           onClose={() => setSplit(null)}
-          closeOnOverlay={false}
+          guard
           width={620}
           footer={
             <>

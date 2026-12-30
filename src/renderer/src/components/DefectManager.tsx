@@ -1612,7 +1612,7 @@ export default function DefectManager({
           icon={<RotateCcw size={18} />}
           onClose={() => setReopenModalDefect(null)}
           width={420}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setReopenModalDefect(null)} className="btn-secondary">
@@ -1652,7 +1652,7 @@ export default function DefectManager({
               icon={<FileText size={18} />}
               onClose={() => setShowPdfModal(false)}
               width={500}
-              closeOnOverlay={false}
+              guard
               footer={
                 <>
                   <button onClick={() => setShowPdfModal(false)} className="btn-secondary">
@@ -2136,7 +2136,7 @@ function CloseDefectModal({
       icon={<CheckCircle size={18} />}
       onClose={onClose}
       width={500}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button onClick={onClose} className="btn-secondary">

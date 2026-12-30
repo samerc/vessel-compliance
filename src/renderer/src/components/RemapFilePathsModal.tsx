@@ -230,7 +230,7 @@ export default function RemapFilePathsModal({
       icon={<FolderSearch size={18} />}
       onClose={onClose}
       width={960}
-      closeOnOverlay={false}
+      guard
       footer={
         !ready ? undefined : step === 'pick' ? (
           <>

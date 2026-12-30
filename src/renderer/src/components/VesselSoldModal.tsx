@@ -366,7 +366,7 @@ export default function VesselSoldModal({
       title={`Vessel sold: ${vesselName}`}
       onClose={onClose}
       width={860}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button

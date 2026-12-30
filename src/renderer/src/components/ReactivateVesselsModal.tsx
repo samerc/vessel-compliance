@@ -67,7 +67,7 @@ export default function ReactivateVesselsModal({
       title={title}
       icon={<ToggleRight size={18} />}
       onClose={() => !saving && onClose()}
-      closeOnOverlay={false}
+      guard
       width={600}
       footer={
         <>

@@ -131,7 +131,7 @@ export default function SectionOrderModal({
       icon={<ArrowUpDown size={18} />}
       onClose={onClose}
       width={480}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button onClick={handleReset} className="btn-secondary" style={{ marginRight: 'auto' }}>

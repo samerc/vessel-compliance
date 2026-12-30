@@ -631,7 +631,7 @@ export default function DocumentTemplateManager(): React.JSX.Element {
           icon={<Plus size={18} />}
           onClose={() => setShowCreate(false)}
           width={460}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setShowCreate(false)}>
@@ -801,7 +801,7 @@ function GenerateModal({
       icon={mode === 'docx' ? <FileDown size={18} /> : <Copy size={18} />}
       onClose={onClose}
       width={480}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>

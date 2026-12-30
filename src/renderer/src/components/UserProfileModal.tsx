@@ -72,7 +72,7 @@ export default function UserProfileModal({ onClose }: UserProfileModalProps): Re
       icon={<UserIcon size={18} />}
       onClose={onClose}
       width={450}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button type="button" onClick={onClose} className="btn-secondary">

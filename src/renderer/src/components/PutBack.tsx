@@ -120,7 +120,7 @@ export default function PutBack({
       title={sale ? `Undo the sale: ${info?.vesselName}` : 'Put back in force'}
       onClose={onClose}
       width={640}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={saving}>

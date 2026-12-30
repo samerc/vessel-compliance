@@ -1839,7 +1839,7 @@ export default function EndorsementManager({
           title="Sanctions check"
           onClose={() => setBlocked(null)}
           width={760}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setBlocked(null)}>

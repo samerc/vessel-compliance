@@ -584,7 +584,7 @@ export default function FleetDetail({
           icon={exportMode === 'excel' ? <FileSpreadsheet size={18} /> : <FileText size={18} />}
           onClose={() => setShowZipModal(false)}
           width={520}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <div style={{ display: 'flex', gap: '8px', marginRight: 'auto' }}>

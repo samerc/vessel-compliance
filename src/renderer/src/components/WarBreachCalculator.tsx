@@ -1477,7 +1477,7 @@ export default function WarBreachCalculator(): React.JSX.Element {
               icon={<History size={18} />}
               onClose={() => setViewingRecord(null)}
               width={1100}
-              closeOnOverlay={false}
+              guard
               footer={
                 <>
                   <button onClick={() => setViewingRecord(null)} className="btn-secondary">

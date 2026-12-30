@@ -1697,11 +1697,9 @@ export default function SignedScanModal({
     <>
       <Modal
         title={title}
-        guard={false}
         icon={<ScanLine size={18} />}
         onClose={close}
         width={splitting ? 'min(1100px, 95vw)' : 640}
-        closeOnOverlay={false}
         footer={
           saved ? (
             <>

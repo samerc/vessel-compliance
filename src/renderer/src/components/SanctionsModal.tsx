@@ -58,7 +58,7 @@ export default function SanctionsModal({
       icon={<AlertTriangle size={18} />}
       onClose={onClose}
       width={700}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <span

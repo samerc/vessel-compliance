@@ -1594,7 +1594,7 @@ export default function WarrantiesTab({
           title="Import Warranties"
           icon={<Upload size={18} />}
           width={560}
-          closeOnOverlay={false}
+          guard
           onClose={() => {
             setShowImportModal(false)
             setImportText('')

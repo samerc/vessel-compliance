@@ -84,7 +84,7 @@ export default function CopyInstalmentDatesModal({
       icon={<CalendarDays size={18} />}
       onClose={onClose}
       width={620}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>

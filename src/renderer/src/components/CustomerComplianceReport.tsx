@@ -936,7 +936,7 @@ export default function CustomerComplianceReport(): React.JSX.Element {
           icon={<Archive size={18} />}
           onClose={() => setShowZipModal(false)}
           width={500}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowZipModal(false)} className="btn-secondary">

@@ -3563,7 +3563,7 @@ export default function PolicyDetail({
               icon={<CreditCard size={18} />}
               onClose={() => setBcModalOpen(false)}
               width={560}
-              closeOnOverlay={false}
+              guard
               footer={
                 <>
                   <button className="btn-secondary" onClick={() => setBcModalOpen(false)}>
@@ -4160,7 +4160,7 @@ export default function PolicyDetail({
           icon={<RefreshCw size={18} />}
           onClose={() => setShowQuotationChanges(false)}
           width={640}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button
@@ -4572,7 +4572,7 @@ export default function PolicyDetail({
               title="Cancel Policy"
               onClose={() => setShowCancelModal(false)}
               width={520}
-              closeOnOverlay={false}
+              guard
               footer={
                 <>
                   <button className="btn-secondary" onClick={() => setShowCancelModal(false)}>

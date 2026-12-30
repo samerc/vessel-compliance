@@ -344,7 +344,7 @@ export default function BlueCardsReissue({
       title={data ? `New blue cards: ${data.number}` : 'New blue cards'}
       icon={<CreditCard size={18} />}
       onClose={onClose}
-      closeOnOverlay={false}
+      guard
       width={680}
       footer={
         <>

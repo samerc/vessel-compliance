@@ -55,12 +55,7 @@ export default function AssignPolicyNumber({
   const typed = own.trim().toUpperCase()
 
   return (
-    <Modal
-      title="Policy number"
-      width={480}
-      closeOnOverlay={false}
-      onClose={() => !busy && onClose(null)}
-    >
+    <Modal title="Policy number" width={480} guard onClose={() => !busy && onClose(null)}>
       <p style={{ marginTop: 0, fontSize: '0.86rem' }}>
         {options?.typed
           ? `The vessel's record already has ${options.typed}: use it, or take a new one.`

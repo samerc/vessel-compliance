@@ -2380,7 +2380,7 @@ export default function EntityDirectory({
           icon={<Plus size={18} />}
           onClose={() => setShowCreateModal(false)}
           width={480}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowCreateModal(false)} className="btn-secondary">
@@ -2519,7 +2519,7 @@ export default function EntityDirectory({
             if (mergeFromFinder) setShowDuplicatesModal(true)
           }}
           width={560}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button
@@ -2754,7 +2754,7 @@ export default function EntityDirectory({
           icon={<ScanSearch size={18} />}
           onClose={() => setShowDuplicatesModal(false)}
           width={780}
-          closeOnOverlay={false}
+          guard
           footer={
             <button onClick={() => setShowDuplicatesModal(false)} className="btn-secondary">
               Close

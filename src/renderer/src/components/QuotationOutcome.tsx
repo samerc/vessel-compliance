@@ -39,7 +39,7 @@ export function LostQuotationModal({
       title={`Lost: ${quotation.reference || 'quotation'}`}
       icon={<ThumbsDown size={18} />}
       onClose={onClose}
-      closeOnOverlay={false}
+      guard
       width={460}
       footer={
         <>

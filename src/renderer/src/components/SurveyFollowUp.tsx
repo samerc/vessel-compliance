@@ -1368,7 +1368,7 @@ export default function SurveyFollowUp({
           icon={<Bell size={18} />}
           onClose={() => setLogReminderFor(null)}
           width={440}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setLogReminderFor(null)} className="btn-secondary">
@@ -1431,7 +1431,7 @@ export default function SurveyFollowUp({
           title="Waive Warranty"
           onClose={() => setWaiveFor(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setWaiveFor(null)} className="btn-secondary">
@@ -1478,7 +1478,7 @@ export default function SurveyFollowUp({
           icon={<Check size={18} />}
           onClose={() => setCompleteFor(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setCompleteFor(null)} className="btn-secondary">

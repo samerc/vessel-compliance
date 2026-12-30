@@ -748,7 +748,7 @@ export default function ExclusionsTab({
           icon={<Upload size={18} />}
           onClose={() => setShowImportModal(false)}
           width={500}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowImportModal(false)} className="btn-secondary">

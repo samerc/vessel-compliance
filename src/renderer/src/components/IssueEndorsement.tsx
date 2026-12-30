@@ -869,8 +869,6 @@ export default function IssueEndorsement({
         title={`${editing ? 'Change' : 'New'} ${draft.cancel ? 'cancellation endorsement' : draft.reinstate ? 'reinstatement endorsement' : 'endorsement'}${ctx ? `: ${ctx.vessel.vessel.name}` : ''}`}
         icon={<FileText size={18} />}
         onClose={close}
-        closeOnOverlay={false}
-        guard={false}
         width={880}
         footer={
           <>
@@ -1504,7 +1502,7 @@ export default function IssueEndorsement({
         <Modal
           title="Sanctions check"
           width={760}
-          closeOnOverlay={false}
+          guard
           onClose={() => setBlocked(null)}
           footer={
             <>

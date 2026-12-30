@@ -1075,7 +1075,7 @@ export default function UserManager(): React.JSX.Element {
           icon={<Users size={18} />}
           onClose={closeGroupsModal}
           width={600}
-          closeOnOverlay={false}
+          guard
         >
           <p style={{ margin: '0 0 20px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
             {modalUser.username}

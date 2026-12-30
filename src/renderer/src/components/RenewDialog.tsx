@@ -133,7 +133,7 @@ export default function RenewDialog({
       icon={<RefreshCw size={18} />}
       onClose={onClose}
       width={980}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>

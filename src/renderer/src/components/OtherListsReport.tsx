@@ -1484,7 +1484,7 @@ export default function OtherListsReport(): React.JSX.Element {
           icon={<Save size={18} />}
           onClose={() => setSaveModalOpen(false)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setSaveModalOpen(false)}>

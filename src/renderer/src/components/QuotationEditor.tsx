@@ -2751,7 +2751,7 @@ export default function QuotationEditor({
             setStepComment('')
           }}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button
@@ -2821,7 +2821,7 @@ export default function QuotationEditor({
           icon={<AlertTriangle size={18} />}
           onClose={() => !approving && setShowDraftExportModal(null)}
           width={440}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button
@@ -2970,7 +2970,7 @@ export default function QuotationEditor({
             icon={<Trash2 size={18} />}
             onClose={() => setDeleteModal(null)}
             width={480}
-            closeOnOverlay={false}
+            guard
             footer={
               <>
                 <button onClick={() => setDeleteModal(null)} className="btn-secondary">
@@ -3301,7 +3301,7 @@ function CopyFromQuotationModal({
       icon={<Copy size={18} />}
       onClose={onClose}
       width={520}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>

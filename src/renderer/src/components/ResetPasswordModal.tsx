@@ -84,7 +84,7 @@ export default function ResetPasswordModal({
       icon={<KeyRound size={18} />}
       onClose={onClose}
       width={420}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={onClose}>

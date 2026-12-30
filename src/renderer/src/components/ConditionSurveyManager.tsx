@@ -1175,7 +1175,7 @@ export default function ConditionSurveyManager({
           icon={<CheckCircle size={18} />}
           onClose={() => setClosingSurveyId(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setClosingSurveyId(null)}>
@@ -1200,7 +1200,7 @@ export default function ConditionSurveyManager({
           icon={<FileText size={18} />}
           onClose={() => setEndorsementSurveyId(null)}
           width={460}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button className="btn-secondary" onClick={() => setEndorsementSurveyId(null)}>
@@ -1234,7 +1234,7 @@ export default function ConditionSurveyManager({
           icon={<Link2 size={18} />}
           onClose={() => setWarrantyOffer(null)}
           width={560}
-          closeOnOverlay={false}
+          guard
           footer={
             <button className="btn-secondary" onClick={() => setWarrantyOffer(null)}>
               Not now

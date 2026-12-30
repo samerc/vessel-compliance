@@ -1255,7 +1255,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
           icon={<Anchor size={18} />}
           onClose={closeModal}
           width={520}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={closeModal} className="btn-secondary">

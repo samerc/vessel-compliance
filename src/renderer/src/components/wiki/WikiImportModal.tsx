@@ -87,7 +87,7 @@ export default function WikiImportModal({
       icon={<Upload size={18} />}
       onClose={onClose}
       width={680}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose}>

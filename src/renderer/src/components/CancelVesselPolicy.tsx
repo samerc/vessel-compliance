@@ -193,7 +193,7 @@ export default function CancelVesselPolicy({
       title="Cancel policy"
       onClose={onClose}
       width={620}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={saving}>

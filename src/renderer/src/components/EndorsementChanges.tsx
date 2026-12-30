@@ -225,7 +225,7 @@ export default function EndorsementChanges({
       title={`Changes for ${vessel.name}`}
       icon={<Ship size={18} />}
       onClose={() => !saving && onClose(false)}
-      closeOnOverlay={false}
+      guard
       width={820}
       footer={
         <>

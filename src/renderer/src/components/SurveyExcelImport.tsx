@@ -72,7 +72,7 @@ export default function SurveyExcelImport({
       icon={<FileSpreadsheet size={18} />}
       onClose={onClose}
       width={720}
-      closeOnOverlay={false}
+      guard
       footer={
         <>
           <button className="btn-secondary" onClick={onClose} disabled={busy}>

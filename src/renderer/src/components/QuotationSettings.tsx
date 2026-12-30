@@ -3015,7 +3015,7 @@ function WarrantiesTab({ showSuccess, showError }: TabProps): React.JSX.Element 
           title="Import Warranties"
           icon={<Upload size={18} />}
           width={600}
-          closeOnOverlay={false}
+          guard
           onClose={() => setShowImport(false)}
           footer={
             <>
@@ -4261,7 +4261,7 @@ function ExclusionsTab({ showSuccess, showError }: TabProps): React.JSX.Element 
           title="Import Exclusions"
           icon={<Upload size={18} />}
           width={500}
-          closeOnOverlay={false}
+          guard
           onClose={() => setShowImport(false)}
           footer={
             <>
@@ -10169,7 +10169,7 @@ function WarConditionsTab({ showSuccess, showError }: TabProps): React.JSX.Eleme
           title="Bulk Import War Conditions"
           icon={<Upload size={18} />}
           width={600}
-          closeOnOverlay={false}
+          guard
           onClose={() => {
             setShowImport(false)
             setImportText('')
@@ -12996,7 +12996,7 @@ function CargoClausesTab({
             title={<>Bulk Import — {sectionLabel}</>}
             icon={<Upload size={18} />}
             width={600}
-            closeOnOverlay={false}
+            guard
             onClose={() => {
               setShowBulkImport(false)
               setBulkText('')

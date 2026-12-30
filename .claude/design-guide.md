@@ -19,8 +19,8 @@ React components in `src/renderer/src/components/ui/` (import from `./ui`) and m
 | Filter toggle pill | `<button className="chip active">` + `.chip-count` |
 | Empty list / no results | `<EmptyState icon title text action />` |
 | Loading | `<Spinner size label? />` |
-| Modal | `<Modal title icon onClose footer width closeOnOverlay>` (Escape closes the top one; `closeOnOverlay={false}` for forms). Every dialog uses it, never a hand-built overlay |
-| Dialog with fields | The same `<Modal closeOnOverlay={false}>`: Escape and X ask before typed text is lost (`guard`, on by default there; `guard={false}` for a dialog that asks itself). Search and filter fields do not count; the footer's Cancel closes at once |
+| Modal | `<Modal title icon onClose footer width guard>` (X, Escape and its buttons close it, never a click outside; `guard` for forms). Every dialog uses it, never a hand-built overlay |
+| Dialog with fields | The same `<Modal guard>`: Escape and X ask before typed text is lost (leave `guard` out for a dialog that asks itself). Search and filter fields do not count; the footer's Cancel closes at once |
 | Undo | `const { showUndo } = useToast()`; `showUndo('Policy cancelled', async () => {...})`: 10 seconds in the message. For what can really be put back; hard deletes, approvals and signing still ask first |
 | Copy a number | `<CopyButton text what label? />` |
 | Change one value in place | `<InlineEdit kind="text\|amount\|date" label value onSave>shown text</InlineEdit>`: Enter or the tick saves, Escape or the cross leaves it, leaving the field does nothing |

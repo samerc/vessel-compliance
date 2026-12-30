@@ -2442,7 +2442,7 @@ export default function QuotationList({
               icon={<Trash2 size={18} />}
               onClose={() => setDeleteModal(null)}
               width={480}
-              closeOnOverlay={false}
+              guard
               footer={
                 <>
                   <button onClick={() => setDeleteModal(null)} className="btn-secondary">

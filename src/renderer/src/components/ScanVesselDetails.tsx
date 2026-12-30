@@ -131,7 +131,7 @@ export default function ScanVesselDetails({
       title={`Details missing on ${vessel.name}`}
       icon={<Ship size={18} />}
       onClose={() => !saving && onClose()}
-      closeOnOverlay={false}
+      guard
       width={820}
       footer={
         <>

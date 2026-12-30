@@ -1024,7 +1024,7 @@ function SaveReport({
       title="Save report"
       icon={<Save size={18} />}
       onClose={onClose}
-      closeOnOverlay={false}
+      guard
       width={440}
       footer={
         <>

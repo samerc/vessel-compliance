@@ -1159,7 +1159,7 @@ export default function WarrantyManager({
           icon={<ClipboardCheck size={18} />}
           onClose={() => setShowAddModal(false)}
           width={480}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setShowAddModal(false)} className="btn-secondary">
@@ -1276,7 +1276,7 @@ export default function WarrantyManager({
           icon={<ClipboardCheck size={18} />}
           onClose={() => setConvertWarranty(null)}
           width={440}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setConvertWarranty(null)} className="btn-secondary">
@@ -1348,7 +1348,7 @@ export default function WarrantyManager({
           icon={<Bell size={18} />}
           onClose={() => setReminderWarrantyId(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setReminderWarrantyId(null)} className="btn-secondary">
@@ -1409,7 +1409,7 @@ export default function WarrantyManager({
           icon={<FileWarning size={18} />}
           onClose={() => setWaiveWarrantyId(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setWaiveWarrantyId(null)} className="btn-secondary">
@@ -1455,7 +1455,7 @@ export default function WarrantyManager({
           icon={<Check size={18} />}
           onClose={() => setCompleteWarrantyId(null)}
           width={400}
-          closeOnOverlay={false}
+          guard
           footer={
             <>
               <button onClick={() => setCompleteWarrantyId(null)} className="btn-secondary">

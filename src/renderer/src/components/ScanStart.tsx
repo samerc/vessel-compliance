@@ -323,7 +323,7 @@ export default function ScanStart({
           title="New vessel from the scan"
           icon={<Ship size={18} />}
           onClose={() => (addedId ? finish() : setAdding(null))}
-          closeOnOverlay={false}
+          guard
           width={900}
         >
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 14 }}>
@@ -369,9 +369,7 @@ export default function ScanStart({
       <Modal
         title="Signed scan"
         icon={<ScanLine size={18} />}
-        guard={false}
         onClose={() => finish()}
-        closeOnOverlay={false}
         width={640}
         footer={
           read && !busy ? (
