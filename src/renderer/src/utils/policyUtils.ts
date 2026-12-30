@@ -70,6 +70,54 @@ export function resolveEffectivePolicyExpiry(
   return undefined
 }
 
+function getStartDate(policy: VesselDynamicPolicy): string | undefined {
+  return (
+    policy.values?.find((v) => /inception|start/i.test(v.characteristicName || ''))?.valueDate ||
+    undefined
+  )
+}
+const dayOf = (d: string): number => Date.parse(d.slice(0, 10)) / 86400000
+
+/** What says which policy of the vessel a quotation is for */
+export interface QuotedFor {
+  /** The start date written in the quotation */
+  wording?: string | null
+  /** The day it was made */
+  madeOn?: string | null
+}
+
+/**
+ * The quotation's own policy, typed on the vessel already (made in Word): the same cover, not the
+ * one it renews, starting within three weeks of the quotation's date (a month would take a
+ * one-month policy for its own renewal), or after the quotation was made.
+ * The policy of the app keeps its dates (user 2026-12-30); before, it started a year later.
+ * A wording months older than the quotation was copied from last year's: it says nothing.
+ */
+export function typedPolicyStart(
+  policies: VesselDynamicPolicy[],
+  policyTypeId: string | null | undefined,
+  renewedFromPolicyNumber: string | null | undefined,
+  { wording, madeOn }: QuotedFor
+): string | undefined {
+  const plain = (s?: string | null): string => (s || '').trim().toUpperCase()
+  const said = wording && madeOn && dayOf(wording) < dayOf(madeOn) - 180 ? null : wording
+  return policies
+    .filter(
+      (p) =>
+        !!policyTypeId &&
+        p.policyTypeId === policyTypeId &&
+        p.status === 'active' &&
+        !p.policyDocumentId &&
+        (!renewedFromPolicyNumber || plain(p.policyNumber) !== plain(renewedFromPolicyNumber))
+    )
+    .flatMap((p) => getStartDate(p) || [])
+    .filter((s) =>
+      said ? Math.abs(dayOf(s) - dayOf(said)) <= 21 : !!madeOn && dayOf(s) >= dayOf(madeOn) - 31
+    )
+    .sort()
+    .pop()
+}
+
 /**
  * Where a new policy of a cover starts for a vessel: the end of the policy the quotation renews
  * (by number), else the end of the vessel's active record of the same cover (the latest one).

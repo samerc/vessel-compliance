@@ -5123,7 +5123,7 @@ function DynamicPoliciesView({
               : v.valueAmount
           }
 
-          // New inception = existing inception + 1 year — used for the new policy number's year
+          // New inception = existing inception + 1 year
           const inceptionChar = policyTypeCharsAll.find((c) => {
             const n = c.name.toLowerCase()
             return (
@@ -5138,8 +5138,8 @@ function DynamicPoliciesView({
             if (iv?.valueDate) newInception = yearly ? oldEnd : addOneYear(iv.valueDate)
           }
 
-          // New policy number: type letter + the year code of the new inception (Policy
-          // Settings > Policy Numbers, e.g. {YY}20 -> "2620")
+          // New policy number: type letter + the code of the year it is issued in, not the year it
+          // starts (user 2026-12-30: 2621 until 31/12, 2721 from 01/01)
           const policyType = policyTypes.find((pt) => pt.id === p.policyTypeId)
           const typeCode = policyType?.name?.charAt(0)?.toUpperCase() || 'P'
           let newPolicyNumber = typeCode
@@ -5147,7 +5147,7 @@ function DynamicPoliciesView({
             const pattern = await window.api.getSetting(POLICY_NUMBER_CODE_KEY).catch(() => null)
             newPolicyNumber += policyNumberCode(
               typeof pattern === 'string' ? pattern : null,
-              newInception.substring(0, 4)
+              new Date().getFullYear()
             )
           }
 

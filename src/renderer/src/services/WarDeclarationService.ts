@@ -35,7 +35,7 @@ import {
 import { asArray, ok } from '../utils/ipc'
 import { stripHtml } from '../utils/htmlToPdfText'
 import { isCareOfRole } from '../utils/policyAssureds'
-import { resolveRenewalStart } from '../utils/policyUtils'
+import { resolveRenewalStart, typedPolicyStart } from '../utils/policyUtils'
 import { recordDate } from '../utils/scanPolicyForm'
 import { loadVesselRecord } from '../utils/scanVessel'
 import { loadAssuredLists } from '../utils/assuredDraft'
@@ -305,14 +305,17 @@ export async function loadDeclaration(
     }
   }
   // The day written in the quotation, else the one the vessel's running war policy ends
+  const wording = parsePeriodStart(data.quotation.periodText)
+  const typeId = data.quotation.quotationTypeId || data.quotation.policyTypeId || null
+  const renews = data.quotation.renewedFromPolicyNumber
+  const records = wording ? [] : asArray(await window.api.getVesselDynamicPolicies(vesselId))
+  const { createdAt } = data.quotation
   const start =
-    parsePeriodStart(data.quotation.periodText) ||
-    resolveRenewalStart(
-      asArray(await window.api.getVesselDynamicPolicies(vesselId)),
-      data.quotation.quotationTypeId || data.quotation.policyTypeId || null,
-      data.quotation.renewedFromPolicyNumber,
-      false
-    )
+    wording ||
+    typedPolicyStart(records, typeId, renews, {
+      madeOn: createdAt && new Date(createdAt).toISOString()
+    }) ||
+    resolveRenewalStart(records, typeId, renews, false)
   return {
     content: start
       ? withStart(content, { fromDate: start, fromTime: '12:00' }, settings, months)

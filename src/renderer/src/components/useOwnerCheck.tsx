@@ -6,8 +6,7 @@ import { ScreeningPanel } from './ScreeningPanel'
 
 /**
  * The sanctions check of a company a blue card is to name and the policy does not have yet. As for
- * an endorsement: a hit stops the card until Compliance clears it with a reason, a sanctioned
- * company stays blocked.
+ * an endorsement: a possible match asks for a reason to go ahead, only a sanctioned company stops it.
  */
 export function useOwnerCheck(
   /** A policy of the app, or the vessel's record of one typed in Word */

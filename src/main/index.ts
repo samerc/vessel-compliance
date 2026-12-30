@@ -5470,7 +5470,13 @@ app.whenReady().then(() => {
   // A block (conversion, endorsement) may be overridden by the admin / Compliance group, with
   // a reason; the override shows on the screening and in the activity log
   safeHandle('screening:setOverride', async (event, id: string, reason: string) => {
-    const user = await requirePermission(event, 'compliance:override')
+    // Whoever does the step (user 2026-12-30: only a match blocks); the reason is kept
+    const user = await requirePermission(
+      event,
+      'quotations:edit',
+      'policies:manage',
+      'policies:sign'
+    )
     const why = typeof reason === 'string' ? reason.trim().slice(0, 2000) : ''
     if (why.length < 5) throw new Error('Give the reason for going ahead')
     const s = await db.getScreening(id)
@@ -5489,8 +5495,15 @@ app.whenReady().then(() => {
       entityType: s.contextType,
       entityId: s.contextId,
       entityName: s.contextLabel || '',
-      details: `Sanctions block overridden (${s.trigger}, ${s.outcome}): ${why}`
+      details: `Went ahead with an open sanctions check (${s.trigger}, ${s.outcome}): ${why}`
     }).catch(() => {})
+    // Compliance still has to decide the hits
+    if (s.outcome === 'REVIEW')
+      db.notifyGroupsForEvent(
+        'compliance_match',
+        `Sanctions hits still to review: ${s.contextLabel || s.trigger}`,
+        `${user.fullName || user.username} went ahead: ${why.slice(0, 300)}`
+      ).catch(() => {})
     return res
   })
 
@@ -7533,7 +7546,9 @@ app.whenReady().then(() => {
         throw new Error(
           screening.outcome === 'MATCH'
             ? 'A party is confirmed sanctioned: the policy cannot be created unless the decision is reversed in the Compliance Center'
-            : 'The sanctions check is not clear: review the hits in the Compliance Center, or a Compliance user overrides the block with a reason'
+            : screening.outcome === 'ERROR'
+              ? 'Some parties could not be checked: check again, or go ahead with a reason'
+              : 'The sanctions check found possible matches: review them, or go ahead with a reason'
         )
       await db.assertDeclarationsApproved(
         quotationId,

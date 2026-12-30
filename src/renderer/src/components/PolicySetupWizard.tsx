@@ -59,7 +59,11 @@ import {
 import { asArray, isIpcError } from '../utils/ipc'
 import { isTba } from '../../../shared/tba'
 import { addressForRole, quotedAddress } from '../../../shared/assuredAddress'
-import { resolveEffectivePolicyExpiry, resolveRenewalStart } from '../utils/policyUtils'
+import {
+  resolveEffectivePolicyExpiry,
+  resolveRenewalStart,
+  typedPolicyStart
+} from '../utils/policyUtils'
 import {
   addDaysISO,
   DEFAULT_TIMEZONE_OPTIONS,
@@ -618,7 +622,7 @@ export default function PolicySetupWizard({
   const isFirstStep = currentStepIndex === 0
 
   // Sanctions check of every party, run on reaching the last step: Create Policy needs it
-  // clear, or overridden with a reason by the admin / Compliance group
+  // clear, or gone ahead with a reason; only a confirmed match stops it
   const [screening, setScreening] = useState<SanctionsScreening | null>(null)
   const [screeningRunning, setScreeningRunning] = useState(false)
   const isWar = quotation?.quotationTypeCode === 'W'
@@ -898,8 +902,9 @@ export default function PolicySetupWizard({
       let initDates: string[] = instPlan.map(() => '')
       const initAmounts = seeded.instalmentAmounts
 
-      // Period: each vessel continues its own record of this cover (the policy the quotation
-      // renews, else its active one); with none, the start date in the quotation's period wording;
+      // Period: the quotation's policy typed on the vessel already keeps its dates; else each
+      // vessel continues its own record of this cover (the policy the quotation renews, else its
+      // active one); with none, the start date in the quotation's period wording;
       // else the vessel's P&I / Hull end. The start most of the vessels share is the shared
       // period; a vessel that starts on another day gets its own period. A start that differs
       // from the wording is shown in the Period step (the user picks).
@@ -943,7 +948,11 @@ export default function PolicySetupWizard({
           try {
             const read = await vesselPoliciesRead.get(vid)
             const pols = Array.isArray(read) ? read : []
-            const own = resolveRenewalStart(pols, coverTypeId, quot.renewedFromPolicyNumber, false)
+            const own =
+              typedPolicyStart(pols, coverTypeId, quot.renewedFromPolicyNumber, {
+                wording,
+                madeOn: quot.createdAt && new Date(quot.createdAt).toISOString()
+              }) || resolveRenewalStart(pols, coverTypeId, quot.renewedFromPolicyNumber, false)
             if (own) fromRecord[vid] = own
             const d =
               declared[vid]?.fromDate || own || wording || resolveEffectivePolicyExpiry(pols)
@@ -1583,7 +1592,9 @@ export default function PolicySetupWizard({
     }
 
     if (!screening || !screeningOk) {
-      showError('The sanctions check must be clear (or overridden) before creating the policy')
+      showError(
+        'See the sanctions check on this page: review the possible matches or go ahead with a reason'
+      )
       return
     }
     if (declarationsWaiting()) {
@@ -2199,8 +2210,8 @@ export default function PolicySetupWizard({
                 </div>
                 {periodMismatch.map((m) => (
                   <div key={m.vid} style={{ color: 'var(--text-secondary)' }}>
-                    {m.name ? `${m.name}: ` : ''}this policy starts on {formatDate(m.start)}
-                    {m.fromRecord ? ' (where its current record of this cover ends)' : ''}
+                    {m.name ? `${m.name}: this` : 'This'} policy starts on {formatDate(m.start)}
+                    {m.fromRecord ? ' (from its policy of this cover on the vessel)' : ''}
                   </div>
                 ))}
                 <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
@@ -2416,7 +2427,7 @@ export default function PolicySetupWizard({
                   disabled={converting || screeningRunning || !screeningOk || declarationsWaiting()}
                   title={
                     !screeningOk
-                      ? 'Waiting for a clear (or overridden) sanctions check'
+                      ? 'See the sanctions check on this page: review the possible matches or go ahead with a reason'
                       : declarationsWaiting()
                         ? 'Waiting for the approval of the war declaration'
                         : undefined

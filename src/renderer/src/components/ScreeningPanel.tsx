@@ -15,7 +15,6 @@ import type {
 } from '../../../shared/types'
 import { Badge, Modal } from './ui'
 import type { BadgeTone } from './ui'
-import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { formatDateTime } from '../utils/dateUtils'
 import { saveFile, SaveCancelledError } from '../utils/saveFile'
@@ -114,7 +113,7 @@ async function downloadReport(s: SanctionsScreening): Promise<void> {
 
 /**
  * The sanctions check of a blocking step (conversion, endorsement): the parties, the result,
- * and for the admin / Compliance group an override with a reason. `screening` null = not
+ * and going ahead with a reason. Only a confirmed match stops it. `screening` null = not
  * run yet.
  */
 export function ScreeningPanel({
@@ -131,15 +130,14 @@ export function ScreeningPanel({
   /** What a hit stops, e.g. "Create Policy" */
   blockingText: string
 }): React.JSX.Element {
-  const { hasPermission } = useAuth()
   const { showError } = useToast()
   const [overriding, setOverriding] = useState(false)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [reviewing, setReviewing] = useState(false)
-  // A party confirmed sanctioned (MATCH) can never be overridden
+  // Only a party confirmed sanctioned (MATCH) stops the step
   const sanctioned = screening?.outcome === 'MATCH'
-  const canOverride = hasPermission('compliance:override') && !sanctioned
+  const canOverride = !sanctioned
 
   const blocked = !!screening && screening.outcome !== 'CLEAR' && !screening.overrideAt
   const tone =
@@ -149,7 +147,9 @@ export function ScreeningPanel({
         ? 'var(--success)'
         : screening.overrideAt
           ? 'var(--accent-primary)'
-          : 'var(--danger)'
+          : sanctioned
+            ? 'var(--danger)'
+            : 'var(--warning)'
 
   const saveOverride = async (): Promise<void> => {
     if (!screening) return
@@ -160,7 +160,7 @@ export function ScreeningPanel({
       setOverriding(false)
       setReason('')
     } catch (e) {
-      showError((e instanceof Error && e.message) || 'The override was not saved')
+      showError((e instanceof Error && e.message) || 'The reason was not saved: try again')
     } finally {
       setSaving(false)
     }
@@ -213,24 +213,24 @@ export function ScreeningPanel({
             {screening.outcome === 'CLEAR'
               ? 'Every party is clear.'
               : screening.overrideAt
-                ? `Overridden by ${screening.overrideBy} on ${formatDateTime(screening.overrideAt)}: ${screening.overrideReason}`
+                ? `${screening.overrideBy} went ahead on ${formatDateTime(screening.overrideAt)}: ${screening.overrideReason}`
                 : screening.outcome === 'ERROR'
-                  ? `${screening.error || 'Some parties could not be checked.'} ${blockingText} stays blocked until they are checked.`
+                  ? `${screening.error || 'Some parties could not be checked.'} Check them again, or go ahead with a reason.`
                   : sanctioned
                     ? `A party is confirmed sanctioned. ${blockingText} is blocked and cannot be overridden; only reversing the decision in the Compliance Center (by a user allowed to clear hits) lifts it.`
-                    : `${blockingText} is blocked until the hits are reviewed (Review the hits: Clear or Sanction)${canOverride ? ', or you override the block with a reason' : ', or a Compliance user overrides it'}.`}
+                    : 'Possible matches, not reviewed yet. Review them now, or go ahead with a reason: Compliance is told and reviews them after.'}
           </p>
           <ScreeningPartiesTable parties={screening.parties} />
           {blocked && (
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-              {screening.outcome !== 'ERROR' && (
+              {screening.parties.some((x) => x.status === 'REVIEW') && (
                 <button type="button" className="btn-primary" onClick={() => setReviewing(true)}>
                   Review the hits
                 </button>
               )}
               {canOverride && !overriding && (
                 <button type="button" className="btn-secondary" onClick={() => setOverriding(true)}>
-                  Override the block...
+                  Go ahead with a reason...
                 </button>
               )}
             </div>
@@ -244,7 +244,7 @@ export function ScreeningPanel({
                   onChange={(e) => setReason(e.target.value)}
                   rows={3}
                   style={{ width: '100%', marginTop: '6px' }}
-                  aria-label="Reason for the override"
+                  aria-label="Reason for going ahead"
                 />
               </label>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -252,9 +252,10 @@ export function ScreeningPanel({
                   type="button"
                   className="btn-primary"
                   disabled={saving || reason.trim().length < 5}
+                  title={reason.trim().length < 5 ? 'Write the reason first' : undefined}
                   onClick={() => void saveOverride()}
                 >
-                  Override and go ahead
+                  Go ahead
                 </button>
                 <button
                   type="button"

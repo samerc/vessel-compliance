@@ -484,11 +484,8 @@ export const PERMISSION_CATEGORIES = [
       { key: 'compliance:review', label: 'Review sanctions results (and edit the SIC list)' },
       {
         key: 'compliance:clear',
-        label: 'Clear or sanction a sanctions hit (a cleared hit no longer blocks a conversion)'
-      },
-      {
-        key: 'compliance:override',
-        label: 'Override a sanctions block (conversion, endorsements) with a reason'
+        label:
+          'Clear or sanction a sanctions hit (a sanctioned party stops policies and endorsements)'
       },
       { key: 'sanctions:search', label: 'Search sanctions' }
     ]

@@ -693,7 +693,7 @@ export interface Api {
   ) => Promise<
     import('../shared/types').SanctionsScreening | null | { error: true; message: string }
   >
-  /** compliance:override only; reason required */
+  /** Goes ahead with hits not reviewed yet; reason required, never for a confirmed match */
   screeningSetOverride: (
     id: string,
     reason: string
