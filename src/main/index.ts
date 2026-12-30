@@ -6895,10 +6895,13 @@ app.whenReady().then(() => {
   safeHandle('vessels:getDynamicPolicies', async (event, vesselId: string) => {
     requireSession(event)
     // The list still opens when this fails
-    await db
-      .refreshPolicyRecords(vesselId)
-      .catch((e) => console.error('[policy records] not brought up to date:', e))
-    return db.getVesselDynamicPolicies(vesselId)
+    const typed = await db.refreshPolicyRecords(vesselId).catch((e) => {
+      console.error('[policy records] not brought up to date:', e)
+      return {} as Record<string, string[]>
+    })
+    return (await db.getVesselDynamicPolicies(vesselId)).map((p) =>
+      typed[p.id] ? { ...p, typedFields: typed[p.id] } : p
+    )
   })
   safeHandle('vessels:getAllDynamicPolicies', (event) => {
     requireSession(event)

@@ -24327,12 +24327,13 @@ export class MySQLAdapter {
 
   /**
    * The vessel's records of policies made in the app show what the policy covers now: limit,
-   * values, coverage code, deductible, NCB / UPCC. Until it is signed; the period and the premium
-   * follow on their own (syncVesselPolicyFromPolicyEdit). Our Share is not in the policy: it gets
-   * an empty field to type it in.
+   * values, coverage code, deductible, premium, NCB / UPCC. Until it is signed. What the policy
+   * does not say (Our Share, a Hull premium the app cannot split) keeps what was typed, or gets an
+   * empty field to type it in. Returns those fields: record id -> characteristic ids.
    */
-  async refreshPolicyRecords(vesselId: string): Promise<void> {
-    if (!this.pool) return
+  async refreshPolicyRecords(vesselId: string): Promise<Record<string, string[]>> {
+    const typed: Record<string, string[]> = {}
+    if (!this.pool) return typed
     const [linked] = (await this.pool.query(
       `SELECT vdp.id, vdp.policy_type_id AS typeId, pd.id AS policyId
          FROM vessel_dynamic_policies vdp JOIN policy_documents pd ON pd.id = vdp.policy_document_id
@@ -24352,13 +24353,35 @@ export class MySQLAdapter {
       const b = policy.premiumBreakdown
       const pct = (n: number | null | undefined): string | null =>
         n ? `${Math.round(n * 100) / 100}%` : null
-      const want = new Map<string, string | number | null>([
-        ...Object.entries(f.amounts),
-        ...Object.entries(f.texts),
-        ['NCB', pct(b ? b.ncbPercent : f.ncb)],
-        ['UPCC', pct(b ? b.upccPercent : f.upcc)]
-      ])
-      const read = async (): Promise<Array<{ row: RowDataPacket; to: string | number | null }>> => {
+      // What the policy says, null = it has none; a name that is not here is typed on the vessel
+      const want = new Map<string, string | number | null>()
+      for (const k of f.none) want.set(k.toLowerCase(), null)
+      for (const [k, v] of [...Object.entries(f.amounts), ...Object.entries(f.texts)])
+        want.set(k.toLowerCase(), v)
+      const ncb = b ? b.ncbPercent : f.ncb
+      const upcc = b ? b.upccPercent : f.upcc
+      const fixedNcb = b ? !b.ncbPercent && !!b.ncbAmount : f.fixedNcb
+      const fixedUpcc = b ? !b.upccPercent && !!b.upccAmount : f.fixedUpcc
+      if (!fixedNcb) want.set('ncb', pct(ncb))
+      if (!fixedUpcc) want.set('upcc', pct(upcc))
+      // Before NCB / UPCC when the policy keeps it, else what is paid
+      const premium = b ? b.technical : Number(policy.premiumAmount) || 0
+      if (premium > 0) {
+        want.set('premium', premium)
+        want.set('war premium', premium)
+        // As the conversion: a payable premium is not the H&M one
+        const before = !!b || !(ncb || upcc || fixedNcb || fixedUpcc)
+        if (before && !f.hasIv) {
+          want.set('h&m premium', premium)
+          want.set('iv premium', null)
+        } else if (before && f.split && Math.abs(f.split.main + f.split.iv - premium) < 0.02) {
+          want.set('h&m premium', f.split.main)
+          want.set('iv premium', f.split.iv || null)
+        }
+      }
+      const own = new Set<string>()
+      type Change = { row: RowDataPacket; to: string | number | null }
+      const read = async (): Promise<Change[]> => {
         const [rows] = (await this.pool!.query(
           `SELECT c.id AS charId, c.name, c.field_type AS type, v.id, v.value_text AS t,
                   v.value_amount AS a
@@ -24367,39 +24390,45 @@ export class MySQLAdapter {
             WHERE c.policy_type_id = ? AND c.field_type IN ('text', 'amount')`,
           [l.id, l.typeId]
         )) as [RowDataPacket[], unknown]
-        return rows.flatMap((row) => {
+        return rows.flatMap((row): Change[] => {
           const name = String(row.name).trim().toLowerCase()
-          if (name === 'our share')
-            return row.id ? [] : [{ row, to: policy.ourShare ? `${policy.ourShare}%` : null }]
-          const key = [...want.keys()].find((k) => k.toLowerCase() === name)
-          if (!key) return []
-          const to = want.get(key) ?? null
-          if (row.type === 'amount')
-            return row.a != null && Number(row.a) === Number(to) ? [] : [{ row, to }]
-          const now = String(row.t || '').trim()
-          // "280UCB" typed for clause 280 says more than the policy's code
-          if (key === 'Coverage Code' && /^\d+$/.test(String(to)) && now.startsWith(String(to)))
-            return []
-          return now === String(to ?? '') ? [] : [{ row, to }]
+          const now = row.type === 'amount' ? row.a : String(row.t || '').trim() || null
+          if (!want.has(name)) {
+            own.add(row.charId)
+            const share = name === 'our share' && policy.ourShare ? `${policy.ourShare}%` : null
+            return row.id && (now != null || !share) ? [] : [{ row, to: share }]
+          }
+          const to = want.get(name) ?? null
+          if (to == null) return now == null ? [] : [{ row, to }]
+          if (now != null && row.type === 'amount' && Number(now) === Number(to)) return []
+          if (now != null && row.type === 'text') {
+            if (now === to) return []
+            // "280UCB" typed for clause 280 says more than the policy's code
+            if (name === 'coverage code' && /^\d+$/.test(String(to)) && now.startsWith(String(to)))
+              return []
+          }
+          return [{ row, to }]
         })
       }
-      if (!(await read()).length) continue
-      await this.withNamedLock(`vc_record_${l.id}`, async () => {
-        for (const { row, to } of await read()) {
-          const col = row.type === 'amount' ? 'value_amount' : 'value_text'
-          if (row.id)
-            await this.pool!.execute(`UPDATE vessel_policy_values SET ${col} = ? WHERE id = ?`, [
-              to,
-              row.id
-            ])
-          else
-            await this.pool!.execute(
-              `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${col}) VALUES (?, ?, ?, ?)`,
-              [uuidv4(), l.id, row.charId, to]
-            )
-        }
-      })
+      if ((await read()).length)
+        await this.withNamedLock(`vc_record_${l.id}`, async () => {
+          for (const { row, to } of await read()) {
+            const col = row.type === 'amount' ? 'value_amount' : 'value_text'
+            if (row.id)
+              await this.pool!.execute(`UPDATE vessel_policy_values SET ${col} = ? WHERE id = ?`, [
+                to,
+                row.id
+              ])
+            else
+              await this.pool!.execute(
+                `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${col}) VALUES (?, ?, ?, ?)`,
+                [uuidv4(), l.id, row.charId, to]
+              )
+          }
+        })
+      typed[l.id] = [...own]
     }
+    return typed
   }
 
   /** A record renewed by a policy: linked to it, and closed only once its own end has passed */

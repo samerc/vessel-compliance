@@ -65,6 +65,7 @@ import {
   PolicyType,
   VesselPolicy,
   VesselDynamicPolicy,
+  VesselPolicyValue,
   VesselPolicyAssured,
   VesselNameChange,
   PolicyTypeCharacteristic,
@@ -4686,8 +4687,12 @@ function DynamicPoliciesView({
   /** The form sets a running policy to Cancelled: its window opens once the rest is saved */
   const formCancels =
     !!editingPolicy && formStatus === 'cancelled' && editingPolicy.status !== 'cancelled'
-  /** On the record of a policy made in the app only this is typed: the rest is the policy's */
-  const isOurShare = (name: string): boolean => /^\s*our share\s*$/i.test(name)
+  /** The record of a policy made in the app shows what the policy says: only the rest is typed */
+  const typedHere = (p: VesselDynamicPolicy, v: VesselPolicyValue): boolean =>
+    !linkedOf(p) ||
+    (p.linkedPolicySigned
+      ? /^\s*(our share|(h&m|iv) premium)\s*$/i.test(v.characteristicName || '')
+      : !!p.typedFields?.includes(v.characteristicId))
   const periodOf = (p: VesselDynamicPolicy): { inc?: string; end?: string } => ({
     inc: p.values?.find(
       (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
@@ -4822,6 +4827,7 @@ function DynamicPoliciesView({
       // The yearly premium and the one before the discount follow these: the form asks for them
       if (
         affects &&
+        !linkedOf(p) &&
         (p.annualPremium ||
           p.premiumBeforeDiscount ||
           (isDate && short > 0) ||
@@ -5593,9 +5599,7 @@ function DynamicPoliciesView({
                                 {name}
                               </span>
                               <div style={{ fontWeight: '500' }}>
-                                {kind &&
-                                hasPermission('policies:manage') &&
-                                (!linkedOf(p) || isOurShare(name)) ? (
+                                {kind && hasPermission('policies:manage') && typedHere(p, v) ? (
                                   <InlineEdit
                                     kind={kind}
                                     label={name}

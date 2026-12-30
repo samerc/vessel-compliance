@@ -573,7 +573,8 @@ export class RenewalEngine {
 
   /**
    * The figures a policy's vessel record takes from its cover (its quotation, or its own copy
-   * of it). Record field name -> amount or text.
+   * of it). Record field name -> amount or text; `none` = the cover has no such figure. A name in
+   * neither is not known from the cover (several alternatives, none chosen).
    */
   async recordFieldsFromQuotation(p: {
     quotationId: string
@@ -586,11 +587,25 @@ export class RenewalEngine {
     texts: Record<string, string>
     ncb: number | null
     upcc: number | null
+    none: string[]
+    /** The NCB / UPCC is a fixed amount: it has no rate */
+    fixedNcb: boolean
+    fixedUpcc: boolean
     hasIv: boolean
     /** With IV: the H&M and IV parts of the premium charged, null = no IV */
     split: { main: number; iv: number } | null
   }> {
-    const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false, split: null }
+    const empty = {
+      amounts: {},
+      texts: {},
+      ncb: null,
+      upcc: null,
+      none: [],
+      fixedNcb: false,
+      fixedUpcc: false,
+      hasIv: false,
+      split: null
+    }
     const src = await this.loadSource(p.quotationId)
     if (!src) return empty
     if (src.q.quotationTypeCode !== 'H') return { ...empty, ...(await this.otherFields(src, p)) }
@@ -633,7 +648,20 @@ export class RenewalEngine {
       main: round2(yearly.main / src.annualFactor),
       iv: round2(yearly.iv / src.annualFactor)
     }
-    return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv, split }
+    const none = q.ivEnabled ? [] : ['IV Value']
+    if (clauseId)
+      none.push(...['Deductible', 'AMD', 'General Average'].filter((k) => amounts[k] == null))
+    return {
+      amounts,
+      texts,
+      ncb: r.ncb,
+      upcc: r.upcc,
+      none,
+      fixedNcb: r.ncbAmount,
+      fixedUpcc: r.upccAmount,
+      hasIv,
+      split
+    }
   }
 
   /** P&I, FD&D and War: the limit and the clauses, or the sum insured and the rate, as printed */
@@ -645,8 +673,12 @@ export class RenewalEngine {
     texts: Record<string, string>
     ncb: number | null
     upcc: number | null
+    none: string[]
+    fixedNcb: boolean
+    fixedUpcc: boolean
   }> {
     const q = src.q
+    const none: string[] = []
     const qv =
       src.vessels.find((v) => v.vesselId === p.vesselId) ||
       (src.vessels.length === 1 ? src.vessels[0] : null)
@@ -659,6 +691,7 @@ export class RenewalEngine {
       const alt = src.piAlts.find((a) => a.id === p.altId)
       const limit = num(option?.amount) ?? num(alt?.lolAmount) ?? num(vals['Limit of Liability'])
       if (limit != null && limit > 0) amounts['Limit of Liability'] = limit
+      else none.push('Limit of Liability')
       const clauses = (
         await this.rows(
           `SELECT c.clause_number AS n, qc.alternative_id AS alt, qc.vessel_scope AS scope
@@ -675,8 +708,10 @@ export class RenewalEngine {
         const risks = new Set(
           clauses.filter((c) => !c.alt || c.alt === alt?.id).map((c) => Number(c.n))
         )
-        const code = risks.size ? piCoverage([...risks].sort((a, b) => a - b)) : null
-        if (code) texts['Coverage Code'] = code
+        const list = [...risks].sort((a, b) => a - b)
+        // Clauses the office has no name for are listed
+        if (list.length) texts['Coverage Code'] = piCoverage(list) || `Cl. ${list.join('-')}`
+        else none.push('Coverage Code')
       }
     }
     if (q.quotationTypeCode === 'W' && !q.warExcessEnabled) {
@@ -686,7 +721,15 @@ export class RenewalEngine {
       if (rate != null && rate > 0) texts['War Rate'] = `${rate}%`
     }
     const r = this.quotedRates(src, qv)
-    return { amounts, texts, ncb: r.ncb, upcc: r.upcc }
+    return {
+      amounts,
+      texts,
+      ncb: r.ncb,
+      upcc: r.upcc,
+      none,
+      fixedNcb: r.ncbAmount,
+      fixedUpcc: r.upccAmount
+    }
   }
 
   // ── Preview ────────────────────────────────────────────────────────────────────────
