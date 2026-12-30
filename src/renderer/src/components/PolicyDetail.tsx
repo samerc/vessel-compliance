@@ -627,6 +627,16 @@ export default function PolicyDetail({
     else if (hasPermission('policies:manage')) setEditing(at)
   }, [policy, policyId, hasPermission, showToast])
 
+  // Asked from a window on this very page (the endorsement)
+  useEffect(() => {
+    const onAsk = (e: Event): void => {
+      const d = (e as CustomEvent<{ id?: string; edit?: 'period' | 'insured' }>).detail
+      if (d?.edit && d.id === policyId) setEditing(d.edit)
+    }
+    window.addEventListener('app-open-record', onAsk)
+    return () => window.removeEventListener('app-open-record', onAsk)
+  }, [policyId])
+
   // An unsigned policy follows its quotation: look for quotation changes after each load
   useEffect(() => {
     if (!policy || policy.signedAt || policy.status !== 'active' || isEditing) return

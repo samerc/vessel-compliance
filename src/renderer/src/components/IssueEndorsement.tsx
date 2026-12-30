@@ -67,7 +67,9 @@ import { promptDialog } from './DialogHost'
 import BlueCardsReissue from './BlueCardsReissue'
 import EndorsementChanges from './EndorsementChanges'
 import EndorsementPremiumForm from './EndorsementPremiumForm'
+import EndorsementTop from './EndorsementTop'
 import { PageViewer } from './PdfPages'
+import PolicyRecordFix from './PolicyRecordFix'
 import RichTextEditor from './RichTextEditor'
 import { ScreeningPanel } from './ScreeningPanel'
 import { Combobox, DateInput, Field, Modal, MoneyInput, Spinner } from './ui'
@@ -199,6 +201,8 @@ export default function IssueEndorsement({
     null
   )
   const [round, setRound] = useState(0)
+  /** The policy being changed, over this window */
+  const [fixing, setFixing] = useState<EndorsablePolicy | null>(null)
   const applyKept = (work: KeptEndorsement): void => {
     dirty.current = true
     setDraft(work.draft)
@@ -388,6 +392,69 @@ export default function IssueEndorsement({
     dirty.current = false
     if (kept?.used) setRound((n) => n + 1)
     setKept(null)
+  }
+
+  /** The policies as they are now: what was typed here stays */
+  const reread = async (): Promise<void> => {
+    const c = await loadEndorsementContext(
+      vesselId,
+      [start.policyId || '', ...(start.policyIds || [])].filter(Boolean),
+      start.cancel && (start.before?.day || start.date)
+    )
+    const next = rows.map((r): Row => {
+      const now = c.policies.find((p) => p.record.id === r.policy.record.id)
+      if (!now) return r
+      const old = r.policy.heading
+      const names = (l: EndorsedCompany[]): string =>
+        JSON.stringify(l.map((x) => [x.name, x.role]).sort())
+      // What this page prints by itself follows what was changed on the policy
+      const heading = { ...r.heading }
+      for (const k of ['from', 'to', 'careOf'] as const)
+        if (heading[k] !== undefined && now.heading[k] !== old[k]) heading[k] = now.heading[k]
+      if (heading.insured)
+        heading.insured =
+          names(now.heading.insured) !== names(old.insured)
+            ? now.heading.insured
+            : heading.insured.map((x) =>
+                x.address
+                  ? x
+                  : {
+                      ...x,
+                      address: now.heading.insured.find((n) => sameAssured(n, x))?.address || ''
+                    }
+              )
+      return {
+        ...r,
+        heading,
+        policy: { ...now, premium: { ...now.premium, dueDates: r.policy.premium.dueDates } }
+      }
+    })
+    const [d, opened] = JSON.parse(fresh.current || '[]') as unknown[]
+    fresh.current = JSON.stringify([
+      d,
+      opened,
+      next.map((x) => [x.policy.record.id, x.policy.known, x.policy.heading])
+    ])
+    setCtx(c)
+    setRows(next)
+  }
+  /** A policy filled in on the vessel is changed over this window; one of the app on its page */
+  const changePolicy = (r: Row): void => {
+    const { record } = r.policy
+    if (!record.policyDocumentId || !record.linkedPolicyStatus) return setFixing(r.policy)
+    if (dirty.current)
+      showToast('What you entered is kept: open the endorsement again to go on', 'info')
+    onClose()
+    window.dispatchEvent(
+      new CustomEvent('app-open-record', {
+        detail: {
+          type: 'policy',
+          id: record.policyDocumentId,
+          edit: 'period',
+          fromVessel: vesselId
+        }
+      })
+    )
   }
 
   const wordings = useMemo(() => ctx?.wordings || [], [ctx])
@@ -1398,94 +1465,56 @@ export default function IssueEndorsement({
               {place.block}
             </div>
 
+            <div style={{ maxWidth: 260, margin: '12px 0' }}>
+              <Field label="Drawn up on">
+                <DateInput
+                  value={draft.issuedOn}
+                  onChange={(e) => change({ issuedOn: e.target.value })}
+                />
+              </Field>
+            </div>
             {active.map((r) => {
-              const h = headingOf(r)
-              const id = r.policy.record.id
-              const set = (p: Partial<EndorsementHeading>): void =>
-                patchRow(id, { heading: { ...r.heading, ...p } })
+              const { record } = r.policy
+              // The advice is a choice of this page, not something else than the policy
+              const rest = Object.keys(r.heading).filter((k) => k !== 'withAdvice')
               return (
-                <details key={id} className="end-heading">
-                  <summary>
-                    Top of the page: {r.policy.label}{' '}
-                    <span className="muted">
-                      M/V {h.vesselName}, {h.insured.map((c) => c.name).join(', ') || 'no insured'}
-                    </span>
-                  </summary>
-                  <div className="form-grid">
-                    <Field label="Cover">
-                      <input value={h.cover} onChange={(e) => set({ cover: e.target.value })} />
-                    </Field>
-                    <Field label="Vessel (before the change)">
-                      <input
-                        value={h.vesselName}
-                        style={{ textTransform: 'uppercase' }}
-                        onChange={(e) => set({ vesselName: e.target.value.toUpperCase() })}
-                      />
-                    </Field>
-                    <Field label="From">
-                      <DateInput value={h.from} onChange={(e) => set({ from: e.target.value })} />
-                    </Field>
-                    <Field label="Time">
-                      <input
-                        value={h.fromTime}
-                        onChange={(e) => set({ fromTime: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="To">
-                      <DateInput value={h.to} onChange={(e) => set({ to: e.target.value })} />
-                    </Field>
-                    <Field label="Time">
-                      <input value={h.toTime} onChange={(e) => set({ toTime: e.target.value })} />
-                    </Field>
-                    <Field label="c/o">
-                      <input value={h.careOf} onChange={(e) => set({ careOf: e.target.value })} />
-                    </Field>
-                    <Field label="Drawn up on">
-                      <DateInput
-                        value={draft.issuedOn}
-                        onChange={(e) => change({ issuedOn: e.target.value })}
-                      />
-                    </Field>
-                  </div>
-                  {h.insured.map((c, i) => (
-                    <Field key={i} label={`${c.name} (${c.role})`}>
-                      <textarea
-                        rows={2}
-                        value={c.address}
-                        placeholder="No address in the Directory"
-                        onChange={(e) =>
-                          set({
-                            insured: h.insured.map((x, j) =>
-                              j === i ? { ...x, address: e.target.value } : x
-                            )
-                          })
-                        }
-                      />
-                    </Field>
-                  ))}
-                  <label className="end-check">
-                    <input
-                      type="checkbox"
-                      checked={h.withAdvice}
-                      onChange={(e) => set({ withAdvice: e.target.checked })}
-                    />
-                    <span>&quot;And the relative Debit Advice&quot;</span>
-                  </label>
-                  {active.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn-ghost btn-sm"
-                      onClick={() => void showPreview(r)}
-                    >
-                      <Eye size={14} /> See this page
-                    </button>
-                  )}
-                </details>
+                <EndorsementTop
+                  key={`${record.id}${kept?.used ? '-kept' : ''}${round}`}
+                  label={r.policy.label}
+                  heading={headingOf(r)}
+                  own={!editing && rest.length > 0}
+                  written={editing}
+                  signed={record.linkedPolicyStatus === 'active' && !!record.linkedPolicySigned}
+                  onSet={(patch) => patchRow(record.id, { heading: { ...r.heading, ...patch } })}
+                  onReset={() =>
+                    patchRow(record.id, {
+                      heading: {
+                        ...start.edit?.page,
+                        ...(r.heading.withAdvice !== undefined && {
+                          withAdvice: r.heading.withAdvice
+                        })
+                      }
+                    })
+                  }
+                  onChangePolicy={() => changePolicy(r)}
+                  onAddress={reread}
+                  onSee={active.length > 1 ? () => void showPreview(r) : undefined}
+                />
               )
             })}
           </fieldset>
         )}
       </Modal>
+      {fixing && ctx && (
+        <PolicyRecordFix
+          record={fixing.record}
+          label={fixing.label}
+          vesselName={ctx.vessel.vessel.name}
+          entities={ctx.lists.entities}
+          onSaved={reread}
+          onClose={() => setFixing(null)}
+        />
+      )}
       {preview && (
         <PageViewer
           title="Endorsement"
