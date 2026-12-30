@@ -29,6 +29,7 @@ import {
   type InsuredValues,
   type WordingCase
 } from '../../../shared/endorsementPage'
+import { resolvePolicyDesign } from '../../../shared/policyDesign'
 import { localTodayISO } from '../../../shared/renewal'
 import { hasRealPolicyNumber } from '../../../shared/signedScan'
 import { sameAssured, type EndorsedField } from '../../../shared/scanEndorsement'
@@ -50,6 +51,7 @@ export type EndorsementHeading = Pick<
   | 'vesselName'
   | 'insured'
   | 'insuredNote'
+  | 'mergeRoles'
   | 'careOf'
   | 'from'
   | 'fromTime'
@@ -125,6 +127,18 @@ function ncbOf(p: VesselDynamicPolicy, doc: PolicyDocument | null): number | nul
   return pct > 0 && pct < 100 ? pct : null
 }
 
+/** How a signed policy was printed; undefined before it is signed */
+const signedMerge = (doc: {
+  signedAt?: string | null
+  exportSnapshot?: string | null
+}): boolean | undefined =>
+  doc.signedAt && doc.exportSnapshot
+    ? !!parsed<{ frozen?: { exportSettings?: { design?: { mergeRoles?: boolean } } } }>(
+        doc.exportSnapshot,
+        {}
+      ).frozen?.exportSettings?.design?.mergeRoles
+    : undefined
+
 export async function loadEndorsementContext(
   vesselId: string,
   /** Listed also when they are not in force */
@@ -151,6 +165,7 @@ export async function loadEndorsementContext(
     throw new Error('The vessel could not be loaded')
   const zone = parsed<string[]>(zones, [])[0] || 'Lebanon Local Standard Time'
   const titles = parsed<{ headerTitles?: Record<string, string> }>(settings, {}).headerTitles || {}
+  const design = resolvePolicyDesign(parsed<{ design?: unknown }>(settings, {}).design)
   const note = textOf(texts?.insuredFooter || '') || NOTE
   const code = (p: VesselDynamicPolicy): string =>
     asArray<PolicyType>(types).find((t) => t.id === p.policyTypeId)?.code || ''
@@ -261,6 +276,8 @@ export async function loadEndorsementContext(
             vesselName: vessel.vessel.name,
             insured,
             insuredNote: note,
+            // As the policy prints them; the office's Word policies have a line for each role
+            mergeRoles: !!doc && (doc.mergeRoles ?? signedMerge(doc) ?? design.mergeRoles),
             careOf:
               (!doc?.hideBroker &&
                 careOfName(

@@ -533,6 +533,11 @@ async function policyFacts(db: MySQLAdapter, policyId: string): Promise<Fact[]> 
   add('Policy', 'Time zone', text(p.timezone))
   add('Policy', 'Addresses shown', yes(p.show_addresses))
   add('Policy', 'Broker hidden', yes(p.hide_broker))
+  add(
+    'Policy',
+    'A company with several roles',
+    p.merge_roles == null ? '' : Number(p.merge_roles) ? 'Once' : 'A line for each role'
+  )
   add('Policy', 'QR code', p.qr_enabled == null ? '' : Number(p.qr_enabled) ? 'Yes' : 'No')
   add('Policy', 'Our share', text(p.our_share))
   add('Policy', 'Days for the subjectivities', text(p.subjectivity_days))

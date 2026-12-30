@@ -46,3 +46,9 @@ export function byCompany(
   }
   return out
 }
+
+/** The same list to print: a company with several roles once, its roles together */
+export const mergedCompanies = (
+  list: { name: string; role: string; address: string; entityId?: string | null }[]
+): { name: string; role: string; address: string }[] =>
+  byCompany(list).map((c) => ({ name: c.name, role: joinRoles(c.roles), address: c.address }))

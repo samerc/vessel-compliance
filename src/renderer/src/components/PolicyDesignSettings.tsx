@@ -47,7 +47,8 @@ const POLICY_TICKS: [BoolKey, string][] = [
   ['italicTerms', 'Name of the Terms and Conditions in italics'],
   ['boldNotice', 'Important Notice in bold'],
   ['warNotice', 'Important Notice on War policies'],
-  ['boldSums', 'Agreed value (Hull) and sum insured (War) in bold']
+  ['boldSums', 'Agreed value (Hull) and sum insured (War) in bold'],
+  ['mergeRoles', 'A company with several roles printed once, with its roles together']
 ]
 
 const ADVICE_TICKS: [BoolKey, string][] = [

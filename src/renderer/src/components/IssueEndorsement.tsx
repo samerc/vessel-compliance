@@ -1475,8 +1475,10 @@ export default function IssueEndorsement({
             </div>
             {active.map((r) => {
               const { record } = r.policy
-              // The advice is a choice of this page, not something else than the policy
-              const rest = Object.keys(r.heading).filter((k) => k !== 'withAdvice')
+              // Choices of this page, not something else than the policy
+              const rest = Object.keys(r.heading).filter(
+                (k) => k !== 'withAdvice' && k !== 'mergeRoles'
+              )
               return (
                 <EndorsementTop
                   key={`${record.id}${kept?.used ? '-kept' : ''}${round}`}
@@ -1492,6 +1494,9 @@ export default function IssueEndorsement({
                         ...start.edit?.page,
                         ...(r.heading.withAdvice !== undefined && {
                           withAdvice: r.heading.withAdvice
+                        }),
+                        ...(r.heading.mergeRoles !== undefined && {
+                          mergeRoles: r.heading.mergeRoles
                         })
                       }
                     })

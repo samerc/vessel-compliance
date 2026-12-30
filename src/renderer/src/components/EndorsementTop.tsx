@@ -223,6 +223,16 @@ export default function EndorsementTop({
         />
         <span>&quot;And the relative Debit Advice&quot;</span>
       </label>
+      {companies.some((c) => c.roles.length > 1) && (
+        <label className="end-check">
+          <input
+            type="checkbox"
+            checked={!!h.mergeRoles}
+            onChange={(e) => onSet({ mergeRoles: e.target.checked })}
+          />
+          <span>Print a company with several roles once, with its roles together</span>
+        </label>
+      )}
       <div className="end-top-actions">
         {!typing &&
           (signed ? (

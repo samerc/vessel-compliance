@@ -20,7 +20,9 @@ import type {
 } from '../../../shared/types'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
 import { breakdownForNewPayable, splitInstalments } from '../../../shared/premium'
+import { byCompany } from '../../../shared/assuredRoles'
 import { policyCoverId } from '../../../shared/policyCover'
+import { OFFICE_DESIGN, resolvePolicyDesign } from '../../../shared/policyDesign'
 import { useToast } from '../contexts/ToastContext'
 import { useTheme } from '../contexts/ThemeContext'
 import { formatDate } from '../utils/dateUtils'
@@ -83,6 +85,8 @@ interface Draft {
   cancelReplace: boolean
   cancelReplaceText: string
   hideBroker: boolean
+  /** null = as in Document Design */
+  mergeRoles: boolean | null
   subjectivityDays: number
   upccTitle: string
   sectionOrder: string[] | null
@@ -106,6 +110,7 @@ const draftOf = (
   cancelReplace: !!policy.cancelReplaceText,
   cancelReplaceText: policy.cancelReplaceText || '',
   hideBroker: !!policy.hideBroker,
+  mergeRoles: policy.mergeRoles ?? null,
   subjectivityDays: policy.subjectivityDays ?? 7,
   upccTitle: policy.upccTitle || '',
   sectionOrder: policy.sectionOrder || null,
@@ -136,6 +141,7 @@ const columnsOf = (d: Draft): Record<string, unknown> => ({
   bankId: d.bankId || null,
   cancelReplaceText: d.cancelReplace ? d.cancelReplaceText : null,
   hideBroker: d.hideBroker,
+  mergeRoles: d.mergeRoles,
   subjectivityDays: d.subjectivityDays,
   upccTitle: d.upccTitle.trim() || null,
   sectionOrder: d.sectionOrder
@@ -576,6 +582,18 @@ export default function PolicyEditor({
   const removed = (what: string, back: Partial<Draft>): void =>
     showUndo(`${what} removed`, async () => set(back))
   const [copyDates, setCopyDates] = useState(false)
+  // Document Design's own choice, until this policy has one
+  const [mergeByDefault, setMergeByDefault] = useState(OFFICE_DESIGN.mergeRoles)
+  useEffect(() => {
+    void (async () => {
+      try {
+        const raw = ok(await window.api.getSetting('policyExportSettings'))
+        if (raw) setMergeByDefault(resolvePolicyDesign(JSON.parse(raw).design).mergeRoles)
+      } catch {
+        /* the office's own */
+      }
+    })()
+  }, [])
   const [ordering, setOrdering] = useState(false)
 
   const periodPanel = (
@@ -625,6 +643,11 @@ export default function PolicyEditor({
     </Panel>
   )
 
+  const severalRoles = byCompany(
+    draft.addresses
+      .filter(filled)
+      .map((a) => ({ name: a.entityName, role: a.role, address: a.addressText }))
+  ).some((c) => c.roles.length > 1)
   const insuredPanel = (
     <Panel
       title="Insured"
@@ -645,6 +668,16 @@ export default function PolicyEditor({
       }
     >
       {draft.addresses.length === 0 && <p className="muted">No insured on the policy.</p>}
+      {severalRoles && (
+        <label className="end-check" style={{ marginBottom: '10px' }}>
+          <input
+            type="checkbox"
+            checked={draft.mergeRoles ?? mergeByDefault}
+            onChange={(e) => set({ mergeRoles: e.target.checked })}
+          />
+          <span>Print a company with several roles once, with its roles together</span>
+        </label>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {draft.addresses.map((a, idx) => (
           <div

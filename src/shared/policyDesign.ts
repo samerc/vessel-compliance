@@ -30,6 +30,9 @@ export interface PolicyDesign {
   footerStyle: 'centred' | 'left'
   /** The vessel as one sentence, or as a list of details */
   vesselStyle: 'sentence' | 'list'
+  /** A company with several roles once, with its roles together; false = a line for each role.
+   *  A policy can choose for itself (policy_documents.merge_roles) */
+  mergeRoles: boolean
   /** The class as its own section (never on a War policy: it stays with the vessel) */
   classificationSection: boolean
   /** {class} = the vessel's society */
@@ -79,6 +82,7 @@ export const OFFICE_DESIGN: PolicyDesign = {
   ink: 'black',
   footerStyle: 'centred',
   vesselStyle: 'sentence',
+  mergeRoles: true,
   classificationSection: true,
   classificationText:
     'Warranted Insured Vessel classed {class} and that existing class shall be maintained during the whole period of insurance.',
@@ -119,6 +123,7 @@ export const FIRST_DESIGN: PolicyDesign = {
   ink: 'grey',
   footerStyle: 'left',
   vesselStyle: 'list',
+  mergeRoles: false,
   classificationSection: false,
   usdSign: 'USD',
   listDashes: false,

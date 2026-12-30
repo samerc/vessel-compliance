@@ -100,6 +100,7 @@ import {
   resolvePolicyDesign,
   type PolicyDesign
 } from '../../../shared/policyDesign'
+import { byCompany, joinRoles, mergedCompanies } from '../../../shared/assuredRoles'
 import { policyCoverId } from '../../../shared/policyCover'
 import { localTodayISO } from '../../../shared/renewal'
 import { isUnpaid } from '../../../shared/cancellation'
@@ -2149,7 +2150,15 @@ function polApplyDesign(data: PolicyExportData): void {
   if (fs && fs >= 8 && fs <= 16) BC_SIZE = fs * 2
   const saved = data.frozen?.exportSettings?.design
   // Signed before the design existed: the look it was signed with
-  polSetDesign(saved ? resolvePolicyDesign(saved) : FIRST_DESIGN)
+  polSetDesign(
+    saved
+      ? {
+          ...resolvePolicyDesign(saved),
+          // One signed before the choice existed keeps a line for each role
+          mergeRoles: data.policy.mergeRoles ?? !!(saved as Partial<PolicyDesign>).mergeRoles
+        }
+      : FIRST_DESIGN
+  )
   if (!saved && !fs) BC_SIZE = 20
 }
 
@@ -2980,6 +2989,18 @@ async function polLoadLogoAsBuffer(
 
 // ---- Section builders ----
 
+/** The insured of a policy, each company once with its roles together */
+function onceEach(list: PolicyExportData['addresses']): PolicyExportData['addresses'] {
+  const own = (a: PolicyExportData['addresses'][number]): string =>
+    [a.addressText || a.address || '', a.country || ''].join('\n')
+  return byCompany(
+    list.map((a) => ({ name: a.entityName || '', role: a.role || '', address: own(a) }))
+  ).flatMap((c) => {
+    const first = list.find((a) => (a.entityName || '') === c.name && own(a) === c.address)
+    return first ? [{ ...first, role: joinRoles(c.roles) }] : []
+  })
+}
+
 function polBuildInsuredSection(data: PolicyExportData): (Paragraph | Table)[] {
   const content: (Paragraph | Table)[] = []
 
@@ -3002,7 +3023,8 @@ function polBuildInsuredSection(data: PolicyExportData): (Paragraph | Table)[] {
       if (bIdx !== -1) return 1
       return 0
     })
-    for (const addr of sortedAddrs) {
+    const printed = DESIGN.mergeRoles ? onceEach(sortedAddrs) : sortedAddrs
+    for (const addr of printed) {
       // Left: entity name – country
       const leftChildren: Paragraph[] = []
       const nameRuns: TextRun[] = [
@@ -3101,7 +3123,8 @@ function polBuildInsuredSection(data: PolicyExportData): (Paragraph | Table)[] {
       }
     }
   } else if (data.assureds.length > 0) {
-    for (const a of data.assureds) {
+    const names = data.assureds.map((a) => ({ name: a.name, role: a.role || '', address: '' }))
+    for (const a of DESIGN.mergeRoles ? mergedCompanies(names) : names) {
       tableRows.push(
         new TableRow({
           children: [
@@ -7732,6 +7755,7 @@ function endorsementPageOf(
       before.flatMap((e) => (e.page && e.status !== 'draft' ? [e.page] : []))
     ),
     insuredNote: polHtmlToLines(polSt(data, 'insuredFooter')).trim(),
+    mergeRoles: DESIGN.mergeRoles,
     careOf: (!p.hideBroker && careOf) || '',
     from: p.inceptionDate || '',
     fromTime: time(p.inceptionTime),
@@ -7854,7 +7878,7 @@ async function polEndorsementBlob(
     const name = Math.round((W - lead) * share)
     const role = W - lead - name
     return table(
-      list.map((c, i) => [
+      (page.mergeRoles ? mergedCompanies(list) : list).map((c, i) => [
         ...(title ? [{ w: lead, content: [line(i ? '' : title, { bold: true })] }] : []),
         {
           w: name,

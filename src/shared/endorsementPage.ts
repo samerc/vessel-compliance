@@ -29,6 +29,8 @@ export interface EndorsementPage {
   /** Before the change */
   vesselName: string
   insured: EndorsedCompany[]
+  /** A company with several roles once, with its roles together */
+  mergeRoles?: boolean
   /** "For their respective rights and interests..." */
   insuredNote: string
   careOf: string

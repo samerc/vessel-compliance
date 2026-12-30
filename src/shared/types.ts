@@ -3156,6 +3156,8 @@ export interface PolicyDocument {
   nonRefundablePercent: number | null
   qrEnabled: boolean | null
   hideBroker: boolean
+  /** A company with several roles printed once; null = as in Document Design */
+  mergeRoles?: boolean | null
   /** Year folder the exports are saved in without asking (converter); null = Save dialog */
   exportFolder?: string | null
   /** The premium taken apart (stored at conversion since 2026-12-22, kept in step when the

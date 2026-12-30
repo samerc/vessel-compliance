@@ -6066,6 +6066,20 @@ export class MySQLAdapter {
         /* idempotent migration: already applied or not applicable */
       }
 
+      // A company with several roles printed once or a line per role (null = Document Design)
+      try {
+        const [mrCol] = (await this.pool.query(
+          "SHOW COLUMNS FROM policy_documents LIKE 'merge_roles'"
+        )) as QueryRows
+        if ((mrCol as RowDataPacket[]).length === 0) {
+          await this.pool.query(
+            'ALTER TABLE policy_documents ADD COLUMN merge_roles TINYINT(1) NULL'
+          )
+        }
+      } catch {
+        /* idempotent migration: already applied or not applicable */
+      }
+
       // Hide-broker toggle on policy_documents — suppress the "c/o broker" line on policy + DA/CA
       try {
         const [hbCol] = (await this.pool.query(
@@ -22695,6 +22709,7 @@ export class MySQLAdapter {
         r.non_refundable_percent == null ? null : Number(r.non_refundable_percent),
       qrEnabled: r.qr_enabled == null ? null : Boolean(r.qr_enabled),
       hideBroker: Boolean(r.hide_broker),
+      mergeRoles: r.merge_roles == null ? null : Boolean(r.merge_roles),
       exportFolder: r.export_folder ?? null,
       premiumBreakdown: MySQLAdapter.breakdownOfRow(r),
       signingPages: r.signing_pages == null ? null : Number(r.signing_pages),
@@ -23247,6 +23262,7 @@ export class MySQLAdapter {
       ourShare: 'our_share',
       qrEnabled: 'qr_enabled',
       hideBroker: 'hide_broker',
+      mergeRoles: 'merge_roles',
       selectedSubjectivityIds: 'selected_subjectivity_ids',
       subjectivityDays: 'subjectivity_days',
       upccTitle: 'upcc_title',
@@ -23596,6 +23612,7 @@ export class MySQLAdapter {
               n.non_refundable_type = o.non_refundable_type,
               n.non_refundable_percent = o.non_refundable_percent,
               n.hide_broker = o.hide_broker,
+              n.merge_roles = o.merge_roles,
               n.qr_enabled = o.qr_enabled,
               n.our_share = o.our_share,
               n.exchange_rate = o.exchange_rate,
