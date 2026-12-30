@@ -7,7 +7,8 @@ import { BLUE_CARDS } from '../../../shared/scanVessel'
 // a few at a time.
 
 const AT_ONCE = 4
-const UNREAD: ScanPageReading = readScanPage('')
+/** A page not read, or not recognised */
+export const UNREAD: ScanPageReading = readScanPage('')
 
 /** The page as a picture `width` pixels wide, turned by `rotate`, and the share of dark pixels */
 async function drawPage(
@@ -107,10 +108,12 @@ export async function readScan(
   /** The vessel's own details are wanted too */
   vessel: boolean,
   isAlive: () => boolean,
-  onProgress: (done: number) => void
+  onProgress: (done: number) => void,
+  /** The first pages' readings when they are there already: only the others are read */
+  have: ScanPageReading[] = []
 ): Promise<{ pages: ScanPageReading[]; failed: number } | null> {
-  const pages: ScanPageReading[] = Array.from({ length: doc.numPages }, () => UNREAD)
-  let next = 0
+  const pages: ScanPageReading[] = Array.from({ length: doc.numPages }, (_, i) => have[i] || UNREAD)
+  let next = have.length
   let done = 0
   let failed = 0
   await Promise.all(
@@ -130,7 +133,7 @@ export async function readScan(
   // A new policy number on a single page: read again before believing it
   for (const [i, p] of pages.entries()) {
     const n = p.policyNumber
-    if (!n || known.includes(n) || p.texts.length > 1 || !isAlive()) continue
+    if (i < have.length || !n || known.includes(n) || p.texts.length > 1 || !isAlive()) continue
     if (pages.filter((x) => x.policyNumber === n).length > 1) continue
     try {
       pages[i] = readScanPage(

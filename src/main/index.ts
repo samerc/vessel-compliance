@@ -208,6 +208,7 @@ import {
 import {
   assertPagesCovered,
   buildParts,
+  joinScan,
   listScans,
   pdfPageCount,
   resolveSignedFolder,
@@ -233,7 +234,9 @@ import {
 } from '../shared/signedScan'
 import type {
   SignedScanInfo,
+  ScanAddedFile,
   ScanFile,
+  ScanJoined,
   SignedScanFill,
   SignedScanNewPolicy,
   SignedScanPolicyRequest,
@@ -11149,7 +11152,8 @@ app.whenReady().then(() => {
   // ==================== Signed scans ====================
   // One PDF from the user's scan folder, split by page into the signed documents of a policy made
   // outside the app (a vessel policy record): named, completed with the T&C and filed. The
-  // renderer sends a file name, never a path: only files of the user's own scan folder are read.
+  // renderer sends the scan's name, never its path: it is a file of the user's own scan folder.
+  // PDFs the user adds to an open scan come with their path, from anywhere.
   const userScanFolder = async (userId: string): Promise<string> => {
     const folder = await db.getUserScanFolder(userId)
     if (!folder) throw new Error('Choose your scan folder first')
@@ -11823,6 +11827,21 @@ app.whenReady().then(() => {
     const user = await requirePermission(event, 'policies:manage')
     return new Uint8Array(readFileSync(scanPath(await userScanFolder(user.id), scan)))
   })
+  // The scan with the PDFs the user added to it (a policy that came by email)
+  safeHandle(
+    'scan:readJoined',
+    async (
+      event,
+      scan: ScanFile,
+      added: (Pick<ScanAddedFile, 'path'> & Partial<ScanAddedFile>)[]
+    ): Promise<ScanJoined> => {
+      const user = await requirePermission(event, 'policies:manage')
+      return joinScan(
+        scanPath(await userScanFolder(user.id), scan),
+        Array.isArray(added) ? added : []
+      )
+    }
+  )
   // A page drawn by the scan window, read by the page reader (its own process, kept for a minute)
   safeHandle('scan:readPage', async (event, image: Uint8Array) => {
     await requirePermission(event, 'policies:manage')
@@ -12006,7 +12025,7 @@ app.whenReady().then(() => {
 
     // The T&C of this cover goes behind the policy, numbered after its pages
     let tc: NonNullable<Parameters<typeof buildParts>[1][number]['tc']> | null = null
-    if (req.parts.some((p) => typeOf(p.typeId).kind === 'policy')) {
+    if (!req.tcInside && req.parts.some((p) => typeOf(p.typeId).kind === 'policy')) {
       const tcs = await db.getTcTemplatesByType(record.typeCode)
       const tpl = req.tcId
         ? tcs.find((t) => t.id === req.tcId)
@@ -12037,7 +12056,12 @@ app.whenReady().then(() => {
         if (type.kind === 'endorsement' && !(p.endorsementNumber?.trim() && p.subject?.trim()))
           throw new Error('Enter the number and the subject of the endorsement')
         return {
-          fileName: signedScanFileName(settings, type, { ...record, tc: tc ? 'docx' : 'none' }, p),
+          fileName: signedScanFileName(
+            settings,
+            type,
+            { ...record, tc: tc || req.tcInside ? 'docx' : 'none' },
+            p
+          ),
           endorsement: type.kind === 'endorsement',
           pages: p.pages,
           tc: type.kind === 'policy' ? tc : null
@@ -12082,7 +12106,8 @@ app.whenReady().then(() => {
     if (new Set(prepared.map((p) => plainNumber(p.record.policyNumber))).size < prepared.length)
       throw new Error('Two policies of the scan have the same number')
 
-    const bytes = readFileSync(source)
+    const joined = await joinScan(source, Array.isArray(req.added) ? req.added : [])
+    const bytes = Buffer.from(joined.data)
     assertPagesCovered(
       await pdfPageCount(bytes),
       req.policies.flatMap((p) => p.parts.map((x) => x.pages)),
@@ -12290,19 +12315,22 @@ app.whenReady().then(() => {
     }
 
     // The files are saved and read back: the scan goes to the Recycle Bin (a network folder has
-    // none: deleted)
+    // none: deleted). An added PDF goes too when it is in the scan folder, else it stays
     let scanDeleteError: string | undefined
-    try {
-      // The T&C conversion takes a while: a new scan saved under the same name is not ours
-      scanPath(dirname(source), req.scan)
-      await shell.trashItem(source)
-    } catch {
+    const dir = dirname(source)
+    const sameDir = (p: string): boolean =>
+      resolve(dirname(p)).toLowerCase() === resolve(dir).toLowerCase()
+    for (const file of [req.scan, ...joined.added.filter((a) => sameDir(a.path))])
       try {
-        unlinkSync(scanPath(dirname(source), req.scan))
-      } catch (err) {
-        scanDeleteError = (err as Error).message
+        // The T&C conversion takes a while: a new scan saved under the same name is not ours
+        await shell.trashItem(scanPath(dir, file))
+      } catch {
+        try {
+          unlinkSync(scanPath(dir, file))
+        } catch (err) {
+          scanDeleteError = `${file.name}: ${(err as Error).message}`
+        }
       }
-    }
     return { policies, scanDeleteError }
   })
   // Opens the email in Outlook with files of the policy's folder attached; the user sends it

@@ -3,7 +3,9 @@ import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
 import type { BlueCardVessel } from '../shared/blueCards'
 import type {
+  ScanAddedFile,
   ScanFile,
+  ScanJoined,
   SignedScanRequest,
   SignedScanSaved,
   SignedScanSaveResult,
@@ -2867,6 +2869,11 @@ export interface Api {
   /** PDFs in the user's scan folder, newest first */
   scanList: () => Promise<ScanFile[]>
   scanRead: (scan: ScanFile) => Promise<Uint8Array>
+  /** The scan with other PDFs behind it; those already added carry their size and time */
+  scanReadJoined: (
+    scan: ScanFile,
+    added: (Pick<ScanAddedFile, 'path'> & Partial<ScanAddedFile>)[]
+  ) => Promise<ScanJoined>
   /** Names, folder and T&C for a vessel's policy record */
   scanTarget: (
     vesselPolicyId: string,

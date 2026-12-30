@@ -33,6 +33,20 @@ export interface ScanFile {
   modified: number
 }
 
+/** A PDF added to an open scan (a policy that came by email): its pages follow the scan's */
+export interface ScanAddedFile extends ScanFile {
+  path: string
+  /** Its first page (0-based) in the scan with everything added */
+  start: number
+  pages: number
+}
+
+/** The scan with the pages of the added PDFs behind its own, in that order */
+export interface ScanJoined {
+  data: Uint8Array
+  added: ScanAddedFile[]
+}
+
 export interface SignedScanPart {
   typeId: string
   /** 0-based pages of the scan, in order */
@@ -48,6 +62,8 @@ export interface SignedScanPart {
 /** A scan with the documents of one policy of the vessel, or of several signed together */
 export interface SignedScanRequest {
   scan: ScanFile
+  /** PDFs added to it: `pages` and `leftOut` count through them */
+  added?: ScanAddedFile[]
   policies: SignedScanPolicyRequest[]
   /** Pages the user chose to leave out: every page must be in a part or here */
   leftOut: number[]
@@ -69,6 +85,8 @@ export interface SignedScanPolicyRequest {
   premiumBeforeDiscount?: number
   /** The T&C to add, one of the target's; none given = the suggested one */
   tcId?: string
+  /** The policy's pages hold the T&C already: none is added */
+  tcInside?: boolean
   /** Due dates of the premium read from the scan, for the email */
   instalments?: string[]
   /** The quotation this policy accepts; null = none, undefined = leave as it is */

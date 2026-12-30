@@ -177,6 +177,14 @@ export function groupScanPages(pages: ScanPageReading[]): ScanGroup[] {
   return groups
 }
 
+/** The documents of a scan with added PDFs: a new document starts with each file (`starts`) */
+export function groupJoinedPages(pages: ScanPageReading[], starts: number[]): ScanGroup[] {
+  const from = [0, ...starts].filter((s, i, l) => s < pages.length && l.indexOf(s) === i)
+  return from.flatMap((s, i) =>
+    groupScanPages(pages.slice(s, from[i + 1])).map((g) => ({ ...g, start: g.start + s }))
+  )
+}
+
 /** The type in the settings for a kind of page: by its id, else by its name */
 export function typeForKind(
   types: SignedScanType[],

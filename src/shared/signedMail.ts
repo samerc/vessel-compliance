@@ -160,8 +160,8 @@ function ordinal(n: number): string {
 export interface SignedMailContent {
   /** The lines under "Please find attached"; the policy's says whether the debit advice is with it */
   attached: { line: string; withDebit?: boolean }[]
-  /** Survey warranties; null = the part is left out */
-  warranties: string[] | null
+  /** Survey warranties; the label names the policy when they differ. null = the part is left out */
+  warranties: { label?: string; lines: string[] }[] | null
   /** The due dates (ISO) of each policy; the label names it when there are several. null = left out */
   instalments: { label?: string; dates: string[] }[] | null
   /** Documents to be provided; null = left out */
@@ -187,6 +187,24 @@ export function joinInstalments(
   return [...groups.values()].map((g) => ({
     label: g.labels.length === policyCount ? undefined : joinAnd(g.labels),
     dates: g.dates
+  }))
+}
+
+/** Policies with the same warranties share one list; like the instalments, named when they differ */
+export function joinWarranties(
+  list: { label: string; lines: string[] }[],
+  policyCount: number
+): { label?: string; lines: string[] }[] {
+  const groups = new Map<string, { labels: string[]; lines: string[] }>()
+  for (const { label, lines } of list) {
+    const key = lines.join('\n')
+    const had = groups.get(key)
+    if (had) had.labels.push(label)
+    else groups.set(key, { labels: [label], lines })
+  }
+  return [...groups.values()].map((g) => ({
+    label: g.labels.length === policyCount ? undefined : joinAnd(g.labels),
+    lines: g.lines
   }))
 }
 
@@ -223,7 +241,10 @@ export function buildSignedMailHtml(texts: SignedMailTexts, c: SignedMailContent
   if (c.warranties)
     out.push(
       head('Condition Survey Warranties:'),
-      list(c.warranties.map(esc)),
+      ...c.warranties.flatMap((g) => [
+        ...(g.label ? [`<p style="margin:0"><b>${esc(g.label)}</b></p>`] : []),
+        list(g.lines.map(esc))
+      ]),
       p(`<u>${esc(survey(texts.surveyBreach))}</u>`)
     )
   if (c.instalments) {

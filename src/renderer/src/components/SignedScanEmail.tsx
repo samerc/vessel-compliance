@@ -7,6 +7,7 @@ import {
   isDebitAdvice,
   joinAnd,
   joinInstalments,
+  joinWarranties,
   mailFileLine,
   mailHasSurvey,
   signedMailSubject
@@ -51,6 +52,19 @@ interface MailPolicy {
   dates: string[]
 }
 
+const linesOf = (text: string): string[] =>
+  text
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+/** A policy ticked later in the email has no text yet */
+const ownOf = (
+  m: Record<string, { on: boolean; text: string }>,
+  id: string
+): { on: boolean; text: string } => m[id] || { on: true, text: '' }
+/** The lines of several texts, each once */
+const uniqueLines = (texts: string[]): string => [...new Set(texts.flatMap(linesOf))].join('\n')
+
 const policyLabel = (t: SignedScanTarget): string => `${t.typeName} Policy ${t.policyNumber}`
 // An endorsement sent later goes out with the list only
 const hasPolicyFile = (p: MailPolicy): boolean => p.files.some((f) => f.on && f.kind === 'policy')
@@ -88,6 +102,8 @@ function toMailPolicy(
       line: mailFileLine(file, target.typeCode, target.typeName, target.policyNumber)
     }
   })
+  // The policy leads its list, also when its PDF was added behind the scan
+  files.sort((a, b) => Number(b.kind === 'policy') - Number(a.kind === 'policy'))
   return {
     id,
     target,
@@ -117,6 +133,50 @@ function Part({
       </label>
       {on && children && <div style={{ marginTop: 10 }}>{children}</div>}
     </section>
+  )
+}
+
+/** Survey warranties: picked from the templates or typed, one per line */
+function WarrantyBox({
+  label,
+  value,
+  templates,
+  onChange
+}: {
+  /** The policy they are for, when each has its own */
+  label?: string
+  value: string
+  templates: SurveyWarrantyTemplate[]
+  onChange: (text: string) => void
+}): React.JSX.Element {
+  const of = label ? ` of the ${label}` : ''
+  return (
+    <>
+      <select
+        aria-label={`Add a survey warranty${of}`}
+        value=""
+        onChange={(e) => {
+          const t = templates.find((x) => x.id === e.target.value)
+          if (t) onChange(value.trim() ? `${value.trim()}\n${t.text}` : t.text)
+        }}
+        style={{ width: '100%', marginBottom: 8 }}
+      >
+        <option value="">Add from the warranties...</option>
+        {templates.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.title || t.text.slice(0, 90)}
+          </option>
+        ))}
+      </select>
+      <textarea
+        aria-label={`Survey warranties${of}, one per line`}
+        placeholder="One warranty per line"
+        rows={label ? 4 : 5}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ width: '100%' }}
+      />
+    </>
   )
 }
 
@@ -160,6 +220,11 @@ export default function SignedScanEmail({
   /** Pending survey warranties entered on the vessel, by policy record */
   const [pending, setPending] = useState<{ policyId: string; text: string }[]>([])
   const [warranty, setWarranty] = useState('')
+  /** Each policy has its own warranties, by policy record; null = one text for all of them */
+  const [ownWarranties, setOwnWarranties] = useState<Record<
+    string,
+    { on: boolean; text: string }
+  > | null>(null)
   const [templates, setTemplates] = useState<SurveyWarrantyTemplate[]>([])
   const [docsOn, setDocsOn] = useState(() => wantsSurvey(policies[0]))
   const [subjectivities, setSubjectivities] = useState<PISubjectivity[]>([])
@@ -250,6 +315,7 @@ export default function SignedScanEmail({
   const togglePolicy = async (record: VesselDynamicPolicy, on: boolean): Promise<void> => {
     const own = pending.filter((w) => w.policyId === record.id).map((w) => w.text)
     if (!on) {
+      const before = surveyRef.current
       const left = policies.filter((p) => p.id !== record.id)
       setPolicies(left)
       // Its warranties go with it, unless another policy of the email has the same one
@@ -264,6 +330,13 @@ export default function SignedScanEmail({
             .filter((x) => !gone.has(x.trim()))
             .join('\n')
         )
+      // One policy left: its text goes back to the one box
+      const one = left.filter(wantsSurvey)
+      if (before.own && one.length < 2) {
+        const o = one[0] && ownOf(before.own, one[0].id)
+        setWarranty(o?.on ? o.text : '')
+        setOwnWarranties(null)
+      }
       if (!left.some(wantsSurvey)) {
         setSurveyOn(false)
         setDocsOn(false)
@@ -276,11 +349,25 @@ export default function SignedScanEmail({
       const saved = ok(await window.api.scanSaved(record.id))
       const added = toMailPolicy(record.id, saved, settings, inceptionOf(record))
       setPolicies((l) => (l.some((p) => p.id === added.id) ? l : [...l, added]))
-      setWarranty((w) => {
-        const have = new Set(w.split('\n').map((x) => x.trim()))
-        const more = own.flatMap((t) => t.split('\n')).filter((x) => !have.has(x.trim()))
-        return [w.trim(), ...more].filter(Boolean).join('\n')
-      })
+      const before = surveyRef.current
+      const mine = uniqueLines(own)
+      const others = before.policies.filter((p) => p.id !== added.id && wantsSurvey(p))
+      if (before.own) {
+        if (wantsSurvey(added))
+          setOwnWarranties((m) => m && { ...m, [added.id]: { on: true, text: mine } })
+      } else if (
+        wantsSurvey(added) &&
+        mine &&
+        others.length &&
+        before.warranty.trim() &&
+        mine !== uniqueLines([before.warranty])
+      )
+        // The vessel's records say other warranties for this policy: each keeps its own
+        setOwnWarranties({
+          ...Object.fromEntries(others.map((p) => [p.id, { on: true, text: before.warranty }])),
+          [added.id]: { on: true, text: mine }
+        })
+      else setWarranty((w) => uniqueLines([w, mine]))
       // Parts the first policy had no use for (War, then P&I); one unticked by the user stays so
       if (wantsSurvey(added) && !policies.some(wantsSurvey)) {
         setSurveyOn(true)
@@ -293,6 +380,12 @@ export default function SignedScanEmail({
       setAdding('')
     }
   }
+
+  // Policies are added one after the other: each sees what the one before left
+  const surveyRef = useRef({ policies, warranty, own: ownWarranties })
+  useEffect(() => {
+    surveyRef.current = { policies, warranty, own: ownWarranties }
+  }, [policies, warranty, ownWarranties])
 
   // Policies signed together go out together
   const joined = useRef(false)
@@ -313,10 +406,41 @@ export default function SignedScanEmail({
   )
   const offeredIds = new Set(offered.map((s) => s.id))
   const premiums = policies.filter((p) => p.premiumOn)
-  const warrantyLines = warranty
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  const surveyed = policies.filter(wantsSurvey)
+  /** Each policy's own warranties; null = one text for all */
+  const own =
+    ownWarranties && surveyed.length > 1
+      ? surveyed.map((p) => ({ p, ...ownOf(ownWarranties, p.id) }))
+      : null
+  const ownOn = own?.filter((o) => o.on) || []
+  const noWarranty = ownOn.find((o) => !linesOf(o.text).length)
+  const openField = ownOn.find((o) => /\{\w+\}/.test(o.text))
+  const warrantyProblem = !surveyOn
+    ? ''
+    : own
+      ? !ownOn.length
+        ? 'Tick a policy of the survey warranties, or untick that part.'
+        : noWarranty
+          ? `Choose or type the survey warranty of the ${policyLabel(noWarranty.p.target)}, or untick it.`
+          : openField
+            ? `Fill in the {...} of the survey warranty of the ${policyLabel(openField.p.target)}.`
+            : ''
+      : !linesOf(warranty).length
+        ? 'Choose or type the survey warranty, or untick that part.'
+        : /\{\w+\}/.test(warranty)
+          ? 'Fill in the {...} of the survey warranty.'
+          : ''
+  /** One text for all, or one per policy: what is typed goes along */
+  const splitWarranties = (split: boolean): void => {
+    if (split) {
+      setOwnWarranties(
+        Object.fromEntries(surveyed.map((p) => [p.id, { on: true, text: warranty }]))
+      )
+      return
+    }
+    setWarranty(uniqueLines(ownOn.map((o) => o.text)))
+    setOwnWarranties(null)
+  }
   // Hull and P&I may each have the same document in their list: named once
   const docLines = [
     ...offered.filter((s) => ticked.includes(s.id)).map((s) => s.text),
@@ -329,17 +453,15 @@ export default function SignedScanEmail({
   const noDates = premiums.find((p) => !p.dates.length || p.dates.some((d) => !d))
   const problem = !subject.trim()
     ? 'Enter the subject.'
-    : surveyOn && !warrantyLines.length
-      ? 'Choose or type the survey warranty, or untick that part.'
-      : surveyOn && /\{\w+\}/.test(warranty)
-        ? 'Fill in the {...} of the survey warranty.'
-        : noDates
-          ? policies.length > 1
-            ? `Enter the instalments of the ${policyLabel(noDates.target)}, or untick its premium part.`
-            : 'Enter the instalments, or untick the premium part.'
-          : docsOn && !docLines.length && !loading
-            ? 'Tick the documents to be provided, or untick that part.'
-            : ''
+    : warrantyProblem
+      ? warrantyProblem
+      : noDates
+        ? policies.length > 1
+          ? `Enter the instalments of the ${policyLabel(noDates.target)}, or untick its premium part.`
+          : 'Enter the instalments, or untick the premium part.'
+        : docsOn && !docLines.length && !loading
+          ? 'Tick the documents to be provided, or untick that part.'
+          : ''
 
   const html = useMemo(
     () =>
@@ -350,7 +472,14 @@ export default function SignedScanEmail({
             .filter((f) => f.on && !(withDebit && isDebitAdvice(f)))
             .map((f) => ({ line: f.line, withDebit: withDebit && f.kind === 'policy' }))
         }),
-        warranties: surveyOn ? warrantyLines : null,
+        warranties: !surveyOn
+          ? null
+          : own
+            ? joinWarranties(
+                ownOn.map((o) => ({ label: policyLabel(o.p.target), lines: linesOf(o.text) })),
+                surveyed.length
+              )
+            : [{ lines: linesOf(warranty) }],
         instalments: premiums.length
           ? joinInstalments(
               premiums.map((p) => ({
@@ -364,7 +493,18 @@ export default function SignedScanEmail({
         notices: noticesOn
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the derived lists follow these
-    [settings, policies, surveyOn, warranty, docsOn, ticked, otherDocs, noticesOn, subjectivities]
+    [
+      settings,
+      policies,
+      surveyOn,
+      warranty,
+      ownWarranties,
+      docsOn,
+      ticked,
+      otherDocs,
+      noticesOn,
+      subjectivities
+    ]
   )
 
   const open = async (): Promise<void> => {
@@ -477,30 +617,46 @@ export default function SignedScanEmail({
             ))}
           </section>
           <Part title="Condition survey warranties" on={surveyOn} onToggle={setSurveyOn}>
-            <select
-              aria-label="Add a survey warranty"
-              value=""
-              onChange={(e) => {
-                const t = templates.find((x) => x.id === e.target.value)
-                if (t) setWarranty((w) => (w.trim() ? `${w.trim()}\n${t.text}` : t.text))
-              }}
-              style={{ width: '100%', marginBottom: 8 }}
-            >
-              <option value="">Add from the warranties...</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title || t.text.slice(0, 90)}
-                </option>
-              ))}
-            </select>
-            <textarea
-              aria-label="Survey warranties, one per line"
-              placeholder="One warranty per line"
-              rows={5}
-              value={warranty}
-              onChange={(e) => setWarranty(e.target.value)}
-              style={{ width: '100%' }}
-            />
+            {surveyed.length > 1 && (
+              <label className="scan-mail-tick" style={{ marginBottom: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={!!own}
+                  onChange={(e) => splitWarranties(e.target.checked)}
+                />
+                Different for each policy
+              </label>
+            )}
+            {own ? (
+              own.map((o) => {
+                const label = policyLabel(o.p.target)
+                const patch = (x: Partial<{ on: boolean; text: string }>): void =>
+                  setOwnWarranties((m) => m && { ...m, [o.p.id]: { ...ownOf(m, o.p.id), ...x } })
+                return (
+                  <div key={o.p.id} style={{ marginBottom: 12 }}>
+                    <label className="scan-mail-tick" style={{ marginBottom: 6 }}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Survey warranties of the ${label}`}
+                        checked={o.on}
+                        onChange={(e) => patch({ on: e.target.checked })}
+                      />
+                      <b>{label}</b>
+                    </label>
+                    {o.on && (
+                      <WarrantyBox
+                        label={label}
+                        value={o.text}
+                        templates={templates}
+                        onChange={(text) => patch({ text })}
+                      />
+                    )}
+                  </div>
+                )
+              })
+            ) : (
+              <WarrantyBox value={warranty} templates={templates} onChange={setWarranty} />
+            )}
           </Part>
           {policies.map((p) => (
             <Part

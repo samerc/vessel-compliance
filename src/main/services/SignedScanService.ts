@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
-import { basename, dirname, join, normalize } from 'path'
+import { basename, dirname, isAbsolute, join, normalize, resolve } from 'path'
 import { PDFDocument } from 'pdf-lib'
 import { PDF_FOLDER, writeIntoFolder } from '../policyFolder'
 import { appendTcToPdf, countPdfPages, removeTempFiles } from './DocxToPdfService'
 import { safeFileName } from '../../shared/signedScan'
-import type { ScanFile } from '../../shared/signedScan'
+import type { ScanAddedFile, ScanFile, ScanJoined } from '../../shared/signedScan'
 
 /** The PDFs in a scan folder, newest first */
 export function listScans(folder: string): ScanFile[] {
@@ -32,6 +32,53 @@ export function scanPath(folder: string, scan: ScanFile): string {
   if (st.size !== scan.size || Math.round(st.mtimeMs) !== scan.modified)
     throw new Error(`${scan.name} was changed since it was opened. Retrieve it again.`)
   return p
+}
+
+/**
+ * The scan with the added PDFs behind it. The scan window reads this and the save splits this: the
+ * page numbers mean the same in both. A file changed since it was added is refused.
+ */
+export async function joinScan(
+  scan: string,
+  added: (Pick<ScanAddedFile, 'path'> & Partial<ScanAddedFile>)[]
+): Promise<ScanJoined> {
+  const first = readFileSync(scan)
+  if (!added.length) return { data: new Uint8Array(first), added: [] }
+  const load = async (data: Buffer, name: string): Promise<PDFDocument> => {
+    try {
+      return await PDFDocument.load(data)
+    } catch (err) {
+      throw new Error(
+        `${name} could not be added: it is protected or damaged. Open it, print it to PDF, and add that file.`,
+        { cause: err }
+      )
+    }
+  }
+  const out = await PDFDocument.create()
+  const append = async (src: PDFDocument): Promise<number> => {
+    for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page)
+    return src.getPageCount()
+  }
+  let start = await append(await load(first, basename(scan)))
+  const seen = new Set([resolve(scan).toLowerCase()])
+  const files: ScanAddedFile[] = []
+  for (const a of added) {
+    const path = normalize(String(a?.path || ''))
+    const name = basename(path)
+    if (!isAbsolute(path) || !/\.pdf$/i.test(name)) throw new Error('Only PDF files can be added')
+    const key = resolve(path).toLowerCase()
+    if (seen.has(key)) throw new Error(`${name} is there already`)
+    seen.add(key)
+    if (!existsSync(path)) throw new Error(`${name} is no longer in ${dirname(path)}`)
+    const st = statSync(path)
+    const modified = Math.round(st.mtimeMs)
+    if (a.size !== undefined && (a.size !== st.size || a.modified !== modified))
+      throw new Error(`${name} was changed since it was added. Remove it and add it again.`)
+    const pages = await append(await load(readFileSync(path), name))
+    files.push({ path, name, size: st.size, modified, start, pages })
+    start += pages
+  }
+  return { data: await out.save(), added: files }
 }
 
 const YEAR_FOLDER_RE = /^(?:19|20)\d\d(?:-\d+)?$/

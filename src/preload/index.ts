@@ -1806,6 +1806,7 @@ const api: Api = {
   scanSetFolder: (folder: string | null) => ipcRenderer.invoke('scan:setFolder', folder),
   scanList: () => ipcRenderer.invoke('scan:list'),
   scanRead: (scan) => ipcRenderer.invoke('scan:read', scan),
+  scanReadJoined: (scan, added) => ipcRenderer.invoke('scan:readJoined', scan, added),
   scanTarget: (vesselPolicyId: string, chosenFolder?: string | null, when?) =>
     ipcRenderer.invoke('scan:target', vesselPolicyId, chosenFolder, when),
   scanNewTarget: (policy, chosenFolder?: string | null, when?) =>
