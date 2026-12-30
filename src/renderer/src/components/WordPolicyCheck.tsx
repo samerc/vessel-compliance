@@ -112,7 +112,10 @@ export default function WordPolicyCheck({
       try {
         const { files, failed: unread } = ok(await window.api.wordPolicyRead(vessel.id, number))
         const { list, suggested } = await quotationsFor(context, number, files)
-        const last = earlier.find((c) => samePolicyNumber(c.policyNumber, number))
+        // Its own check first, else the one made while it was a draft
+        const last =
+          earlier.find((c) => c.policyNumber === number) ||
+          earlier.find((c) => samePolicyNumber(c.policyNumber, number))
         const chosen =
           quotationId !== undefined
             ? quotationId

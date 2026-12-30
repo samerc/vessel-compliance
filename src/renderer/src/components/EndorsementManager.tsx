@@ -1850,7 +1850,9 @@ export default function EndorsementManager({
                 disabled={!blocked.screening.overrideAt && blocked.screening.outcome !== 'CLEAR'}
                 title={
                   !blocked.screening.overrideAt && blocked.screening.outcome !== 'CLEAR'
-                    ? 'Give a reason to go ahead first'
+                    ? blocked.screening.outcome === 'MATCH'
+                      ? 'Confirmed sanctions match: this cannot go ahead'
+                      : 'Give a reason to go ahead first'
                     : undefined
                 }
                 onClick={() => {

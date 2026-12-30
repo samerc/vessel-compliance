@@ -127,7 +127,9 @@ interface KeptEndorsement {
   draft: EndorsementDraft
   subject: string | null
   open: string[]
-  rows: (Pick<Row, 'on' | 'number' | 'heading' | 'earlier' | 'premium'> & { id: string })[]
+  rows: (Pick<Row, 'on' | 'id' | 'number' | 'heading' | 'earlier' | 'premium'> & {
+    record: string
+  })[]
 }
 
 const CHIPS: { key: EndorsedField; label: string }[] = [
@@ -204,16 +206,19 @@ export default function IssueEndorsement({
     setOpen(new Set(work.open))
     setRows((l) =>
       l.map((r) => {
-        const k = work.rows.find((x) => x.id === r.policy.record.id)
+        const k = work.rows.find((x) => x.record === r.policy.record.id)
         if (!k) return r
+        // Saved already (its Word file was not made): the same one goes on, not a second one
+        const same = !!k.id && r.policy.endorsements.some((e) => e.id === k.id)
         return {
           ...r,
+          id: same ? k.id : r.id,
           on: k.on,
           heading: k.heading,
           earlier: k.earlier,
           premium: k.premium,
           // Its number may be taken since
-          number: r.policy.known.includes(k.number) ? r.number : k.number
+          number: same || !r.policy.known.includes(k.number) ? k.number : r.number
         }
       })
     )
@@ -367,8 +372,9 @@ export default function IssueEndorsement({
       draft,
       subject,
       open: [...open],
-      rows: rows.map(({ policy, on, number, heading, earlier, premium }) => ({
-        id: policy.record.id,
+      rows: rows.map(({ policy, on, id, number, heading, earlier, premium }) => ({
+        record: policy.record.id,
+        id,
         on,
         number,
         heading,
@@ -467,7 +473,9 @@ export default function IssueEndorsement({
     for (const [i, page] of pages.entries()) {
       const r = active[i]
       if (!(r.number > 0)) return `Enter the endorsement number of ${r.policy.label}`
-      if (r.policy.known.includes(r.number) && r.number !== start.edit?.endorsementNumber)
+      // Its own, when it was saved before
+      const own = r.policy.endorsements.find((e) => e.id === r.id)?.endorsementNumber
+      if (r.policy.known.includes(r.number) && r.number !== own)
         return `${r.policy.label} already has an endorsement No. ${r.number}`
       const half = Object.entries(r.earlier).find(([, e]) => !!e.subject.trim() !== !!e.date)
       if (half) return `Endorsement No. ${half[0]} needs its subject and its date, or neither`
@@ -1508,7 +1516,9 @@ export default function IssueEndorsement({
                 disabled={blocked.outcome !== 'CLEAR' && !blocked.overrideAt}
                 title={
                   blocked.outcome !== 'CLEAR' && !blocked.overrideAt
-                    ? 'Give a reason to go ahead first'
+                    ? blocked.outcome === 'MATCH'
+                      ? 'Confirmed sanctions match: this cannot go ahead'
+                      : 'Give a reason to go ahead first'
                     : undefined
                 }
                 onClick={() => void create()}

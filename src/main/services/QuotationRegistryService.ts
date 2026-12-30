@@ -392,7 +392,8 @@ export async function updateRegistryRow(
   data: { managers: string; vessel: string; imo: string; vesselType: string; broker: string }
 ): Promise<void> {
   const yy = /\/(\d{2})\/\d+$/.exec(reference)?.[1]
-  if (!yy || !existsSync(filePath)) return
+  if (!yy) return
+  if (!existsSync(filePath)) throw new Error('Registry file not found')
   const { ws, sheetName } = await getYearSheetReadOnly(filePath, `20${yy}`)
   const range = XLSX.utils.decode_range(ws['!ref'] || 'A1')
   const at = (r: number, col: number): string =>
