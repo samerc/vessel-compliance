@@ -14,6 +14,7 @@ import { randomUUID as uuidv4 } from 'crypto'
 import type { RowDataPacket } from 'mysql2/promise'
 import { QUOTATION_CONTENT_COLS } from './adapter'
 import { policyCoverId } from '../../shared/policyCover'
+import { piCoverage } from '../../shared/scanPolicies'
 import type { MySQLAdapter } from './adapter'
 import type { QuotationLolOption } from './rowTypes'
 
@@ -571,14 +572,15 @@ export class RenewalEngine {
   }
 
   /**
-   * The figures a converted policy's vessel record takes from its quotation (the conversion
-   * writes them only into empty fields). Record field name -> amount or text.
+   * The figures a policy's vessel record takes from its cover (its quotation, or its own copy
+   * of it). Record field name -> amount or text.
    */
   async recordFieldsFromQuotation(p: {
     quotationId: string
     vesselId: string
     altId?: string | null
     avOptionId?: string | null
+    lolOptionId?: string | null
   }): Promise<{
     amounts: Record<string, number>
     texts: Record<string, string>
@@ -590,8 +592,8 @@ export class RenewalEngine {
   }> {
     const empty = { amounts: {}, texts: {}, ncb: null, upcc: null, hasIv: false, split: null }
     const src = await this.loadSource(p.quotationId)
-    // Hull only for now (user 2026-12-22)
-    if (!src || src.q.quotationTypeCode !== 'H') return empty
+    if (!src) return empty
+    if (src.q.quotationTypeCode !== 'H') return { ...empty, ...(await this.otherFields(src, p)) }
     const q = src.q
     const qv =
       src.vessels.find((v) => v.vesselId === p.vesselId) ||
@@ -632,6 +634,59 @@ export class RenewalEngine {
       iv: round2(yearly.iv / src.annualFactor)
     }
     return { amounts, texts, ncb: r.ncb, upcc: r.upcc, hasIv, split }
+  }
+
+  /** P&I, FD&D and War: the limit and the clauses, or the sum insured and the rate, as printed */
+  private async otherFields(
+    src: SourceQuotation,
+    p: { vesselId: string; altId?: string | null; lolOptionId?: string | null }
+  ): Promise<{
+    amounts: Record<string, number>
+    texts: Record<string, string>
+    ncb: number | null
+    upcc: number | null
+  }> {
+    const q = src.q
+    const qv =
+      src.vessels.find((v) => v.vesselId === p.vesselId) ||
+      (src.vessels.length === 1 ? src.vessels[0] : null)
+    const vals = await this.quotedValues(src, qv)
+    const amounts: Record<string, number> = {}
+    const texts: Record<string, string> = {}
+    if (q.quotationTypeCode === 'P') {
+      // As the policy export: the option chosen, the alternative's own, then the vessel's
+      const option = src.lolOptions.find((o) => o.id === p.lolOptionId)
+      const alt = src.piAlts.find((a) => a.id === p.altId)
+      const limit = num(option?.amount) ?? num(alt?.lolAmount) ?? num(vals['Limit of Liability'])
+      if (limit != null && limit > 0) amounts['Limit of Liability'] = limit
+      const clauses = (
+        await this.rows(
+          `SELECT c.clause_number AS n, qc.alternative_id AS alt, qc.vessel_scope AS scope
+             FROM quotation_clauses qc JOIN pi_clauses c ON c.id = qc.pi_clause_id
+            WHERE qc.quotation_id = ?`,
+          [q.id]
+        )
+      ).filter((c) => {
+        const scope = parseScope(c.scope)
+        return !qv || !scope.length || scope.includes(qv.id)
+      })
+      // Alternatives with their own clauses and none chosen: not known which are printed
+      if (alt || !clauses.some((c) => c.alt)) {
+        const risks = new Set(
+          clauses.filter((c) => !c.alt || c.alt === alt?.id).map((c) => Number(c.n))
+        )
+        const code = risks.size ? piCoverage([...risks].sort((a, b) => a - b)) : null
+        if (code) texts['Coverage Code'] = code
+      }
+    }
+    if (q.quotationTypeCode === 'W' && !q.warExcessEnabled) {
+      const sum = num(vals['Sum Insured'])
+      if (sum != null && sum > 0) amounts['Sum Insured'] = sum
+      const rate = num(q.premiumRate)
+      if (rate != null && rate > 0) texts['War Rate'] = `${rate}%`
+    }
+    const r = this.quotedRates(src, qv)
+    return { amounts, texts, ncb: r.ncb, upcc: r.upcc }
   }
 
   // ── Preview ────────────────────────────────────────────────────────────────────────

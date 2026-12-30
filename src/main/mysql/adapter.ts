@@ -286,6 +286,7 @@ import { dropEndorsementNotice, noticeEndorsement, syncCancellation } from './re
 import { markWaiting } from './waitingPolicies'
 import { SOLD_REASON } from '../../shared/cancellation'
 import { markRenewalQuotationSent, quotationSent, validityEnding } from './quotationSent'
+import { policyCoverId } from '../../shared/policyCover'
 import { purgeUnusedCover, remapCovers, remapSectionOrder } from './policyCover'
 import type { PremiumBreakdown } from '../../shared/premium'
 import type { PolicyRegisterRow } from '../services/PolicyRegistryService'
@@ -24107,6 +24108,7 @@ export class MySQLAdapter {
     quotationId?: string
     altId?: string | null
     avOptionId?: string | null
+    lolOptionId?: string | null
     /** The policy's NCB / UPCC rates (win over the quotation's; undefined = no breakdown) */
     ncbPercent?: number | null
     upccPercent?: number | null
@@ -24256,7 +24258,7 @@ export class MySQLAdapter {
 
   /**
    * The record's other figures from the quotation, only where the field is empty (what the user
-   * typed stays): values, limit, deductible, AMD, GA, NCB / UPCC, Hull coverage code, and the
+   * typed stays): values, limit, deductible, AMD, GA, NCB / UPCC, coverage code, war rate, and the
    * H&M premium. With IV both premiums, when they are the quoted ones (one changed in the
    * converter is not split by the app).
    */
@@ -24268,6 +24270,7 @@ export class MySQLAdapter {
       quotationId?: string
       altId?: string | null
       avOptionId?: string | null
+      lolOptionId?: string | null
       ncbPercent?: number | null
       upccPercent?: number | null
     },
@@ -24283,7 +24286,8 @@ export class MySQLAdapter {
       quotationId: p.quotationId,
       vesselId: p.vesselId,
       altId: p.altId,
-      avOptionId: p.avOptionId
+      avOptionId: p.avOptionId,
+      lolOptionId: p.lolOptionId
     })
     const amounts: Record<string, number> = { ...f.amounts }
     const texts: Record<string, string> = { ...f.texts }
@@ -24318,6 +24322,83 @@ export class MySQLAdapter {
         const k = Object.keys(texts).find((n) => n.toLowerCase() === name)
         if (k) await setValue(c.id, 'value_text', texts[k], true)
       }
+    }
+  }
+
+  /**
+   * The vessel's records of policies made in the app show what the policy covers now: limit,
+   * values, coverage code, deductible, NCB / UPCC. Until it is signed; the period and the premium
+   * follow on their own (syncVesselPolicyFromPolicyEdit). Our Share is not in the policy: it gets
+   * an empty field to type it in.
+   */
+  async refreshPolicyRecords(vesselId: string): Promise<void> {
+    if (!this.pool) return
+    const [linked] = (await this.pool.query(
+      `SELECT vdp.id, vdp.policy_type_id AS typeId, pd.id AS policyId
+         FROM vessel_dynamic_policies vdp JOIN policy_documents pd ON pd.id = vdp.policy_document_id
+        WHERE vdp.vessel_id = ? AND pd.status = 'active' AND pd.signed_at IS NULL`,
+      [vesselId]
+    )) as [RowDataPacket[], unknown]
+    for (const l of linked) {
+      const policy = await this.getPolicyDocumentById(l.policyId)
+      if (!policy?.quotationId) continue
+      const f = await new RenewalEngine(this).recordFieldsFromQuotation({
+        quotationId: policyCoverId(policy),
+        vesselId,
+        altId: policy.selectedAlternativeId,
+        avOptionId: policy.selectedAgreedValueOptionId,
+        lolOptionId: policy.selectedLolOptionId
+      })
+      const b = policy.premiumBreakdown
+      const pct = (n: number | null | undefined): string | null =>
+        n ? `${Math.round(n * 100) / 100}%` : null
+      const want = new Map<string, string | number | null>([
+        ...Object.entries(f.amounts),
+        ...Object.entries(f.texts),
+        ['NCB', pct(b ? b.ncbPercent : f.ncb)],
+        ['UPCC', pct(b ? b.upccPercent : f.upcc)]
+      ])
+      const read = async (): Promise<Array<{ row: RowDataPacket; to: string | number | null }>> => {
+        const [rows] = (await this.pool!.query(
+          `SELECT c.id AS charId, c.name, c.field_type AS type, v.id, v.value_text AS t,
+                  v.value_amount AS a
+             FROM policy_type_characteristics c
+             LEFT JOIN vessel_policy_values v ON v.characteristic_id = c.id AND v.policy_id = ?
+            WHERE c.policy_type_id = ? AND c.field_type IN ('text', 'amount')`,
+          [l.id, l.typeId]
+        )) as [RowDataPacket[], unknown]
+        return rows.flatMap((row) => {
+          const name = String(row.name).trim().toLowerCase()
+          if (name === 'our share')
+            return row.id ? [] : [{ row, to: policy.ourShare ? `${policy.ourShare}%` : null }]
+          const key = [...want.keys()].find((k) => k.toLowerCase() === name)
+          if (!key) return []
+          const to = want.get(key) ?? null
+          if (row.type === 'amount')
+            return row.a != null && Number(row.a) === Number(to) ? [] : [{ row, to }]
+          const now = String(row.t || '').trim()
+          // "280UCB" typed for clause 280 says more than the policy's code
+          if (key === 'Coverage Code' && /^\d+$/.test(String(to)) && now.startsWith(String(to)))
+            return []
+          return now === String(to ?? '') ? [] : [{ row, to }]
+        })
+      }
+      if (!(await read()).length) continue
+      await this.withNamedLock(`vc_record_${l.id}`, async () => {
+        for (const { row, to } of await read()) {
+          const col = row.type === 'amount' ? 'value_amount' : 'value_text'
+          if (row.id)
+            await this.pool!.execute(`UPDATE vessel_policy_values SET ${col} = ? WHERE id = ?`, [
+              to,
+              row.id
+            ])
+          else
+            await this.pool!.execute(
+              `INSERT INTO vessel_policy_values (id, policy_id, characteristic_id, ${col}) VALUES (?, ?, ?, ?)`,
+              [uuidv4(), l.id, row.charId, to]
+            )
+        }
+      })
     }
   }
 
@@ -25069,6 +25150,7 @@ export class MySQLAdapter {
           quotationId,
           altId: o.selectedAlternativeId || null,
           avOptionId: o.selectedAgreedValueOptionId || null,
+          lolOptionId: o.selectedLolOptionId || null,
           ncbPercent: breakdown ? breakdown.ncbPercent : undefined,
           upccPercent: breakdown ? breakdown.upccPercent : undefined,
           undo
@@ -30581,6 +30663,15 @@ export class MySQLAdapter {
     method: 'app' | 'hand' = 'app'
   ): Promise<void> {
     if (!this.pool) return
+    // The last time the vessel's record follows the policy's cover
+    const [[at]] = await this.pool.query<RowDataPacket[]>(
+      'SELECT vessel_id AS vesselId FROM policy_documents WHERE id = ?',
+      [policyId]
+    )
+    if (at?.vesselId)
+      await this.refreshPolicyRecords(at.vesselId).catch((e) =>
+        console.error('[signPolicy] vessel record not brought up to date:', e)
+      )
     await this.pool.execute(
       // The snapshot of an unsigned policy is stale: the signer re-captures it right after
       'UPDATE policy_documents SET signed_by = ?, signed_at = CURRENT_TIMESTAMP, signed_method = ?, export_snapshot = NULL WHERE id = ? AND signed_at IS NULL',

@@ -6892,8 +6892,12 @@ app.whenReady().then(() => {
   })
 
   // Vessel Dynamic Policies
-  safeHandle('vessels:getDynamicPolicies', (event, vesselId: string) => {
+  safeHandle('vessels:getDynamicPolicies', async (event, vesselId: string) => {
     requireSession(event)
+    // The list still opens when this fails
+    await db
+      .refreshPolicyRecords(vesselId)
+      .catch((e) => console.error('[policy records] not brought up to date:', e))
     return db.getVesselDynamicPolicies(vesselId)
   })
   safeHandle('vessels:getAllDynamicPolicies', (event) => {

@@ -4686,11 +4686,8 @@ function DynamicPoliciesView({
   /** The form sets a running policy to Cancelled: its window opens once the rest is saved */
   const formCancels =
     !!editingPolicy && formStatus === 'cancelled' && editingPolicy.status !== 'cancelled'
-  const isPeriodChar = (name?: string): boolean =>
-    /inception|start|end|expir/i.test(name || '') && !/premium|amount/i.test(name || '')
-  /** What a policy made in the app decides: changed on its page only */
-  const fromPolicy = (name: string): boolean =>
-    isPeriodChar(name) || /premium/i.test(name) || /^\s*(ncb|upcc)\s*$/i.test(name)
+  /** On the record of a policy made in the app only this is typed: the rest is the policy's */
+  const isOurShare = (name: string): boolean => /^\s*our share\s*$/i.test(name)
   const periodOf = (p: VesselDynamicPolicy): { inc?: string; end?: string } => ({
     inc: p.values?.find(
       (v) => v.fieldType === 'date' && /inception|start/i.test(v.characteristicName || '')
@@ -5598,7 +5595,7 @@ function DynamicPoliciesView({
                               <div style={{ fontWeight: '500' }}>
                                 {kind &&
                                 hasPermission('policies:manage') &&
-                                !(linkedOf(p) && fromPolicy(name)) ? (
+                                (!linkedOf(p) || isOurShare(name)) ? (
                                   <InlineEdit
                                     kind={kind}
                                     label={name}
