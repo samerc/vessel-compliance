@@ -7,7 +7,7 @@ import type {
 } from '../../../shared/types'
 import type { ScanPageReading } from '../../../shared/scanReading'
 import { readScannedVessel, wrongImoOf } from '../../../shared/scanVessel'
-import { addressForRole, sameRole } from '../../../shared/assuredAddress'
+import { addressForRole, rolesIn, sameRole } from '../../../shared/assuredAddress'
 import {
   checkPapers,
   insuredOf,
@@ -100,10 +100,10 @@ export function compareInsured(
   b: Named[],
   flags: VesselRecord['lists']['flags']
 ): { onlyA: Named[]; onlyB: Named[]; rolesOnly: boolean } {
-  // "Managers / Operators" may be two roles on the other side
+  // Two roles in one may be apart on the other side
   const split = (l: Named[], other: Named[]): Named[] =>
     l.flatMap((x) => {
-      const roles = x.role.split(/\s*\/\s*/)
+      const roles = rolesIn(x.role)
       return roles.length > 1 && !other.some((o) => sameRole(o.role, x.role))
         ? roles.map((role) => ({ ...x, role }))
         : [x]
@@ -192,9 +192,9 @@ function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[])
       )
 
   const own = links.filter((l) => !isCareOfRole(l.role))
-  // "Managers / Operators" on the policy are two roles on the vessel
+  // Two roles in one on the policy may be apart on the vessel
   const insured = insuredOf(policy.text).flatMap((a) => {
-    const roles = a.role.split(/\s*\/\s*/)
+    const roles = rolesIn(a.role)
     return roles.length > 1 && !own.some((l) => sameRole(l.role, a.role))
       ? roles.map((role) => ({ ...a, role }))
       : [a]

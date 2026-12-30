@@ -8,7 +8,21 @@ export interface AssuredLink {
 }
 
 export const sameRole = (a?: string | null, b?: string | null): boolean =>
-  (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase()
+  roleText(a) === roleText(b)
+const roleText = (r?: string | null): string =>
+  (r || '').trim().toLowerCase().replace(/[’‘`]/g, "'")
+
+/** "Managers / Operators" and "Financial and Commercial Managers" are two roles in one */
+export function rolesIn(role: string): string[] {
+  const parts = role
+    .split(/\s*[/&,]\s*|\s+and\s+/i)
+    .map((r) => r.trim())
+    .filter(Boolean)
+  const last = (parts[parts.length - 1] || '').split(' ').pop() || ''
+  return parts.map((r) =>
+    /(?:s|owner|manager|operator|assured|agent|mortgagee)$/i.test(r) ? r : `${r} ${last}`
+  )
+}
 
 /**
  * The address chosen for this role on the vessel. A role without one takes the company's first

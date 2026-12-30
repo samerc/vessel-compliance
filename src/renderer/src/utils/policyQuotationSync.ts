@@ -23,6 +23,7 @@ import { isPiLike } from '../../../shared/quotationTypes'
 import { policyCoverId } from '../../../shared/policyCover'
 import { quotedAddress } from '../../../shared/assuredAddress'
 import { particularsBefore } from '../../../shared/endorsementPage'
+import { parsePeriodMonths, parsePeriodStart } from '../../../shared/periodText'
 import { ADDED_WARRANTY_PREFIX, resolvePolicySurveyWarranty } from './surveyWarrantyText'
 import { asArray, ok, isIpcError } from './ipc'
 
@@ -65,6 +66,11 @@ interface QuotationView {
   offer: PremiumBreakdown
   insuredRows: { entityId: string; entityName: string; role: string; addressText: string }[]
   subjectivities: { id: string; text: string }[]
+  /** The period as worded for this vessel */
+  periodText: string
+  /** Its length, null = not worded */
+  months: number | null
+  nonRefundable: { type: string | null; percent: number }
 }
 
 export type QuotationChangeKey =
@@ -233,9 +239,30 @@ async function loadQuotationView(
     },
     offer,
     insuredRows,
-    subjectivities: subjectivities.map((s) => ({ id: s.id, text: s.text }))
+    subjectivities: subjectivities.map((s) => ({ id: s.id, text: s.text })),
+    periodText: periodFor(q.periodText, qv.vesselLabel),
+    months:
+      q.isProRata && Number(q.proRataMonths) > 0
+        ? Number(q.proRataMonths)
+        : parsePeriodMonths(periodFor(q.periodText, qv.vesselLabel)),
+    nonRefundable: {
+      type: q.nonRefundableType || null,
+      percent: Number(q.nonRefundablePercent) || 0
+    }
   }
 }
+
+/** "V1: 12 months from ...", a line for each vessel: the line of this one */
+function periodFor(text: string | null | undefined, label: string | null | undefined): string {
+  const lines = (text || '').split('\n')
+  const own = label
+    ? lines.find((l) => l.trim().toUpperCase().startsWith(`${label.toUpperCase()}:`))
+    : undefined
+  return own ? own.slice(own.indexOf(':') + 1) : text || ''
+}
+
+const lettersOf = (s: string | null | undefined): string =>
+  (s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 function parseBaseline(raw: string | null | undefined): QuotationBaseline | null {
   if (!raw) return null
@@ -265,6 +292,17 @@ const money = (n: number, ccy?: string): string =>
 const shortDate = (iso: string): string => (iso || '').slice(0, 10).split('-').reverse().join('/')
 const days = (d: number[]): string =>
   `${d.length} instalment${d.length === 1 ? '' : 's'}${d.length ? ` (day ${d.join(', ')})` : ''}`
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
+const nonRefundableText = (
+  type: string | null | undefined,
+  percent: number,
+  instalments: number[]
+): string =>
+  type === 'percentage' && percent
+    ? `${percent}% of the premium`
+    : instalments.length
+      ? `instalment ${[...instalments].sort((a, b) => a - b).join(', ')}`
+      : 'nothing'
 const list = (items: string[]): string => (items.length ? items.join('; ') : 'none')
 
 /**
@@ -386,6 +424,28 @@ export async function compareWithQuotation(
     money(view.baseline.premium, ccy),
     money(yearPremium(policy), ccy)
   )
+  const [from, to] = [policy.inceptionDate, policy.expiryDate].map((d) => (d || '').slice(0, 10))
+  const start = parsePeriodStart(view.periodText)
+  const end = from && view.months ? addMonthsISO(from, view.months) : ''
+  if (
+    (start && from && start !== from) ||
+    // To the day before, or the same day
+    (end && to && Math.abs(Date.parse(end) - Date.parse(to)) > 3 * 86_400_000)
+  )
+    add('Period', oneLine(view.periodText), `${shortDate(from)} - ${shortDate(to)}`)
+  add(
+    'Non-refundable',
+    nonRefundableText(
+      view.nonRefundable.type,
+      view.nonRefundable.percent,
+      view.nonRefundable.type === 'first_instalment' ? [1] : []
+    ),
+    nonRefundableText(
+      policy.nonRefundableType,
+      Number(policy.nonRefundablePercent) || 0,
+      instalments.filter((i) => i.isNonRefundable).map((i) => i.instalmentNumber)
+    )
+  )
   const due = (d: number): string =>
     shortDate(addMonthsISO((policy.inceptionDate || '').slice(0, 10), Math.round(d / 30)))
   // A policy without instalments is one of the checks already
@@ -403,10 +463,22 @@ export async function compareWithQuotation(
     `${name || 'No name'} (${role || 'no role'})`
   const quoted = view.insuredRows.map((r) => who(r.entityName, r.role))
   const named = addresses.map((a) => who(a.entityName, a.role))
-  const gone = quoted.filter((n) => !named.includes(n))
-  const added = named.filter((n) => !quoted.includes(n))
+  // "Co" and "Co." are one company
+  const onIt = (l: string[], n: string): boolean => l.some((x) => lettersOf(x) === lettersOf(n))
+  const gone = quoted.filter((n) => !onIt(named, n))
+  const added = named.filter((n) => !onIt(quoted, n))
   if (gone.length + added.length > 0)
     out.push({ label: 'Insured', quotation: gone.join('; '), policy: added.join('; ') })
+  // One without an address is a check already
+  for (const [i, a] of addresses.entries()) {
+    const of = view.insuredRows[quoted.findIndex((n) => lettersOf(n) === lettersOf(named[i]))]
+    if (
+      of?.addressText.trim() &&
+      a.addressText?.trim() &&
+      lettersOf(of.addressText) !== lettersOf(a.addressText)
+    )
+      add(`Address of ${named[i]}`, oneLine(of.addressText), oneLine(a.addressText))
+  }
   // With its own cover both are read there (coverChanges)
   if (policy.coverQuotationId) return out
   if (policy.selectedSubjectivityIds) {

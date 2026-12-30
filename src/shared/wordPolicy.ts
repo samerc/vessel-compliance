@@ -285,6 +285,26 @@ export function instalmentsIn(text: string): Instalment[] {
   }))
 }
 
+/** The part of the premium that is not given back: "25%", "instalment 1", "the premium"; '' = none */
+export function nonRefundableOf(text: string): string {
+  const found = text.split('\n').flatMap((l) => {
+    // "The first instalment is deemed to be non-refundable", under or beside its line
+    const m = /^(.*?)non[\s-]?refundable/i.exec(l)
+    if (!m) return []
+    const percent = /(\d+(?:\.\d+)?)\s*%/.exec(m[1])
+    if (percent) return [`${Number(percent[1])}%`]
+    const no = /\b(\d{1,2})\s*(?:st|nd|rd|th)\s+Instal/i.exec(m[1])
+    if (no) return [`instalment ${no[1]}`]
+    if (/\bfirst\s+instal/i.test(m[1])) return ['instalment 1']
+    return /premium/i.test(m[1]) || !m[1].trim() ? ['the premium'] : []
+  })
+  // One payment is the whole premium
+  const alone = instalmentsIn(text).length < 2 && !/\b2nd\s+Instal/i.test(text)
+  return unique(found.map((f) => (alone && f === 'instalment 1' ? 'the premium' : f)))
+    .sort()
+    .join(', ')
+}
+
 const COUNTS = 'one two three four five six seven eight nine ten eleven twelve'.split(' ')
 /** "in four Instalments" -> 4 */
 export function instalmentCount(text: string): number | null {
@@ -627,6 +647,18 @@ function checkMoney(p: WordPolicy, main: WordPart): CheckLine[] {
         where,
         says: dates(list),
         expected: `until ${dmy(period.to)}`
+      })
+    const kept = part.kind === 'debit' && main.kind === 'policy' ? nonRefundableOf(part.text) : ''
+    const agreed = part.kind === 'debit' && main.kind === 'policy' ? nonRefundableOf(main.text) : ''
+    if (kept !== agreed)
+      add({
+        // Some advices leave it to the policy
+        level: kept ? 'diff' : 'look',
+        group: 'money',
+        label: 'Non-refundable part',
+        where,
+        says: kept || 'nothing said',
+        expected: `${agreed || 'nothing said'} on the policy`
       })
     if (part !== main && onPolicy.length && list.length && dates(list) !== dates(onPolicy))
       add({

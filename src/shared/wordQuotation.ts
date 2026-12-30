@@ -10,6 +10,7 @@ import {
   instalmentsIn,
   isoDate,
   money,
+  nonRefundableOf,
   periodIn,
   toNumber
 } from './wordPolicy'
@@ -114,7 +115,6 @@ function wordsOf(s: string): string[] {
       )
   )
 }
-const numbersOf = (s: string): string[] => wordsOf(s).filter((w) => /\d/.test(w))
 
 /** How much of `a` is in `b`, 0 to 1 */
 function shareOf(a: string[], b: Set<string>): number {
@@ -133,6 +133,18 @@ function likeness(a: string[], b: string[]): number {
   }
   return a.length + b.length ? (2 * both) / (a.length + b.length) : 0
 }
+/** The words of `a` that are not in `b`, one for one */
+function leftOver(a: string[], b: string[]): string[] {
+  const rest = [...b]
+  return a.filter((w) => {
+    const i = rest.indexOf(w)
+    if (i >= 0) rest.splice(i, 1)
+    return i < 0
+  })
+}
+/** One of these more or less turns a clause around: "Warranted no hot works" */
+const TURNS =
+  /^(?:not?|nor|never|none|without|except|unless|only|exclu\w*|exten\w*|inclu\w*|delet\w*|waive\w*|before|after|prior)$/
 const pairs = (w: string[]): string[] => w.slice(1).map((x, i) => `${w[i]} ${x}`)
 
 const COUNTRY_LIST = /^excluding\s+([A-Z][^;:]{2,200}?)[.,\s]*$/i
@@ -210,6 +222,7 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
       .reduce<{ c: Clause; n: number } | null>((m, x) => (!m || x.n > m.n ? x : m), null)
   }
   const used = new Set<Clause>()
+  const small: string[] = []
   const received: string[] = []
   const added: string[] = []
   for (const c of p) {
@@ -217,15 +230,30 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
     const hit = best(c, q)
     const same = hit && hit.n >= 0.6 ? hit : null
     if (same) used.add(same.c)
-    const nums = same ? numbersOf(c.text).filter((n) => !numbersOf(same.c.text).includes(n)) : []
-    const theirNums = same
-      ? numbersOf(same.c.text).filter((n) => !numbersOf(c.text).includes(n))
-      : []
+    const their = same ? wordsOf(same.c.text) : []
+    // Without the s of "Owner's"
+    const [more, less] = (same ? [leftOver(w, their), leftOver(their, w)] : [[], []]).map((l) =>
+      l.filter((x) => x !== 's')
+    )
+    const nums = more.filter((x) => /\d/.test(x))
+    const theirNums = less.filter((x) => /\d/.test(x))
+    // Clauses cut in other places are not one beside the other: then its pairs of words tell
+    const turned =
+      same && same.n >= 0.85
+        ? [...more, ...less].some((x) => TURNS.test(x))
+        : pairs(w).some((x) => !allQ.has(x) && x.split(' ').some((y) => TURNS.test(y)))
     if (same && nums.length > 0 && theirNums.length > 0)
       push('diff', c, 'other figures', c.text, same.c.text)
-    else if ((same && same.n >= 0.85) || shareOf(pairs(w), allQ) >= 0.85)
-      push('ok', c, 'the same', c.text, '')
-    else if (same)
+    else if ((same && same.n >= 0.85) || shareOf(pairs(w), allQ) >= 0.85) {
+      if (turned) push('look', c, 'a word changes the meaning', c.text, same?.c.text || '')
+      else {
+        push('ok', c, 'the same', c.text, '')
+        if (same && same.n >= 0.85 && more.length + less.length > 0)
+          small.push(
+            `${c.text.length > 70 ? `${c.text.slice(0, 70)}...` : c.text.replace(/[.:]$/, '')}: ${[more.length ? `has ${more.join(', ')}` : '', less.length ? `without ${less.join(', ')}` : ''].filter(Boolean).join('; ')}`
+          )
+      }
+    } else if (same)
       push(
         c.section === 'subjectivities' ? 'ok' : 'look',
         c,
@@ -244,6 +272,15 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
     // One that comes by endorsement is not in the policy itself
     else push(/\(via endorsement\)\W*$/i.test(c.text) ? 'look' : 'diff', c, 'left out', '', c.text)
   }
+  if (small.length > 0)
+    out.push({
+      level: 'look',
+      group: 'cover',
+      label: 'Small differences in the words',
+      where: 'Policy',
+      says: small.join('\n'),
+      expected: 'the same clauses in the quotation'
+    })
   // Those received before the policy is written are left out on purpose
   if (received.length > 0 || added.length > 0)
     out.push({
@@ -423,6 +460,17 @@ export function compareMoney(policy: string, debit: string, quotation: string): 
       /^[ \t]*LIMIT\s+OF\s+LIABILITY/m.test(policy) ? 'Limit of liability' : 'Insured value',
       money(value),
       [...new Set(q.values)].map(money).join(' or ')
+    )
+  const kept = nonRefundableOf(policy)
+  const quoted = nonRefundableOf(quotation)
+  if (kept || quoted)
+    add(
+      kept === quoted,
+      'Non-refundable part',
+      kept || 'nothing said',
+      quoted || 'nothing said',
+      'money',
+      quoted ? 'diff' : 'look'
     )
   const period = periodIn(policy)
   const start = startOfQuotation(quotation)

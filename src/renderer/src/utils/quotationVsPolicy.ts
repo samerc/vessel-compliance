@@ -10,6 +10,7 @@ import { isTba } from '../../../shared/tba'
 import {
   insuredOf,
   partsOf,
+  nonRefundableOf,
   periodIn,
   type CheckLine,
   type WordFile
@@ -383,6 +384,12 @@ export async function compareVessel(
       add('money', label, before == null ? 'none' : `${before}%`, now == null ? 'none' : `${now}%`)
   }
 
+  if (read.text) {
+    const [kept, asked] = [nonRefundableOf(read.text), nonRefundableOf(text)]
+    if (kept !== asked) add('money', 'Non-refundable part', kept, asked)
+    else if (kept) same('Non-refundable part', kept)
+  }
+
   // ---- Insured: the vessel's record of the policy, which its endorsements update ----
   const open = (record.assureds || []).filter((a) => !a.toDate)
   const written = insuredOf(read.text)
@@ -441,7 +448,7 @@ export async function compareVessel(
     // ---- Wordings ----
     for (const l of compareClauses(read.text, text)) {
       const label = l.label.replace(
-        /: (?:the same|other figures|worded differently|not in the quotation|left out)$/,
+        /: (?:the same|other figures|worded differently|a word changes the meaning|not in the quotation|left out)$/,
         ''
       )
       if (l.level === 'ok') same(label, l.says)
@@ -472,7 +479,9 @@ export async function compareVessel(
 const HEADING = /^(?:applicable to all vessels|all vessels|M\/V [^,.;]{2,50}):?$/i
 
 const wordingKind = (l: CheckLine): PolicyDifference['kind'] | undefined =>
-  l.label.endsWith('worded differently') ? 'wording' : undefined
+  /worded differently|a word changes the meaning|^Small differences/.test(l.label)
+    ? 'wording'
+    : undefined
 
 /** Every vessel of the quotation that is in the vessel list, one after the other */
 export async function compareAll(base: ComparisonBase): Promise<VesselComparison[]> {
