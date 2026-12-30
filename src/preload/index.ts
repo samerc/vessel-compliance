@@ -1597,6 +1597,7 @@ const api: Api = {
   warDeclarationOpenFile: (id: string) => ipcRenderer.invoke('warDeclaration:openFile', id),
   warDeclarationDelete: (id: string) => ipcRenderer.invoke('warDeclaration:delete', id),
   wordPolicyChecks: (vesselId: string) => ipcRenderer.invoke('wordPolicy:checks', vesselId),
+  wordPolicyStates: (vesselId: string) => ipcRenderer.invoke('wordPolicy:states', vesselId),
   wordPolicySaveCheck: (check) => ipcRenderer.invoke('wordPolicy:saveCheck', check),
   wordPolicyOpenFile: (vesselId: string, name: string) =>
     ipcRenderer.invoke('wordPolicy:openFile', vesselId, name),

@@ -229,7 +229,8 @@ function checkVessel(ctx: WordCheckContext, policy: WordPart, parts: WordPart[])
   return out
 }
 
-/** Without a quotation: the period, premium and value of the policy's record on the vessel */
+/** The period, premium and value of the policy's record on the vessel: the renewals and the reports
+ *  take them from there, so also when a quotation is compared */
 async function checkRecord(
   ctx: WordCheckContext,
   number: string,
@@ -263,7 +264,7 @@ async function checkRecord(
     out.push({
       level: same ? 'ok' : level,
       group,
-      label,
+      label: `${label} on the vessel`,
       where: 'Policy',
       says,
       expected: same ? '' : `${expected} on the vessel`
@@ -396,7 +397,7 @@ export async function checkWordPolicy(
       expected: ''
     })
   const debit = mine.parts.find((p) => p.kind === 'debit' && !p.endorsement)
-  if (!quotationId) out.push(...(await checkRecord(ctx, number, policy.text, debit?.text || '')))
+  out.push(...(await checkRecord(ctx, number, policy.text, debit?.text || '')))
   if (quotationId) {
     const text = await textOfQuotation(quotationId, ctx.record.vessel.id)
     out.push(...compareMoney(policy.text, debit?.text || '', text))

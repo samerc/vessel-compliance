@@ -54,6 +54,7 @@ npm run deploy       # Build + upload code-update.zip to GitHub as hot-update (s
 ## Code Quality Commands
 
 ```bash
+npm test                # Tests of the shared rules (tests/, node:test through esbuild); npm run deploy runs them first
 npm run typecheck       # Full TypeScript check (node + web)
 npm run typecheck:node  # Check main process only
 npm run typecheck:web   # Check renderer process only

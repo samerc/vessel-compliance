@@ -141,6 +141,7 @@ import {
   surveysTodo,
   unsignedTodo
 } from './mysql/homeTodo'
+import { finishedNumbers, uncheckedTodo, withChecks } from './mysql/wordChecks'
 import {
   noticeEndorsement,
   noticesTodo,
@@ -261,7 +262,13 @@ import {
   type EndorsementToSave,
   type EndorsementWritten
 } from '../shared/endorsementPage'
-import type { WordPolicyCheckToSave, WordPolicyFolder } from '../shared/wordPolicy'
+import { checkStateOf, CHECKS_SINCE, isPolicyPaper } from '../shared/wordPolicy'
+import type {
+  WordCheckState,
+  WordPaper,
+  WordPolicyCheckToSave,
+  WordPolicyFolder
+} from '../shared/wordPolicy'
 import {
   declarationProblem,
   type DeclarationToIssue,
@@ -8372,7 +8379,24 @@ app.whenReady().then(() => {
           add(await approvalsTodo(pool, user.id))
         out.drafts = await draftCounts(pool, user.id)
       }),
-      part('signed policies', 'policies:manage', async () => add(await unsignedTodo(pool))),
+      part('signed policies', 'policies:manage', async () => {
+        // The Word files are on the server: without an answer the checks are taken as they are
+        const papersOf = async (vesselId: string): Promise<WordPaper[]> => {
+          const look = async (): Promise<WordPaper[]> => {
+            const folder = await wordPolicyFolder(vesselId)
+            return folder ? (await listWordPapers(folder)).papers : []
+          }
+          return Promise.race([
+            look().catch(() => []),
+            new Promise<WordPaper[]>((done) => setTimeout(() => done([]), 2500))
+          ])
+        }
+        const [unsigned, checks] = await Promise.all([
+          unsignedTodo(pool),
+          uncheckedTodo(pool, (id) => db.getWordPolicyChecks(id), papersOf)
+        ])
+        add(withChecks(unsigned, checks))
+      }),
       part('reinsurer', 'policies:manage', async () => add(await noticesTodo(pool))),
       part('waiting policies', 'policies:manage', async () => add(await waitingTodo(pool))),
       part('surveys', 'surveys:view', async () => {
@@ -11834,6 +11858,28 @@ app.whenReady().then(() => {
   safeHandle('wordPolicy:checks', (event, vesselId: string) => {
     requireSession(event)
     return db.getWordPolicyChecks(String(vesselId))
+  })
+  /** Those saved in Word lately and not signed: checked, changed since, never checked */
+  safeHandle('wordPolicy:states', async (event, vesselId: string): Promise<WordCheckState[]> => {
+    await requirePermission(event, 'policies:manage')
+    const id = String(vesselId)
+    const folder = await wordPolicyFolder(id)
+    if (!folder || !existsSync(folder)) return []
+    const [{ papers }, checks, done] = await Promise.all([
+      listWordPapers(folder),
+      db.getWordPolicyChecks(id),
+      finishedNumbers(db.pool!, id)
+    ])
+    const numbers = papers
+      .filter((p) => isPolicyPaper(p.name) && p.modified >= CHECKS_SINCE && !done.has(p.number))
+      .map((p) => p.number)
+    return [...new Set(numbers)].map((n) =>
+      checkStateOf(
+        n,
+        papers.filter((p) => p.number === n),
+        checks
+      )
+    )
   })
   safeHandle('wordPolicy:saveCheck', async (event, check: WordPolicyCheckToSave) => {
     const user = await requirePermission(event, 'policies:manage')

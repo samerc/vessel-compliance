@@ -11,6 +11,7 @@ import type {
   PolicyReview,
   QuotationChange
 } from '../../../shared/types'
+import { twoAreaLists } from '../../../shared/wordPolicy'
 import { formatDate } from '../utils/dateUtils'
 import { compareWithQuotation, type PolicyDifference } from '../utils/policyQuotationSync'
 import { useToast } from '../contexts/ToastContext'
@@ -81,6 +82,8 @@ export default function PolicyReviewTab({
   const [makeError, setMakeError] = useState('')
   const [page, setPage] = useState<number | null>(null)
   const [read, setRead] = useState(false)
+  /** A war policy that names two lists of areas, as its pages print */
+  const [lists, setLists] = useState('')
   const [saving, setSaving] = useState(false)
   const alive = useRef(true)
   const paper = useRef<HTMLDivElement>(null)
@@ -127,6 +130,15 @@ export default function PolicyReviewTab({
       }
       // pdf.js takes the bytes it is given: a copy
       const pdf = await pdfjs.getDocument({ data: data.slice() }).promise
+      if (which === 'policy') {
+        const pages = await Promise.all(
+          Array.from({ length: pdf.numPages }, async (_, i) => {
+            const { items } = await (await pdf.getPage(i + 1)).getTextContent()
+            return items.map((x) => ('str' in x ? x.str : '')).join(' ')
+          })
+        )
+        if (alive.current) setLists(twoAreaLists(pages.join(' ')))
+      }
       if (alive.current) setDoc({ pdf, token, kind: which })
       else void pdf.loadingTask.destroy()
     } catch (e) {
@@ -283,10 +295,16 @@ export default function PolicyReviewTab({
 
             {!signed && (
               <Section title="To check">
-                {checks.length === 0 ? (
+                {checks.length === 0 && !lists ? (
                   <p className="muted">Nothing is missing.</p>
                 ) : (
                   <ul>
+                    {lists && (
+                      <li>
+                        The policy names two lists of areas (JWC), {lists}. Correct the trading
+                        warranty or the conditions, so that both name the same one
+                      </li>
+                    )}
                     {checks.map((c, i) => (
                       <li key={i}>
                         <span className={c.level === 'info' ? 'muted' : undefined}>{c.text}</span>

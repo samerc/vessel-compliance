@@ -20,6 +20,7 @@ import type {
 } from '../shared/endorsementPage'
 import type {
   WordFile,
+  WordCheckState,
   WordPolicyCheck,
   WordPolicyCheckToSave,
   WordPolicyFolder
@@ -2495,6 +2496,8 @@ export interface Api {
   warDeclarationOpenFile: (id: string) => Promise<boolean>
   warDeclarationDelete: (id: string) => Promise<void>
   wordPolicyChecks: (vesselId: string) => Promise<WordPolicyCheck[]>
+  /** Those saved in Word lately and not signed, with where their check stands */
+  wordPolicyStates: (vesselId: string) => Promise<WordCheckState[]>
   wordPolicySaveCheck: (check: WordPolicyCheckToSave) => Promise<string>
   wordPolicyOpenFile: (vesselId: string, name: string) => Promise<void>
   // Policy Endorsements

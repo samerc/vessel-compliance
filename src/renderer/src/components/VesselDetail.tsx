@@ -96,6 +96,8 @@ import { localTodayISO } from '../../../shared/renewal'
 import RecordBlueCards from './RecordBlueCards'
 import WarDeclarations from './WarDeclarations'
 import WarDeclarationWindow from './WarDeclarationWindow'
+import { useWordCheckStates } from '../utils/useWordCheckStates'
+import WordCheckLine from './WordCheckLine'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
@@ -4584,7 +4586,9 @@ function DynamicPoliciesView({
   const { hasPermission } = useAuth()
   /** Vessel policy whose signed scan is being filed; 'new' = the scan adds the policies */
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
-  const [checkingWord, setCheckingWord] = useState(false)
+  /** The Word policy to check, '' = the last saved */
+  const [checkingWord, setCheckingWord] = useState<string | null>(null)
+  const wordChecks = useWordCheckStates(vesselId, hasPermission('policies:manage'))
   const [declaring, setDeclaring] = useState(false)
   const declarations = useWarDeclarations([vesselId])
   const [mailScan, setMailScan] = useState<{
@@ -5292,7 +5296,7 @@ function DynamicPoliciesView({
         )}
         {hasPermission('policies:manage') && (
           <button
-            onClick={() => setCheckingWord(true)}
+            onClick={() => setCheckingWord('')}
             className="btn-secondary"
             title="Before you print a policy written in Word: the app reads it from the vessel's folder and compares it with the quotation, the vessel and its own advices"
             style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
@@ -5312,6 +5316,11 @@ function DynamicPoliciesView({
         )}
       </div>
 
+      {wordChecks.states
+        .filter((s) => s.state !== 'ok')
+        .map((s) => (
+          <WordCheckLine key={s.number} state={s} onCheck={() => setCheckingWord(s.number)} />
+        ))}
       <WarDeclarations
         rows={(declarations.list || [])
           .filter((d) => d.status === 'active' && d.content.toDate >= localTodayISO())
@@ -6340,16 +6349,23 @@ function DynamicPoliciesView({
             entities={entities}
             onCreateCustomer={createBroker}
             onClose={() => setScanPolicyId(null)}
-            onSaved={onReload}
+            onSaved={() => {
+              onReload()
+              void wordChecks.reload()
+            }}
             onVesselChanged={onVesselChanged}
           />
         </Suspense>
       )}
-      {checkingWord && (
+      {checkingWord !== null && (
         <Suspense fallback={null}>
           <WordPolicyCheck
             vessel={{ id: vesselId, name: vesselName }}
-            onClose={() => setCheckingWord(false)}
+            number={checkingWord}
+            onClose={() => {
+              setCheckingWord(null)
+              void wordChecks.reload()
+            }}
           />
         </Suspense>
       )}

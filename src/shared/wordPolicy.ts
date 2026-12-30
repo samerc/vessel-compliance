@@ -394,6 +394,74 @@ export function policiesOf(files: WordFile[]): WordPolicy[] {
   })
 }
 
+/** "JWLA033 and JWLA035": a war policy names one list of areas, everywhere; '' = one or none */
+export function twoAreaLists(text: string): string {
+  const lists = unique(
+    [...text.matchAll(/JWLA\s*-?\s*0*(\d+)/gi)].map((m) => `JWLA${m[1].padStart(3, '0')}`)
+  )
+  return lists.length > 1 ? lists.sort().join(' and ') : ''
+}
+
+/** Policies written in Word are asked to be checked since this day, not the older ones */
+export const CHECKS_SINCE = '2026-12-31'
+
+/** Where a Word policy stands with its check before signing */
+export interface WordCheckState {
+  number: string
+  /** changed = saved in Word after the check; open = the check left something to correct */
+  state: 'never' | 'changed' | 'open' | 'ok'
+  checkedBy: string
+  /** yyyy-mm-dd hh:mm */
+  checkedAt: string
+  /** What was left to correct */
+  left: number
+}
+
+/** `checks` = the vessel's, the last one first */
+export function checkStateOf(
+  number: string,
+  papers: Pick<WordPaper, 'name' | 'modified'>[],
+  checks: Pick<
+    WordPolicyCheck,
+    'policyNumber' | 'files' | 'lines' | 'accepted' | 'checkedBy' | 'checkedAt'
+  >[]
+): WordCheckState {
+  const last =
+    checks.find((c) => c.policyNumber === number) ||
+    checks.find((c) => samePolicyNumber(c.policyNumber, number))
+  if (!last) return { number, state: 'never', checkedBy: '', checkedAt: '', left: 0 }
+  const left = last.lines.filter(
+    (l) => l.level === 'diff' && !last.accepted.includes(lineKey(l))
+  ).length
+  // Checked as a draft, it was changed since: it has its number now
+  const changed =
+    last.policyNumber !== number ||
+    papers.some((p) => last.files.some((f) => f.name === p.name && f.modified < p.modified))
+  return {
+    number,
+    state: changed ? 'changed' : left > 0 ? 'open' : 'ok',
+    checkedBy: last.checkedBy,
+    checkedAt: last.checkedAt,
+    left
+  }
+}
+
+/** The policy itself, by the name of its file: not an advice, a blue card or an endorsement */
+export const isPolicyPaper = (name: string): boolean =>
+  !/\badvice\b|\bend(?:orsement|r|t)?\b|\b(?:BBC|WRC|MLC|LOU|COF)\b|blue\s*card|declaration|invoice/i.test(
+    name
+  )
+
+/** In words, without the number; '' = nothing to say */
+export function checkStateText(s: WordCheckState): string {
+  const when = `on ${dmy(s.checkedAt.slice(0, 10))}${s.checkedBy ? ` by ${s.checkedBy}` : ''}`
+  if (s.state === 'never') return 'not checked before signing yet'
+  if (s.state === 'changed') return `changed in Word after it was checked ${when}`
+  if (s.state === 'open')
+    return `${s.left === 1 ? '1 thing' : `${s.left} things`} left to correct from the check ${when}`
+  return ''
+}
+
 /** Whether the papers of one policy agree with each other */
 export function checkPapers(p: WordPolicy, vesselName: string): CheckLine[] {
   const out: CheckLine[] = []
@@ -482,6 +550,8 @@ export function checkPapers(p: WordPolicy, vesselName: string): CheckLine[] {
       }
     }
   }
+  const lists = policy ? twoAreaLists(policy.text) : ''
+  if (lists) add('diff', 'cover', 'List of areas (JWC)', 'Policy', lists, 'the same one everywhere')
   if (main) out.push(...checkMoney(p, main))
   // An endorsement repeats the period of the policy and takes effect in it
   const period = policy && periodIn(policy.text)

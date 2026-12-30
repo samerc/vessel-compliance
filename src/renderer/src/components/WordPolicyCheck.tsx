@@ -66,9 +66,12 @@ interface Result {
  */
 export default function WordPolicyCheck({
   vessel,
+  number,
   onClose
 }: {
   vessel: { id: string; name: string }
+  /** The policy to open on; without one the last saved */
+  number?: string
   onClose: () => void
 }): React.JSX.Element {
   const { showError } = useToast()
@@ -162,12 +165,14 @@ export default function WordPolicyCheck({
       setCtx(context)
       setSaved(earlier)
       // The one worked on last
-      const newest = folder.papers[0]?.number
+      const newest = folder.papers.some((p) => p.number === number)
+        ? number
+        : folder.papers[0]?.number
       if (newest) await run(context, newest, undefined, earlier)
     } catch (e) {
       setFailed(messageOf(e, 'The folder of the vessel could not be read'))
     }
-  }, [vessel.id, run])
+  }, [vessel.id, number, run])
   useEffect(() => {
     void Promise.resolve().then(load)
   }, [load])

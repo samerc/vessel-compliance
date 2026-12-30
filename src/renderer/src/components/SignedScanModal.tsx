@@ -61,7 +61,10 @@ import { PageViewer, PdfPage } from './PdfPages'
 import ScanPolicyForm from './ScanPolicyForm'
 import SignedScanEmail from './SignedScanEmail'
 import VesselFolderAsk from './VesselFolderAsk'
+import WordCheckLine from './WordCheckLine'
+import WordPolicyCheck from './WordPolicyCheck'
 import YearFolderChoice from './YearFolderChoice'
+import { useWordCheckStates } from '../utils/useWordCheckStates'
 import AcceptQuotation, { type AcceptedQuotation } from './AcceptQuotation'
 import { DateInput, Field, FileDrop, Modal, MoneyInput } from './ui'
 import { formatDate } from '../utils/dateUtils'
@@ -387,6 +390,9 @@ export default function SignedScanModal({
   const busy = working || (looking && !opened ? 'Looking in your scan folder...' : '')
 
   const vesselId = vessel.id
+  const wordChecks = useWordCheckStates(vesselId)
+  /** The Word policy checked from here */
+  const [checkingWord, setCheckingWord] = useState<string | null>(null)
   const anyType = policyTypes[0]?.id || ''
   const loadBase = useCallback(
     async (dir?: string): Promise<SignedScanTarget> =>
@@ -1839,6 +1845,18 @@ export default function SignedScanModal({
                       onCreateCustomer={onCreateCustomer}
                     />
                   )}
+              {reading === null &&
+                v.policyParts.length > 0 &&
+                !v.target?.appPolicy &&
+                wordChecks.states
+                  .filter((s) => s.number === v.number && s.state !== 'ok')
+                  .map((s) => (
+                    <WordCheckLine
+                      key={s.number}
+                      state={s}
+                      onCheck={() => setCheckingWord(s.number)}
+                    />
+                  ))}
               {reading === null && v.target && !v.target.appPolicy && (
                 <AcceptQuotation
                   vesselId={vesselId}
@@ -2108,6 +2126,16 @@ export default function SignedScanModal({
             if (done) setPlan(null)
             // Part of it may be saved: compared again
             else void planChanges(filed, false)
+          }}
+        />
+      )}
+      {checkingWord && (
+        <WordPolicyCheck
+          vessel={{ id: vesselId, name: vessel.name }}
+          number={checkingWord}
+          onClose={() => {
+            setCheckingWord(null)
+            void wordChecks.reload()
           }}
         />
       )}

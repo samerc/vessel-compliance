@@ -14,6 +14,7 @@
     "lint": "eslint --cache .",
     "api:build": "vite build --config vite.api.config.ts",
     "api": "node out-api/server.cjs",
+    "test": "node tests/run.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
@@ -28,7 +29,7 @@
     "release:patch": "npm version patch && git push && git push --tags && npm run build && electron-builder --win --publish always",
     "release:minor": "npm version minor && git push && git push --tags && npm run build && electron-builder --win --publish always",
     "release:major": "npm version major && git push && git push --tags && npm run build && electron-builder --win --publish always",
-    "deploy": "npm run build && node scripts/deploy-update.js"
+    "deploy": "npm test && npm run build && node scripts/deploy-update.js"
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
