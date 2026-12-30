@@ -57,8 +57,9 @@ export default function ConditionsTab({
   const [allAdditional, setAllAdditional] = useState<PIAdditionalClause[]>([])
   const [additionalClauseSets, setAdditionalClauseSets] = useState<PIAdditionalClauseSet[]>([])
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
-  const additionalDefaultsApplied = useRef(false)
-  const clauseDefaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const additionalDefaultsApplied = useRef(!!quotation.policyCover)
+  const clauseDefaultsApplied = useRef(!!quotation.policyCover)
   // One preset at a time: two at once saved the clauses they share twice
   const applyingRef = useRef(false)
   const [applying, setApplying] = useState(false)

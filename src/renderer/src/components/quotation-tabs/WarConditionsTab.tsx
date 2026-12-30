@@ -24,7 +24,8 @@ export default function WarConditionsTab({
   const [overrides, setOverrides] = useState<Record<string, string>>({})
   const [warSettings, setWarSettings] = useState<WarSettings | null>(null)
   const [vessels, setVessels] = useState<QuotationVessel[]>([])
-  const defaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const defaultsApplied = useRef(!!quotation.policyCover)
 
   useEffect(() => {
     const loadData = async (): Promise<void> => {

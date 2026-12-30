@@ -23,6 +23,8 @@ export default function WarTradingTab({
         .replace(/\{jwla_code\}/g, settings.jwlaCode)
         .replace(/\{jwla_date\}/g, settings.jwlaDate)
       setCustomText(resolved)
+      // Shown, not written: opening the cover of a policy changes nothing
+      if (quotation.policyCover) return
       updateField('tradingWarrantyIntro', resolved)
       setQ((q) => ({ ...q, tradingWarrantyIntro: resolved }))
     }

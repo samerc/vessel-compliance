@@ -72,7 +72,8 @@ export default function WarrantiesTab({
   const [importedItems, setImportedItems] = useState<string[]>([])
   const [showTexts, setShowTexts] = useState(false)
   const [showAdditionalText, setShowAdditionalText] = useState(false)
-  const defaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const defaultsApplied = useRef(!!quotation.policyCover)
 
   // After a custom warranty change: re-read only this quotation's custom warranties
   const reloadCustom = async (): Promise<void> => {
@@ -363,7 +364,7 @@ export default function WarrantiesTab({
   const showCargoWarranties =
     isCargo || (qTypeCode === 'f' && !fddLivestock) || hasCargoClauseSelected
   // Cargo warranties already ticked on a livestock FD&D quotation are removed once
-  const livestockCleaned = useRef(false)
+  const livestockCleaned = useRef(!!quotation.policyCover)
   useEffect(() => {
     if (!fddLivestock || livestockCleaned.current || allWarranties.length === 0) return
     const cargoIds = new Set(allWarranties.filter((w) => w.isCargoRelated).map((w) => w.id))

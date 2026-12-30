@@ -1,5 +1,6 @@
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 import { fleetShare } from '../../shared/premium'
+import { resolvePolicySurveyWarranty } from '../../shared/surveyWarranty'
 import type { QuotationChange, QuotationChanges } from '../../shared/types'
 
 // What changed in a quotation since it was last approved, or since the revision before it. Both
@@ -73,6 +74,52 @@ export interface TakenChoice {
   alternativeId?: string | null
   lolOptionId?: string | null
   agreedValueOptionId?: string | null
+  /** The subjectivities kept in the conversion (their ids), null = all of them */
+  subjectivities?: string[] | null
+  /** The survey warranties as worded in the conversion, null = as in the quotation */
+  surveys?: { id: string; text: string }[] | null
+}
+
+/** The survey warranties a policy prints: those worded in the conversion instead of the
+ *  quotation's. One left as it was keeps its own values (days, deadline...) */
+export function takenSurveys(
+  rows: Row[],
+  texts: { id: string; text: string }[]
+): { id: string; row: Row | undefined; own: Record<string, unknown> | null }[] {
+  return texts
+    .filter((t) => t.text.trim())
+    .map((t, i) => {
+      const row = rows.find((r) => r.id === t.id)
+      const now =
+        row &&
+        resolvePolicySurveyWarranty({
+          text: str(row.custom_text) || row.text,
+          daysValue: row.days_value,
+          deadlineValue: row.deadline_value,
+          eventValue: row.event_value,
+          surveyorValue: row.surveyor_value,
+          dateOfSurveyValue: row.date_of_survey_value
+        })
+      const same = now?.trim() === t.text.trim()
+      return {
+        id: t.id,
+        row,
+        own: same
+          ? null
+          : {
+              text: t.text,
+              custom_text: null,
+              deadline_value: null,
+              days_value: null,
+              event_value: null,
+              surveyor_value: null,
+              date_of_survey_value: null,
+              vessel_scope: null,
+              alternative_id: null,
+              order_index: i
+            }
+      }
+    })
 }
 
 /** The figures of what was taken, as the quotation's and its vessels' own (their columns) */
@@ -273,6 +320,18 @@ export async function quotationFacts(pool: Pool, id: string, taken?: TakenChoice
     of('quotation_lol_options')
   ])
   if (!q) throw new Error('The quotation was not found')
+  if (taken?.subjectivities) {
+    const kept = subjectivities.filter((s) => taken.subjectivities!.includes(s.id))
+    subjectivities.splice(0, subjectivities.length, ...kept)
+  }
+  if (taken?.surveys) {
+    const printed = takenSurveys(surveys, taken.surveys)
+    surveys.splice(
+      0,
+      surveys.length,
+      ...printed.map(({ row, own }) => (own ? { ...row, ...own } : row) as Row)
+    )
+  }
   if (taken) {
     const hullAlt = hullAlts.find((a) => a.id === taken.alternativeId && !a.vessel_scope_id)
     const alt = hullAlt || piAlts.find((a) => a.id === taken.alternativeId)

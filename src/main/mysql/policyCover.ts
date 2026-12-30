@@ -7,6 +7,7 @@ import {
   compareFacts,
   quotationFacts,
   takenFigures,
+  takenSurveys,
   type Fact,
   type TakenChoice
 } from './quotationChanges'
@@ -21,7 +22,8 @@ import {
 type Row = RowDataPacket
 
 const POLICY_COLS = `id, quotation_id, cover_quotation_id, status, signed_at, selected_alternative_id,
-  selected_lol_option_id, selected_agreed_value_option_id, selected_subjectivity_ids, section_order`
+  selected_lol_option_id, selected_agreed_value_option_id, selected_subjectivity_ids,
+  survey_warranty_texts, section_order`
 
 const ids = (raw: unknown): string[] | null => {
   if (!raw) return null
@@ -50,10 +52,30 @@ function assertOpen(p: Row): void {
     )
 }
 
+const surveyTexts = (p: Row): { id: string; text: string }[] | null => {
+  try {
+    const v = p.survey_warranty_texts && JSON.parse(p.survey_warranty_texts)
+    return Array.isArray(v)
+      ? v.map((w) => ({ id: String(w.id), text: String(w.text || '') }))
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** The subjectivities the policy keeps, null = all of its cover's. An own cover holds only those
+ *  it keeps: [] then says "NIL when there are none" (see bakeChoices) */
+const keptSubjectivities = (p: Row): string[] | null => {
+  const kept = ids(p.selected_subjectivity_ids)
+  return p.cover_quotation_id && kept?.length === 0 ? null : kept
+}
+
 const choiceOf = (p: Row): TakenChoice => ({
   alternativeId: p.selected_alternative_id,
   lolOptionId: p.selected_lol_option_id,
-  agreedValueOptionId: p.selected_agreed_value_option_id
+  agreedValueOptionId: p.selected_agreed_value_option_id,
+  subjectivities: keptSubjectivities(p),
+  surveys: surveyTexts(p)
 })
 
 const SCOPED_TABLES: [string, string | null][] = [
@@ -155,11 +177,62 @@ async function settleCover(db: MySQLAdapter, coverId: string, taken: TakenChoice
   })
 }
 
+/**
+ * What the policy chose in the conversion (subjectivities kept, survey warranties worded) becomes
+ * the content of its copy, so each is in one place and changed there.
+ */
+async function bakeChoices(db: MySQLAdapter, coverId: string, taken: TakenChoice): Promise<void> {
+  if (!taken.subjectivities && !taken.surveys) return
+  await db.inTransaction(async (conn) => {
+    if (taken.subjectivities)
+      await conn.query(
+        `DELETE FROM quotation_subjectivities WHERE quotation_id = ?${
+          taken.subjectivities.length ? ' AND id NOT IN (?)' : ''
+        }`,
+        [coverId, taken.subjectivities]
+      )
+    if (!taken.surveys) return
+    const [rows] = await conn.query<Row[]>(
+      'SELECT * FROM quotation_survey_warranties WHERE quotation_id = ?',
+      [coverId]
+    )
+    const printed = takenSurveys(rows, taken.surveys)
+    const kept = printed.flatMap((s) => (s.row ? [s.id] : []))
+    await conn.query(
+      `DELETE FROM quotation_survey_warranties WHERE quotation_id = ?${
+        kept.length ? ' AND id NOT IN (?)' : ''
+      }`,
+      [coverId, kept]
+    )
+    for (const [i, { row, own }] of printed.entries())
+      if (row)
+        await conn.query('UPDATE quotation_survey_warranties SET ? WHERE id = ?', [
+          { ...own, order_index: i },
+          row.id
+        ])
+      else
+        await conn.query('INSERT INTO quotation_survey_warranties SET ?', [
+          { ...own, id: randomUUID(), quotation_id: coverId }
+        ])
+  })
+}
+
+/** After bakeChoices: the policies of the copy read it as it is */
+async function readWhole(db: MySQLAdapter, coverId: string, policyIds: string[]): Promise<void> {
+  await db.pool!.query(
+    `UPDATE policy_documents SET survey_warranty_texts = NULL,
+            selected_subjectivity_ids = IF(selected_subjectivity_ids IS NULL, NULL, '[]')
+      WHERE cover_quotation_id = ? AND id IN (?) AND signed_at IS NULL`,
+    [coverId, policyIds]
+  )
+}
+
 /** The other active unsigned policies that read exactly the same cover as this one, and took the
- *  same alternative of it */
+ *  same alternative, subjectivities and survey warranties of it */
 async function peersOf(db: MySQLAdapter, p: Row): Promise<Row[]> {
   const [rows] = await db.pool!.query<Row[]>(
-    `SELECT pd.id, pd.policy_number AS policyNumber, v.name AS vesselName
+    `SELECT pd.id, pd.policy_number AS policyNumber, v.name AS vesselName, pd.cover_quotation_id,
+            pd.selected_subjectivity_ids, pd.survey_warranty_texts
        FROM policy_documents pd LEFT JOIN vessels v ON v.id = pd.vessel_id
       WHERE pd.id <> ? AND pd.status = 'active' AND pd.signed_at IS NULL
         AND ${p.cover_quotation_id ? 'pd.cover_quotation_id = ?' : 'pd.cover_quotation_id IS NULL AND pd.quotation_id = ?'}
@@ -174,7 +247,12 @@ async function peersOf(db: MySQLAdapter, p: Row): Promise<Row[]> {
       p.selected_agreed_value_option_id
     ]
   )
-  return rows
+  const prints = (r: Row): string =>
+    JSON.stringify([
+      keptSubjectivities(r)?.sort() ?? null,
+      surveyTexts(r)?.map((w) => w.text.trim()) ?? null
+    ])
+  return rows.filter((r) => prints(r) === prints(p))
 }
 
 export async function getPolicyCover(db: MySQLAdapter, policyId: string): Promise<PolicyCoverInfo> {
@@ -265,7 +343,15 @@ export async function openPolicyCover(
         [old]
       )
       if (readers.every((r) => chosen.includes(r.id))) {
-        await settleCover(db, old, choiceOf(p))
+        const taken = choiceOf(p)
+        await settleCover(db, old, taken)
+        // A copy made before 2026-12-30: the survey warranties still name the quotation's
+        const copyOf = await coverMap(db, old)
+        await bakeChoices(db, old, {
+          ...taken,
+          surveys: taken.surveys?.map((w) => ({ ...w, id: copyOf[w.id] || w.id }))
+        })
+        await readWhole(db, old, chosen)
         return { coverId: old, created: false, policies: chosen }
       }
     }
@@ -303,12 +389,18 @@ export async function openPolicyCover(
         lolOptionId: mine(p.selected_lol_option_id),
         agreedValueOptionId: mine(p.selected_agreed_value_option_id)
       })
+      const taken = choiceOf(p)
+      await bakeChoices(db, coverId, {
+        subjectivities: taken.subjectivities?.map((id) => map[id] || id),
+        surveys: taken.surveys?.map((w) => ({ ...w, id: map[w.id] || fromQuotation[w.id] || w.id }))
+      })
       await pool.execute('UPDATE quotations SET policy_cover_map = ? WHERE id = ?', [
         JSON.stringify(fromQuotation),
         coverId
       ])
       for (const id of chosen)
         await repoint(db, await policyRow(db, id), coverId, (x) => map[x] || x)
+      await readWhole(db, coverId, chosen)
     } catch (e) {
       // Half a copy is worse than none. A policy already moved to it keeps it whole
       await purgeUnusedCover(db, coverId).catch(() => {})
@@ -340,6 +432,12 @@ export async function dropPolicyCover(db: MySQLAdapter, policyId: string): Promi
     if (!cover) return
     const back = new Map(Object.entries(await coverMap(db, cover)).map(([q, c]) => [c, q]))
     await repoint(db, p, null, (id) => back.get(id) || null)
+    // The copy held only the subjectivities it kept: the quotation's are all back
+    if (!keptSubjectivities(p))
+      await db.pool!.execute(
+        'UPDATE policy_documents SET selected_subjectivity_ids = NULL WHERE id = ?',
+        [policyId]
+      )
     await purgeUnusedCover(db, cover)
   })
 }
@@ -413,8 +511,7 @@ async function policyFacts(db: MySQLAdapter, policyId: string): Promise<Fact[]> 
     // What the policy chose of its cover, by name: a copy of the cover has other ids
     pool.query<Row[]>(
       `SELECT x.id, x.label FROM policy_documents pd JOIN (
-          SELECT id, quotation_id AS q, text AS label FROM quotation_subjectivities
-          UNION ALL SELECT id, quotation_id, title FROM quotation_custom_sections
+          SELECT id, quotation_id AS q, title AS label FROM quotation_custom_sections
           UNION ALL SELECT id, quotation_id, label FROM quotation_pi_alternatives
           UNION ALL SELECT id, quotation_id, label FROM quotation_hull_alternatives
           UNION ALL SELECT id, quotation_id, CONCAT_WS(' ', label, currency, amount) FROM quotation_lol_options
@@ -446,14 +543,12 @@ async function policyFacts(db: MySQLAdapter, policyId: string): Promise<Fact[]> 
   wording('Important notice', p.important_notice)
   wording('Closing city', p.closing_city)
   wording('Cancel and replace text', p.cancel_replace_text)
-  wording('Survey warranties', p.survey_warranty_texts)
   wording(
     'Section order',
     ids(p.section_order)
       ?.map((k) => (k.startsWith('custom:') ? named(k.slice(7)) : k))
       .join('\n')
   )
-  wording('Subjectivities kept', ids(p.selected_subjectivity_ids)?.map(named).sort().join('\n'))
   add('Policy', 'Alternative', named(p.selected_alternative_id))
   add('Policy premium', 'Premium', amount(p.premium_amount))
   add('Policy premium', 'Per annum', amount(p.per_annum_premium))
@@ -522,7 +617,8 @@ export async function getPolicyReview(db: MySQLAdapter, policyId: string): Promi
   const [[p]] = await pool.query<Row[]>(
     `SELECT pd.quotation_id, pd.cover_quotation_id, pd.reviewed_at, pd.review_content, pd.created_at,
             pd.signed_at, pd.selected_alternative_id, pd.selected_lol_option_id,
-            pd.selected_agreed_value_option_id,
+            pd.selected_agreed_value_option_id, pd.selected_subjectivity_ids,
+            pd.survey_warranty_texts,
             COALESCE(NULLIF(c.full_name, ''), c.username) AS preparedBy,
             COALESCE(NULLIF(r.full_name, ''), r.username) AS reviewedBy
        FROM policy_documents pd

@@ -1711,13 +1711,14 @@ export async function loadPolicyExportData(
 
   // Per-policy subjectivity selection (set in the converter). Filter by vessel scope first,
   // then by the kept-ID list when the converter recorded one. An explicit selection that
-  // resolves to nothing renders "NIL"; a legacy policy (null selection) keeps all.
+  // resolves to nothing renders "NIL"; a legacy policy (null selection) keeps all. A policy with its
+  // own cover has only those it keeps there (an empty list then only stands for that NIL).
   const selSubjIds = policy.selectedSubjectivityIds ?? null
   const scopedSubjectivities = (Array.isArray(subjectivities) ? subjectivities : []).filter(
     (s: QuotationSubjectivity) => !s.vesselScope || !vessel || s.vesselScope.includes(vessel.id)
   )
   const finalSubjectivities =
-    selSubjIds != null
+    selSubjIds != null && !(policy.coverQuotationId && selSubjIds.length === 0)
       ? scopedSubjectivities.filter((s) => selSubjIds.includes(s.id))
       : scopedSubjectivities
   const subjectivitiesNil = selSubjIds != null && finalSubjectivities.length === 0
@@ -3006,7 +3007,7 @@ function polBuildInsuredSection(data: PolicyExportData): (Paragraph | Table)[] {
       const leftChildren: Paragraph[] = []
       const nameRuns: TextRun[] = [
         new TextRun({
-          text: addr.entityName as string,
+          text: addr.entityName || '',
           size: POL_FONT_SIZE,
           font: 'Arial',
           color: '000000'

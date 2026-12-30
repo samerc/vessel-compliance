@@ -616,8 +616,9 @@ export default function HullConditionsTab({
   const [selectedVesselScope, setSelectedVesselScope] = useState<string | null>(null) // null = "All Vessels"
   const [addOverrideOpen, setAddOverrideOpen] = useState(false)
   const addOverrideRef = useRef<HTMLDivElement>(null)
-  const condDefaultsApplied = useRef(false)
-  const addDefaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const condDefaultsApplied = useRef(!!quotation.policyCover)
+  const addDefaultsApplied = useRef(!!quotation.policyCover)
   // Ticks made quickly run one after the other, each on the result of the one before: from the
   // same starting list they overwrite each other's tick
   const tickSaves = useRef<Promise<void>>(Promise.resolve())
@@ -734,7 +735,7 @@ export default function HullConditionsTab({
     const ivClauses = safeClauses.filter((c) => c.conditionSection === 'iv' && isOffered(c))
     if (quotation.ivClauseId && safeClauses.some((c) => c.id === quotation.ivClauseId)) {
       setSelectedIvClauseId(quotation.ivClauseId)
-    } else if (ivClauses.length > 0 && quotation.ivEnabled) {
+    } else if (ivClauses.length > 0 && quotation.ivEnabled && !quotation.policyCover) {
       setSelectedIvClauseId(ivClauses[0].id)
       try {
         updateField('ivClauseId', ivClauses[0].id)

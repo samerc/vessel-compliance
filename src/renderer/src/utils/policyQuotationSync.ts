@@ -317,7 +317,7 @@ export async function findQuotationChanges(
     })
   // A policy keeping every subjectivity (no selection) already follows the quotation
   const added = view.subjectivities.filter((s) => !base.subjectivities.includes(s.text))
-  if (policy.selectedSubjectivityIds && added.length > 0)
+  if (policy.selectedSubjectivityIds && !policy.coverQuotationId && added.length > 0)
     changes.push({
       key: 'subjectivities',
       label: 'New subjectivities',
@@ -325,7 +325,11 @@ export async function findQuotationChanges(
       quotationValue: list(added.map((s) => s.text))
     })
   // Wording edited in the converter is stored on the policy; none stored = follows already
-  if (policy.surveyWarrantyTexts && !same(now.surveyWarranties, base.surveyWarranties))
+  if (
+    policy.surveyWarrantyTexts &&
+    !policy.coverQuotationId &&
+    !same(now.surveyWarranties, base.surveyWarranties)
+  )
     changes.push({
       key: 'surveyWarranties',
       label: 'Survey warranties',
@@ -403,6 +407,8 @@ export async function compareWithQuotation(
   const added = named.filter((n) => !quoted.includes(n))
   if (gone.length + added.length > 0)
     out.push({ label: 'Insured', quotation: gone.join('; '), policy: added.join('; ') })
+  // With its own cover both are read there (coverChanges)
+  if (policy.coverQuotationId) return out
   if (policy.selectedSubjectivityIds) {
     const left = cover.subjectivities.filter((s) => !policy.selectedSubjectivityIds!.includes(s.id))
     if (left.length) add('Subjectivities left out', list(left.map((s) => s.text)), 'left out')

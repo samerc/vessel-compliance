@@ -77,7 +77,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'Change cover on a policy: warranties, deductibles, conditions or premium change on the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
+        text: 'Edit Policy shows the whole policy in one screen: period, insured, premium, warranties, deductibles, conditions... Everything is saved as you type and changes the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
       },
       {
         tag: 'New',

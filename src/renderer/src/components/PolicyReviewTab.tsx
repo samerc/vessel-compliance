@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Check, CheckCircle2, Eye, Loader2, RefreshCw, Shield } from 'lucide-react'
+import { Check, CheckCircle2, Edit3, Eye, Loader2, RefreshCw } from 'lucide-react'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
@@ -58,7 +58,7 @@ export default function PolicyReviewTab({
   checks,
   canReview,
   hasCommission,
-  onChangeCover,
+  onEdit,
   onReviewed
 }: {
   policy: PolicyDocument
@@ -68,7 +68,7 @@ export default function PolicyReviewTab({
   checks: PolicyCheck[]
   canReview: boolean
   hasCommission: boolean
-  onChangeCover?: () => void
+  onEdit?: () => void
   onReviewed: () => Promise<void>
 }): React.JSX.Element {
   const { showSuccess, showError } = useToast()
@@ -211,7 +211,16 @@ export default function PolicyReviewTab({
             The policy was changed since these pages were made. Show it again.
           </p>
         )}
-        {doc ? (
+        {making ? (
+          <div className="policy-editor-wait" role="status">
+            <Spinner size={28} />
+            <b>
+              Preparing the {(kinds.find((k) => k.key === kind)?.label || 'document').toLowerCase()}
+              ...
+            </b>
+            <span className="muted">Word makes the pages. It takes a few seconds.</span>
+          </div>
+        ) : doc ? (
           Array.from({ length: doc.pdf.numPages }, (_, i) => (
             <button
               key={`${doc.kind}-${i}`}
@@ -224,11 +233,7 @@ export default function PolicyReviewTab({
             </button>
           ))
         ) : (
-          <p className="muted">
-            {making
-              ? 'Word is preparing the pages. It takes a few seconds.'
-              : 'The document as it will be printed.'}
-          </p>
+          <p className="muted">The document as it will be printed.</p>
         )}
       </div>
 
@@ -321,9 +326,9 @@ export default function PolicyReviewTab({
                   <ChangesBySection changes={cover} />
                 </>
               )}
-              {!signed && onChangeCover && (
-                <button className="btn-secondary btn-sm" onClick={onChangeCover}>
-                  <Shield size={14} /> Change cover
+              {!signed && policy.status === 'active' && onEdit && (
+                <button className="btn-secondary btn-sm" onClick={onEdit}>
+                  <Edit3 size={14} /> Edit Policy
                 </button>
               )}
             </Section>

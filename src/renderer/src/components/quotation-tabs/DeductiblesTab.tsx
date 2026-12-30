@@ -70,7 +70,8 @@ export default function DeductiblesTab({
   const [editTextContent, setEditTextContent] = useState('')
   const [showAdditionalText, setShowAdditionalText] = useState(false)
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
-  const defaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const defaultsApplied = useRef(!!quotation.policyCover)
 
   useEffect(() => {
     const loadData = async (): Promise<void> => {

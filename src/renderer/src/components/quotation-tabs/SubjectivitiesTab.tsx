@@ -37,7 +37,8 @@ export default function SubjectivitiesTab({
   const [subjectivityDays, setSubjectivityDays] = useState(quotation.subjectivityDays ?? 0)
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const [scopeAutoDetected, setScopeAutoDetected] = useState(false)
-  const autoPopulateRan = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const autoPopulateRan = useRef(!!quotation.policyCover)
 
   const sink: SubjectivitySink = {
     setItems,
@@ -231,42 +232,47 @@ export default function SubjectivitiesTab({
           </button>
         </div>
       </div>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          marginBottom: '14px',
-          padding: '10px 14px',
-          borderRadius: '8px',
-          background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)',
-          border: '1px solid var(--table-border)'
-        }}
-      >
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-          Documents to be provided
-        </span>
-        <input
-          type="number"
-          min={0}
-          value={subjectivityDays}
-          onChange={(e) => {
-            const v = Math.max(0, parseInt(e.target.value) || 0)
-            setSubjectivityDays(v)
-            window.api
-              .updateQuotation(quotation.id, { subjectivityDays: v })
-              .then(ok)
-              .catch(() => {})
-          }}
+      {/* A policy has its own number of days: Edit Policy asks it above */}
+      {!quotation.policyCover && (
+        <div
           style={{
-            width: '60px',
-            textAlign: 'center'
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            marginBottom: '14px',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)',
+            border: '1px solid var(--table-border)'
           }}
-        />
-        <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          {subjectivityDays === 0 ? 'days (0 = prior inception)' : 'days prior inception'}
-        </span>
-      </div>
+        >
+          <span
+            style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}
+          >
+            Documents to be provided
+          </span>
+          <input
+            type="number"
+            min={0}
+            value={subjectivityDays}
+            onChange={(e) => {
+              const v = Math.max(0, parseInt(e.target.value) || 0)
+              setSubjectivityDays(v)
+              window.api
+                .updateQuotation(quotation.id, { subjectivityDays: v })
+                .then(ok)
+                .catch(() => {})
+            }}
+            style={{
+              width: '60px',
+              textAlign: 'center'
+            }}
+          />
+          <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+            {subjectivityDays === 0 ? 'days (0 = prior inception)' : 'days prior inception'}
+          </span>
+        </div>
+      )}
 
       {/* Master picker dropdown */}
       {showMasterPicker && availableMasters.length > 0 && (

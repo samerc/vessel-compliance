@@ -33,7 +33,8 @@ export default function AgreedValueTab({
   const [hullAlts, setHullAlts] = useState<QuotationHullAlternative[]>([])
   const [newText, setNewText] = useState('')
   const [valueOptions, setValueOptions] = useState<QuotationAgreedValueOption[]>([])
-  const defaultsApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const defaultsApplied = useRef(!!quotation.policyCover)
 
   useEffect(() => {
     const loadData = async (): Promise<void> => {
@@ -53,7 +54,7 @@ export default function AgreedValueTab({
       setValueOptions(Array.isArray(opts) ? opts : [])
 
       // Sync sections from master texts (fixes items saved before section was tracked)
-      if (safeItems.length > 0 && safeTexts.length > 0) {
+      if (!quotation.policyCover && safeItems.length > 0 && safeTexts.length > 0) {
         const masterMap = new Map(safeTexts.map((t) => [t.id, t.section || 'hm']))
         let needsSave = false
         const synced = safeItems.map((it) => {
@@ -113,7 +114,7 @@ export default function AgreedValueTab({
       }
     }
     void loadData()
-  }, [quotation.id])
+  }, [quotation.id, quotation.policyCover])
 
   const saveItems = async (
     updated: QuotationAgreedValueItem[]

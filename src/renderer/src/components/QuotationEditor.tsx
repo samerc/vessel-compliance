@@ -3,24 +3,11 @@ import { useState, useEffect, useRef, useEffectEvent, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
-  Users,
-  Ship,
   Shield,
   FileText,
-  Globe,
   AlertTriangle,
-  DollarSign,
-  Info,
-  StickyNote,
-  Scale,
-  Anchor,
-  Clock,
-  CheckSquare,
-  Ban,
   Download,
-  Layers,
   LayoutList,
-  ClipboardCheck,
   ExternalLink,
   Loader2,
   Pencil
@@ -89,6 +76,7 @@ import {
   clearMasterDataCache,
   masterData
 } from './quotation-tabs/masterDataCache'
+import { getTabsForType, TAB_GROUPS, tabGroupOf, type EditorTab } from './quotation-tabs/editorTabs'
 import EditApprovedQuotation from './EditApprovedQuotation'
 import { Modal, Field, SaveStatus, Badge, TypeChip, Combobox, DateInput, RecordNav } from './ui'
 import { ScreeningBadge } from './ScreeningPanel'
@@ -121,94 +109,6 @@ const statusColors: Record<string, { bg: string; text: string }> = {
   converted: { bg: 'rgba(180, 100, 255, 0.15)', text: '#b464ff' }
 }
 
-type EditorTab =
-  | 'insured'
-  | 'vessel'
-  | 'liability'
-  | 'conditions'
-  | 'agreedValue'
-  | 'hullConditions'
-  | 'sumInsured'
-  | 'warConditions'
-  | 'warTrading'
-  | 'period'
-  | 'trading'
-  | 'warranties'
-  | 'surveyWarranties'
-  | 'deductibles'
-  | 'exclusions'
-  | 'sanctions'
-  | 'subjectivities'
-  | 'premium'
-  | 'information'
-  | 'customSections'
-  | 'notes'
-  | 'insuredValue'
-  | 'voyage'
-  | 'subjectMatter'
-  | 'cargoConditions'
-  | 'cargoSpecial'
-  | 'cargoLaw'
-
-type TabDef = { key: EditorTab; label: string; icon: typeof Ship; types?: string[] }
-
-const allTabs: TabDef[] = [
-  { key: 'vessel', label: 'Vessel', icon: Ship },
-  { key: 'insured', label: 'Insured', icon: Users },
-  { key: 'agreedValue', label: 'Agreed Value', icon: Shield, types: ['H'] },
-  { key: 'sumInsured', label: 'Sum Insured', icon: Shield, types: ['W'] },
-  { key: 'insuredValue', label: 'Insured Value', icon: Shield, types: ['C'] },
-  { key: 'liability', label: 'Limit of Liability', icon: Shield, types: ['P', 'F'] },
-  { key: 'hullConditions', label: 'Conditions', icon: FileText, types: ['H'] },
-  { key: 'warConditions', label: 'Conditions', icon: FileText, types: ['W'] },
-  { key: 'conditions', label: 'Conditions', icon: FileText, types: ['P', 'F'] },
-  { key: 'cargoConditions', label: 'Conditions', icon: FileText, types: ['C'] },
-  { key: 'subjectMatter', label: 'Subject Matter', icon: FileText, types: ['C'] },
-  { key: 'voyage', label: 'Voyage', icon: Globe, types: ['C'] },
-  { key: 'period', label: 'Period', icon: Clock, types: ['P', 'H', 'W', 'F', 'L'] },
-  { key: 'trading', label: 'Trading', icon: Globe, types: ['P', 'F', 'H'] },
-  { key: 'warTrading', label: 'Trading Warranty', icon: Globe, types: ['W'] },
-  { key: 'warranties', label: 'Warranties', icon: CheckSquare, types: ['P', 'H', 'W', 'F', 'L'] },
-  {
-    key: 'surveyWarranties',
-    label: 'Survey Warranties',
-    icon: ClipboardCheck,
-    types: ['P', 'H', 'F', 'L']
-  },
-  { key: 'deductibles', label: 'Deductibles', icon: Scale, types: ['P', 'F'] },
-  { key: 'exclusions', label: 'Exclusions', icon: Ban, types: ['P', 'F'] },
-  { key: 'cargoSpecial', label: 'Special Conditions', icon: FileText, types: ['C'] },
-  { key: 'sanctions', label: 'Sanctions', icon: AlertTriangle, types: ['P', 'H', 'W', 'F', 'L'] },
-  { key: 'subjectivities', label: 'Subjectivities', icon: Anchor },
-  { key: 'cargoLaw', label: 'Law & Jurisdiction', icon: Scale, types: ['C'] },
-  { key: 'premium', label: 'Premium', icon: DollarSign },
-  { key: 'information', label: 'Information', icon: Info },
-  { key: 'customSections', label: 'Custom Sections', icon: Layers },
-  { key: 'notes', label: 'Notes', icon: StickyNote }
-]
-
-// Section groups of the editor's left list
-const TAB_GROUPS = ['Risk', 'Cover', 'Terms', 'Other'] as const
-const tabGroupOf = (k: EditorTab): (typeof TAB_GROUPS)[number] =>
-  (
-    ({
-      vessel: 'Risk',
-      insured: 'Risk',
-      agreedValue: 'Risk',
-      sumInsured: 'Risk',
-      insuredValue: 'Risk',
-      liability: 'Risk',
-      subjectMatter: 'Risk',
-      voyage: 'Risk',
-      period: 'Risk',
-      subjectivities: 'Terms',
-      premium: 'Terms',
-      information: 'Terms',
-      customSections: 'Other',
-      notes: 'Other'
-    }) as Partial<Record<EditorTab, (typeof TAB_GROUPS)[number]>>
-  )[k] || 'Cover'
-
 // Export checks shown as dots on the sections they concern
 const warningTab = (w: string): EditorTab | null => {
   if (w.startsWith('Sanctions: assured')) return 'insured'
@@ -229,16 +129,6 @@ const warningTab = (w: string): EditorTab | null => {
 // The section last open per quotation (this app session)
 const lastTabByQuotation = new Map<string, EditorTab>()
 
-// The cover of a policy: these are the policy's own, or belong to the quotation alone
-const NOT_IN_COVER: EditorTab[] = ['vessel', 'insured', 'period', 'information', 'notes']
-
-function getTabsForType(typeCode?: string, policyCover = false): TabDef[] {
-  const code = typeCode || 'P'
-  return allTabs.filter(
-    (t) => (!t.types || t.types.includes(code)) && !(policyCover && NOT_IN_COVER.includes(t.key))
-  )
-}
-
 interface QuotationEditorProps {
   quotation: Quotation
   onBack: () => void
@@ -247,6 +137,9 @@ interface QuotationEditorProps {
   onNavigateToPolicySetup?: (quotationId: string) => void
   policyContext?: PolicyContext | null
   onReturnToPolicy?: (policyId: string) => void
+  /** Only this section, without the header and the list of sections: the cover of a policy, in its
+   *  editor (PolicyEditor) */
+  section?: EditorTab
 }
 
 // The tab area of a read-only quotation: a plain block (no fieldset border / min-content width)
@@ -272,14 +165,16 @@ export default function QuotationEditor({
   onNavigateToPolicy: _onNavigateToPolicy,
   onNavigateToPolicySetup,
   policyContext,
-  onReturnToPolicy
+  onReturnToPolicy,
+  section
 }: QuotationEditorProps): React.JSX.Element {
   const stickyBar = useStickyBar()
-  const [activeTab, setActiveTab] = useState<EditorTab>(() => {
+  const [openTab, setActiveTab] = useState<EditorTab>(() => {
     const last = lastTabByQuotation.get(quotation.id)
     const tabs = getTabsForType(quotation.quotationTypeCode, !!quotation.policyCover)
     return last && tabs.some((t) => t.key === last) ? last : tabs[0].key
   })
+  const activeTab = section ?? openTab
   // The cover of one policy, not the quotation the client received (main/mysql/policyCover.ts)
   const isCover = !!quotation.policyCover
   const switchTab = (k: EditorTab): void => {
@@ -697,7 +592,7 @@ export default function QuotationEditor({
           )
         if (own.length)
           parts.push(
-            `${own.length === 1 ? 'Has its' : 'Have their'} own cover (Change cover on the policy), so the changes you make in the revision do not reach ${own.length === 1 ? 'it' : 'them'}: ${own.map(label).join(', ')}.`
+            `${own.length === 1 ? 'Has its' : 'Have their'} own cover (Edit Policy), so the changes you make in the revision do not reach ${own.length === 1 ? 'it' : 'them'}: ${own.map(label).join(', ')}.`
           )
         const go = await confirmDialog(parts.join('\n\n'), {
           title: 'This quotation has policies',
@@ -1026,7 +921,10 @@ export default function QuotationEditor({
   const noPeriod = !q.periodText?.trim()
   const noOwnSanctions = !q.sanctionsTextOverride?.trim()
   // Warning dots: the export checks, re-run shortly after the section or the key amounts change
+  // (not for the cover of a policy: it has no dots, and the policy has its own checks)
+  const embedded = !!section
   useEffect(() => {
+    if (embedded) return
     let alive = true
     const t = setTimeout(async () => {
       const ws = await validateBeforeExport(q)
@@ -1056,6 +954,7 @@ export default function QuotationEditor({
     // validateBeforeExport reads q; these are the fields it checks
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    embedded,
     activeTab,
     q.premiumAmount,
     q.limitOfLiabilityAmount,
@@ -1371,6 +1270,375 @@ export default function QuotationEditor({
     onBack()
   }
 
+  const sections = (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      {/* P&I Alternatives Bar */}
+      {showPIAltBar && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 16px',
+            marginBottom: '8px',
+            borderRadius: '10px',
+            background: isLight ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.04)',
+            border: '1px solid var(--glass-border-color)',
+            flexWrap: 'wrap'
+          }}
+        >
+          {piAlternatives.length === 0 ? (
+            <>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                No alternatives configured
+              </span>
+              {!isLocked && (
+                <button
+                  onClick={handleAddPIAlternatives}
+                  className="btn-secondary"
+                  style={{
+                    fontSize: '0.78rem',
+                    padding: '5px 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <Plus size={13} /> Add Alternatives
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {piAlternatives.map((alt, idx) => {
+                const color = piAltColors[idx % piAltColors.length]
+                const active = selectedPIAltId === alt.id
+                return (
+                  <button
+                    key={alt.id}
+                    onClick={() => setSelectedPIAltId(alt.id)}
+                    style={{
+                      padding: '5px 14px',
+                      borderRadius: '6px',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      border: active ? `1.5px solid ${color}` : '1px solid var(--input-border)',
+                      background: active ? `${color}18` : 'transparent',
+                      color: active ? color : 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '8px',
+                        height: '8px',
+                        borderRadius: '50%',
+                        background: color,
+                        flexShrink: 0
+                      }}
+                    />
+                    {alt.label || `Alt ${idx + 1}`}
+                    {isCover && alt.id === policyContext?.alternativeId && ' (this policy)'}
+                  </button>
+                )
+              })}
+              {!isLocked && !isCover && (
+                <>
+                  <button
+                    onClick={handleAddPIAlternative}
+                    className="btn-secondary"
+                    style={{ padding: '5px 8px', fontSize: '0.78rem' }}
+                    title="Add alternative"
+                  >
+                    <Plus size={14} />
+                  </button>
+                  <button
+                    onClick={handleRemoveLastPIAlternative}
+                    className="btn-secondary"
+                    style={{ padding: '5px 8px', fontSize: '0.78rem', color: 'var(--danger)' }}
+                    title="Remove last alternative"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Tab Content */}
+      {activeTab !== 'hullConditions' && (
+        <div
+          key={settingsNonce}
+          className="glass-card"
+          style={{ padding: '24px', minHeight: '300px', position: 'relative' }}
+        >
+          {qVessels.length >= 2 && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '6px 12px',
+                padding: '8px 14px',
+                marginBottom: '2px',
+                fontSize: '0.72rem',
+                color: 'var(--text-secondary)'
+              }}
+            >
+              {qVessels.map((v) => (
+                <span key={v.id}>
+                  <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>
+                    {v.vesselLabel}
+                  </span>{' '}
+                  {(v.name || v.vesselLabel).toUpperCase()}
+                </span>
+              ))}
+            </div>
+          )}
+          {/* Read-only: controls disabled, clickable rows blocked, text still readable and
+              copyable (notes stay usable) */}
+          <ReadOnlyContext.Provider value={!canEdit && activeTab !== 'notes'}>
+            <fieldset
+              disabled={!canEdit && activeTab !== 'notes'}
+              style={READONLY_FIELDSET}
+              onClickCapture={!canEdit && activeTab !== 'notes' ? blockReadOnlyClick : undefined}
+              onDragStartCapture={
+                !canEdit && activeTab !== 'notes' ? blockReadOnlyClick : undefined
+              }
+            >
+              {activeTab === 'insured' && (
+                <InsuredTab
+                  key={vesselVersion}
+                  quotation={q}
+                  vessels={vessels}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  updateField={updateField}
+                />
+              )}
+              {activeTab === 'vessel' && (
+                <VesselTab
+                  quotation={q}
+                  vessels={vessels}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                  onVesselsChanged={() => setVesselVersion((v) => v + 1)}
+                  setQ={setQ}
+                />
+              )}
+              {activeTab === 'agreedValue' && (
+                <AgreedValueTab
+                  quotation={q}
+                  updateField={updateField}
+                  setQ={setQ}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                />
+              )}
+              {activeTab === 'liability' && (
+                <LiabilityTab
+                  quotation={q}
+                  updateField={updateField}
+                  setQ={setQ}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  getEffectiveText={getEffectiveText}
+                />
+              )}
+              {activeTab === 'sumInsured' && (
+                <SumInsuredTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'warConditions' && (
+                <WarConditionsTab quotation={q} showError={showError} />
+              )}
+              {activeTab === 'conditions' && (
+                <ConditionsTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  piAlternatives={piAlternatives}
+                  selectedPIAltId={selectedPIAltId}
+                />
+              )}
+              {activeTab === 'period' && (
+                <PeriodTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'trading' && (
+                <TradingTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  updateField={updateField}
+                  setQ={setQ}
+                  getEffectiveText={getEffectiveText}
+                />
+              )}
+              {activeTab === 'warTrading' && (
+                <WarTradingTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'warranties' && (
+                <WarrantiesTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  updateField={updateField}
+                  setQ={setQ}
+                  getEffectiveText={getEffectiveText}
+                  piAlternatives={piAlternatives}
+                  selectedPIAltId={selectedPIAltId}
+                />
+              )}
+              {activeTab === 'surveyWarranties' && (
+                <SurveyWarrantiesTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  piAlternatives={piAlternatives}
+                  qVessels={qVessels}
+                />
+              )}
+              {activeTab === 'deductibles' && (
+                <DeductiblesTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                  updateField={updateField}
+                  setQ={setQ}
+                  getEffectiveText={getEffectiveText}
+                  piAlternatives={piAlternatives}
+                  selectedPIAltId={selectedPIAltId}
+                />
+              )}
+              {activeTab === 'exclusions' && (
+                <ExclusionsTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  piAlternatives={piAlternatives}
+                  selectedPIAltId={selectedPIAltId}
+                />
+              )}
+              {activeTab === 'sanctions' && (
+                <SanctionsTab
+                  quotation={q}
+                  updateField={updateField}
+                  setQ={setQ}
+                  sanctionsVersions={sanctionsVersions}
+                />
+              )}
+              {activeTab === 'subjectivities' && (
+                <SubjectivitiesTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                />
+              )}
+              {activeTab === 'premium' && (
+                <PremiumTab
+                  quotation={q}
+                  updateField={updateField}
+                  setQ={setQ}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                  getEffectiveText={getEffectiveText}
+                />
+              )}
+              {activeTab === 'information' && (
+                <InformationTab
+                  quotation={q}
+                  updateField={updateField}
+                  setQ={setQ}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                />
+              )}
+              {activeTab === 'insuredValue' && (
+                <InsuredValueTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'voyage' && (
+                <VoyageTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'subjectMatter' && (
+                <SubjectMatterTab quotation={q} updateField={updateField} setQ={setQ} />
+              )}
+              {activeTab === 'cargoConditions' && (
+                <CargoClausesTab
+                  quotation={q}
+                  section="conditions"
+                  updateField={updateField}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                />
+              )}
+              {activeTab === 'cargoSpecial' && (
+                <CargoClausesTab
+                  quotation={q}
+                  section="special"
+                  showSuccess={showSuccess}
+                  showError={showError}
+                />
+              )}
+              {activeTab === 'cargoLaw' && (
+                <CargoClausesTab
+                  quotation={q}
+                  section="law"
+                  showSuccess={showSuccess}
+                  showError={showError}
+                />
+              )}
+              {activeTab === 'customSections' && (
+                <CustomSectionsTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                />
+              )}
+              {activeTab === 'notes' && (
+                <NotesTab
+                  quotation={q}
+                  showSuccess={showSuccess}
+                  showError={showError}
+                  isLight={isLight}
+                />
+              )}
+            </fieldset>
+          </ReadOnlyContext.Provider>
+        </div>
+      )}
+
+      {activeTab === 'hullConditions' && (
+        <div key={settingsNonce} style={{ position: 'relative' }}>
+          <ReadOnlyContext.Provider value={!canEdit}>
+            <fieldset
+              disabled={!canEdit}
+              style={READONLY_FIELDSET}
+              onClickCapture={!canEdit ? blockReadOnlyClick : undefined}
+              onDragStartCapture={!canEdit ? blockReadOnlyClick : undefined}
+            >
+              <HullConditionsTab
+                quotation={q}
+                updateField={updateField}
+                showSuccess={showSuccess}
+                showError={showError}
+              />
+            </fieldset>
+          </ReadOnlyContext.Provider>
+        </div>
+      )}
+    </div>
+  )
+  if (section) return sections
+
   return (
     <div className="fade-in">
       <div
@@ -1428,9 +1696,7 @@ export default function QuotationEditor({
           }}
         >
           <FileText size={16} />
-          {isCover
-            ? `Changing the cover of policy ${policyContext.policyNumber}${policyContext.vesselName ? `, ${policyContext.vesselName}` : ''}. The quotation stays as the client received it.`
-            : `Editing coverage for Policy ${policyContext.policyNumber || policyContext.policyId}`}
+          {`Editing coverage for Policy ${policyContext.policyNumber || policyContext.policyId}`}
           <button
             onClick={() => (onReturnToPolicy ? onReturnToPolicy(policyContext.policyId) : onBack())}
             className="btn-primary"
@@ -1443,8 +1709,7 @@ export default function QuotationEditor({
               gap: '6px'
             }}
           >
-            {isCover ? 'Done' : 'Done, back to the policy'}{' '}
-            <ArrowLeft size={14} style={{ transform: 'rotate(180deg)' }} />
+            Done, back to the policy <ArrowLeft size={14} style={{ transform: 'rotate(180deg)' }} />
           </button>
         </div>
       )}
@@ -2807,373 +3072,7 @@ export default function QuotationEditor({
             )
           })}
         </nav>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {/* P&I Alternatives Bar */}
-          {showPIAltBar && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 16px',
-                marginBottom: '8px',
-                borderRadius: '10px',
-                background: isLight ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.04)',
-                border: '1px solid var(--glass-border-color)',
-                flexWrap: 'wrap'
-              }}
-            >
-              {piAlternatives.length === 0 ? (
-                <>
-                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                    No alternatives configured
-                  </span>
-                  {!isLocked && (
-                    <button
-                      onClick={handleAddPIAlternatives}
-                      className="btn-secondary"
-                      style={{
-                        fontSize: '0.78rem',
-                        padding: '5px 12px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '4px'
-                      }}
-                    >
-                      <Plus size={13} /> Add Alternatives
-                    </button>
-                  )}
-                </>
-              ) : (
-                <>
-                  {piAlternatives.map((alt, idx) => {
-                    const color = piAltColors[idx % piAltColors.length]
-                    const active = selectedPIAltId === alt.id
-                    return (
-                      <button
-                        key={alt.id}
-                        onClick={() => setSelectedPIAltId(alt.id)}
-                        style={{
-                          padding: '5px 14px',
-                          borderRadius: '6px',
-                          fontSize: '0.78rem',
-                          fontWeight: 600,
-                          border: active ? `1.5px solid ${color}` : '1px solid var(--input-border)',
-                          background: active ? `${color}18` : 'transparent',
-                          color: active ? color : 'var(--text-secondary)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px'
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: '8px',
-                            height: '8px',
-                            borderRadius: '50%',
-                            background: color,
-                            flexShrink: 0
-                          }}
-                        />
-                        {alt.label || `Alt ${idx + 1}`}
-                        {isCover && alt.id === policyContext?.alternativeId && ' (this policy)'}
-                      </button>
-                    )
-                  })}
-                  {!isLocked && !isCover && (
-                    <>
-                      <button
-                        onClick={handleAddPIAlternative}
-                        className="btn-secondary"
-                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
-                        title="Add alternative"
-                      >
-                        <Plus size={14} />
-                      </button>
-                      <button
-                        onClick={handleRemoveLastPIAlternative}
-                        className="btn-secondary"
-                        style={{ padding: '5px 8px', fontSize: '0.78rem', color: 'var(--danger)' }}
-                        title="Remove last alternative"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Tab Content */}
-          {activeTab !== 'hullConditions' && (
-            <div
-              key={settingsNonce}
-              className="glass-card"
-              style={{ padding: '24px', minHeight: '300px', position: 'relative' }}
-            >
-              {qVessels.length >= 2 && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '6px 12px',
-                    padding: '8px 14px',
-                    marginBottom: '2px',
-                    fontSize: '0.72rem',
-                    color: 'var(--text-secondary)'
-                  }}
-                >
-                  {qVessels.map((v) => (
-                    <span key={v.id}>
-                      <span style={{ fontWeight: 700, color: 'var(--accent-primary)' }}>
-                        {v.vesselLabel}
-                      </span>{' '}
-                      {(v.name || v.vesselLabel).toUpperCase()}
-                    </span>
-                  ))}
-                </div>
-              )}
-              {/* Read-only: controls disabled, clickable rows blocked, text still readable and
-              copyable (notes stay usable) */}
-              <ReadOnlyContext.Provider value={!canEdit && activeTab !== 'notes'}>
-                <fieldset
-                  disabled={!canEdit && activeTab !== 'notes'}
-                  style={READONLY_FIELDSET}
-                  onClickCapture={
-                    !canEdit && activeTab !== 'notes' ? blockReadOnlyClick : undefined
-                  }
-                  onDragStartCapture={
-                    !canEdit && activeTab !== 'notes' ? blockReadOnlyClick : undefined
-                  }
-                >
-                  {activeTab === 'insured' && (
-                    <InsuredTab
-                      key={vesselVersion}
-                      quotation={q}
-                      vessels={vessels}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      updateField={updateField}
-                    />
-                  )}
-                  {activeTab === 'vessel' && (
-                    <VesselTab
-                      quotation={q}
-                      vessels={vessels}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                      onVesselsChanged={() => setVesselVersion((v) => v + 1)}
-                      setQ={setQ}
-                    />
-                  )}
-                  {activeTab === 'agreedValue' && (
-                    <AgreedValueTab
-                      quotation={q}
-                      updateField={updateField}
-                      setQ={setQ}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                    />
-                  )}
-                  {activeTab === 'liability' && (
-                    <LiabilityTab
-                      quotation={q}
-                      updateField={updateField}
-                      setQ={setQ}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      getEffectiveText={getEffectiveText}
-                    />
-                  )}
-                  {activeTab === 'sumInsured' && (
-                    <SumInsuredTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'warConditions' && (
-                    <WarConditionsTab quotation={q} showError={showError} />
-                  )}
-                  {activeTab === 'conditions' && (
-                    <ConditionsTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      piAlternatives={piAlternatives}
-                      selectedPIAltId={selectedPIAltId}
-                    />
-                  )}
-                  {activeTab === 'period' && (
-                    <PeriodTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'trading' && (
-                    <TradingTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      updateField={updateField}
-                      setQ={setQ}
-                      getEffectiveText={getEffectiveText}
-                    />
-                  )}
-                  {activeTab === 'warTrading' && (
-                    <WarTradingTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'warranties' && (
-                    <WarrantiesTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      updateField={updateField}
-                      setQ={setQ}
-                      getEffectiveText={getEffectiveText}
-                      piAlternatives={piAlternatives}
-                      selectedPIAltId={selectedPIAltId}
-                    />
-                  )}
-                  {activeTab === 'surveyWarranties' && (
-                    <SurveyWarrantiesTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      piAlternatives={piAlternatives}
-                      qVessels={qVessels}
-                    />
-                  )}
-                  {activeTab === 'deductibles' && (
-                    <DeductiblesTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                      updateField={updateField}
-                      setQ={setQ}
-                      getEffectiveText={getEffectiveText}
-                      piAlternatives={piAlternatives}
-                      selectedPIAltId={selectedPIAltId}
-                    />
-                  )}
-                  {activeTab === 'exclusions' && (
-                    <ExclusionsTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      piAlternatives={piAlternatives}
-                      selectedPIAltId={selectedPIAltId}
-                    />
-                  )}
-                  {activeTab === 'sanctions' && (
-                    <SanctionsTab
-                      quotation={q}
-                      updateField={updateField}
-                      setQ={setQ}
-                      sanctionsVersions={sanctionsVersions}
-                    />
-                  )}
-                  {activeTab === 'subjectivities' && (
-                    <SubjectivitiesTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                    />
-                  )}
-                  {activeTab === 'premium' && (
-                    <PremiumTab
-                      quotation={q}
-                      updateField={updateField}
-                      setQ={setQ}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                      getEffectiveText={getEffectiveText}
-                    />
-                  )}
-                  {activeTab === 'information' && (
-                    <InformationTab
-                      quotation={q}
-                      updateField={updateField}
-                      setQ={setQ}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                    />
-                  )}
-                  {activeTab === 'insuredValue' && (
-                    <InsuredValueTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'voyage' && (
-                    <VoyageTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'subjectMatter' && (
-                    <SubjectMatterTab quotation={q} updateField={updateField} setQ={setQ} />
-                  )}
-                  {activeTab === 'cargoConditions' && (
-                    <CargoClausesTab
-                      quotation={q}
-                      section="conditions"
-                      updateField={updateField}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                    />
-                  )}
-                  {activeTab === 'cargoSpecial' && (
-                    <CargoClausesTab
-                      quotation={q}
-                      section="special"
-                      showSuccess={showSuccess}
-                      showError={showError}
-                    />
-                  )}
-                  {activeTab === 'cargoLaw' && (
-                    <CargoClausesTab
-                      quotation={q}
-                      section="law"
-                      showSuccess={showSuccess}
-                      showError={showError}
-                    />
-                  )}
-                  {activeTab === 'customSections' && (
-                    <CustomSectionsTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                    />
-                  )}
-                  {activeTab === 'notes' && (
-                    <NotesTab
-                      quotation={q}
-                      showSuccess={showSuccess}
-                      showError={showError}
-                      isLight={isLight}
-                    />
-                  )}
-                </fieldset>
-              </ReadOnlyContext.Provider>
-            </div>
-          )}
-
-          {activeTab === 'hullConditions' && (
-            <div key={settingsNonce} style={{ position: 'relative' }}>
-              <ReadOnlyContext.Provider value={!canEdit}>
-                <fieldset
-                  disabled={!canEdit}
-                  style={READONLY_FIELDSET}
-                  onClickCapture={!canEdit ? blockReadOnlyClick : undefined}
-                  onDragStartCapture={!canEdit ? blockReadOnlyClick : undefined}
-                >
-                  <HullConditionsTab
-                    quotation={q}
-                    updateField={updateField}
-                    showSuccess={showSuccess}
-                    showError={showError}
-                  />
-                </fieldset>
-              </ReadOnlyContext.Provider>
-            </div>
-          )}
-        </div>
+        {sections}
       </div>
 
       {showSectionOrder && (

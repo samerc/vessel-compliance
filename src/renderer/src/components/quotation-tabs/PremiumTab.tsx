@@ -194,7 +194,12 @@ export default function PremiumTab({
 
   const loadInstalments = async (): Promise<void> => {
     const insts = await window.api.getQuotationInstalments(quotation.id)
-    if (Array.isArray(insts) && insts.length === 0 && (quotation.numInstalments || 1) >= 1) {
+    if (
+      !quotation.policyCover &&
+      Array.isArray(insts) &&
+      insts.length === 0 &&
+      (quotation.numInstalments || 1) >= 1
+    ) {
       // Auto-create instalment records on first load
       await handleSaveInstalments(quotation.numInstalments || 1)
       return
@@ -985,10 +990,12 @@ export default function PremiumTab({
 
   return (
     <div>
-      <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>Premium</h3>
+      <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>
+        {quotation.policyCover ? 'Discounts and terms' : 'Premium'}
+      </h3>
       <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '0 0 14px' }}>
         {quotation.policyCover
-          ? 'Discounts, non-refundable terms and premium wordings. The premium and the instalments are changed on the policy itself: Edit Policy, Premium.'
+          ? 'Discounts, non-refundable terms and premium wordings. When a discount changes the premium, the app asks before it changes the policy.'
           : 'Configure premium amounts, discounts, instalments, and non-refundable terms.'}
       </p>
 

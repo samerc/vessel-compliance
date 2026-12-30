@@ -21,21 +21,16 @@ import {
   X,
   AlertTriangle,
   Check,
-  Save,
   Shield,
-  ChevronRight,
   Copy,
   FileSpreadsheet,
   Files,
   MoreHorizontal,
   PenTool,
-  LayoutList,
-  CalendarDays,
   FolderOpen,
   Unlock,
   Hash
 } from 'lucide-react'
-import CopyInstalmentDatesModal from './CopyInstalmentDatesModal'
 import { createPortal } from 'react-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
@@ -76,10 +71,6 @@ import type {
   VesselDynamicPolicy,
   FlagState,
   FlagStatePort,
-  PIClause,
-  PIExclusion,
-  PISubjectivity,
-  PIWarranty,
   PolicyBlueCard,
   BlueCardOwner,
   PolicyDocAddress,
@@ -89,31 +80,18 @@ import type {
   PolicyCoverInfo,
   PolicyReview,
   Quotation,
-  QuotationCustomSection,
-  QuotationCustomWarranty,
-  QuotationHullAdditionalCondition,
-  QuotationHullCondition,
   VesselAssured,
   EntityAddress,
   ReceiptPolicySummary
 } from '../../../shared/types'
-import {
-  splitInstalments,
-  upccPercentFor,
-  ncbPercentFor,
-  breakdownForNewPayable,
-  round2,
-  type PremiumBreakdown
-} from '../../../shared/premium'
-import { ok, asArray } from '../utils/ipc'
+import { upccPercentFor, ncbPercentFor, round2 } from '../../../shared/premium'
+import { ok, asArray, isIpcError } from '../utils/ipc'
 import { othersRunning } from '../utils/doubleCover'
-import { isPiLike } from '../../../shared/quotationTypes'
-import { MoneyInput, StrMoneyInput } from './quotation-tabs/shared'
-import SectionOrderModal from './quotation-tabs/SectionOrderModal'
+import { StrMoneyInput } from './quotation-tabs/shared'
 import { Modal, Field, Tabs, DateInput, RecordNav } from './ui'
 import RenewDialog from './RenewDialog'
 import AddPolicyAssured from './AddPolicyAssured'
-import ChangeCover from './ChangeCover'
+import PolicyEditor, { type PolicySection } from './PolicyEditor'
 import CancelReason from './CancelReason'
 import PolicyWarDeclaration from './PolicyWarDeclaration'
 import ReinsurerNotices from './ReinsurerNotices'
@@ -124,8 +102,6 @@ import PolicyReviewTab, { type PolicyCheck } from './PolicyReviewTab'
 import { ScreeningBadge } from './ScreeningPanel'
 import { confirmDialog, alertDialog, promptDialog } from './DialogHost'
 import { instalmentProblem, periodProblem } from '../../../shared/policyChecks'
-import { DEFAULT_UPCC_TITLE } from '../utils/surveyWarrantyText'
-import { useUnsavedGuard, confirmLeave } from '../utils/useUnsavedGuard'
 import {
   findQuotationChanges,
   applyQuotationChanges,
@@ -133,16 +109,8 @@ import {
   type QuotationChangeKey
 } from '../utils/policyQuotationSync'
 import { policyCoverId } from '../../../shared/policyCover'
+import { breakdownText, formatAmount } from '../utils/policyAmounts'
 import { useStickyBar } from '../utils/useStickyBar'
-
-const DEFAULT_TIMEZONE_OPTIONS = [
-  'Lebanon Standard Time',
-  'Lebanon Local Standard Time',
-  'GMT',
-  'UTC'
-]
-
-type EditTab = 'overview' | 'insured' | 'premium' | 'coverage'
 
 interface PolicyDetailProps {
   policyId: string
@@ -161,19 +129,6 @@ type Instalment = PolicyDocInstalment & { amount?: number }
 type PolicyAddress = PolicyDocAddress
 
 type BlueCard = PolicyBlueCard
-
-/** A master P&I clause; `text` and `code` are read but are not part of PIClause */
-type PIClauseMaster = PIClause & { text?: string; code?: string }
-
-/** A read-only coverage line shown in the Coverage tab */
-interface CoverageItem {
-  id?: string
-  text: string
-  name?: string
-  code?: string
-}
-
-type LolOption = Awaited<ReturnType<typeof window.api.lolGetOptions>>[number]
 
 type PolicyRevision = Awaited<ReturnType<typeof window.api.policyGetRevisions>>[number]
 
@@ -249,29 +204,6 @@ const typeColors: Record<string, { bg: string; text: string; lightText: string }
   W: { bg: 'rgba(255, 176, 32, 0.12)', text: '#ffb020', lightText: '#b07a10' }
 }
 
-/** "USD 102,000.00 - NCB 5% (5,100.00) - UPCC 10% (9,690.00)": the premium before discounts
- *  and what was taken off; null when nothing was */
-function breakdownText(b: PremiumBreakdown | null | undefined, currency?: string): string | null {
-  if (!b || !(b.ncbAmount || b.upccAmount || b.otherDiscount)) return null
-  const amt = (n: number): string => formatAmount(n, currency).replace(/^[A-Z]{3}\s*/, '')
-  const parts = [formatAmount(b.technical, currency)]
-  if (b.ncbAmount)
-    parts.push(
-      `NCB${b.ncbPercent != null ? ` ${Number(b.ncbPercent)}%` : ''} (${amt(b.ncbAmount)})`
-    )
-  if (b.upccAmount)
-    parts.push(
-      `UPCC${b.upccPercent != null ? ` ${Number(b.upccPercent)}%` : ''} (${amt(b.upccAmount)})`
-    )
-  if (b.otherDiscount) parts.push(`other discounts (${amt(b.otherDiscount)})`)
-  return parts.join(' − ')
-}
-
-function formatAmount(amount?: number | null, currency?: string): string {
-  if (amount == null) return '-'
-  return `${currency || 'USD'} ${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
-
 function formatPeriod(date?: string | null, time?: string | null): string {
   if (!date) return '-'
   const formatted = formatDate(date)
@@ -298,7 +230,6 @@ export default function PolicyDetail({
   const [coverOf, setCoverOf] = useState<{ id: string; cover: PolicyCoverInfo } | null>(null)
   const review = reviewOf?.id === policyId ? reviewOf.review : null
   const cover = coverOf?.id === policyId ? coverOf.cover : null
-  const [askCover, setAskCover] = useState(false)
   const [addAssured, setAddAssured] = useState(false)
   // Bumped after a save anywhere: the last field of the cover editor is saved as it closes, after
   // this page has loaded
@@ -493,86 +424,16 @@ export default function PolicyDetail({
     }
   }, [cancelQuotationId, cancelVesselId, cancelBreakdown])
 
-  // Edit mode state
-  const [isEditing, setIsEditing] = useState(false)
-  const [activeTab, setActiveTab] = useState<EditTab>('overview')
-  const [saving, setSaving] = useState(false)
-
-  // Editable policy fields
-  const [editInception, setEditInception] = useState('')
-  const [editInceptionTime, setEditInceptionTime] = useState('12:00')
-  const [editExpiry, setEditExpiry] = useState('')
-  const [editExpiryTime, setEditExpiryTime] = useState('12:00')
-  const [editTimezone, setEditTimezone] = useState('')
-  const [editPremium, setEditPremium] = useState<number>(0)
-  const [editCommission, setEditCommission] = useState<number>(0)
-  const [editBankId, setEditBankId] = useState('')
-  const [editInstalments, setEditInstalments] = useState<
-    {
-      instalmentNumber: number
-      dueDate: string
-      premiumAmount: number
-      commissionAmount: number
-      isNonRefundable: boolean
-    }[]
-  >([])
-  const [editAddresses, setEditAddresses] = useState<
-    { entityId: string; entityName: string; role: string; addressText: string }[]
-  >([])
-  const [editCancelReplace, setEditCancelReplace] = useState(false)
-  const [editCancelReplaceText, setEditCancelReplaceText] = useState('')
-  const [editHideBroker, setEditHideBroker] = useState(false)
-  const [editSubjectivityDays, setEditSubjectivityDays] = useState(7)
-  const [editUpccTitle, setEditUpccTitle] = useState('')
-  const [editSectionOrder, setEditSectionOrder] = useState<string[] | null>(null)
-  const [showSectionOrder, setShowSectionOrder] = useState(false)
-
-  // Unsaved edits: the edit fields compared with what they held when edit mode opened
-  // (baseline taken on the first render in edit mode, reset during render on leaving it)
-  const editState = isEditing
-    ? JSON.stringify([
-        editInception,
-        editInceptionTime,
-        editExpiry,
-        editExpiryTime,
-        editTimezone,
-        editPremium,
-        editCommission,
-        editBankId,
-        editInstalments,
-        editAddresses,
-        editCancelReplace,
-        editCancelReplaceText,
-        editHideBroker,
-        editSubjectivityDays,
-        editUpccTitle,
-        editSectionOrder
-      ])
-    : null
-  const [editBaseline, setEditBaseline] = useState<string | null>(null)
-  if (editState !== null && editBaseline === null) setEditBaseline(editState)
-  if (editState === null && editBaseline !== null) setEditBaseline(null)
-  useUnsavedGuard(editState !== null && editBaseline !== null && editState !== editBaseline)
+  // The section the editor opened at; null = reading
+  const [editing, setEditing] = useState<PolicySection | null>(null)
+  const isEditing = editing !== null
 
   // Supplementary data for editing
   const [banks, setBanks] = useState<
     { id: string; name: string; details: string; order: number }[]
   >([])
 
-  // Coverage tab state
   const [quotationData, setQuotationData] = useState<Quotation | null>(null)
-  const [coverageWarranties, setCoverageWarranties] = useState<CoverageItem[]>([])
-  const [coverageCustomWarranties, setCoverageCustomWarranties] = useState<
-    QuotationCustomWarranty[]
-  >([])
-  const [coverageDeductibles, setCoverageDeductibles] = useState<CoverageItem[]>([])
-  const [coverageExclusions, setCoverageExclusions] = useState<CoverageItem[]>([])
-  const [coverageClauses, setCoverageClauses] = useState<CoverageItem[]>([])
-  const [coverageSubjectivities, setCoverageSubjectivities] = useState<CoverageItem[]>([])
-  const [coverageCustomSections, setCoverageCustomSections] = useState<QuotationCustomSection[]>([])
-  const [coverageLolOptions, setCoverageLolOptions] = useState<LolOption[]>([])
-  const [coverageLoading, setCoverageLoading] = useState(false)
-  const [coverageExpanded, setCoverageExpanded] = useState<Record<string, boolean>>({})
 
   // Blue card management state
   const [bcModalOpen, setBcModalOpen] = useState(false)
@@ -750,6 +611,13 @@ export default function PolicyDetail({
       .catch((err) => {
         if (alive) showError(errMessage(err, 'The review of the policy could not be read'))
       })
+    return () => {
+      alive = false
+    }
+  }, [policy, policyId, instalments, addresses, blueCards, isEditing, savedNonce, showError])
+  useEffect(() => {
+    if (!policy || policy.id !== policyId) return
+    let alive = true
     window.api
       .policyGetCover(policy.id)
       .then((c) => {
@@ -762,30 +630,8 @@ export default function PolicyDetail({
     return () => {
       alive = false
     }
-  }, [policy, policyId, instalments, addresses, blueCards, isEditing, savedNonce, showError])
+  }, [policy, policyId])
 
-  const openCover = async (withIds: string[]): Promise<void> => {
-    if (!policy || !onNavigateToQuotation) return
-    try {
-      const coverId = await window.api.policyChangeCover(policy.id, withIds)
-      // The items of the copy have their own ids
-      const fresh = ok(await window.api.policyGetById(policy.id))
-      setAskCover(false)
-      onNavigateToQuotation(coverId, {
-        policyId: policy.id,
-        policyNumber: policy.policyNumber,
-        vesselName: policy.vesselName,
-        alternativeId: fresh?.selectedAlternativeId || null
-      })
-    } catch (err) {
-      showError(errMessage(err, 'The cover could not be opened'))
-    }
-  }
-  const handleChangeCover = (): void => {
-    if (!cover) return
-    if (cover.peers.length > 0) setAskCover(true)
-    else void openCover([])
-  }
   const handleResetCover = async (): Promise<void> => {
     const go = await confirmDialog(
       'The warranties, conditions and other cover changes made on this policy are dropped: they are again as in the quotation. If the premium differs, the app asks before it changes it. This cannot be undone.',
@@ -795,7 +641,7 @@ export default function PolicyDetail({
     try {
       await window.api.policyResetCover(policyId)
       showSuccess("The policy has the quotation's cover again")
-      setIsEditing(false)
+      setEditing(null)
       await loadData()
       // The premium and instalments are the policy's own: offered, not changed by themselves
       const fresh = ok(await window.api.policyGetById(policyId))
@@ -823,7 +669,7 @@ export default function PolicyDetail({
     setReviewOf({ id: policyId, review: now })
     if (now.valid) return true
     setShowSignModal(false)
-    setIsEditing(false)
+    setEditing(null)
     setReadTab('review')
     showError(
       now.reviewedAt
@@ -929,142 +775,6 @@ export default function PolicyDetail({
     loadPorts()
   }, [policy?.flagStateId])
 
-  // Enter edit mode — populate edit fields from current data
-  const enterEditMode = useCallback(() => {
-    if (!policy) return
-    setEditInception(policy.inceptionDate || '')
-    setEditInceptionTime(policy.inceptionTime || '12:00')
-    setEditExpiry(policy.expiryDate || '')
-    setEditExpiryTime(policy.expiryTime || '12:00')
-    setEditTimezone(policy.timezone || 'GMT')
-    setEditPremium(policy.premiumAmount || 0)
-    setEditCommission(policy.commissionPercent || 0)
-    setEditBankId(policy.bankId || '')
-    setEditInstalments(
-      instalments.map((inst) => ({
-        instalmentNumber: inst.instalmentNumber,
-        dueDate: inst.dueDate || '',
-        premiumAmount: inst.premiumAmount || 0,
-        commissionAmount: inst.commissionAmount || 0,
-        isNonRefundable: inst.isNonRefundable
-      }))
-    )
-    setEditAddresses(
-      addresses.map((addr) => ({
-        entityId: addr.entityId || '',
-        entityName: addr.entityName || '',
-        role: addr.role || '',
-        addressText: addr.addressText || ''
-      }))
-    )
-    setEditCancelReplace(!!policy.cancelReplaceText)
-    setEditCancelReplaceText(policy.cancelReplaceText || '')
-    setEditHideBroker(!!policy.hideBroker)
-    setEditSubjectivityDays(policy.subjectivityDays ?? 7)
-    setEditUpccTitle(policy.upccTitle || '')
-    setEditSectionOrder(policy.sectionOrder || null)
-    setActiveTab('overview')
-    setIsEditing(true)
-  }, [policy, instalments, addresses])
-
-  // Save edited policy
-  const handleSavePolicy = async (): Promise<void> => {
-    if (!policy) return
-    const period = {
-      inceptionDate: editInception,
-      inceptionTime: editInceptionTime,
-      expiryDate: editExpiry,
-      expiryTime: editExpiryTime
-    }
-    if (!editInception || !editExpiry) {
-      showError('The inception and expiry dates are required')
-      return
-    }
-    const badPeriod = periodProblem(period, formatDate)
-    if (badPeriod) {
-      showError(badPeriod)
-      return
-    }
-    // Instalments outside the period, out of order or not adding up to the premium: shown, and
-    // saved only when meant
-    const badInstalments = instalmentProblem(
-      editInstalments.map((i) => ({ dueDate: i.dueDate, amount: i.premiumAmount })),
-      period,
-      Number(editPremium) || null,
-      formatDate
-    )
-    if (
-      badInstalments &&
-      !(await confirmDialog(`${badInstalments}.\n\nSave the policy anyway?`, {
-        title: 'Check the instalments',
-        confirmLabel: 'Save anyway',
-        cancelLabel: 'Go back',
-        isDangerous: false
-      }))
-    )
-      return
-    setSaving(true)
-    try {
-      ok(
-        await window.api.policyUpdate(policyId, {
-          inceptionDate: editInception,
-          inceptionTime: editInceptionTime,
-          expiryDate: editExpiry,
-          expiryTime: editExpiryTime,
-          timezone: editTimezone,
-          premiumAmount: editPremium,
-          commissionPercent: editCommission || null,
-          bankId: editBankId || null,
-          cancelReplaceText: editCancelReplace ? editCancelReplaceText : null,
-          hideBroker: editHideBroker,
-          subjectivityDays: editSubjectivityDays,
-          upccTitle: editUpccTitle.trim() || null,
-          sectionOrder: editSectionOrder,
-          // Editing invalidates the frozen export snapshot so the next export re-freezes
-          // with the change (exports are otherwise identical on re-export).
-          exportSnapshot: null
-        })
-      )
-      await window.api.policySetInstalments(policyId, editInstalments)
-      await window.api.policySetAddresses(
-        policyId,
-        editAddresses.map((a) => ({
-          entityId: a.entityId,
-          entityName: a.entityName,
-          role: a.role,
-          addressText: a.addressText
-        }))
-      )
-      // Sync addresses to entity_addresses so they are available system-wide
-      for (const addr of editAddresses) {
-        if (addr.entityId && addr.addressText && addr.addressText.trim()) {
-          try {
-            const existing = await window.api.getEntityAddresses(addr.entityId)
-            const alreadyExists =
-              Array.isArray(existing) &&
-              existing.some((ea) => ea.addressLine1?.trim() === addr.addressText?.trim())
-            if (!alreadyExists) {
-              await window.api.addEntityAddress({
-                entityId: addr.entityId,
-                label: addr.role || 'Policy Address',
-                addressLine1: addr.addressText
-              })
-            }
-          } catch {
-            // Non-critical: don't block policy save if entity address sync fails
-          }
-        }
-      }
-      showSuccess('Policy updated')
-      setIsEditing(false)
-      await loadData()
-    } catch (err) {
-      showError(errMessage(err, 'Failed to save policy'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
   // Create new revision
   const handleCreateRevision = (): void => {
     setConfirmation({
@@ -1091,275 +801,54 @@ export default function PolicyDetail({
     })
   }
 
-  // Load coverage data from linked quotation
-  const loadCoverageData = useCallback(async (): Promise<void> => {
+  // The quotation (or the policy's own cover): its number and what the checks read of it
+  useEffect(() => {
     if (!policy?.quotationId) return
-    setCoverageLoading(true)
-    try {
-      const [
-        q,
-        warranties,
-        customWarranties,
-        deductibles,
-        exclusions,
-        clauses,
-        subjectivities,
-        allWarranties,
-        ,
-        allExclusionsMaster,
-        allClausesMaster,
-        allSubjectivitiesMaster,
-        hullConditions,
-        hullAdditionalConditions,
-        hullClauses,
-        allHullConditions,
-        hullAlternatives,
-        customExclusions
-      ] = await Promise.all([
-        window.api.getQuotation(policyCoverId(policy)),
-        window.api.getQuotationWarranties(policyCoverId(policy)),
-        window.api.getQuotationCustomWarranties(policyCoverId(policy)),
-        window.api.getQuotationDeductibles(policyCoverId(policy)),
-        window.api.getQuotationExclusions(policyCoverId(policy)),
-        window.api.getQuotationClauses(policyCoverId(policy)),
-        window.api.getQuotationSubjectivities(policyCoverId(policy)),
-        window.api.piGetWarranties(),
-        window.api.piGetDeductibles(),
-        window.api.piGetExclusions(),
-        window.api.piGetClauses(),
-        window.api.getPISubjectivities(),
-        window.api.hullGetQuotationHullConditions(policyCoverId(policy)),
-        window.api.hullGetQuotationHullAdditionalConditions(policyCoverId(policy)),
-        window.api.hullGetClauses(),
-        window.api.hullGetClauseConditions(),
-        window.api.hullGetQuotationAlternatives(policyCoverId(policy)),
-        window.api.getQuotationCustomExclusions(policyCoverId(policy))
-      ])
-      setQuotationData(q)
-      // Resolve warranty names from master list
-      const masterWarrantyMap = new Map(
-        (Array.isArray(allWarranties) ? allWarranties : []).map(
-          (w): [string, PIWarranty & { name?: string }] => [w.id, w]
-        )
-      )
-      const resolvedWarranties = (Array.isArray(warranties) ? warranties : []).map((w) => {
-        const master = masterWarrantyMap.get(w.piWarrantyId)
-        return { ...w, text: master?.text || master?.name || '', name: master?.name || '' }
+    let alive = true
+    window.api
+      .getQuotation(policyCoverId(policy))
+      .then((q) => {
+        if (alive) setQuotationData(q && !isIpcError(q) ? q : null)
       })
-      setCoverageWarranties(resolvedWarranties)
-      setCoverageCustomWarranties(Array.isArray(customWarranties) ? customWarranties : [])
-      // Resolve deductible text — deductibles have title+description directly
-      setCoverageDeductibles(
-        (Array.isArray(deductibles) ? deductibles : []).map((d) => {
-          const parts = [d.title, d.description].filter(Boolean)
-          let text = parts.join(' — ')
-          if (d.amount) text += ` ${d.currency || 'USD'} ${Number(d.amount).toLocaleString()}`
-          return { ...d, text: text || 'Deductible' }
-        })
-      )
-      // Resolve exclusion text — exclusions have customText or reference master
-      const masterExclMap = new Map(
-        (Array.isArray(allExclusionsMaster) ? allExclusionsMaster : []).map(
-          (e): [string, PIExclusion] => [e.id, e]
-        )
-      )
-      setCoverageExclusions(
-        (Array.isArray(exclusions) ? exclusions : []).map(
-          (e: { piExclusionId?: string; customText?: string; text?: string }) => {
-            const master = e.piExclusionId ? masterExclMap.get(e.piExclusionId) : undefined
-            return { ...e, text: e.customText || master?.text || e.text || '' }
-          }
-        )
-      )
-      // Resolve clause names — clauses reference master pi_clauses with name+code
-      const masterClauseMap = new Map(
-        (Array.isArray(allClausesMaster) ? allClausesMaster : []).map(
-          (c): [string, PIClauseMaster] => [c.id, c]
-        )
-      )
-      // Deduplicate clauses by piClauseId
-      const seenClauseIds = new Set<string>()
-      const dedupedClauses = (Array.isArray(clauses) ? clauses : []).filter(
-        (c: { piClauseId: string; text?: string }) => {
-          if (seenClauseIds.has(c.piClauseId)) return false
-          seenClauseIds.add(c.piClauseId)
-          return true
-        }
-      )
-      setCoverageClauses(
-        dedupedClauses.map((c: { piClauseId: string; text?: string }) => {
-          const master = masterClauseMap.get(c.piClauseId)
-          return {
-            ...c,
-            text: master?.name || master?.text || c.text || '',
-            code: master?.code || ''
-          }
-        })
-      )
-      // For Hull: add hull conditions as clauses if P&I clauses are empty
-      const typeCode = q?.quotationTypeCode || policy.quotationTypeCode
-      if ((typeCode === 'H' || typeCode === 'W') && dedupedClauses.length === 0) {
-        const safeHullConds = Array.isArray(hullConditions) ? hullConditions : []
-        const safeAllHullConds = Array.isArray(allHullConditions) ? allHullConditions : []
-        const safeHullClauses = Array.isArray(hullClauses) ? hullClauses : []
-        const safeHullAlts = Array.isArray(hullAlternatives) ? hullAlternatives : []
-        const safeHullAddl = Array.isArray(hullAdditionalConditions) ? hullAdditionalConditions : []
-        const selectedAltId = policy.selectedAlternativeId
-        // Get selected alt's clause
-        const selectedAlt = selectedAltId
-          ? safeHullAlts.find((a) => a.id === selectedAltId)
-          : safeHullAlts[0]
-        const selectedClause = selectedAlt
-          ? safeHullClauses.find((c) => c.id === selectedAlt.hullClauseId)
-          : null
-        // Filter conditions to selected alt
-        const filteredConds = selectedAltId
-          ? safeHullConds.filter((c) => c.alternativeId === selectedAltId || !c.alternativeId)
-          : safeHullConds
-        // Dedup
-        const seenHull = new Map<string, QuotationHullCondition>()
-        for (const c of filteredConds.filter((x) => x.alternativeId))
-          seenHull.set(c.hullConditionId, c)
-        for (const c of filteredConds.filter((x) => !x.alternativeId)) {
-          if (!seenHull.has(c.hullConditionId)) seenHull.set(c.hullConditionId, c)
-        }
-        const hullClauseItems = Array.from(seenHull.values()).map((qc) => {
-          const def = safeAllHullConds.find((c) => c.id === qc.hullConditionId)
-          return {
-            text: `Cl. ${def?.conditionNumber || '?'} — ${qc.textOverride || def?.text || ''}`,
-            code: `Cl. ${def?.conditionNumber || '?'}`
-          }
-        })
-        // Add clause description as first item
-        if (selectedClause)
-          hullClauseItems.unshift({
-            text: selectedClause.description || selectedClause.name,
-            code: ''
-          })
-        // Add additional conditions
-        for (const qa of safeHullAddl) {
-          const text =
-            qa.textOverride ||
-            (qa as QuotationHullAdditionalCondition & { text?: string }).text ||
-            ''
-          if (text) hullClauseItems.push({ text, code: '' })
-        }
-        setCoverageClauses(hullClauseItems)
-      }
-      // For Hull/War: add custom exclusions to exclusions
-      const safeCustomExcl = Array.isArray(customExclusions) ? customExclusions : []
-      if (safeCustomExcl.length > 0) {
-        setCoverageExclusions((prev) => [
-          ...prev,
-          ...safeCustomExcl.map((e) => ({ text: e.text || '' }))
-        ])
-      }
-      // Resolve subjectivity text
-      const masterSubjMap = new Map(
-        (Array.isArray(allSubjectivitiesMaster) ? allSubjectivitiesMaster : []).map(
-          (s): [string, PISubjectivity] => [s.id, s]
-        )
-      )
-      setCoverageSubjectivities(
-        (Array.isArray(subjectivities) ? subjectivities : []).map((s) => {
-          const master = s.piSubjectivityId ? masterSubjMap.get(s.piSubjectivityId) : undefined
-          return { ...s, text: master?.text || s.text || '' }
-        })
-      )
-      // Load custom sections and LOL options
-      try {
-        const [cs, lol] = await Promise.all([
-          window.api.getQuotationCustomSections(policyCoverId(policy)),
-          isPiLike(policy.quotationTypeCode) || isPiLike(q?.quotationTypeCode)
-            ? window.api.lolGetOptions(policyCoverId(policy))
-            : Promise.resolve([])
-        ])
-        setCoverageCustomSections(Array.isArray(cs) ? cs : [])
-        setCoverageLolOptions(Array.isArray(lol) ? lol : [])
-      } catch {
-        /* non-critical */
-      }
-    } catch {
-      // Non-critical
-    } finally {
-      setCoverageLoading(false)
+      .catch(() => {})
+    return () => {
+      alive = false
     }
-  }, [policy])
+  }, [policy, savedNonce])
 
-  // Switch edit tab; the coverage data loads when its tab is first opened
-  const selectEditTab = (tab: EditTab): void => {
-    setActiveTab(tab)
-    if (isEditing && tab === 'coverage' && !quotationData && !coverageLoading) {
-      loadCoverageData()
-    }
-  }
-
-  // Recalculate instalment amounts when premium or commission change
-  const recalcInstalments = (
-    newPremium: number,
-    newCommission: number,
-    currentInstalments: typeof editInstalments
-  ): typeof editInstalments => {
-    if (currentInstalments.length === 0) return currentInstalments
-    // Rounding remainder goes into the 1st instalment so the instalments add up to the premium
-    // (exports print the instalment sum)
-    const amounts = splitInstalments(newPremium, currentInstalments.length)
-    const commRate = newCommission / 100
-    return currentInstalments.map((inst, i) => ({
-      ...inst,
-      premiumAmount: amounts[i],
-      commissionAmount: Math.round(amounts[i] * commRate * 100) / 100
-    }))
-  }
-
-  // Add instalment row
-  const addInstalment = (): void => {
-    const next = editInstalments.length + 1
-    setEditInstalments((prev) => [
-      ...prev,
-      {
-        instalmentNumber: next,
-        dueDate: '',
-        premiumAmount: 0,
-        commissionAmount: 0,
-        isNonRefundable: false
+  /** The client has to receive a new quotation: its draft, or a new revision, is opened */
+  const handleReviseQuotation = async (): Promise<void> => {
+    if (!policy || !onNavigateToQuotation) return
+    try {
+      // Already on a draft revision: open it, no new revision
+      const cur = await window.api.getQuotation(policy.quotationId)
+      if (cur && cur.status === 'draft' && !cur.isLocked) {
+        onNavigateToQuotation(cur.id, {
+          policyId: policy.id,
+          policyNumber: policy.policyNumber || ''
+        })
+        return
       }
-    ])
-  }
-
-  // Instalment dates copied from another policy: its number of instalments and due dates, the
-  // amounts split again on this policy's premium and commission
-  const [copyDatesOpen, setCopyDatesOpen] = useState(false)
-  const applyCopiedDates = (dates: string[]): void => {
-    const rows = dates.map((dueDate, i) => ({
-      instalmentNumber: i + 1,
-      dueDate,
-      premiumAmount: 0,
-      commissionAmount: 0,
-      isNonRefundable: editInstalments[i]?.isNonRefundable ?? false
-    }))
-    setEditInstalments(recalcInstalments(editPremium, editCommission, rows))
-    setCopyDatesOpen(false)
-  }
-
-  // Remove instalment row
-  const removeInstalment = (idx: number): void => {
-    setEditInstalments((prev) =>
-      prev.filter((_, i) => i !== idx).map((inst, i) => ({ ...inst, instalmentNumber: i + 1 }))
-    )
-  }
-
-  // Add address row
-  const addAddress = (): void => {
-    setEditAddresses((prev) => [
-      ...prev,
-      { entityId: '', entityName: '', role: '', addressText: '' }
-    ])
-  }
-
-  // Remove address row
-  const removeAddress = (idx: number): void => {
-    setEditAddresses((prev) => prev.filter((_, i) => i !== idx))
+      const go = await confirmDialog(
+        'A revision of the quotation is created and opened. This policy (and any other unsigned policy of the quotation) moves to it, so the changes you make there reach the policy.',
+        {
+          title: 'Edit coverage in the quotation',
+          confirmLabel: 'Create revision',
+          isDangerous: false
+        }
+      )
+      if (!go) return
+      const rev = await window.api.createQuotationRevision(policy.quotationId, {
+        movePolicies: true
+      })
+      showSuccess('Quotation revision created. Opening it...')
+      onNavigateToQuotation(rev.id, {
+        policyId: policy.id,
+        policyNumber: policy.policyNumber || ''
+      })
+    } catch (err) {
+      showError(errMessage(err, 'Failed to create revision'))
+    }
   }
 
   // Group blue cards by type
@@ -1859,7 +1348,6 @@ export default function PolicyDetail({
     !isSigned &&
     policy.status === 'active' &&
     !!cover &&
-    !!onNavigateToQuotation &&
     hasPermission('policies:manage') &&
     hasPermission('quotations:edit')
   const openQuotationChanges = (): void => {
@@ -1873,7 +1361,8 @@ export default function PolicyDetail({
   const exportChecks: PolicyCheck[] = (() => {
     if (isSigned || policy.status !== 'active') return []
     const canEdit = hasPermission('policies:manage')
-    const edit = canEdit ? { label: 'Edit policy', run: () => enterEditMode() } : undefined
+    const edit = (section: PolicySection): PolicyCheck['action'] =>
+      canEdit ? { label: 'Edit policy', run: () => setEditing(section) } : undefined
     const list: PolicyCheck[] = []
     const changed = quotationChanges?.view.policyId === policy.id ? quotationChanges.changes : []
     if (changed.length > 0)
@@ -1908,16 +1397,20 @@ export default function PolicyDetail({
       expiryTime: policy.expiryTime
     }
     if (!policy.inceptionDate || !policy.expiryDate)
-      list.push({ text: 'The policy period is not complete', level: 'problem', action: edit })
+      list.push({
+        text: 'The policy period is not complete',
+        level: 'problem',
+        action: edit('period')
+      })
     else {
       const bad = periodProblem(period, formatDate)
-      if (bad) list.push({ text: bad, level: 'problem', action: edit })
+      if (bad) list.push({ text: bad, level: 'problem', action: edit('period') })
     }
     if (instalments.length === 0)
       list.push({
         text: 'No instalments: the debit advice shows no due date',
         level: 'problem',
-        action: edit
+        action: edit('premium')
       })
     else {
       const bad = instalmentProblem(
@@ -1929,13 +1422,13 @@ export default function PolicyDetail({
         Number(policy.premiumAmount) || null,
         formatDate
       )
-      if (bad) list.push({ text: bad, level: 'problem', action: edit })
+      if (bad) list.push({ text: bad, level: 'problem', action: edit('premium') })
     }
     if (!policy.bankId)
       list.push({
         text: 'No bank: the debit advice has no payment details',
         level: 'problem',
-        action: edit
+        action: edit('premium')
       })
     const insured = addresses.filter(
       (a) =>
@@ -1946,17 +1439,17 @@ export default function PolicyDetail({
       list.push({
         text: `Still TBA: ${[...new Set(tba.map((a) => a.role || 'insured'))].join(', ')}`,
         level: 'problem',
-        action: edit
+        action: edit('insured')
       })
     if (insured.length === 0)
-      list.push({ text: 'No insured on the policy', level: 'problem', action: edit })
+      list.push({ text: 'No insured on the policy', level: 'problem', action: edit('insured') })
     else if (policy.showAddresses) {
       const noAddr = insured.filter((a) => !(a.addressText || '').trim() && !isTba(a.entityName))
       if (noAddr.length > 0)
         list.push({
           text: `No address for ${[...new Set(noAddr.map((a) => a.entityName))].join(', ')}`,
           level: 'problem',
-          action: edit
+          action: edit('insured')
         })
     }
     // War keeps its clause within the conditions
@@ -1969,7 +1462,9 @@ export default function PolicyDetail({
       list.push({
         text: 'No Sanction Limitation clause: the policy goes out without it',
         level: 'problem',
-        action: canChangeCover ? { label: 'Change cover', run: handleChangeCover } : undefined
+        action: canChangeCover
+          ? { label: 'Edit policy', run: () => setEditing('cover:sanctions') }
+          : undefined
       })
     if (isPIType) {
       const noAddress = blueCards.filter(
@@ -1979,7 +1474,7 @@ export default function PolicyDetail({
         list.push({
           text: `No address of the owner on the blue cards: ${noAddress.map((b) => b.cardType).join(', ')}`,
           level: 'problem',
-          action: edit
+          action: edit('insured')
         })
       for (const bc of blueCards.filter((b) => b.status === 'active')) {
         const missing: string[] = []
@@ -2407,22 +1902,12 @@ export default function PolicyDetail({
               <button
                 className="btn-primary"
                 style={{ ...headerBtnStyle }}
-                onClick={enterEditMode}
+                onClick={() => setEditing('period')}
                 title="Edit Policy"
               >
                 <Edit3 size={16} /> Edit Policy
               </button>
             )}
-          {!isEditing && canChangeCover && (
-            <button
-              className="btn-secondary"
-              style={{ ...headerBtnStyle }}
-              onClick={handleChangeCover}
-              title="Warranties, deductibles, conditions, premium... for this policy only. The quotation stays as the client received it"
-            >
-              <Shield size={16} /> Change cover
-            </button>
-          )}
           {/* Signed: Edit stays visible but explains the way forward */}
           {!isEditing &&
             hasPermission('policies:manage') &&
@@ -2909,1458 +2394,23 @@ export default function PolicyDetail({
         </div>
       )}
 
-      {/* ─── EDIT MODE ─── */}
-      {isEditing && (
-        <>
-          {/* Tab bar */}
-          <div
-            style={{
-              display: 'flex',
-              gap: '4px',
-              marginBottom: '20px',
-              borderBottom: '1px solid var(--glass-border-color)',
-              paddingBottom: '0'
-            }}
-          >
-            {(
-              [
-                { key: 'overview', label: 'Overview', icon: <Ship size={15} /> },
-                { key: 'insured', label: 'Insured', icon: <Users size={15} /> },
-                { key: 'premium', label: 'Premium', icon: <DollarSign size={15} /> },
-                { key: 'coverage', label: 'Coverage', icon: <Shield size={15} /> }
-              ] as { key: EditTab; label: string; icon: React.ReactNode }[]
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => selectEditTab(tab.key)}
-                style={{
-                  padding: '10px 18px',
-                  fontSize: '0.82rem',
-                  fontWeight: activeTab === tab.key ? 700 : 500,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom:
-                    activeTab === tab.key
-                      ? '2px solid var(--accent-primary)'
-                      : '2px solid transparent',
-                  color: activeTab === tab.key ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  marginBottom: '-1px'
-                }}
-              >
-                {tab.icon} {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Overview Tab */}
-          {activeTab === 'overview' && (
-            <div style={cardStyle}>
-              <div style={cardHeaderStyle}>
-                <Ship size={18} style={{ color: 'var(--accent-primary)' }} />
-                <span style={cardTitleStyle}>Overview & Period</span>
-              </div>
-
-              {/* Vessel info (read-only) */}
-              <div
-                style={{
-                  marginBottom: '20px',
-                  padding: '12px 16px',
-                  borderRadius: '8px',
-                  background: 'var(--table-header-bg)',
-                  border: '1px solid var(--glass-border-color)'
-                }}
-              >
-                <div
-                  style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}
-                >
-                  <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                    {policy.vesselName || '-'}
-                  </span>
-                  {policy.imoNumber && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                      IMO {policy.imoNumber}
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                  {[
-                    policy.vesselType,
-                    policy.flagStateName,
-                    policy.builtYear
-                      ? policy.rebuiltYear
-                        ? `Built ${policy.builtYear} / Rebuilt ${policy.rebuiltYear}`
-                        : `Built ${policy.builtYear}`
-                      : null,
-                    policy.grossTonnage
-                      ? `GT ${Number(policy.grossTonnage).toLocaleString()}`
-                      : null
-                  ]
-                    .filter(Boolean)
-                    .join(' | ')}
-                </div>
-                {policy.customerName && (
-                  <div
-                    style={{
-                      fontSize: '0.78rem',
-                      color: 'var(--text-secondary)',
-                      marginTop: '4px'
-                    }}
-                  >
-                    Customer: {policy.customerName}
-                  </div>
-                )}
-              </div>
-
-              {/* Editable period */}
-              <div className="form-grid cols-2" style={{ marginBottom: '16px' }}>
-                <Field label="Inception date">
-                  <DateInput
-                    value={editInception}
-                    onChange={(e) => setEditInception(e.target.value)}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-                <Field label="Inception time">
-                  <input
-                    type="time"
-                    value={editInceptionTime}
-                    onChange={(e) => setEditInceptionTime(e.target.value)}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-                <Field label="Expiry date">
-                  <DateInput
-                    value={editExpiry}
-                    onChange={(e) => setEditExpiry(e.target.value)}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-                <Field label="Expiry time">
-                  <input
-                    type="time"
-                    value={editExpiryTime}
-                    onChange={(e) => setEditExpiryTime(e.target.value)}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-              </div>
-
-              <div className="form-grid" style={{ marginBottom: '16px' }}>
-                <Field label="Timezone" span="all">
-                  <select value={editTimezone} onChange={(e) => setEditTimezone(e.target.value)}>
-                    {DEFAULT_TIMEZONE_OPTIONS.map((tz) => (
-                      <option key={tz} value={tz}>
-                        {tz}
-                      </option>
-                    ))}
-                    {editTimezone && !DEFAULT_TIMEZONE_OPTIONS.includes(editTimezone) && (
-                      <option value={editTimezone}>{editTimezone}</option>
-                    )}
-                  </select>
-                </Field>
-              </div>
-
-              {/* Cancel & Replace */}
-              <div
-                style={{
-                  padding: '12px',
-                  borderRadius: '8px',
-                  background: editCancelReplace
-                    ? isLight
-                      ? 'rgba(255, 176, 32, 0.06)'
-                      : 'rgba(255, 176, 32, 0.08)'
-                    : 'transparent',
-                  border: editCancelReplace
-                    ? '1px solid rgba(255, 176, 32, 0.2)'
-                    : '1px solid transparent'
-                }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontSize: '0.85rem',
-                    fontWeight: 500
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={editCancelReplace}
-                    onChange={(e) => setEditCancelReplace(e.target.checked)}
-                  />
-                  Cancel & Replace
-                </label>
-                {editCancelReplace && (
-                  <textarea
-                    placeholder="Cancel & replace text..."
-                    value={editCancelReplaceText}
-                    onChange={(e) => setEditCancelReplaceText(e.target.value)}
-                    rows={2}
-                    style={{ width: '100%', resize: 'vertical', marginTop: '8px' }}
-                  />
-                )}
-              </div>
-
-              {/* Broker mention */}
-              <div
-                style={{ padding: '12px', borderRadius: '8px', border: '1px solid transparent' }}
-              >
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    fontSize: '0.85rem',
-                    fontWeight: 500
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={editHideBroker}
-                    onChange={(e) => setEditHideBroker(e.target.checked)}
-                  />
-                  Do not mention broker on documents
-                </label>
-                <div
-                  style={{
-                    fontSize: '0.72rem',
-                    color: 'var(--text-secondary)',
-                    marginTop: '4px',
-                    marginLeft: '24px'
-                  }}
-                >
-                  Hides the “c/o {'{broker}'}” line on the policy and debit advice. The credit
-                  advice always shows the broker (it is the broker’s document).
-                </div>
-              </div>
-
-              {/* Document options: subjectivity days, UPCC name, section order */}
-              <div
-                style={{
-                  padding: '12px',
-                  borderRadius: '8px',
-                  border: '1px solid transparent',
-                  alignItems: 'end'
-                }}
-                className="form-grid cols-2"
-              >
-                <Field
-                  label="Subjectivities to be complied with within (days)"
-                  hint='0 prints "prior inception"'
-                >
-                  <input
-                    type="number"
-                    min={0}
-                    value={editSubjectivityDays}
-                    onChange={(e) =>
-                      setEditSubjectivityDays(Math.max(0, parseInt(e.target.value, 10) || 0))
-                    }
-                  />
-                </Field>
-                <Field label="UPCC section name" hint="Empty = the quotation's name">
-                  <input
-                    value={editUpccTitle}
-                    onChange={(e) => setEditUpccTitle(e.target.value)}
-                    placeholder={quotationData?.upccTitle || DEFAULT_UPCC_TITLE}
-                  />
-                </Field>
-                <div
-                  style={{
-                    gridColumn: '1 / -1',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '12px'
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setShowSectionOrder(true)}
-                    disabled={!policyCoverId(policy)}
-                  >
-                    <LayoutList size={14} />{' '}
-                    {editSectionOrder ? 'Edit Section Order' : 'Reorder Sections'}
-                  </button>
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      color: editSectionOrder ? 'var(--accent-primary)' : 'var(--text-secondary)'
-                    }}
-                  >
-                    {editSectionOrder
-                      ? 'Custom order for this policy'
-                      : 'Using the default order for this type'}
-                  </span>
-                  {editSectionOrder && (
-                    <button
-                      type="button"
-                      onClick={() => setEditSectionOrder(null)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--text-secondary)',
-                        fontSize: '0.75rem',
-                        textDecoration: 'underline'
-                      }}
-                    >
-                      Use default
-                    </button>
-                  )}
-                </div>
-              </div>
-              {showSectionOrder && policyCoverId(policy) && (
-                <SectionOrderModal
-                  quotation={
-                    {
-                      id: policyCoverId(policy),
-                      quotationTypeCode: policy.quotationTypeCode || 'P',
-                      sectionOrder: editSectionOrder ?? undefined
-                    } as Quotation
-                  }
-                  docLabel="policy"
-                  isLight={isLight}
-                  showSuccess={showSuccess}
-                  showError={showError}
-                  // Defaults come from the policy settings (not the quotation defaults)
-                  defaultsLoader={async (tc) => {
-                    try {
-                      const raw = await window.api.getSetting(`policy_section_order_defaults_${tc}`)
-                      return raw ? JSON.parse(raw) : []
-                    } catch {
-                      return []
-                    }
-                  }}
-                  // Saved with the rest of the policy edit
-                  persist={async (order) => {
-                    setEditSectionOrder(order)
-                  }}
-                  onClose={() => setShowSectionOrder(false)}
-                  onSave={() => setShowSectionOrder(false)}
-                />
-              )}
-            </div>
-          )}
-
-          {/* Insured Tab */}
-          {activeTab === 'insured' && (
-            <div style={cardStyle}>
-              <div style={cardHeaderStyle}>
-                <Users size={18} style={{ color: '#6464ff' }} />
-                <span style={cardTitleStyle}>Addresses</span>
-                <button
-                  className="btn-secondary"
-                  style={{
-                    marginLeft: 'auto',
-                    padding: '4px 12px',
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
-                  onClick={addAddress}
-                >
-                  <Plus size={13} /> Add Address
-                </button>
-              </div>
-
-              {editAddresses.length === 0 && (
-                <div
-                  style={{
-                    padding: '24px',
-                    textAlign: 'center',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.85rem'
-                  }}
-                >
-                  No addresses. Click &quot;Add Address&quot; to add one.
-                </div>
-              )}
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {editAddresses.map((addr, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: '14px',
-                      borderRadius: '8px',
-                      background: 'var(--table-header-bg)',
-                      border: '1px solid var(--glass-border-color)',
-                      position: 'relative'
-                    }}
-                  >
-                    <button
-                      onClick={() => removeAddress(idx)}
-                      style={{
-                        position: 'absolute',
-                        top: '8px',
-                        right: '8px',
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--danger)',
-                        padding: '2px'
-                      }}
-                      title="Remove address"
-                    >
-                      <X size={16} />
-                    </button>
-                    <div className="form-grid cols-2" style={{ marginBottom: '10px' }}>
-                      <Field label="Entity">
-                        <select
-                          value={addr.entityId || ''}
-                          onChange={(e) => {
-                            const ent = assuredEntities.find((en) => en.id === e.target.value)
-                            setEditAddresses((prev) =>
-                              prev.map((a, i) =>
-                                i === idx
-                                  ? {
-                                      ...a,
-                                      entityId: e.target.value,
-                                      entityName: ent?.name || a.entityName
-                                    }
-                                  : a
-                              )
-                            )
-                          }}
-                          style={{ width: '100%' }}
-                        >
-                          <option value="">Select entity...</option>
-                          {assuredEntities.map((ent) => (
-                            <option key={ent.id} value={ent.id}>
-                              {ent.name}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Role">
-                        <input
-                          type="text"
-                          value={addr.role}
-                          onChange={(e) =>
-                            setEditAddresses((prev) =>
-                              prev.map((a, i) => (i === idx ? { ...a, role: e.target.value } : a))
-                            )
-                          }
-                          placeholder="e.g. Assured, Owner..."
-                          style={{ width: '100%' }}
-                        />
-                      </Field>
-                    </div>
-                    <Field label="Address">
-                      <textarea
-                        value={addr.addressText}
-                        onChange={(e) =>
-                          setEditAddresses((prev) =>
-                            prev.map((a, i) =>
-                              i === idx ? { ...a, addressText: e.target.value } : a
-                            )
-                          )
-                        }
-                        placeholder="Full address..."
-                        rows={2}
-                        style={{ width: '100%', resize: 'vertical' }}
-                      />
-                    </Field>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Premium Tab */}
-          {activeTab === 'premium' && (
-            <div style={cardStyle}>
-              <div style={cardHeaderStyle}>
-                <DollarSign size={18} style={{ color: '#00c864' }} />
-                <span style={cardTitleStyle}>Financial Details</span>
-              </div>
-
-              <div className="form-grid cols-3" style={{ marginBottom: '20px' }}>
-                <Field
-                  label="Premium amount"
-                  hint={
-                    policy.premiumBreakdown && editPremium > 0
-                      ? (() => {
-                          const t = breakdownText(
-                            breakdownForNewPayable(policy.premiumBreakdown, editPremium),
-                            policy.premiumCurrency
-                          )
-                          return t
-                            ? `Payable, after ${t.split(' − ').slice(1).join(', ')}. Before discounts: ${t.split(' − ')[0]}`
-                            : undefined
-                        })()
-                      : undefined
-                  }
-                >
-                  <MoneyInput
-                    value={editPremium}
-                    onChange={(v) => {
-                      const val = v || 0
-                      setEditPremium(val)
-                      setEditInstalments((prev) => recalcInstalments(val, editCommission, prev))
-                    }}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-                <Field label="Commission %">
-                  <MoneyInput
-                    value={editCommission}
-                    onChange={(v) => {
-                      const val = v || 0
-                      setEditCommission(val)
-                      setEditInstalments((prev) => recalcInstalments(editPremium, val, prev))
-                    }}
-                    style={{ width: '100%' }}
-                  />
-                </Field>
-                <Field label="Bank">
-                  <select
-                    value={editBankId}
-                    onChange={(e) => setEditBankId(e.target.value)}
-                    style={{ width: '100%' }}
-                  >
-                    <option value="">No bank selected</option>
-                    {banks.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-
-              {/* Instalments */}
-              <div style={{ marginBottom: '12px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    marginBottom: '10px'
-                  }}
-                >
-                  <span className="field-label">Instalments</span>
-                  <button
-                    className="btn-secondary"
-                    style={{
-                      padding: '3px 10px',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}
-                    onClick={addInstalment}
-                  >
-                    <Plus size={12} /> Add
-                  </button>
-                  <button
-                    className="btn-secondary"
-                    style={{
-                      padding: '3px 10px',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px'
-                    }}
-                    onClick={() => setCopyDatesOpen(true)}
-                    title="Take the number of instalments and their due dates from another policy"
-                  >
-                    <CalendarDays size={12} /> Copy dates from a policy
-                  </button>
-                  {copyDatesOpen && (
-                    <CopyInstalmentDatesModal
-                      excludePolicyId={policyId}
-                      inceptionDate={editInception || policy?.inceptionDate || undefined}
-                      onClose={() => setCopyDatesOpen(false)}
-                      onApply={applyCopiedDates}
-                    />
-                  )}
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      color: 'var(--text-secondary)',
-                      fontStyle: 'italic'
-                    }}
-                  >
-                    Changing premium recalculates instalment amounts
-                  </span>
-                </div>
-
-                {editInstalments.length > 0 && (
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Due Date</th>
-                          <th style={{ textAlign: 'right' }}>Premium</th>
-                          <th style={{ textAlign: 'right' }}>Commission</th>
-                          <th style={{ textAlign: 'center' }}>NR</th>
-                          <th style={{ width: '40px' }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {editInstalments.map((inst, idx) => (
-                          <tr key={idx}>
-                            <td>{inst.instalmentNumber}</td>
-                            <td>
-                              <DateInput
-                                value={inst.dueDate}
-                                onChange={(e) =>
-                                  setEditInstalments((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, dueDate: e.target.value } : r
-                                    )
-                                  )
-                                }
-                                style={{ padding: '4px 8px' }}
-                              />
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <MoneyInput
-                                value={inst.premiumAmount}
-                                onChange={(val) =>
-                                  setEditInstalments((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, premiumAmount: val || 0 } : r
-                                    )
-                                  )
-                                }
-                                style={{ width: '120px', padding: '4px 8px', textAlign: 'right' }}
-                              />
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <MoneyInput
-                                value={inst.commissionAmount}
-                                onChange={(val) =>
-                                  setEditInstalments((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, commissionAmount: val || 0 } : r
-                                    )
-                                  )
-                                }
-                                style={{ width: '120px', padding: '4px 8px', textAlign: 'right' }}
-                              />
-                            </td>
-                            <td style={{ textAlign: 'center' }}>
-                              <input
-                                type="checkbox"
-                                checked={inst.isNonRefundable}
-                                onChange={(e) =>
-                                  setEditInstalments((prev) =>
-                                    prev.map((r, i) =>
-                                      i === idx ? { ...r, isNonRefundable: e.target.checked } : r
-                                    )
-                                  )
-                                }
-                              />
-                            </td>
-                            <td>
-                              <button
-                                onClick={() => removeInstalment(idx)}
-                                style={{
-                                  background: 'transparent',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  color: 'var(--danger)',
-                                  padding: '2px'
-                                }}
-                                title="Remove instalment"
-                              >
-                                <X size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Coverage Tab (read-only) */}
-          {activeTab === 'coverage' && (
-            <div style={cardStyle}>
-              <div style={cardHeaderStyle}>
-                <Shield size={18} style={{ color: 'var(--accent-primary)' }} />
-                <span style={cardTitleStyle}>Coverage</span>
-                <span
-                  style={{
-                    fontSize: '0.75rem',
-                    color: 'var(--text-secondary)',
-                    fontStyle: 'italic',
-                    marginLeft: '8px'
-                  }}
-                >
-                  {policy.coverQuotationId
-                    ? 'Its own cover, not the quotation’s'
-                    : 'As in the quotation'}
-                </span>
-                {canChangeCover && (
-                  <button
-                    className="btn-secondary btn-sm"
-                    style={{ marginLeft: 'auto' }}
-                    onClick={handleChangeCover}
-                  >
-                    <Shield size={14} /> Change cover
-                  </button>
-                )}
-                {canChangeCover && policy.coverQuotationId && (
-                  <button className="btn-ghost btn-sm" onClick={() => void handleResetCover()}>
-                    Use the quotation&apos;s cover again
-                  </button>
-                )}
-                {canChangeCover && onNavigateToQuotation && !policy.coverQuotationId && (
-                  <button
-                    className="btn-ghost btn-sm"
-                    title="When the client has to receive a new quotation"
-                    onClick={async () => {
-                      try {
-                        // Already on a draft revision: open it, no new revision
-                        const cur = await window.api.getQuotation(policy.quotationId)
-                        if (cur && cur.status === 'draft' && !cur.isLocked) {
-                          onNavigateToQuotation(cur.id, {
-                            policyId: policy.id,
-                            policyNumber: policy.policyNumber || ''
-                          })
-                          return
-                        }
-                        const go = await confirmDialog(
-                          'A revision of the quotation is created and opened. This policy (and any other unsigned policy of the quotation) moves to it, so the changes you make there reach the policy.',
-                          {
-                            title: 'Edit coverage in the quotation',
-                            confirmLabel: 'Create revision',
-                            isDangerous: false
-                          }
-                        )
-                        if (!go) return
-                        const rev = await window.api.createQuotationRevision(policy.quotationId, {
-                          movePolicies: true
-                        })
-                        showSuccess('Quotation revision created. Opening it...')
-                        onNavigateToQuotation(rev.id, {
-                          policyId: policy.id,
-                          policyNumber: policy.policyNumber || ''
-                        })
-                      } catch (err) {
-                        showError(errMessage(err, 'Failed to create revision'))
-                      }
-                    }}
-                  >
-                    Revise the quotation instead <ChevronRight size={14} />
-                  </button>
-                )}
-              </div>
-
-              {coverageLoading ? (
-                <div
-                  style={{ padding: '32px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                >
-                  <Loader2 size={20} className="spinner" style={{ marginBottom: '8px' }} /> Loading
-                  coverage data...
-                </div>
-              ) : !quotationData ? (
-                <div
-                  style={{
-                    padding: '24px',
-                    textAlign: 'center',
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.85rem'
-                  }}
-                >
-                  No linked quotation data available
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {/* Warranties */}
-                  {(coverageWarranties.length > 0 || coverageCustomWarranties.length > 0) && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.warranties ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({ ...prev, warranties: !prev.warranties }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.warranties ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>Warranties</span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageWarranties.length + coverageCustomWarranties.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.warranties && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageWarranties.map((w, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {w.text || w.name || `Warranty ${i + 1}`}
-                            </div>
-                          ))}
-                          {coverageCustomWarranties.map((cw, i) => (
-                            <div
-                              key={`cw-${i}`}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)',
-                                fontStyle: 'italic'
-                              }}
-                            >
-                              {cw.text || `Custom Warranty ${i + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Deductibles */}
-                  {coverageDeductibles.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.deductibles ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({
-                            ...prev,
-                            deductibles: !prev.deductibles
-                          }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.deductibles ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>Deductibles</span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageDeductibles.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.deductibles && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageDeductibles.map((d, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {d.text || d.name || `Deductible ${i + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Exclusions */}
-                  {coverageExclusions.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.exclusions ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({ ...prev, exclusions: !prev.exclusions }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.exclusions ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>Exclusions</span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageExclusions.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.exclusions && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageExclusions.map((ex, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {ex.text || ex.name || `Exclusion ${i + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Clauses */}
-                  {coverageClauses.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.clauses ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({ ...prev, clauses: !prev.clauses }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.clauses ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>
-                          Conditions / Clauses
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageClauses.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.clauses && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageClauses.map((c, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {c.text || c.name || c.code || `Clause ${i + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Subjectivities */}
-                  {coverageSubjectivities.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.subjectivities ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({
-                            ...prev,
-                            subjectivities: !prev.subjectivities
-                          }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.subjectivities ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>Subjectivities</span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageSubjectivities.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.subjectivities && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageSubjectivities.map((s, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {s.text || s.name || `Subjectivity ${i + 1}`}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* LOL Alternatives */}
-                  {coverageLolOptions.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.lolOptions ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({ ...prev, lolOptions: !prev.lolOptions }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.lolOptions ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>
-                          LOL Alternatives
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageLolOptions.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.lolOptions && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '4px'
-                          }}
-                        >
-                          {coverageLolOptions.map((opt, i) => (
-                            <div
-                              key={opt.id || i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)',
-                                display: 'flex',
-                                gap: '8px',
-                                alignItems: 'center'
-                              }}
-                            >
-                              <span style={{ fontWeight: 600 }}>
-                                {opt.label || `Alternative ${i + 1}`}
-                              </span>
-                              <span>
-                                {opt.currency || 'USD'} {Number(opt.amount || 0).toLocaleString()}
-                              </span>
-                              {opt.premiumAmount != null && (
-                                <span
-                                  style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}
-                                >
-                                  Premium: {Number(opt.premiumAmount).toLocaleString()}
-                                </span>
-                              )}
-                              {policy.selectedLolOptionId === opt.id && (
-                                <span
-                                  style={{
-                                    fontSize: '0.7rem',
-                                    padding: '1px 6px',
-                                    borderRadius: '4px',
-                                    background: 'rgba(34,197,94,0.15)',
-                                    color: 'var(--success)',
-                                    fontWeight: 600
-                                  }}
-                                >
-                                  Selected
-                                </span>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Custom Sections */}
-                  {coverageCustomSections.length > 0 && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'var(--table-header-bg)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '8px',
-                          cursor: 'pointer',
-                          marginBottom: coverageExpanded.customSections ? '10px' : 0
-                        }}
-                        onClick={() =>
-                          setCoverageExpanded((prev) => ({
-                            ...prev,
-                            customSections: !prev.customSections
-                          }))
-                        }
-                      >
-                        <ChevronRight
-                          size={16}
-                          style={{
-                            transform: coverageExpanded.customSections ? 'rotate(90deg)' : 'none',
-                            transition: 'transform 0.15s'
-                          }}
-                        />
-                        <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>
-                          Custom Sections
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            background: 'rgba(var(--accent-primary-rgb), 0.12)',
-                            color: 'var(--accent-primary)'
-                          }}
-                        >
-                          {coverageCustomSections.length}
-                        </span>
-                      </div>
-                      {coverageExpanded.customSections && (
-                        <div
-                          style={{
-                            paddingLeft: '24px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: '6px'
-                          }}
-                        >
-                          {coverageCustomSections.map((cs, i) => (
-                            <div
-                              key={cs.id || i}
-                              style={{
-                                fontSize: '0.82rem',
-                                color: 'var(--text-primary)',
-                                padding: '4px 0',
-                                borderBottom: '1px solid var(--glass-border-color)'
-                              }}
-                            >
-                              {cs.title && (
-                                <div style={{ fontWeight: 600, marginBottom: '2px' }}>
-                                  {cs.title}
-                                </div>
-                              )}
-                              {cs.text && (
-                                <div
-                                  style={{
-                                    color: 'var(--text-secondary)',
-                                    fontSize: '0.78rem',
-                                    whiteSpace: 'pre-wrap'
-                                  }}
-                                >
-                                  {cs.text}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* War Excess Info */}
-                  {quotationData?.warExcessEnabled && (
-                    <div
-                      style={{
-                        padding: '12px 16px',
-                        borderRadius: '8px',
-                        background: 'color-mix(in srgb, var(--warning) 7%, transparent)',
-                        border: '1px solid var(--glass-border-color)'
-                      }}
-                    >
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem', marginBottom: '8px' }}>
-                        War P&I Excess
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '0.82rem',
-                          color: 'var(--text-primary)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '4px'
-                        }}
-                      >
-                        {quotationData.warSection1Text && (
-                          <div>Section 1: {quotationData.warSection1Text}</div>
-                        )}
-                        {quotationData.warSection2Text && (
-                          <div>Section 2: {quotationData.warSection2Text}</div>
-                        )}
-                        {quotationData.warCombinedLimitText && (
-                          <div
-                            style={{
-                              marginTop: '4px',
-                              color: 'var(--text-secondary)',
-                              fontSize: '0.78rem'
-                            }}
-                          >
-                            {quotationData.warCombinedLimitText}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {coverageWarranties.length === 0 &&
-                    coverageCustomWarranties.length === 0 &&
-                    coverageDeductibles.length === 0 &&
-                    coverageExclusions.length === 0 &&
-                    coverageClauses.length === 0 &&
-                    coverageSubjectivities.length === 0 &&
-                    coverageCustomSections.length === 0 && (
-                      <div
-                        style={{
-                          padding: '24px',
-                          textAlign: 'center',
-                          color: 'var(--text-secondary)',
-                          fontSize: '0.85rem'
-                        }}
-                      >
-                        No coverage items found in the linked quotation
-                      </div>
-                    )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Sticky save/cancel footer */}
-          <div
-            style={{
-              position: 'sticky',
-              bottom: 0,
-              padding: '14px 20px',
-              marginTop: '16px',
-              background: 'var(--bg-primary)',
-              border: '1px solid var(--glass-border-color)',
-              borderRadius: '12px',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              gap: '10px',
-              zIndex: 10
-            }}
-          >
-            <button
-              className="btn-secondary"
-              style={{ padding: '8px 20px', fontSize: '0.85rem' }}
-              onClick={() =>
-                void confirmLeave().then((leave) => {
-                  if (leave) setIsEditing(false)
-                })
-              }
-              disabled={saving}
-            >
-              Cancel
-            </button>
-            <button
-              className="btn-primary"
-              style={{
-                padding: '8px 24px',
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-              onClick={handleSavePolicy}
-              disabled={saving}
-            >
-              {saving ? <Loader2 size={14} className="spinner" /> : <Save size={14} />}
-              Save Changes
-            </button>
-          </div>
-        </>
+      {editing && (
+        <PolicyEditor
+          key={policy.id}
+          policy={policy}
+          instalments={instalments}
+          addresses={addresses}
+          start={editing}
+          cover={canChangeCover ? cover : null}
+          banks={banks}
+          entities={assuredEntities}
+          onDone={() => {
+            setEditing(null)
+            void refreshQuietly()
+          }}
+          onResetCover={() => void handleResetCover()}
+          onReviseQuotation={onNavigateToQuotation ? () => void handleReviseQuotation() : undefined}
+        />
       )}
 
       {/* ─── READ-ONLY VIEW ─── */}
@@ -4462,7 +2512,7 @@ export default function PolicyDetail({
               checks={exportChecks.filter((c) => !c.review)}
               canReview={hasPermission('policies:manage')}
               hasCommission={commissionAmount != null && commissionAmount > 0}
-              onChangeCover={canChangeCover ? handleChangeCover : undefined}
+              onEdit={hasPermission('policies:manage') ? () => setEditing('period') : undefined}
               onReviewed={loadData}
             />
           )}
@@ -5923,9 +3973,6 @@ export default function PolicyDetail({
         </>
       )}
 
-      {askCover && cover && (
-        <ChangeCover cover={cover} onOpen={openCover} onClose={() => setAskCover(false)} />
-      )}
       {addAssured && (
         <AddPolicyAssured
           policy={policy}

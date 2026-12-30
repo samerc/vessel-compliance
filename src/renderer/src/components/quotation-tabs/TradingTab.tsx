@@ -42,7 +42,8 @@ export default function TradingTab({
   const [qVessels, setQVessels] = useState<QuotationVessel[]>([])
   const [tradingIntros, setTradingIntros] = useState<TradingIntro[]>([])
   const [selectedVesselId, setSelectedVesselId] = useState<string | null>(null) // null = all vessels
-  const initRef = useRef(false)
+  // The cover of a policy is what it is: no country is filled in by itself
+  const initRef = useRef(!!quotation.policyCover)
   const [newCountryName, setNewCountryName] = useState('')
   const [newCountryType, setNewCountryType] = useState<'excluded' | 'ddq'>('excluded')
 

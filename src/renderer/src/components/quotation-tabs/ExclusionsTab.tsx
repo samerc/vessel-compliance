@@ -55,7 +55,8 @@ export default function ExclusionsTab({
   const [vesselTypes, setVesselTypes] = useState<
     { id: string; name: string; description?: string }[]
   >([])
-  const autoApplied = useRef(false)
+  // The cover of a policy is what it is: nothing is filled in by itself when it is opened
+  const autoApplied = useRef(!!quotation.policyCover)
   const { theme } = useTheme()
   const isLight = theme === 'light' || theme === 'aurora'
 
@@ -170,7 +171,7 @@ export default function ExclusionsTab({
     (quotation.quotationTypeCode === 'F' && !fddLivestock) ||
     allClauses.some((c) => c.isCargoRelated && selectedClauseIds.has(c.id))
   // Cargo exclusions already ticked on a livestock FD&D quotation are removed once
-  const livestockCleaned = useRef(false)
+  const livestockCleaned = useRef(!!quotation.policyCover)
   useEffect(() => {
     if (!fddLivestock || livestockCleaned.current || allExclusions.length === 0) return
     livestockCleaned.current = true
