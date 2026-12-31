@@ -118,6 +118,7 @@ import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
 import VesselSidePanel from './VesselSidePanel'
 import CustomerPicker from './CustomerPicker'
+import RenewDialog from './RenewDialog'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
 import {
   TypeChip,
@@ -4590,6 +4591,9 @@ function DynamicPoliciesView({
   const [scanPolicyId, setScanPolicyId] = useState<string | null>(null)
   /** The Word policy to check, '' = the last saved */
   const [checkingWord, setCheckingWord] = useState<string | null>(null)
+  /** Renew: a quotation for next year, or the record copied */
+  const [renewAsk, setRenewAsk] = useState<VesselDynamicPolicy | null>(null)
+  const [renewing, setRenewing] = useState<VesselDynamicPolicy | null>(null)
   const wordChecks = useWordCheckStates(vesselId, hasPermission('policies:manage'))
   const [declaring, setDeclaring] = useState(false)
   const declarations = useWarDeclarations([vesselId])
@@ -5078,10 +5082,10 @@ function DynamicPoliciesView({
     const linked = linkedOf(p)
     setConfirmation({
       show: true,
-      title: 'Renew Policy',
+      title: 'Copy one year on',
       message: linked
         ? `This record follows policy ${linked.linkedPolicyNumber || ''}. A renewal is usually made from a renewal quotation (Renewals page): converting it adds next year's record by itself. Copy this record one year on by hand anyway?`
-        : 'Renew this policy? A new copy will be created with incremented dates.',
+        : 'The policy is copied one year on, active, with its premium, values and customer. Its number is left for you to enter. No quotation is made.',
       onConfirm: async () => {
         setConfirmation((prev) => ({ ...prev, show: false }))
         try {
@@ -5883,7 +5887,9 @@ function DynamicPoliciesView({
                         </button>
                       )}
                       <button
-                        onClick={() => handleRenewPolicy(p)}
+                        onClick={() =>
+                          hasPermission('quotations:create') ? setRenewAsk(p) : handleRenewPolicy(p)
+                        }
                         className="btn-primary"
                         style={{
                           fontSize: '0.8rem',
@@ -6232,6 +6238,59 @@ function DynamicPoliciesView({
           isDangerous={confirmation.isDangerous}
           onConfirm={confirmation.onConfirm}
           onCancel={() => setConfirmation((prev) => ({ ...prev, show: false }))}
+        />
+      )}
+      {renewAsk && (
+        <Modal
+          title={`Renew ${typeNameOf(renewAsk.policyTypeId)} ${renewAsk.policyNumber || ''}`.trim()}
+          icon={<RefreshCcw size={18} />}
+          onClose={() => setRenewAsk(null)}
+          width={520}
+          footer={
+            <button className="btn-secondary" onClick={() => setRenewAsk(null)}>
+              Cancel
+            </button>
+          }
+        >
+          <div className="renew-ways">
+            <button
+              className="btn-primary"
+              onClick={() => {
+                setRenewing(renewAsk)
+                setRenewAsk(null)
+              }}
+            >
+              Make the renewal quotation
+            </button>
+            <p className="field-hint">
+              Starts from last year&apos;s terms and premium, for this vessel or its fleet.
+            </p>
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                handleRenewPolicy(renewAsk)
+                setRenewAsk(null)
+              }}
+            >
+              Copy the policy one year on
+            </button>
+            <p className="field-hint">
+              When the new policy is agreed already: its dates move by a year, you enter its number.
+            </p>
+          </div>
+        </Modal>
+      )}
+      {renewing && (
+        <RenewDialog
+          vesselId={vesselId}
+          policyTypeId={renewing.policyTypeId}
+          coverName={typeNameOf(renewing.policyTypeId)}
+          onClose={() => setRenewing(null)}
+          onOpenQuotation={(id) =>
+            window.dispatchEvent(
+              new CustomEvent('app-open-record', { detail: { type: 'quotation', id } })
+            )
+          }
         />
       )}
       {cardsFor && (

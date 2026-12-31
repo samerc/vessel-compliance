@@ -14,6 +14,7 @@ import { asArray, ok } from '../utils/ipc'
 import { formatDate } from '../utils/dateUtils'
 import { startTrail, type TrailItem } from '../utils/recordTrail'
 import { vesselDocIssues, type VesselDocIssues } from '../utils/vesselDocCompliance'
+import { askBrokerTab } from '../utils/brokerTab'
 import { LostQuotationModal } from './QuotationOutcome'
 import { SegmentedControl } from './ui'
 
@@ -348,6 +349,7 @@ export default function HomePage({
   }
   const open = (item: HomeTodoItem): void => {
     if (item.entityId) {
+      askBrokerTab('profile')
       window.dispatchEvent(
         new CustomEvent('app-open-record', { detail: { type: 'entity', id: item.entityId } })
       )

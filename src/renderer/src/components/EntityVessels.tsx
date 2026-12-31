@@ -93,7 +93,8 @@ function VesselGroup({
                         title={`${p.number || 'No number'} (${shownPolicyStatus(p.status, p.start)})`}
                       >
                         {p.typeName}
-                        {p.end && ` to ${formatDate(p.end)}`}
+                        {p.end &&
+                          ` ${p.end < localTodayISO() ? 'ended' : 'to'} ${formatDate(p.end)}`}
                       </Badge>
                     ))}
                 </span>

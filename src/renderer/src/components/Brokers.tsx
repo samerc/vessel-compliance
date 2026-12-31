@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { OfacService } from '../services/OfacService'
 import { formatDate } from '../utils/dateUtils'
+import { askedBrokerTab, brokerTabShown, type BrokerTab } from '../utils/brokerTab'
 import { ok } from '../utils/ipc'
 import BrokerChooser from './BrokerChooser'
 import BrokerMistakes from './BrokerMistakes'
@@ -24,13 +25,22 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 
 function DocBadges({ problems }: { problems: BrokerDocProblem[] }): React.JSX.Element {
   if (!problems.length) return <Badge tone="success">Complete</Badge>
+  // Quiet: at the start every broker misses them
+  const missing = problems.filter((p) => p.state === 'missing')
   return (
     <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '4px' }}>
-      {problems.map((p) => (
-        <Badge key={p.name} tone={p.state === 'expiring' ? 'warning' : 'danger'}>
-          {problemText(p)}
+      {problems
+        .filter((p) => p.state !== 'missing')
+        .map((p) => (
+          <Badge key={p.name} tone={p.state === 'expiring' ? 'warning' : 'danger'}>
+            {problemText(p)}
+          </Badge>
+        ))}
+      {missing.length > 0 && (
+        <Badge tone="neutral" title={missing.map((p) => p.name).join(', ')}>
+          {missing.length === 1 ? problemText(missing[0]) : `${missing.length} missing`}
         </Badge>
-      ))}
+      )}
     </span>
   )
 }
@@ -255,10 +265,11 @@ function BrokerPage({
   onChanged: () => Promise<void>
 }): React.JSX.Element {
   const { hasPermission } = useAuth()
-  const [tab, setTab] = useState<'vessels' | 'business' | 'profile' | 'notes'>('vessels')
+  const [tab, setTab] = useState<BrokerTab>(askedBrokerTab)
   const [editing, setEditing] = useState(false)
   const [notes, setNotes] = useState<number | null>(null)
 
+  useEffect(brokerTabShown, [])
   useEffect(() => {
     window.api
       .recentItemsAdd('entity', broker.id, broker.name, 'broker')
@@ -309,7 +320,12 @@ function BrokerPage({
       <div className="glass-card" style={{ padding: tab === 'vessels' ? '16px 20px' : 0 }}>
         {tab === 'vessels' && <EntityVessels entityId={broker.id} broker />}
         {tab === 'business' && (
-          <EntityBusinessSection entityId={broker.id} sectionLabel={sectionLabel} alwaysOpen />
+          <EntityBusinessSection
+            entityId={broker.id}
+            sectionLabel={sectionLabel}
+            alwaysOpen
+            broker
+          />
         )}
         {tab === 'profile' && (
           <EntityEditPanel

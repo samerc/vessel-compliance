@@ -47,12 +47,15 @@ const mono: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: '0
 export default function EntityBusinessSection({
   entityId,
   sectionLabel,
-  alwaysOpen = false
+  alwaysOpen = false,
+  broker = false
 }: {
   entityId: string
   sectionLabel: React.CSSProperties
   /** Shown as its own tab: no collapsible header, renewals due first */
   alwaysOpen?: boolean
+  /** Its vessels have their own tab, not repeated here */
+  broker?: boolean
 }): React.JSX.Element {
   const [open, setOpen] = useState(alwaysOpen)
   const [data, setData] = useState<CustomerOverview | null>(null)
@@ -339,7 +342,7 @@ export default function EntityBusinessSection({
                 </>
               )}
 
-              {data.vesselPolicies.length > 0 && (
+              {!broker && data.vesselPolicies.length > 0 && (
                 <>
                   {subTitle('Vessels on active policies', data.vesselPolicies.length)}
                   <div className="table-wrap">

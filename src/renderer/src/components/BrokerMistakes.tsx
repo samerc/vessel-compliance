@@ -63,6 +63,7 @@ export default function BrokerMistakes({
       return next
     })
   // Only what is on the screen is changed
+  const free = shown.filter((m) => !denied(m))
   const chosen = shown.filter((m) => ticked.has(keyOf(m)))
 
   const makeDirect = async (items: BrokerMistake[]): Promise<void> => {
@@ -122,6 +123,20 @@ export default function BrokerMistakes({
               icon={<CheckCircle2 size={24} />}
               title={pastCount ? 'Nothing active is left to change' : 'Nothing to change'}
             />
+          )}
+          {companies.length > 1 && (
+            <label className="broker-mistakes-head">
+              <input
+                type="checkbox"
+                checked={!!free.length && chosen.length === free.length}
+                disabled={!free.length}
+                ref={(el) => {
+                  if (el) el.indeterminate = chosen.length > 0 && chosen.length < free.length
+                }}
+                onChange={(e) => tick(shown, e.target.checked)}
+              />
+              All of them <span className="muted">{shown.length}</span>
+            </label>
           )}
           {companies.map((items) => {
             const free = items.filter((m) => !denied(m))

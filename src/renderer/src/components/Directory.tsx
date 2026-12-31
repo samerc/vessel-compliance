@@ -8,7 +8,7 @@ import FlagStateDirectory from './FlagStateDirectory'
 import DynamicAddressBook from './DynamicAddressBook'
 import { PageHeader, Tabs } from './ui'
 
-/** The broker's page a vessel was opened from */
+/** The broker's page a vessel was opened from ('' = the list of the brokers) */
 let lastBroker: string | null = null
 
 interface DirectoryProps extends SubTabProps {
@@ -30,9 +30,9 @@ export default function Directory({
 }: DirectoryProps): React.JSX.Element {
   const [activeView, setActiveView] = useState<
     'entities' | 'brokers' | 'surveyors' | 'flag-states' | 'address-book'
-  >(lastBroker && !initialEntityId && !openCreate ? 'brokers' : 'entities')
+  >(lastBroker !== null && !initialEntityId && !openCreate ? 'brokers' : 'entities')
   const [brokerId, setBrokerId] = useState<string | null>(
-    initialEntityId || openCreate ? null : lastBroker
+    initialEntityId || openCreate ? null : lastBroker || null
   )
   // Back from a vessel of a broker's page: that page again, once
   useEffect(() => {
@@ -45,9 +45,9 @@ export default function Directory({
     if (initialEntityId) setActiveView('entities')
   }
   useEffect(() => {
-    if (activeView !== 'brokers' || !brokerId) return
+    if (activeView !== 'brokers') return
     const leaving = (e: Event): void => {
-      if ((e as CustomEvent).detail?.type !== 'entity') lastBroker = brokerId
+      if ((e as CustomEvent).detail?.type !== 'entity') lastBroker = brokerId || ''
     }
     window.addEventListener('app-open-record', leaving, true)
     return () => window.removeEventListener('app-open-record', leaving, true)
