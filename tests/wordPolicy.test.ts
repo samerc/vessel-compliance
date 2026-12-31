@@ -147,3 +147,22 @@ test('the policy itself, by its file name', () => {
   // A name that only begins like one
   assert.ok(isPolicyPaper('P26200001 - Endeavour.docx'))
 })
+
+test('the same clause written another way is not a difference', () => {
+  const said = (policy: string, quotation: string): CheckLine[] =>
+    compareClauses(`CONDITIONS\t${policy}`, `Conditions\t${quotation}`).filter(
+      (l) => l.level !== 'ok'
+    )
+  const clause = 'General Average Absorption Clause up to US$200,000 any one accident'
+  assert.deepEqual(said(clause, `Including ${clause.replace('US$', 'USD ')}:`), [])
+  assert.match(said(clause, `Excluding ${clause}`)[0].label, /changes the meaning$/)
+  const strikes = 'Claims arising from strikes, labour disputes and organised riots of the crew'
+  assert.deepEqual(
+    said(strikes, strikes.replace('labour', 'labor').replace('organised', 'organized')),
+    []
+  )
+  const [small] = said(strikes, strikes.replace('riots', 'protests'))
+  assert.equal(small.label, 'Small differences in the words')
+  assert.match(small.says, /“riots”$/)
+  assert.equal(small.expected, '“protests”')
+})

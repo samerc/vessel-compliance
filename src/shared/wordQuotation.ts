@@ -92,6 +92,11 @@ function wordsOf(s: string): string[] {
   return (
     s
       .toLowerCase()
+      // "Including General Average Absorption Clause" is that clause
+      .replace(/^\W*including\s+/, '')
+      // British or American: labour / labor, organisation / organization
+      .replace(/\b(lab|harb|col|hon|neighb|endeav|fav|vap|behavi)our/g, '$1or')
+      .replace(/(\w{3})is(e[ds]?|ing|ations?)\b/g, '$1iz$2')
       .replace(/us\s?\$|\busd\b/g, ' usd ')
       .replace(/€|\beur\b|\beuros?\b/g, ' eur ')
       .replace(/(\d),(?=\d{3})/g, '$1')
@@ -141,6 +146,17 @@ function leftOver(a: string[], b: string[]): string[] {
     if (i >= 0) rest.splice(i, 1)
     return i < 0
   })
+}
+/** Those words as they are written in the clause: "Registry", not "registry" */
+function asWritten(text: string, words: string[]): string {
+  const left = [...words]
+  const out = text.split(/\s+/).flatMap((raw) => {
+    const mine = wordsOf(raw).filter((w) => left.includes(w))
+    if (!mine.length) return []
+    mine.forEach((w) => left.splice(left.indexOf(w), 1))
+    return [raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')]
+  })
+  return [...out, ...left].map((w) => `“${w}”`).join(', ')
 }
 /** One of these more or less turns a clause around: "Warranted no hot works" */
 const TURNS =
@@ -222,7 +238,8 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
       .reduce<{ c: Clause; n: number } | null>((m, x) => (!m || x.n > m.n ? x : m), null)
   }
   const used = new Set<Clause>()
-  const small: string[] = []
+  /** Clause by clause: what one has and the other has not */
+  const small: { clause: string; mine: string; theirs: string; asked: boolean }[] = []
   const received: string[] = []
   const added: string[] = []
   for (const c of p) {
@@ -249,9 +266,12 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
       else {
         push('ok', c, 'the same', c.text, '')
         if (same && same.n >= 0.85 && more.length + less.length > 0)
-          small.push(
-            `${c.text.length > 70 ? `${c.text.slice(0, 70)}...` : c.text.replace(/[.:]$/, '')}: ${[more.length ? `has ${more.join(', ')}` : '', less.length ? `without ${less.join(', ')}` : ''].filter(Boolean).join('; ')}`
-          )
+          small.push({
+            clause: c.text.length > 70 ? `${c.text.slice(0, 70)}...` : c.text.replace(/[.:]$/, ''),
+            mine: asWritten(c.text, more),
+            theirs: asWritten(same.c.text, less),
+            asked: [c, same.c].some((x) => x.section === 'subjectivities')
+          })
       }
     } else if (same)
       push(
@@ -272,15 +292,20 @@ export function compareClauses(policy: string, quotation: string): CheckLine[] {
     // One that comes by endorsement is not in the policy itself
     else push(/\(via endorsement\)\W*$/i.test(c.text) ? 'look' : 'diff', c, 'left out', '', c.text)
   }
-  if (small.length > 0)
-    out.push({
-      level: 'look',
-      group: 'cover',
-      label: 'Small differences in the words',
-      where: 'Policy',
-      says: small.join('\n'),
-      expected: 'the same clauses in the quotation'
-    })
+  for (const asked of [false, true]) {
+    const list = small.filter((x) => x.asked === asked)
+    const lines = (of: (x: (typeof small)[number]) => string): string =>
+      list.map((x, i) => `${list.length > 1 ? `${i + 1}. ` : ''}${of(x)}`).join('\n')
+    if (list.length > 0)
+      out.push({
+        level: 'look',
+        group: 'cover',
+        label: asked ? 'Subjectivities: small differences' : 'Small differences in the words',
+        where: 'Policy',
+        says: lines((x) => `${x.clause}: ${x.mine || 'not there'}`),
+        expected: lines((x) => x.theirs || 'not there')
+      })
+  }
   // Those received before the policy is written are left out on purpose
   if (received.length > 0 || added.length > 0)
     out.push({

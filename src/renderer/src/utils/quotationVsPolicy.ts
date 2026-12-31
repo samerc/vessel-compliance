@@ -452,7 +452,7 @@ export async function compareVessel(
         ''
       )
       if (l.level === 'ok') same(label, l.says)
-      else if (label === 'Subjectivities' || HEADING.test(l.expected)) continue
+      else if (label.startsWith('Subjectivities') || HEADING.test(l.expected)) continue
       else {
         // "also Israel" makes sense only beside what the other one has
         const alone = !l.says || !l.expected
