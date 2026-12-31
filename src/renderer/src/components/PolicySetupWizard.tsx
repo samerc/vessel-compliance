@@ -688,6 +688,39 @@ export default function PolicySetupWizard({
     // Only when the quotation is loaded: `data` is then what the setup starts with
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, workKey])
+  // A folder chosen since the setup was opened (the war declaration, the vessel's page) is taken
+  const withoutFolder = data.selectedVesselIds
+    .filter((vid) => !(data.policyFolders[vid] || '').trim())
+    .join(',')
+  const folderless = useRef(withoutFolder)
+  useEffect(() => {
+    folderless.current = withoutFolder
+  }, [withoutFolder])
+  useEffect(() => {
+    if (loading || currentStep !== FOLDER_STEP || !folderless.current) return
+    let live = true
+    window.api
+      .policyGetVesselFolders(folderless.current.split(','))
+      .then((found) => {
+        if (!live || !found || isIpcError(found)) return
+        setData((prev) => {
+          const added = Object.entries(found).filter(
+            ([vid, folder]) => folder && !(prev.policyFolders[vid] || '').trim()
+          )
+          if (!added.length) return prev
+          return {
+            ...prev,
+            policyFolders: { ...prev.policyFolders, ...Object.fromEntries(added) }
+          }
+        })
+      })
+      .catch(() => {
+        /* the folder is chosen by hand */
+      })
+    return () => {
+      live = false
+    }
+  }, [loading, currentStep])
   useEffect(() => {
     if (loading || !fresh || !(touched || currentStepIndex > 0) || convertingRef.current) return
     keepWork<KeptSetup>(workKey, { fresh, data, overrides, step: currentStep })
