@@ -111,16 +111,18 @@ export default function VesselFolderAsk({
               title="Choose the folder of its client: the app makes the vessel's folder in it"
               onClick={() => void run(() => create(null))}
             >
-              <FolderPlus size={16} /> Create it in {createIn.length ? 'another' : 'a'} client
-              folder...
+              <FolderPlus size={16} /> Make a new folder for {vessel.name} in
+              {createIn.length ? ' another folder...' : '...'}
             </button>
           )}
           <button
             className={matches.length || ideas ? 'btn-secondary' : 'btn-primary'}
             disabled={busy}
+            title="Choose the vessel's own folder: the year folders go straight in it"
             onClick={onChoose}
           >
-            <FolderOpen size={16} /> {matches.length ? 'Choose another folder' : 'Choose folder'}
+            <FolderOpen size={16} />{' '}
+            {matches.length ? 'Use another folder...' : 'Use an existing folder...'}
           </button>
         </div>
       }

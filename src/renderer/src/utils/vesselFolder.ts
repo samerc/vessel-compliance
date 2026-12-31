@@ -61,10 +61,14 @@ async function pickIdea(
           : [
               {
                 value: 'create:',
-                label: `Create it in ${createIn.length ? 'another' : 'a'} client folder...`
+                label: `Make a new folder for ${vessel.name} in${createIn.length ? ' another folder' : ''}...`,
+                hint: 'Choose the folder of its client'
               }
             ]),
-        { value: OTHER, label: matches.length ? 'Another folder...' : 'Choose its folder...' }
+        {
+          value: OTHER,
+          label: matches.length ? 'Use another folder...' : 'Use an existing folder...'
+        }
       ]
     }
   )
