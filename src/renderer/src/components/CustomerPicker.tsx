@@ -81,8 +81,10 @@ export default function CustomerPicker({
     setOwn((prev) => [...prev.filter((o) => o.id !== e.id), e])
     onEntity?.(e)
   }
-  const add = async (name: string): Promise<void> => {
-    const type: EntityType = value.type === 'broker' ? 'broker' : 'company'
+  const add = async (
+    name: string,
+    type: EntityType = value.type === 'broker' ? 'broker' : 'company'
+  ): Promise<void> => {
     setWorking(true)
     try {
       const scan = await OfacService.checkNewRecord(name)
@@ -90,7 +92,11 @@ export default function CustomerPicker({
       const created = await window.api.addEntity({ name, type, ...scan.fields })
       keep(created)
       setTyped(null)
-      onChange({ id: created.id, name: created.name, type: value.type || 'direct' })
+      onChange({
+        id: created.id,
+        name: created.name,
+        type: type === 'broker' ? 'broker' : 'direct'
+      })
       if (scan.result?.matchFound)
         showError(
           `${name} was added to the Directory, but the sanctions check found possible matches: review it in the Directory`
@@ -125,6 +131,9 @@ export default function CustomerPicker({
     })
   }
 
+  // A typed name kept as text: offered as a record, so it is there for the policy too
+  const loose = freeText && !value.id && typed === null && given.length > 0 ? value.name.trim() : ''
+  const known = loose ? entities.find((e) => sameName(e.name, loose)) : undefined
   const notBroker = value.type === 'broker' && chosen && current && current.type !== 'broker'
   const isOne = value.type === 'direct' && current?.type === 'broker'
 
@@ -226,6 +235,44 @@ export default function CustomerPicker({
           <CaseToggleBtn value={value.name} onChange={(name) => onChange({ ...value, name })} />
         )}
       </div>
+      {loose && (
+        <div className="picker-note" role="status">
+          <span>
+            {loose} is{' '}
+            {known ? 'in the Directory: link it to its record.' : 'not in the Directory yet.'}
+          </span>
+          {known ? (
+            <button type="button" className="btn-secondary btn-sm" onClick={() => pick(known)}>
+              Link it
+            </button>
+          ) : hasPermission('entities:create') ? (
+            <>
+              {value.type !== 'direct' && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={working}
+                  onClick={() => void add(loose, 'broker')}
+                >
+                  <Plus size={13} /> Create the broker
+                </button>
+              )}
+              {value.type !== 'broker' && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={working}
+                  onClick={() => void add(loose, 'company')}
+                >
+                  <Plus size={13} /> Create the client
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="muted">It is printed as typed.</span>
+          )}
+        </div>
+      )}
       {(notBroker || isOne) && (
         <div className="picker-note" role="status">
           <AlertTriangle size={14} />
