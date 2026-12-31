@@ -1198,6 +1198,8 @@ export class RenewalEngine {
     }
     try {
       await this.rebuildAssureds(newId)
+      const clicked = works.find((w) => w.plan.vesselId === req.clickedVesselId) || works[0]
+      await this.takeCustomer(newId, clicked?.plan.vdpId)
       await this.db.refreshPremiumIncrease(newId)
     } catch (e) {
       // No half-built renewal left behind
@@ -2123,6 +2125,24 @@ export class RenewalEngine {
       await fk.done()
     }
     return q.id
+  }
+
+  /** The customer of the policy renewed: it may have been changed since its quotation */
+  private async takeCustomer(newId: string, vdpId: string | null | undefined): Promise<void> {
+    if (!vdpId) return
+    const [p] = await this.rows(
+      `SELECT e.id, e.name, COALESCE(p.customer_type, IF(p.broker_entity_id IS NULL, NULL, 'broker')) AS type
+         FROM vessel_dynamic_policies p
+         JOIN entities e ON e.id = COALESCE(p.customer_entity_id, p.broker_entity_id)
+        WHERE p.id = ?`,
+      [vdpId]
+    )
+    if (!p) return
+    await this.pool.execute(
+      `UPDATE quotations SET customer_entity_id = ?, co_name = ?,
+              customer_type = COALESCE(?, customer_type) WHERE id = ?`,
+      [p.id, p.name, p.type, newId]
+    )
   }
 
   /** Assureds rebuilt from each vessel's registry (a copied quotation can carry another

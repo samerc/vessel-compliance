@@ -42,7 +42,7 @@ export default function PolicyRecordFix({
   })
   const [assureds, setAssureds] = useState(record.assureds || [])
   const [saving, setSaving] = useState(false)
-  const type = customer.type || 'broker'
+  const type = customer.id ? customer.type || 'broker' : undefined
 
   const save = async (): Promise<void> => {
     const inverted = invertedAssuredDates(assureds)
@@ -87,7 +87,8 @@ export default function PolicyRecordFix({
       )
         await window.api.updateVesselDynamicPolicy(record.id, {
           customerEntityId: customer.id,
-          customerType: type,
+          // None: the type is emptied with it
+          customerType: type || ('' as 'direct'),
           brokerEntityId: type === 'broker' ? customer.id : ''
         })
       if (JSON.stringify(assureds) !== JSON.stringify(record.assureds || []))

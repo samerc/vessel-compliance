@@ -93,4 +93,21 @@ export interface CustomerTypeChange {
   customerType: 'broker' | 'direct'
   /** Policies: what the record held before (Undo) */
   brokerEntityId?: string | null
+  /** Undo: false when the papers of the policy did not change with it */
+  papers?: boolean
 }
+
+/** The quotation of a policy prints this customer as c/o (see careOfName: no type counts as one) */
+export const papersNameAsBroker = (
+  q: { customerId: string | null; coName: string | null; type: string | null },
+  customer: { id: string; name: string }
+): boolean => q.type !== 'direct' && isCustomerOf(q, customer)
+
+export const isCustomerOf = (
+  q: { customerId: string | null; coName: string | null },
+  customer: { id: string; name: string }
+): boolean =>
+  q.customerId
+    ? q.customerId === customer.id
+    : !(q.coName || '').trim() ||
+      (q.coName || '').trim().toLowerCase() === customer.name.trim().toLowerCase()

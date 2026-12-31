@@ -9,6 +9,7 @@ import type {
   ManagedVessel,
   PlacedPolicy
 } from '../../shared/brokers'
+import { isCustomerOf, papersNameAsBroker } from '../../shared/brokers'
 import { localTodayISO } from '../../shared/renewal'
 import type { HomeTodoItem } from '../../shared/types'
 
@@ -194,7 +195,8 @@ export async function brokerMistakes(pool: Pool): Promise<BrokerMistake[]> {
       `SELECT p.id, e.id AS entityId, e.name AS entityName, v.id AS vesselId,
               v.name AS vesselName, t.name AS typeName, p.policy_number AS number, p.status,
               p.policy_document_id AS docId, ${date('end')} AS end,
-              (d.signed_at IS NOT NULL AND q.customer_type = 'broker') AS signed
+              d.signed_at AS signedAt, q.id AS quotationId, q.customer_type AS onPaper,
+              q.customer_entity_id AS paperCustomer, q.co_name AS coName
          FROM vessel_dynamic_policies p
          JOIN entities e ON e.id = ${CUSTOMER} AND e.type <> 'broker'
          JOIN vessels v ON v.id = p.vessel_id
@@ -228,9 +230,15 @@ export async function brokerMistakes(pool: Pool): Promise<BrokerMistake[]> {
       label: `${p.typeName || 'Policy'} ${p.number || ''}`.trim(),
       end: p.end,
       current: p.status === 'active',
-      fixed: p.signed
-        ? 'Signed with the name as c/o: open it and make a new revision to change it'
-        : null,
+      fixed:
+        p.signedAt &&
+        p.quotationId &&
+        papersNameAsBroker(
+          { customerId: p.paperCustomer, coName: p.coName, type: p.onPaper },
+          { id: p.entityId, name: p.entityName }
+        )
+          ? 'Signed with the name as c/o: open it and make a new revision to change it'
+          : null,
       open: p.docId ? { type: 'policy', id: p.docId } : { type: 'vessel', id: p.vesselId }
     })),
     ...quotations.map((q): BrokerMistake => ({
@@ -266,8 +274,10 @@ export async function setCustomerTypes(
           ? 'SELECT customer_type AS type FROM quotations WHERE id = ? FOR UPDATE'
           : `SELECT p.customer_type AS type, p.broker_entity_id AS broker, d.signed_at AS signed,
                     q.id AS quotationId, q.customer_type AS onPaper,
-                    q.customer_entity_id <=> ${CUSTOMER} AS same
+                    q.customer_entity_id AS paperCustomer, q.co_name AS coName,
+                    e.id AS entityId, e.name AS entityName
                FROM vessel_dynamic_policies p
+               LEFT JOIN entities e ON e.id = ${CUSTOMER}
                LEFT JOIN policy_documents d ON d.id = p.policy_document_id
                LEFT JOIN quotations q ON q.id = COALESCE(d.cover_quotation_id, d.quotation_id)
               WHERE p.id = ? FOR UPDATE`,
@@ -287,16 +297,24 @@ export async function setCustomerTypes(
                   broker_entity_id = ? WHERE id = ?`,
           [c.customerType, c.customerType === 'direct' ? null : (c.brokerEntityId ?? null), c.id]
         )
-      if (was.quotationId && was.same && was.onPaper && was.onPaper !== c.customerType) {
+      const papers =
+        c.papers !== false &&
+        !!was.quotationId &&
+        !!was.entityId &&
+        (was.onPaper || 'broker') !== c.customerType &&
+        isCustomerOf(
+          { customerId: was.paperCustomer, coName: was.coName },
+          { id: was.entityId, name: was.entityName }
+        )
+      if (papers) {
         if (was.signed)
           throw new Error('A signed policy names it: make a new revision to change it')
         await conn.query('UPDATE quotations SET customer_type = ? WHERE id = ?', [
           c.customerType,
           was.quotationId
         ])
-        before.push({ kind: 'quotation', id: was.quotationId, customerType: was.onPaper })
       }
-      before.push({ ...c, customerType: was.type, brokerEntityId: was.broker ?? null })
+      before.push({ ...c, customerType: was.type, brokerEntityId: was.broker ?? null, papers })
     }
     await conn.commit()
   } catch (err) {

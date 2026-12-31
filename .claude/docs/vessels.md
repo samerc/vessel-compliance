@@ -287,7 +287,7 @@ A broker is an entity of type `broker` (beside `company` and `person`; `src/shar
 - **Expiry** is entered on the document row (EntityEditPanel); Home asks for a broker's paper 60 days before it ends (`brokerPapersTodo`). A missing paper shows in the Brokers list only
 - **Directory > Brokers** (`Brokers.tsx`, `main/mysql/brokers.ts`, `brokers:*`): list, and a page per broker with its vessels by fleet (active first, the past ones behind a button), renewals, quotations, policies, documents, address, notes. A broker opened from a search or a link lands on its page
 - **Choose the brokers** (`BrokerChooser`): every company used as broker so far; the first time the clear ones are ticked (`looksLikeBroker`: assured nowhere, more policies as broker than as client)
-- **Entered as broker, but not a broker** (`BrokerMistakes`): policies and quotations of the last 90 days not decided yet, made direct one by one or together, with Undo; nothing changes by itself. An unsigned policy made by the app takes the change on its quotation too; a signed one needs a new revision
+- **Entered as broker, but not a broker** (`BrokerMistakes`): policies and quotations of the last 90 days not decided yet, made direct one by one or together, with Undo; nothing changes by itself. An unsigned policy made by the app takes the change on its quotation too; a signed one needs a new revision. A renewal takes the customer of the policy, not of its old quotation (`takeCustomer` in renewal.ts)
 - **A company that places vessels** (a manager, a surveyor) stays a company and a direct client: its Business tab adds "Vessels placed through them". An unofficial commission is a note, never on a paper
 
 ### Entity Documents (Configurable)
@@ -295,7 +295,7 @@ A broker is an entity of type `broker` (beside `company` and `person`; `src/shar
 Entity document types are configurable via Admin Panel → Entity Document Types:
 
 - **Tables**: `entity_document_types` (admin-managed types with scope/required/order/active) + `entity_documents` (per-entity records with file_path, expiry, received date; UNIQUE entity_id + document_type_id)
-- **Scope**: Each type has `entity_scope` ('company', 'person', 'both') — only matching types shown for each entity
+- **Scope**: Each type has `entity_scope` ('company', 'person', 'both', 'broker') — only matching types shown for each entity
 - **Seed**: 4 default types on first run (CoI, AoA, KYC for companies; ID/Passport for persons) + migration copies legacy entity column paths
 - **Legacy columns**: `passport_file_path`, `certificate_of_incorporation_path`, `articles_of_association_path`, `kyc_file_path` kept on entities table but no longer used for reads
 - **IPC**: `entityDocTypes:*` for admin CRUD, `entityDocs:*` for per-entity document management

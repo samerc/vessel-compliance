@@ -7,6 +7,7 @@ import { useToast } from '../contexts/ToastContext'
 import { OfacService } from '../services/OfacService'
 import { asArray } from '../utils/ipc'
 import BrokerChooser from './BrokerChooser'
+import { CaseToggleBtn } from './CaseToggle'
 import { Combobox, defaultComboFilter, SegmentedControl } from './ui'
 
 export interface CustomerChoice {
@@ -139,86 +140,92 @@ export default function CustomerPicker({
           ]}
         />
       </div>
-      <Combobox
-        aria-label={value.type === 'direct' ? 'Customer' : 'Broker'}
-        placeholder={
-          value.type === 'broker'
-            ? 'Search the brokers...'
-            : `Search the Directory${freeText ? ' or type a name' : ''}...`
-        }
-        value={typed ?? (current?.name || value.name)}
-        onInputChange={setTyped}
-        onFocus={() => {
-          if (!freeText) setTyped('')
-        }}
-        onBlur={leave}
-        autoHighlight={!freeText}
-        options={freeText ? offered : [{ id: '', name: 'None' } as Entity, ...offered]}
-        filter={(list, q) =>
-          q.trim()
-            ? defaultComboFilter(
-                list.filter((e) => e.id),
-                q,
-                (e) => e.name
-              )
-            : list
-        }
-        getKey={(e) => e.id || 'none'}
-        getLabel={(e) => e.name}
-        onSelect={(e) => {
-          if (e.id) return pick(e)
-          setTyped(null)
-          onChange({ id: '', name: '', type: '' })
-        }}
-        emptyText={value.type === 'broker' ? 'No broker with this name' : 'No matches'}
-        footer={(q, close) => {
-          const name = q.trim()
-          if (!name) return null
-          const others =
+      <div style={{ position: 'relative' }}>
+        <Combobox
+          inputStyle={freeText && value.name && !value.id ? { paddingRight: '44px' } : undefined}
+          aria-label={value.type === 'direct' ? 'Customer' : 'Broker'}
+          placeholder={
             value.type === 'broker'
+              ? 'Search the brokers...'
+              : `Search the Directory${freeText ? ' or type a name' : ''}...`
+          }
+          value={typed ?? (current?.name || value.name)}
+          onInputChange={setTyped}
+          onFocus={() => {
+            if (!freeText) setTyped('')
+          }}
+          onBlur={leave}
+          autoHighlight={!freeText}
+          options={freeText ? offered : [{ id: '', name: 'None' } as Entity, ...offered]}
+          filter={(list, q) =>
+            q.trim()
               ? defaultComboFilter(
-                  entities.filter((e) => !isBroker(e)),
-                  name,
+                  list.filter((e) => e.id),
+                  q,
                   (e) => e.name
-                ).slice(0, 3)
-              : []
-          const known = entities.some((e) => sameName(e.name, name))
-          if (!others.length && (known || !hasPermission('entities:create'))) return null
-          return (
-            <>
-              {others.map((e) => (
-                <button
-                  key={e.id}
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ width: '100%', justifyContent: 'flex-start' }}
-                  onClick={() => {
-                    close()
-                    pick(e)
-                  }}
-                >
-                  {e.name} <span className="muted">in the Directory, not a broker</span>
-                </button>
-              ))}
-              {!known && hasPermission('entities:create') && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ width: '100%', justifyContent: 'flex-start' }}
-                  disabled={working}
-                  onClick={() => {
-                    close()
-                    void add(name)
-                  }}
-                >
-                  <Plus size={13} /> Add “{name}” as a new{' '}
-                  {value.type === 'broker' ? 'broker' : 'company'}
-                </button>
-              )}
-            </>
-          )
-        }}
-      />
+                )
+              : list
+          }
+          getKey={(e) => e.id || 'none'}
+          getLabel={(e) => e.name}
+          onSelect={(e) => {
+            if (e.id) return pick(e)
+            setTyped(null)
+            onChange({ id: '', name: '', type: '' })
+          }}
+          emptyText={value.type === 'broker' ? 'No broker with this name' : 'No matches'}
+          footer={(q, close) => {
+            const name = q.trim()
+            if (!name) return null
+            const others =
+              value.type === 'broker'
+                ? defaultComboFilter(
+                    entities.filter((e) => !isBroker(e)),
+                    name,
+                    (e) => e.name
+                  ).slice(0, 3)
+                : []
+            const known = entities.some((e) => sameName(e.name, name))
+            if (!others.length && (known || !hasPermission('entities:create'))) return null
+            return (
+              <>
+                {others.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ width: '100%', justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      close()
+                      pick(e)
+                    }}
+                  >
+                    {e.name} <span className="muted">in the Directory, not a broker</span>
+                  </button>
+                ))}
+                {!known && hasPermission('entities:create') && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ width: '100%', justifyContent: 'flex-start' }}
+                    disabled={working}
+                    onClick={() => {
+                      close()
+                      void add(name)
+                    }}
+                  >
+                    <Plus size={13} /> Add “{name}” as a new{' '}
+                    {value.type === 'broker' ? 'broker' : 'company'}
+                  </button>
+                )}
+              </>
+            )
+          }}
+        />
+        {freeText && !value.id && typed === null && (
+          <CaseToggleBtn value={value.name} onChange={(name) => onChange({ ...value, name })} />
+        )}
+      </div>
       {(notBroker || isOne) && (
         <div className="picker-note" role="status">
           <AlertTriangle size={14} />
