@@ -1910,7 +1910,10 @@ export default function QuotationEditor({
                 ? declarationFor(declarations.list!, v.vesselId, q.revisionGroupId || q.id)
                 : null
             }))
-            .filter((r) => r.declaration || q.status !== 'converted')}
+            .filter((r) =>
+              // Its policy says it from there
+              q.status === 'converted' ? r.declaration && !r.declaration.approvedOn : true
+            )}
           onChanged={() => void declarations.reload()}
           onLinkVessel={() => setLinkingVessels(true)}
         />

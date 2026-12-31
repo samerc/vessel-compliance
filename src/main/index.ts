@@ -7053,11 +7053,26 @@ app.whenReady().then(() => {
       const reason = String(opts?.reason || '')
         .trim()
         .slice(0, 500)
-      const { lines, label, ...result } = await undoNow(db.pool!, user, target || {}, {
+      const { lines, label, files, ...result } = await undoNow(db.pool!, user, target || {}, {
         sent: opts?.sent || {},
         reason,
         quick: opts?.quick
       })
+      // The endorsement was never sent: its files go to the Recycle Bin (a network folder has none)
+      const filesLeft: string[] = []
+      for (const stored of files) {
+        const path = normalize(resolveFilePath(stored))
+        if (!existsSync(path)) continue
+        try {
+          await shell.trashItem(path)
+        } catch {
+          try {
+            unlinkSync(path)
+          } catch {
+            filesLeft.push(path)
+          }
+        }
+      }
       const details = `${lines.join('. ')}.${reason ? ` Reason: ${reason}` : ''}`
       db.addVesselAuditEntry(
         result.vesselId,
@@ -7076,7 +7091,7 @@ app.whenReady().then(() => {
         entityName: label,
         details
       }).catch(() => {})
-      return result
+      return { ...result, filesLeft }
     }
   )
   safeHandle('policyUndo:lastSale', (event, vesselId: string) =>

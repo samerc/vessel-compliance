@@ -33,6 +33,7 @@ export default function WarDeclarations({
   quotationId,
   policyId,
   needed,
+  plain,
   onChanged,
   onApproved,
   onLinkVessel
@@ -43,6 +44,8 @@ export default function WarDeclarations({
   policyId?: string
   /** The policy gets no number without it (a setting): said on the bar */
   needed?: boolean
+  /** On its issued policy: a line instead of a bar */
+  plain?: boolean
   onChanged: () => void
   onApproved?: () => void
   /** A typed vessel needs a record first */
@@ -150,7 +153,7 @@ export default function WarDeclarations({
         return (
           <div
             key={d?.id || vessel.id || vessel.name}
-            className="outcome-bar"
+            className={plain ? 'outcome-bar plain' : 'outcome-bar'}
             role="status"
             style={{ '--tone': tone } as React.CSSProperties}
           >
@@ -164,10 +167,12 @@ export default function WarDeclarations({
                     ? `approved on ${formatDate(d.approvedOn)}`
                     : 'waiting for approval'}
               </b>
-              <span>
-                {vessel.name}
-                {d && `, ${formatDate(d.content.fromDate)} to ${formatDate(d.content.toDate)}`}
-              </span>
+              {!plain && (
+                <span>
+                  {vessel.name}
+                  {d && `, ${formatDate(d.content.fromDate)} to ${formatDate(d.content.toDate)}`}
+                </span>
+              )}
               {needed && !d?.approvedOn && (
                 <span>The policy can be prepared now. It gets its number after the approval</span>
               )}

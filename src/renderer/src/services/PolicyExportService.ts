@@ -3309,9 +3309,12 @@ function polBuildVesselTable(data: PolicyExportData): Table {
   })
 }
 
+/** Column of From / To: the word and a small space, for the size of the letters */
+const polFromW = (): number => Math.round((520 * POL_FONT_SIZE) / 18)
+
 function polBuildPeriodSection(data: PolicyExportData): (Paragraph | Table)[] {
   const { inceptionDate, inceptionTime, expiryDate, expiryTime, timezone } = data.policy
-  const labelW = Math.round(POL_BODY_INNER_W * 0.1)
+  const labelW = polFromW()
   const dateW = Math.round(POL_BODY_INNER_W * 0.3)
   const timeTzW = POL_BODY_INNER_W - labelW - dateW
 
@@ -3361,7 +3364,7 @@ function polBuildPeriodSection(data: PolicyExportData): (Paragraph | Table)[] {
 
 function polBuildPeriodParagraphs(data: PolicyExportData): (Paragraph | Table)[] {
   const { inceptionDate, inceptionTime, expiryDate, expiryTime, timezone } = data.policy
-  const labelW = Math.round(POL_BODY_INNER_W * 0.08)
+  const labelW = polFromW()
   const dateW = Math.round(POL_BODY_INNER_W * 0.33)
   const timeW = POL_BODY_INNER_W - labelW - dateW
   const pCell = (text: string, w: number): TableCell =>
@@ -7922,7 +7925,7 @@ async function polEndorsementBlob(
   if (page.insured.length || page.careOf.trim()) children.push(gap())
 
   // From / To, then the effective date under the same columns
-  const label = Math.round(W * 0.075)
+  const label = polFromW()
   const date = Math.round(W * 0.225)
   const time = W - LABEL - label - date
   const dated = (title: string, mark: string, day: string, at: string): Cell[] => [
@@ -8255,7 +8258,7 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
     rows.push({ title: 'DETAILS', content: details })
   }
 
-  const period = [0.08, 0.33].map((w) => Math.round(POL_BODY_INNER_W * w))
+  const period = [polFromW(), Math.round(POL_BODY_INNER_W * 0.33)]
   const from = page.dates[0]
   if (page.to)
     rows.push({

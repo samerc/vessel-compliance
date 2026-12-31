@@ -1429,6 +1429,7 @@ export default function PolicyDetail({
   if (!policy) return null
 
   const isDraftNumber = (policy.policyNumber || '').startsWith('POL-DRAFT-')
+  const declaredAndNumbered = !isDraftNumber && !!warDeclaration.declaration?.approvedOn
   const isSigned = !!policy.signedAt
   const shownStatus = shownPolicyStatus(policy.status, policy.inceptionDate)
   const sc = statusColors[shownStatus] || statusColors.inactive
@@ -2668,6 +2669,8 @@ export default function PolicyDetail({
               onClose={() => setPuttingBack(false)}
               onDone={() => {
                 setPuttingBack(false)
+                // The cancellation endorsement may be gone
+                setEndorsementsRead((n) => n + 1)
                 void loadData()
               }}
             />
@@ -2685,12 +2688,14 @@ export default function PolicyDetail({
                 policyDocId={policy.id}
                 version={policy}
               />
-              <PolicyWarDeclaration
-                key={policy.id}
-                policy={policy}
-                state={warDeclaration}
-                onApproved={() => void offerNumber()}
-              />
+              {!declaredAndNumbered && (
+                <PolicyWarDeclaration
+                  key={policy.id}
+                  policy={policy}
+                  state={warDeclaration}
+                  onApproved={() => void offerNumber()}
+                />
+              )}
             </>
           )}
           <Tabs
@@ -2860,6 +2865,15 @@ export default function PolicyDetail({
                       </div>
                     </div>
                   </div>
+
+                  {declaredAndNumbered && (
+                    <PolicyWarDeclaration
+                      key={policy.id}
+                      policy={policy}
+                      state={warDeclaration}
+                      plain
+                    />
+                  )}
 
                   {policy.timezone && (
                     <div style={{ marginBottom: '12px' }}>
@@ -4646,6 +4660,7 @@ export default function PolicyDetail({
                   { sent: {}, reason: '', quick: true }
                 )
                 setEndorse(null)
+                setEndorsementsRead((n) => n + 1)
                 await loadData()
               })
               setShowCancelModal(false)

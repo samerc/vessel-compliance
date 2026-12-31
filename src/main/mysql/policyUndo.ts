@@ -282,6 +282,7 @@ async function policyNow(
   const all = await rowsOf(
     db,
     `SELECT id, created_at AS createdAt, endorsement_number AS number, signed_at AS signedAt, file_path AS filePath,
+            advice_files AS advices,
             premium_amount AS premium, commission_percent AS commission, page,
             CASE WHEN is_cancellation = 1 THEN 'Cancellation' ELSE COALESCE(subject, '') END AS subject
        FROM policy_endorsements WHERE vessel_policy_id = ? OR policy_doc_id = ?`,
@@ -333,6 +334,8 @@ interface Plan {
   steps: ((db: PoolConnection) => Promise<unknown>)[]
   reinstate: UndoResult['reinstate']
   policies: Policy[]
+  /** Of the endorsement that is deleted */
+  files: string[]
 }
 
 /** The line the action added to the notes is taken out, what was written since stays */
@@ -357,7 +360,7 @@ async function planOf(
   sent: Record<string, boolean>,
   reason: string
 ): Promise<Plan> {
-  const plan: Plan = { lines: [], kept: [], steps: [], reinstate: [], policies: [] }
+  const plan: Plan = { lines: [], kept: [], steps: [], reinstate: [], policies: [], files: [] }
   const { lines, kept } = plan
   const set = (t: string, id: string, values: Row): void => {
     const cols = Object.keys(values)
@@ -467,8 +470,12 @@ async function planOf(
     }
     if (open && !wasSent) {
       lines.push(
-        `Endorsement No. ${open.number} Cancellation of ${p.label} is deleted${open.filePath ? '. Its Word files stay in the folder: delete them there' : ''}`
+        `Endorsement No. ${open.number} Cancellation of ${p.label} is deleted${open.filePath ? ' with its Word files' : ''}`
       )
+      if (open.filePath) {
+        const advices = JSON.parse(String(open.advices || '[]')) as { path: string }[]
+        plan.files.push(String(open.filePath), ...advices.map((a) => a.path))
+      }
       plan.steps.push(async (c) => {
         await c.query('DELETE FROM endorsement_sections WHERE endorsement_id = ?', [open.id])
         await c.query('DELETE FROM endorsement_instalments WHERE endorsement_id = ?', [open.id])
@@ -736,7 +743,7 @@ export async function undoNow(
   user: User,
   t: UndoTarget,
   opts: { sent: Record<string, boolean>; reason: string; quick?: boolean }
-): Promise<UndoResult & { lines: string[]; label: string }> {
+): Promise<UndoResult & { lines: string[]; label: string; files: string[] }> {
   const conn = await pool.getConnection()
   try {
     // Reads see what another PC just undid, once its turn is over
@@ -764,6 +771,7 @@ export async function undoNow(
     return {
       vesselId: vessel[0],
       reinstate: plan.reinstate,
+      files: plan.files,
       lines: plan.lines,
       label: policy?.label || `Sale of ${vessel[1]}`
     }

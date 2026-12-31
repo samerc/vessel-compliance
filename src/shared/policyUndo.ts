@@ -45,6 +45,8 @@ export interface UndoResult {
     date: string
     credit: { amount: number; commission: number | null } | null
   }[]
+  /** Word files of the endorsement taken away that could not be deleted (open in Word) */
+  filesLeft?: string[]
 }
 
 export interface DeletedPolicy {

@@ -99,6 +99,8 @@ import WarDeclarationWindow from './WarDeclarationWindow'
 import { useWordCheckStates } from '../utils/useWordCheckStates'
 import WordCheckLine from './WordCheckLine'
 import { useWarDeclarations } from '../utils/useWarDeclarations'
+import { recordDate } from '../utils/scanPolicyForm'
+import { declarationOfPeriod, type WarDeclaration } from '../../../shared/warDeclaration'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { RenameVesselModal, FormerNamesModal } from './VesselNameDialogs'
 import VesselSoldModal from './VesselSoldModal'
@@ -111,7 +113,6 @@ import { NOT_ACTIVE_YET, recordStart, shownPolicyStatus } from '../../../shared/
 import { openCancellation, type DeletedPolicy } from '../../../shared/policyUndo'
 import { creditInNotes, timeInNotes } from '../utils/cancellationChoice'
 import { confirmDoubleCover } from '../utils/doubleCover'
-import { recordDate } from '../utils/scanPolicyForm'
 import { beforeCancelled, invertedAssuredDates, vesselNameAt } from '../utils/policyAssureds'
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
@@ -4591,6 +4592,21 @@ function DynamicPoliciesView({
   const wordChecks = useWordCheckStates(vesselId, hasPermission('policies:manage'))
   const [declaring, setDeclaring] = useState(false)
   const declarations = useWarDeclarations([vesselId])
+  // Approved, and its policy has its number: said on the policy, not above the list
+  const declarationOf = (p: VesselDynamicPolicy): WarDeclaration | null => {
+    if (
+      policyTypes.find((t) => t.id === p.policyTypeId)?.code !== 'W' ||
+      !hasRealPolicyNumber(p.linkedPolicyNumber || p.policyNumber)
+    )
+      return null
+    const d = declarationOfPeriod(declarations.list || [], {
+      from: recordDate(p, 'inception'),
+      to: recordDate(p, 'end'),
+      cancelled: p.status === 'cancelled'
+    })
+    return d?.approvedOn ? d : null
+  }
+  const onPolicies = new Set(dynamicPolicies.map((p) => declarationOf(p)?.id))
   const [mailScan, setMailScan] = useState<{
     id: string
     saved: SignedScanSaved
@@ -5323,7 +5339,10 @@ function DynamicPoliciesView({
         ))}
       <WarDeclarations
         rows={(declarations.list || [])
-          .filter((d) => d.status === 'active' && d.content.toDate >= localTodayISO())
+          .filter(
+            (d) =>
+              d.status === 'active' && d.content.toDate >= localTodayISO() && !onPolicies.has(d.id)
+          )
           .map((d) => ({ vessel: { id: vesselId, name: vesselName }, declaration: d }))}
         onChanged={() => void declarations.reload()}
       />
@@ -5681,6 +5700,20 @@ function DynamicPoliciesView({
                       >
                         {p.notes}
                       </p>
+                    )}
+                    {declarationOf(p) && (
+                      <WarDeclarations
+                        plain
+                        rows={[
+                          {
+                            vessel: { id: vesselId, name: vesselName },
+                            declaration: declarationOf(p),
+                            start: recordDate(p, 'inception') || undefined,
+                            end: recordDate(p, 'end') || undefined
+                          }
+                        ]}
+                        onChanged={() => void declarations.reload()}
+                      />
                     )}
                     <PolicyAssuredList
                       assureds={p.assureds}

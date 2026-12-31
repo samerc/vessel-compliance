@@ -5,6 +5,7 @@ import WarDeclarations from './WarDeclarations'
 export default function PolicyWarDeclaration({
   policy,
   state,
+  plain,
   onApproved
 }: {
   policy: {
@@ -16,6 +17,8 @@ export default function PolicyWarDeclaration({
     status: string
   }
   state: PolicyDeclaration
+  /** Among the policy's details, once it has its number */
+  plain?: boolean
   onApproved?: () => void
 }): React.JSX.Element | null {
   const { declaration, loaded, waiting, reload } = state
@@ -24,6 +27,7 @@ export default function PolicyWarDeclaration({
     <WarDeclarations
       policyId={policy.id}
       needed={waiting}
+      plain={plain}
       rows={[
         {
           vessel: { id: policy.vesselId, name: policy.vesselName || '' },

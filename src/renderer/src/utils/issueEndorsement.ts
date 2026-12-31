@@ -240,6 +240,11 @@ export async function loadEndorsementContext(
           p.policyDocumentId ? window.api.policyGetInstalments(p.policyDocumentId) : []
         ])
         const endorsements = ok(own)
+        // A policy of the app: its endorsements name the broker it printed, not the one of the
+        // vessel's record (which may have been typed before it)
+        const quoted = doc
+          ? ok(await window.api.getQuotation(doc.coverQuotationId || doc.quotationId))
+          : null
         const open = (p.assureds || []).filter(
           (a) =>
             !a.toDate || (cancelledOn && a.toDate >= cancelledOn && (a.fromDate || '') < a.toDate)
@@ -285,13 +290,15 @@ export async function loadEndorsementContext(
             mergeRoles: !!doc && (doc.mergeRoles ?? signedMerge(doc) ?? design.mergeRoles),
             careOf:
               (!doc?.hideBroker &&
-                careOfName(
-                  {
-                    coName: p.customerType === 'direct' ? '' : p.customerName,
-                    customerType: p.customerType
-                  },
-                  broker
-                )) ||
+                (quoted
+                  ? careOfName(quoted, onPolicy.find((a) => /broker/i.test(a.role))?.name)
+                  : careOfName(
+                      {
+                        coName: p.customerType === 'direct' ? '' : p.customerName,
+                        customerType: p.customerType
+                      },
+                      broker
+                    ))) ||
               '',
             from: (doc?.inceptionDate || recordDate(p, 'inception')).slice(0, 10),
             fromTime: timeText(doc?.inceptionTime, doc?.timezone || zone),
@@ -301,7 +308,12 @@ export async function loadEndorsementContext(
           },
           premium: {
             currency: p.currency || 'USD',
-            commission: Number(doc?.commissionPercent ?? (typeof usual === 'number' ? usual : 0)),
+            // One of the app without commission has none
+            commission: doc
+              ? Number(doc.commissionPercent) || 0
+              : typeof usual === 'number'
+                ? usual
+                : 0,
             broker: isBroker ? brokerOf(p) : null,
             direct: p.customerType === 'direct',
             ncb: ncbOf(p, doc),

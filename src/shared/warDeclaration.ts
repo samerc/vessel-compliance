@@ -221,6 +221,22 @@ export function declarationFor(
   )
 }
 
+/** The declaration of a policy typed or listed on the vessel: the one of its period */
+export function declarationOfPeriod(
+  list: WarDeclaration[],
+  p: { from: string; to: string; cancelled?: boolean }
+): WarDeclaration | null {
+  const valid = list.filter((d) => d.status === 'active')
+  return (
+    valid.find((d) => !!p.from && d.content.fromDate === p.from) ||
+    // Another one may follow a cancelled policy on the same days
+    (!p.cancelled && p.from && p.to
+      ? valid.find((d) => declarationsOverlap({ fromDate: p.from, toDate: p.to }, d.content))
+      : null) ||
+    null
+  )
+}
+
 /**
  * The policy waits for the reinsurer (user 2026-12-31): it is prepared as a draft, and gets its
  * number and its signature once the declaration is approved. One numbered before this, without

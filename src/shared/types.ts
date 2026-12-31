@@ -2891,6 +2891,8 @@ export interface QuotationOutcomeInfo {
   sentOn: string | null
   /** Policies linked to it (a scan, or typed on the vessel); converted ones are not here */
   policies: { id: string; number: string | null; vesselId: string; vesselName: string }[]
+  /** Those the app made from it, the latest revision of each */
+  converted: { id: string; number: string; vesselName: string; status: string }[]
 }
 
 /** The quotations a policy may come from */

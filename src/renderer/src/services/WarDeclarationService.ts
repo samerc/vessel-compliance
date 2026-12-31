@@ -371,8 +371,8 @@ export async function declarationFile(c: DeclarationContent): Promise<Uint8Array
                 ...(justified && { alignment: AlignmentType.JUSTIFIED }),
                 spacing: { line: 252, lineRule: 'auto' as const },
                 tabStops: [
-                  { type: 'left' as const, position: 640 },
-                  { type: 'left' as const, position: 2760 }
+                  { type: 'left' as const, position: 540 },
+                  { type: 'left' as const, position: 2660 }
                 ],
                 children: l
                   .split('\t')

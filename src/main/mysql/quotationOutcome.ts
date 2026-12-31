@@ -207,7 +207,7 @@ export async function getQuotationOutcome(
   quotationId: string
 ): Promise<QuotationOutcomeInfo | null> {
   const vessels = '(SELECT COUNT(*) FROM quotation_vessels n WHERE n.quotation_id = q.id)'
-  const [[rows], [policies], sent] = await Promise.all([
+  const [[rows], [policies], [converted], sent] = await Promise.all([
     pool.query<RowDataPacket[]>(
       `SELECT ${outcomeSql(vessels)} AS outcome, COALESCE(acc.n, 0) AS accepted,
               ${vessels} AS vessels, q.lost_at AS lostAt, q.lost_notes AS lostNotes,
@@ -224,6 +224,15 @@ export async function getQuotationOutcome(
          JOIN quotations q ON q.revision_group_id = aq.revision_group_id
          JOIN vessels v ON v.id = p.vessel_id
         WHERE q.id = ? ORDER BY v.name`,
+      [quotationId]
+    ),
+    pool.query<RowDataPacket[]>(
+      `SELECT d.id, d.policy_number AS number, d.status, v.name AS vesselName
+         FROM policy_documents d
+         JOIN quotations dq ON dq.id = d.quotation_id
+         JOIN quotations q ON q.revision_group_id = dq.revision_group_id
+         JOIN vessels v ON v.id = d.vessel_id
+        WHERE q.id = ? AND d.status <> 'superseded' ORDER BY v.name, d.policy_number`,
       [quotationId]
     ),
     quotationSent(pool, [quotationId])
@@ -243,6 +252,12 @@ export async function getQuotationOutcome(
       id: p.id,
       number: p.number,
       vesselId: p.vesselId,
+      vesselName: p.vesselName
+    })),
+    converted: converted.map((p) => ({
+      id: p.id,
+      number: p.number,
+      status: p.status,
       vesselName: p.vesselName
     }))
   }

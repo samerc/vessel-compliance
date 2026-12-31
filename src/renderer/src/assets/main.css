@@ -3106,6 +3106,13 @@ fieldset {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+/* A line on a card, not a bar of its own */
+.outcome-bar.plain {
+  margin: 12px 0;
+  padding: 0;
+  border: none;
+  background: none;
+}
 .outcome-actions {
   display: flex;
   flex-wrap: wrap;

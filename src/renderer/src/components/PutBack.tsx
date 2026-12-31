@@ -76,11 +76,13 @@ export default function PutBack({
         )
           return setSaving(false)
       }
-      const { reinstate } = await window.api.policyUndoRestore(target, {
+      const { reinstate, filesLeft } = await window.api.policyUndoRestore(target, {
         sent,
         reason: reason.trim()
       })
       showSuccess(sale ? 'The sale was undone' : 'The policy was put back')
+      if (filesLeft?.length)
+        showError(`Close it in Word and delete it by hand: ${filesLeft.join(', ')}`)
       if (!reinstate.length) return onDone()
       const records = await read()
       const notesOf = (id: string): string | undefined => records.find((r) => r.id === id)?.notes

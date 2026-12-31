@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckCircle, ThumbsDown } from 'lucide-react'
+import { CheckCircle, ExternalLink, ThumbsDown } from 'lucide-react'
 import { Field, Modal } from './ui'
 import { confirmDialog } from './DialogHost'
 import { useAuth } from '../contexts/AuthContext'
@@ -82,7 +82,7 @@ export function QuotationOutcomeBar({
 }): React.JSX.Element | null {
   const { hasPermission } = useAuth()
   const { showError, showSuccess } = useToast()
-  if (!info || (!info.accepted && !info.lostAt)) return null
+  if (!info || (!info.accepted && !info.lostAt && !info.converted.length)) return null
   const partly = info.accepted > 0 && info.accepted < info.vessels
   const lost = !!info.lostAt && info.outcome !== 'accepted'
   const tone = lost ? 'var(--danger)' : 'var(--success)'
@@ -107,12 +107,31 @@ export function QuotationOutcomeBar({
       {lost ? <ThumbsDown size={16} /> : <CheckCircle size={16} />}
       <div className="outcome-text">
         <b>
-          {info.accepted > 0
+          {info.accepted > 0 || !lost
             ? partly
               ? `${info.accepted} of ${info.vessels} vessels accepted${info.lostAt ? ', the rest lost' : ''}`
               : 'Accepted'
             : 'Lost'}
         </b>
+        {info.converted.map((p) => (
+          <button
+            key={p.id}
+            className="btn-secondary btn-sm"
+            title="Open the policy"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('app-open-record', { detail: { type: 'policy', id: p.id } })
+              )
+            }
+          >
+            <ExternalLink size={13} />
+            {p.number.startsWith('POL-DRAFT-')
+              ? 'Policy without a number yet'
+              : `Policy ${p.number}`}
+            {info.vessels > 1 ? ` (${p.vesselName})` : ''}
+            {p.status === 'cancelled' ? ', cancelled' : ''}
+          </button>
+        ))}
         {info.policies.map((p) => (
           <span key={p.id} className="outcome-policy">
             {p.number || 'Policy'} ({p.vesselName})
