@@ -9,7 +9,9 @@ import {
   daysText,
   endorsedPart,
   endorsedPremiums,
+  givenName,
   money,
+  needsCommission,
   nrPartOf,
   premiumPaid,
   type PolicyChoice
@@ -55,7 +57,8 @@ export default function ReturnPremium({
   }, [recordId, read])
   const cur = p.currency || 'USD'
   const label = p.policyNumber || 'No number'
-  const hasGiven = parseFloat(c.ncb.value) > 0 || parseFloat(c.upcc.value) > 0
+  const given = givenName(c.ncb, c.upcc)
+  const hasGiven = !!given
   return (
     <>
       {res ? (
@@ -63,7 +66,7 @@ export default function ReturnPremium({
           {daysText(res.remainingDays)} of {daysText(res.totalDays)} days (to the hour): {cur}{' '}
           {money(res.grossReturn)}
           {res.given &&
-            ` less NCB/UPCC ${cur} ${money(res.reclaimed)}` +
+            ` less ${given || 'NCB/UPCC'} ${cur} ${money(res.reclaimed)}` +
               (res.reclaimBasis === 'onRisk'
                 ? ` (${money(res.given.total)} x ${daysText(res.onRiskDays)}/${daysText(res.totalDays)} days on risk)`
                 : '')}{' '}
@@ -101,12 +104,12 @@ export default function ReturnPremium({
             onChange={(e) => onChange({ premiumIsBefore: e.target.checked })}
           />
           <span>
-            The premium {cur} {money(Number(p.premium) || 0)} is before the NCB/UPCC
+            The premium {cur} {money(Number(p.premium) || 0)} is before the {given}
             {c.premiumIsBefore && `: ${cur} ${money(premiumPaid(p, c))} was paid`}
           </span>
         </label>
       )}
-      {(p.viaBroker || Number(p.commissionPercent) > 0) && (
+      {(needsCommission(p) || Number(p.commissionPercent) > 0) && (
         <div
           style={{
             display: 'flex',
@@ -138,7 +141,7 @@ export default function ReturnPremium({
                 {r}%
               </button>
             ))}
-          {p.viaBroker && !commissionOptional && !(parseFloat(c.commission) > 0) && (
+          {needsCommission(p) && !commissionOptional && !(parseFloat(c.commission) > 0) && (
             <span style={{ color: 'var(--danger)' }}>
               Through a broker: enter the commission for the credit advice
             </span>
@@ -163,17 +166,17 @@ export default function ReturnPremium({
           </label>
         </div>
       )}
-      {hasGiven && (
+      {(hasGiven || c.reclaim) && (
         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
           <input
             type="checkbox"
             checked={c.reclaim}
             onChange={(e) => onChange({ reclaim: e.target.checked })}
           />
-          Reclaim the NCB/UPCC given (taken off the return premium)
+          Reclaim the {given || 'NCB/UPCC'} given (taken off the return premium)
         </label>
       )}
-      {hasGiven && c.reclaim && (
+      {c.reclaim && (
         <div className="segmented" style={{ marginTop: '6px' }}>
           {(['onRisk', 'full'] as const).map((b) => (
             <button
@@ -187,7 +190,7 @@ export default function ReturnPremium({
           ))}
         </div>
       )}
-      {hasGiven && c.reclaim && (
+      {c.reclaim && (
         <div style={{ display: 'flex', gap: '16px', marginTop: '6px', flexWrap: 'wrap' }}>
           {(['ncb', 'upcc'] as const).map((k) => (
             <div key={k} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>

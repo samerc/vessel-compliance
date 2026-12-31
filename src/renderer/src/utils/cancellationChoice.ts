@@ -144,6 +144,12 @@ export const asField = (d: GivenDiscount | null): DiscountField =>
   d && d.value > 0 ? { type: d.type, value: String(d.value) } : { type: 'pct', value: '' }
 const asGiven = (d: DiscountField): GivenDiscount | null =>
   parseFloat(d.value) > 0 ? { type: d.type, value: parseFloat(d.value) } : null
+/** Which discounts were given: "NCB", "UPCC", "NCB/UPCC"; '' = none, nothing to reclaim */
+export const givenName = (ncb: DiscountField, upcc: DiscountField): string =>
+  [asGiven(ncb) && 'NCB', asGiven(upcc) && 'UPCC'].filter(Boolean).join('/')
+/** A policy made in the app without commission has none; one typed on a vessel has to be asked */
+export const needsCommission = (p: SalePolicy): boolean =>
+  p.viaBroker && (!p.policyDocId || Number(p.commissionPercent) > 0)
 export const money = (n: number): string =>
   n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 /** Days with decimals from the hourly pro-rata: "365", "30.92" */

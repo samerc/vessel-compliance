@@ -25,6 +25,7 @@ import {
   creditFor,
   dueInstalments,
   money,
+  needsCommission,
   premiumIsBefore,
   returnFor,
   returnNote,
@@ -172,6 +173,12 @@ export default function VesselSoldModal({
 
   const clients = [...new Set(policies.filter((p) => !hadEnded(p)).map(clientName))]
   const mustAsk = clients.length > 1
+  /** "Broker: Hull H..., War W..." */
+  const clientLabel = (client: string): string =>
+    `${client || 'The client of the policy without a name'}: ${policies
+      .filter((p) => !hadEnded(p) && clientName(p) === client)
+      .map((p) => `${p.typeName || 'Policy'} ${p.policyNumber || '(no number)'}`)
+      .join(', ')}`
   const chooseClient = (client: string): void => {
     setAskedBy(client)
     if (client)
@@ -211,10 +218,10 @@ export default function VesselSoldModal({
     // Nothing back because the premium left is non-refundable: the endorsement still goes out
     return !((r?.returnPremium || 0) > 0) && !((r?.nonRefundableHeld || 0) > 0)
   })
-  // Through a broker: the commission is needed for the credit advice
+  // Through a broker: the commission is needed for the credit advice, unless the policy has none
   const noCommission = toCancel.filter(
     (p) =>
-      p.viaBroker &&
+      needsCommission(p) &&
       choices[keyOf(p)]?.action !== 'plain' &&
       !(parseFloat(choices[keyOf(p)]?.commission || '') > 0)
   )
@@ -548,7 +555,7 @@ export default function VesselSoldModal({
                   <option value="">Choose...</option>
                   {clients.map((c) => (
                     <option key={c} value={`c:${c}`}>
-                      {c || 'The client of the policy without a name'}
+                      {clientLabel(c)}
                     </option>
                   ))}
                   <option value={ALL}>All of them</option>

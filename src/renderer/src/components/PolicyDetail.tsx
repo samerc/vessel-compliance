@@ -64,6 +64,7 @@ import { beforeCancelled } from '../utils/policyAssureds'
 import {
   endorsedPremiums,
   endorsedReturn,
+  givenName,
   money,
   NOT_CALCULATED,
   withEndorsedReturn,
@@ -4450,6 +4451,8 @@ export default function PolicyDetail({
         (() => {
           const currency = policy.premiumCurrency || 'USD'
           const commPct = Number(policy.commissionPercent) || 0
+          // Nothing given = nothing to reclaim, the option is not shown
+          const givenDiscounts = givenName(cancelNcb, cancelUpcc)
           const isPnI = policy.quotationTypeCode === 'P'
 
           // Calculate return amounts
@@ -4840,7 +4843,7 @@ export default function PolicyDetail({
                       advices. The policy says it was not calculated.
                     </p>
                   )}
-                  {cancelMode === 'date' && (
+                  {cancelMode === 'date' && (givenDiscounts || cancelReclaim) && (
                     <label
                       style={{
                         display: 'flex',
@@ -4855,7 +4858,8 @@ export default function PolicyDetail({
                         checked={cancelReclaim}
                         onChange={(e) => setCancelReclaim(e.target.checked)}
                       />
-                      Reclaim the NCB/UPCC given (taken off the return premium)
+                      Reclaim the {givenDiscounts || 'NCB/UPCC'} given (taken off the return
+                      premium)
                     </label>
                   )}
                   {cancelMode === 'date' && cancelReclaim && (
