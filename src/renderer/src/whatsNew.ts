@@ -52,7 +52,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
-        text: 'War declaration: open an approved war quotation and make the declaration of each vessel. The Word file is saved in the folder of the vessel, before the policy exists. Mark it as approved when the reinsurer answers, or reissue it to correct it. A war policy is created after the approval; this can be switched off in Policy Settings, Document texts, Declaration.',
+        text: 'War declaration: open an approved war quotation and make the declaration of each vessel. The Word file is saved in the folder of the vessel, before the policy exists. Mark it as approved when the reinsurer answers, or reissue it to correct it. The war policy can be prepared meanwhile and gets its number after the approval; this can be switched off in Policy Settings, War, Declaration.',
         featureId: 'policy-settings'
       },
       {

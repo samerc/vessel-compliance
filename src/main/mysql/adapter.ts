@@ -275,6 +275,7 @@ import type { WordPolicyCheck, WordPolicyCheckToSave } from '../../shared/wordPo
 import {
   DECLARATION_FIRST_KEY,
   declarationFirst,
+  waitsForDeclaration,
   declarationFor,
   type DeclarationToIssue,
   type WarDeclaration
@@ -16597,27 +16598,22 @@ export class MySQLAdapter {
     })
   }
 
-  /** A war policy waits for the reinsurer's approval of its declaration (a setting) */
-  async assertDeclarationsApproved(
-    quotationId: string,
-    vessels: { id: string; start: string }[]
-  ): Promise<void> {
-    const q = await this.getQuotation(quotationId)
+  /** A war policy gets its number and its signature after the reinsurer's approval (a setting) */
+  async assertPolicyDeclared(policyId: string): Promise<void> {
+    const p = await this.getPolicyDocumentById(policyId)
+    if (!p) return
+    const q = await this.getQuotation(p.quotationId)
     if (q?.quotationTypeCode !== 'W') return
     if (!declarationFirst(await this.getSetting(DECLARATION_FIRST_KEY))) return
-    const list = await this.getWarDeclarations(vessels.map((v) => v.id))
-    const names = new Map(
-      (await this.getQuotationVessels(quotationId)).map((v) => [
-        v.vesselId,
-        v.name || v.vesselLabel
-      ])
+    const declaration = declarationFor(
+      await this.getWarDeclarations([p.vesselId]),
+      p.vesselId,
+      q.revisionGroupId || q.id,
+      String(p.inceptionDate || '').slice(0, 10)
     )
-    const waiting = vessels.filter(
-      (v) => !declarationFor(list, v.id, q.revisionGroupId || q.id, v.start)?.approvedOn
-    )
-    if (waiting.length)
+    if (waitsForDeclaration(p.policyNumber, declaration))
       throw new Error(
-        `The war declaration is not approved yet: ${waiting.map((v) => names.get(v.id) || 'a vessel').join(', ')}. The policy is created after its approval (Policy Settings, Document texts, Declaration)`
+        'The war declaration is not approved yet. Mark it as approved on the policy, then go on'
       )
   }
 

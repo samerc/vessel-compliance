@@ -4,7 +4,7 @@
  * belongs to the vessel, not to a policy.
  */
 
-/** app_settings: 'false' = a war policy can be created before its declaration is approved */
+/** app_settings: 'false' = a war policy gets its number without waiting for its declaration */
 export const DECLARATION_FIRST_KEY = 'war_declaration_before_policy'
 export const declarationFirst = (setting: string | null | undefined): boolean => setting !== 'false'
 
@@ -38,6 +38,20 @@ export function declarationYear(settings: DeclarationSettings, year: string): De
     amlinRef: (y.amlinRef || '').trim(),
     riskCode: (y.riskCode || DEFAULT_RISK_CODE).replace(/\\n/g, '\n').replace(/\t+/g, '\n').trim()
   }
+}
+
+/** The references saved last before a year that has none of its own: proposed for it */
+export function earlierReferences(
+  settings: DeclarationSettings,
+  year: string
+): (DeclarationYear & { year: string }) | null {
+  if (!/^\d{4}$/.test(year)) return null
+  const last = Object.keys(settings)
+    .filter((y) => /^\d{4}$/.test(y) && y < year)
+    .sort()
+    .reverse()
+    .find((y) => declarationYear(settings, y).umr || declarationYear(settings, y).amlinRef)
+  return last ? { year: last, ...declarationYear(settings, last) } : null
 }
 
 /** What is printed. Kept with the declaration, so it stays as it was sent */
@@ -206,6 +220,17 @@ export function declarationFor(
     null
   )
 }
+
+/**
+ * The policy waits for the reinsurer (user 2026-12-31): it is prepared as a draft, and gets its
+ * number and its signature once the declaration is approved. One numbered before this, without
+ * any declaration in the app, does not wait
+ */
+export const waitsForDeclaration = (
+  policyNumber: string | null | undefined,
+  declaration: Pick<WarDeclaration, 'approvedOn'> | null
+): boolean =>
+  !declaration?.approvedOn && (!!declaration || (policyNumber || '').startsWith('POL-DRAFT-'))
 
 /** The JWC list named in the wording and in the trading line, when they are not the same: a
  *  quotation keeps the trading line it was written with, the wording follows War Settings */

@@ -652,9 +652,6 @@ export default function PolicySetupWizard({
       quotation?.revisionGroupId || quotation?.id || '',
       viewFor(vid).inceptionDate
     )
-  /** The reinsurer approves the declaration before the policy is created (a setting) */
-  const declarationsWaiting = (): boolean =>
-    isWar && declarations.first && data.selectedVesselIds.some((v) => !declarationOf(v)?.approvedOn)
   const screeningOk =
     !!screening &&
     (screening.outcome === 'CLEAR' || (!!screening.overrideAt && screening.outcome !== 'MATCH'))
@@ -1699,13 +1696,6 @@ export default function PolicySetupWizard({
       stopAt({
         text: 'See the sanctions check: review the possible matches or go ahead with a reason',
         at: 'screening'
-      })
-      return
-    }
-    if (declarationsWaiting()) {
-      stopAt({
-        text: 'The war declaration has to be approved before the policy is created',
-        at: 'declaration'
       })
       return
     }

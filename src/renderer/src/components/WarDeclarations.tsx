@@ -21,6 +21,8 @@ export interface DeclarationRow {
   declaration: WarDeclaration | null
   /** The day its policy starts, when it is known */
   start?: string
+  /** The day it ends */
+  end?: string
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error && e.message) || 'It was not saved'
@@ -32,15 +34,17 @@ export default function WarDeclarations({
   policyId,
   needed,
   onChanged,
+  onApproved,
   onLinkVessel
 }: {
   rows: DeclarationRow[]
   /** What a new declaration is made from */
   quotationId?: string
   policyId?: string
-  /** The policy cannot be created without it (a setting): said on the bar */
+  /** The policy gets no number without it (a setting): said on the bar */
   needed?: boolean
   onChanged: () => void
+  onApproved?: () => void
   /** A typed vessel needs a record first */
   onLinkVessel?: () => void
 }): React.JSX.Element {
@@ -117,12 +121,13 @@ export default function WarDeclarations({
     showSuccess(approval ? 'Declaration approved' : 'Approval taken back')
     setApproving(undefined)
     onChanged()
+    if (approval) onApproved?.()
   }
 
   return (
     <>
       {rows.map((row) => {
-        const { vessel, declaration: d, start } = row
+        const { vessel, declaration: d, start, end } = row
         const fresh = vessel.id ? now[vessel.id] : undefined
         const differs = d && fresh ? declarationChanges(d.content, fresh) : []
         const remarks = d
@@ -132,7 +137,8 @@ export default function WarDeclarations({
                 : []),
               ...(start && start !== d.content.fromDate
                 ? [`the policy starts on ${formatDate(start)}`]
-                : [])
+                : []),
+              ...(end && end !== d.content.toDate ? [`the policy ends on ${formatDate(end)}`] : [])
             ]
           : []
         const tone = !d
@@ -163,7 +169,7 @@ export default function WarDeclarations({
                 {d && `, ${formatDate(d.content.fromDate)} to ${formatDate(d.content.toDate)}`}
               </span>
               {needed && !d?.approvedOn && (
-                <span>It has to be approved before the policy is created</span>
+                <span>The policy can be prepared now. It gets its number after the approval</span>
               )}
               {d?.approvalNote && <span>{d.approvalNote}</span>}
               {remarks.length > 0 && <span>{remarks.join('; ')}</span>}

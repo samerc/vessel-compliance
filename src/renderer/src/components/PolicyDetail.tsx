@@ -109,6 +109,7 @@ import AddPolicyAssured from './AddPolicyAssured'
 import PolicyEditor, { type PolicySection } from './PolicyEditor'
 import CancelReason from './CancelReason'
 import PolicyWarDeclaration from './PolicyWarDeclaration'
+import { usePolicyDeclaration } from '../utils/usePolicyDeclaration'
 import ReinsurerNotices from './ReinsurerNotices'
 import OtherPolicies from './OtherPolicies'
 import PutBack from './PutBack'
@@ -232,6 +233,9 @@ function formatPeriod(date?: string | null, time?: string | null): string {
   if (time) return `${formatted} ${time}`
   return formatted
 }
+
+const DECLARATION_WAITS =
+  'The reinsurer has not approved the war declaration yet. Make it or mark it as approved in the bar above the tabs: the policy can then get its number and be signed.'
 
 export default function PolicyDetail({
   policyId,
@@ -357,6 +361,7 @@ export default function PolicyDetail({
   }>({ show: false, title: '', message: '', onConfirm: () => {} })
   // Renew dialog (this vessel, and others of its fleet / quotation if wanted)
   const [showRenew, setShowRenew] = useState(false)
+  const warDeclaration = usePolicyDeclaration(policy)
   const [signing, setSigning] = useState(false)
   const [showSignModal, setShowSignModal] = useState(false)
   // Changes of the quotation since the policy was made / last updated from it (unsigned only)
@@ -1597,7 +1602,12 @@ export default function PolicyDetail({
         action: { label: 'Review', run: () => setReadTab('review') },
         review: true
       })
-    if (isDraftNumber)
+    if (isDraftNumber && warDeclaration.waiting)
+      list.push({
+        text: 'The policy gets its number once the war declaration is approved',
+        level: 'info'
+      })
+    else if (isDraftNumber)
       list.push({
         text: 'The policy number is still a draft: assign it before the policy goes out',
         level: 'info',
@@ -1623,8 +1633,30 @@ export default function PolicyDetail({
   }
 
   // The office gives the number once the policy is reviewed; it stays editable until signed
-  const handleAssignNumber = (): Promise<boolean> =>
+  const openNumbering = (): Promise<boolean> =>
     new Promise((resolve) => setNumbering({ done: resolve }))
+  /** true = the reinsurer has not approved the declaration yet, and the user was told */
+  const stoppedByDeclaration = async (): Promise<boolean> => {
+    if (!warDeclaration.waiting) return false
+    await alertDialog(DECLARATION_WAITS, { title: 'Waiting for the war declaration' })
+    return true
+  }
+  const handleAssignNumber = async (): Promise<boolean> =>
+    !(await stoppedByDeclaration()) && openNumbering()
+  // The approval was what the number waited for
+  const offerNumber = async (): Promise<void> => {
+    if (!isDraftNumber || !hasPermission('policies:manage') || policy.status !== 'active') return
+    const now = await confirmDialog(
+      'The declaration is approved. Give the policy its number now?',
+      {
+        title: 'Policy number',
+        confirmLabel: 'Assign number',
+        cancelLabel: 'Later',
+        isDangerous: false
+      }
+    )
+    if (now) await openNumbering()
+  }
   const onNumberClosed = async (number: string | null): Promise<void> => {
     const { done } = numbering || {}
     setNumbering(null)
@@ -1844,6 +1876,7 @@ export default function PolicyDetail({
   // Wet-ink signing: print this PDF (its footer counts the T&C pages), sign, scan, then add the
   // T&C to the scan below
   const handleExportForSigning = async (): Promise<void> => {
+    if (await stoppedByDeclaration()) return
     if (!(await isReviewed('it is printed for signing'))) return
     // The copy that is signed carries the number
     if (isDraftNumber && !(await handleAssignNumber())) return
@@ -2091,9 +2124,13 @@ export default function PolicyDetail({
               <button
                 className="btn-secondary"
                 style={{ ...headerBtnStyle }}
-                disabled={signing}
+                disabled={signing || warDeclaration.waiting}
                 onClick={() => setShowSignModal(true)}
-                title="Sign the policy in the app, or record it as signed by hand"
+                title={
+                  warDeclaration.waiting
+                    ? DECLARATION_WAITS
+                    : 'Sign the policy in the app, or record it as signed by hand'
+                }
               >
                 {signing ? <Loader2 size={16} className="spin" /> : <PenTool size={16} />}{' '}
                 {signing ? 'Signing...' : 'Sign'}
@@ -2230,8 +2267,13 @@ export default function PolicyDetail({
                             setShowActionsMenu(false)
                             void handleAssignNumber()
                           }}
-                          title="Give the policy its policy number (it stays editable until signed)"
-                          style={actionItemStyle}
+                          disabled={warDeclaration.waiting}
+                          title={
+                            warDeclaration.waiting
+                              ? DECLARATION_WAITS
+                              : 'Give the policy its policy number (it stays editable until signed)'
+                          }
+                          style={{ ...actionItemStyle, opacity: warDeclaration.waiting ? 0.5 : 1 }}
                           className="hover-effect"
                         >
                           <Hash size={15} /> Assign Number
@@ -2643,7 +2685,12 @@ export default function PolicyDetail({
                 policyDocId={policy.id}
                 version={policy}
               />
-              <PolicyWarDeclaration key={policy.id} policy={policy} />
+              <PolicyWarDeclaration
+                key={policy.id}
+                policy={policy}
+                state={warDeclaration}
+                onApproved={() => void offerNumber()}
+              />
             </>
           )}
           <Tabs

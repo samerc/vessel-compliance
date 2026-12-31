@@ -547,6 +547,12 @@ function givePolicyNumber(policyId: string, own?: string): Promise<string> {
     if (number) {
       if (!/^[A-Z]\d{8}$/.test(number))
         throw new Error('A policy number is a letter and 8 digits, like P26210001')
+      // Only the letter of another cover is refused: some covers also use R or Y
+      const other = (await db.getPolicyTypes()).find((t) => t.code === number[0])
+      if (other && other.code !== p.letter)
+        throw new Error(
+          `${number} is a number for ${other.name}: this policy takes one that starts with ${p.letter}`
+        )
       const by = await db.policyNumberUsedBy(number, policyId)
       if (by) throw new Error(`${number} is already used (${by})`)
     } else {
@@ -7602,13 +7608,6 @@ app.whenReady().then(() => {
               ? 'Some parties could not be checked: check again, or go ahead with a reason'
               : 'The sanctions check found possible matches: review them, or go ahead with a reason'
         )
-      await db.assertDeclarationsApproved(
-        quotationId,
-        convertOptions.vesselIds.map((id) => ({
-          id,
-          start: convertOptions.vesselOverrides?.[id]?.inceptionDate || convertOptions.inceptionDate
-        }))
-      )
       const result = await db.convertQuotationToPolicy(quotationId, {
         ...convertOptions,
         createdBy: session.id,
@@ -8197,6 +8196,7 @@ app.whenReady().then(() => {
     const policyNumber = String((await db.getPolicyDocumentById(policyId))?.policyNumber || '')
     if (policyNumber.startsWith('POL-DRAFT-'))
       throw new Error('Assign the policy number before signing')
+    await db.assertPolicyDeclared(String(policyId))
     await db.signPolicy(policyId, user.id)
     db.logActivity({
       userId: user.id,
@@ -8224,6 +8224,7 @@ app.whenReady().then(() => {
     const before = await db.getPolicyDocumentById(policyId)
     if (!before) throw new Error('Policy not found')
     if (before.status !== 'active') throw new Error('Only an active policy can get a number')
+    await db.assertPolicyDeclared(String(policyId))
     const policyNumber = await givePolicyNumber(String(policyId), own)
     if (policyNumber !== before.policyNumber) {
       db.logActivity({
@@ -8248,6 +8249,7 @@ app.whenReady().then(() => {
     if (String(before.policyNumber || '').startsWith('POL-DRAFT-'))
       throw new Error('Assign the policy number before signing')
     await assertPolicyReviewed(db, String(policyId))
+    await db.assertPolicyDeclared(String(policyId))
     await db.signPolicy(policyId, user.id, 'hand')
     db.logActivity({
       userId: user.id,

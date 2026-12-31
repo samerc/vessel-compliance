@@ -62,6 +62,7 @@ import {
   DECLARATION_SETTINGS_KEY,
   DEFAULT_RISK_CODE,
   declarationFirst,
+  earlierReferences,
   declarationYear,
   parseDeclarationSettings
 } from '../../../shared/warDeclaration'
@@ -235,7 +236,6 @@ const CATEGORY_TABS: Record<
     { id: 'cancelReplace', label: 'Cancel & Replace', icon: <AlertTriangle size={15} /> },
     { id: 'blueCardTexts', label: 'Blue Card Texts', icon: <Shield size={15} /> },
     { id: 'endorsements', label: 'Endorsements', icon: <FileCheck size={15} /> },
-    { id: 'declaration', label: 'Declaration', icon: <FileText size={15} /> },
     { id: 'tcTemplates', label: 'T&C Templates', icon: <FileCheck size={15} /> }
   ],
   signing: [
@@ -264,6 +264,7 @@ const CATEGORY_TABS: Record<
     { id: 'hullPremiumIntro', label: 'Premium Intro', icon: <DollarSign size={15} /> }
   ],
   war: [
+    { id: 'declaration', label: 'Declaration', icon: <FileText size={15} /> },
     { id: 'warOpening', label: 'Opening Clause', icon: <BookOpen size={15} /> },
     { id: 'warClosing', label: 'Closing Text', icon: <FileText size={15} /> },
     { id: 'warNotice', label: 'Important Notice', icon: <AlertTriangle size={15} /> },
@@ -3081,6 +3082,7 @@ function DeclarationSettingsTab({
   const [amlinRef, setAmlinRef] = useState('')
   const [riskCode, setRiskCode] = useState(DEFAULT_RISK_CODE)
   const [first, setFirst] = useState(true)
+  const [earlier, setEarlier] = useState<ReturnType<typeof earlierReferences>>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -3094,6 +3096,7 @@ function DeclarationSettingsTab({
         ])
         if (alive) {
           const ys = declarationYear(parseDeclarationSettings(raw), y)
+          setEarlier(earlierReferences(parseDeclarationSettings(raw), y))
           setUmr(ys.umr)
           setAmlinRef(ys.amlinRef)
           setRiskCode(ys.riskCode)
@@ -3123,8 +3126,8 @@ function DeclarationSettingsTab({
     setFirst(on)
     showSuccess(
       on
-        ? 'A war policy now waits for its approved declaration'
-        : 'A war policy can now be created before its declaration is approved'
+        ? 'A war policy now gets its number after its declaration is approved'
+        : 'A war policy no longer waits for its declaration'
     )
   }
 
@@ -3139,7 +3142,7 @@ function DeclarationSettingsTab({
 
       <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '20px' }}>
         <input type="checkbox" checked={first} onChange={(e) => void saveFirst(e.target.checked)} />
-        The declaration has to be approved before the war policy is created
+        A war policy gets its number only after its declaration is approved
       </label>
 
       <h4 className="form-section-title">References of the year</h4>
@@ -3153,6 +3156,22 @@ function DeclarationSettingsTab({
             style={{ width: '120px' }}
           />
         </Field>
+        {earlier && !umr.trim() && !amlinRef.trim() && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              onClick={() => {
+                setUmr(earlier.umr)
+                setAmlinRef(earlier.amlinRef)
+                setRiskCode(earlier.riskCode)
+              }}
+            >
+              Use those of {earlier.year}
+            </button>{' '}
+            <span className="muted">Nothing is saved for {year} yet. Then press Save.</span>
+          </div>
+        )}
         <Field label="UMR" span="all">
           <input
             value={umr}

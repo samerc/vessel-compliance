@@ -5,6 +5,7 @@ import {
   declarationChanges,
   declarationProblem,
   declarationsOverlap,
+  earlierReferences,
   listedAreasDiffer,
   type DeclarationContent,
   type DeclarationSettings,
@@ -140,6 +141,11 @@ export default function WarDeclarationWindow({
   const noReference = content
     ? REFERENCES.filter((k) => !content[k].trim()).map((k) => DECLARATION_LABELS[k])
     : []
+  // The new year has none yet: those of the last one are proposed, never taken by themselves
+  const earlier =
+    noReference.length > 0 && content && loaded
+      ? earlierReferences(loaded.settings, content.yearOfAccount)
+      : null
   const lists = content ? listedAreasDiffer(content) : ''
   // Something to fill in there: the closed section opens by itself
   const hiddenEmpty =
@@ -329,6 +335,39 @@ export default function WarDeclarationWindow({
                 />
               </Field>
             </div>
+            {earlier && (
+              <div
+                className="outcome-bar"
+                style={{ '--tone': 'var(--warning)', marginTop: 12 } as React.CSSProperties}
+              >
+                <div className="outcome-text">
+                  <b>
+                    No {noReference.join(' and ')} for {content.yearOfAccount} yet
+                  </b>
+                  <span>
+                    In {earlier.year}:{' '}
+                    {[
+                      earlier.umr && `UMR ${earlier.umr}`,
+                      earlier.amlinRef && `Amlin ref ${earlier.amlinRef}`
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() =>
+                    set({
+                      umr: content.umr.trim() || earlier.umr,
+                      amlinRef: content.amlinRef.trim() || earlier.amlinRef
+                    })
+                  }
+                >
+                  Use those of {earlier.year}
+                </button>
+              </div>
+            )}
           </div>
           <div className="form-section">
             <div className="form-grid cols-2">
