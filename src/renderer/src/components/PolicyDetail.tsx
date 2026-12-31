@@ -62,6 +62,7 @@ import EndorsedReturn from './EndorsedReturn'
 import IssueEndorsement, { type EndorsementStart } from './IssueEndorsement'
 import { beforeCancelled } from '../utils/policyAssureds'
 import {
+  creditedNote,
   endorsedPremiums,
   endorsedReturn,
   givenName,
@@ -4640,7 +4641,14 @@ export default function PolicyDetail({
                     : ` Return premium ${currency} ${money(returnPremium)} (${extra || 'nothing left to return'}).` +
                       (commPct > 0
                         ? ` Commission ${commPct}% = ${currency} ${money(returnCommission)}.`
-                        : '')),
+                        : '') +
+                      creditedNote(
+                        returnInstalments.map((i) => ({
+                          date: (i.dueDate || '').slice(0, 10),
+                          amount: i.premiumAmount
+                        })),
+                        instalments.length
+                      )),
                 effectiveDate: effectiveDate || new Date().toISOString().slice(0, 10),
                 endorsementContent: content,
                 returnPremium,

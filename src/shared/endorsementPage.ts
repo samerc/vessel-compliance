@@ -196,6 +196,8 @@ export interface EndorsementPremium {
   amount: number
   /** false = nothing is due now (adjusted at expiry): no advice is made */
   advice: boolean
+  /** In how many instalments a cancelled policy was paid, when it was said */
+  of?: number
   /** `no` = which instalment of the policy it is, for a return premium */
   instalments: { date: string; amount: number; commission?: number; no?: number | null }[]
   /** % */
@@ -705,7 +707,10 @@ export function premiumProblem(p: EndorsementPremium): string {
   if (p.ncb != null && !(p.ncb >= 0 && p.ncb < 100)) return 'The NCB is between 0 and 100%'
   if (!p.advice) return ''
   if (p.instalments.length > 12) return 'At most 12 payments'
-  if (p.instalments.some((i) => !/^\d{4}-\d\d-\d\d$/.test(i.date)))
+  // Credited on an instalment of the policy: its number is enough
+  if (
+    p.instalments.some((i) => !/^\d{4}-\d\d-\d\d$/.test(i.date) && !(p.isReturn && i.no && !i.date))
+  )
     return `Enter the payment date${p.instalments.length > 1 ? 's' : ''} of the ${label}`
   if (p.instalments.some((i) => !(i.amount > 0))) return 'Each payment needs its amount'
   const sum = round2(p.instalments.reduce((s, i) => s + i.amount, 0))

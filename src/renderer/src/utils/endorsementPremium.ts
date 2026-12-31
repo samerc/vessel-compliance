@@ -4,7 +4,7 @@ import {
   splitAmount,
   type EndorsementPremium
 } from '../../../shared/endorsementPage'
-import { countDays } from './premiumCalc'
+import { countDays, distributeInstalments } from './premiumCalc'
 
 // The premium of an endorsement while it is being typed: what follows from the dates and the
 // yearly premium is worked out again until the user types over it.
@@ -24,6 +24,27 @@ export interface PremiumDraft {
   broker: EndorsementPremium['broker']
   bankId: string | null
   bank: string
+  /** A cancellation: in how many instalments the policy was paid */
+  of?: number
+}
+
+/** A credit over the instalments of the policy, as the Pro-Rata calculator does it: the last ones
+ *  in full, what remains on the one before them */
+export function creditPayments(
+  amount: number,
+  /** For the whole period */
+  paid: number,
+  of: number,
+  dueDates: string[]
+): PremiumDraft['payments'] {
+  const all = Array.from({ length: of }, (_, i) => ({
+    instalmentNumber: i + 1,
+    dueDate: (dueDates.length === of && dueDates[i]) || ''
+  }))
+  const parts = distributeInstalments(amount, paid, all, 0)
+  return of > 1 && parts.length
+    ? parts.map((x) => ({ date: x.dueDate, amount: x.premiumAmount }))
+    : [{ date: '', amount: null }]
 }
 
 /** What a new premium starts with, for one policy */
@@ -37,6 +58,8 @@ export interface PremiumStart {
   ncb: number | null
   /** Due dates of the policy, in order (none known for a policy typed by hand) */
   dueDates: string[]
+  /** What was paid for the whole period, of a policy typed on the vessel being cancelled */
+  paid?: number | null
   bankId: string | null
   bank: string
 }
@@ -94,8 +117,11 @@ export function premiumOf(
   const typed = payments.reduce((s, p) => s + (p.amount ?? 0), 0)
   const free = payments.filter((p) => p.amount == null).length
   const parts = free ? splitAmount(Math.max(0, amount - typed), free) : []
+  // The last ones of the policy, when their number is known
+  const before = d.isReturn && d.of && d.of > 1 ? d.of - payments.length : -1
   // A return may have no date: it is credited as a whole
-  const listed = d.advice && !(d.isReturn && payments.every((p) => !p.date)) ? payments : []
+  const whole = d.isReturn && before < 0 && payments.every((p) => !p.date)
+  const listed = d.advice && !whole ? payments : []
   return {
     isReturn: d.isReturn,
     currency: d.currency,
@@ -104,10 +130,13 @@ export function premiumOf(
     proRata: !!d.annual && d.proRata && !!days,
     amount,
     advice: d.advice,
-    instalments: listed.map((p) => ({
+    ...(d.isReturn && d.of && { of: d.of }),
+    instalments: listed.map((p, i) => ({
       date: p.date,
       amount: p.amount ?? parts.shift() ?? 0,
-      ...(d.isReturn && { no: dueDates.indexOf(p.date) + 1 || null })
+      ...(d.isReturn && {
+        no: (p.date && dueDates.indexOf(p.date) + 1) || (before >= 0 ? before + i + 1 : null)
+      })
     })),
     commission: d.commission,
     broker: d.broker,
@@ -136,7 +165,8 @@ export function premiumDraftOf(
     commission: p.commission,
     broker: p.broker,
     bankId: p.bankId,
-    bank: p.bank
+    bank: p.bank,
+    of: p.of
   }
   if (calculatedAmount(d, days) !== p.amount) d.amount = p.amount
   const even = splitAmount(p.amount, p.instalments.length || 1)

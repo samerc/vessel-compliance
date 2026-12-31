@@ -5,7 +5,12 @@ import {
   splitAmount,
   type EndorsementPremium
 } from '../../../shared/endorsementPage'
-import { adviceNames, calculatedAmount, type PremiumDraft } from '../utils/endorsementPremium'
+import {
+  adviceNames,
+  calculatedAmount,
+  creditPayments,
+  type PremiumDraft
+} from '../utils/endorsementPremium'
 import { formatDate } from '../utils/dateUtils'
 import { DateInput, Field, MoneyInput } from './ui'
 
@@ -26,6 +31,7 @@ export default function EndorsementPremiumForm({
   direct,
   ncb,
   dueDates,
+  paid,
   onChange,
   onRemove
 }: {
@@ -43,6 +49,8 @@ export default function EndorsementPremiumForm({
   ncb: number | null
   /** Due dates of the policy */
   dueDates: string[]
+  /** For the whole period: a cancellation is credited over the policy's instalments */
+  paid?: number | null
   onChange: (d: PremiumDraft) => void
   onRemove: () => void
 }): React.JSX.Element {
@@ -123,7 +131,18 @@ export default function EndorsementPremiumForm({
           <MoneyInput
             aria-label={`Premium of ${label}`}
             value={result.amount || null}
-            onChange={(v) => set({ amount: v == null ? null : Math.abs(v) })}
+            onChange={(v) => {
+              const amount = v == null ? null : Math.abs(v)
+              set({
+                amount,
+                ...(cancels && {
+                  payments:
+                    paid && d.of
+                      ? creditPayments(amount || 0, paid, d.of, dueDates)
+                      : d.payments.map((x) => ({ ...x, amount: null }))
+                })
+              })
+            }}
           />
         </Field>
       </div>
@@ -161,6 +180,31 @@ export default function EndorsementPremiumForm({
       {d.advice && (
         <>
           <div className="form-grid cols-3">
+            {cancels && !!paid && (
+              <Field
+                label="Instalments of the policy"
+                hint={`Paid: ${moneyText(paid, d.currency)}`}
+              >
+                <select
+                  aria-label={`Instalments of ${label}`}
+                  value={d.of || 0}
+                  onChange={(e) => {
+                    const of = Number(e.target.value)
+                    set({
+                      of: of || undefined,
+                      payments: creditPayments(result.amount, paid, of, dueDates)
+                    })
+                  }}
+                >
+                  <option value={0}>Not known</option>
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <option key={i} value={i + 1}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label={d.isReturn ? 'Instalments credited' : 'Payments'}>
               <select
                 aria-label={`Payments of ${label}`}
@@ -226,9 +270,11 @@ export default function EndorsementPremiumForm({
             <div key={i} className="end-payment">
               <span>
                 {d.isReturn
-                  ? d.payments.length > 1
-                    ? `Instalment ${i + 1} due`
-                    : 'Instalment due (optional)'
+                  ? result.instalments[i]?.no
+                    ? `Instalment ${result.instalments[i].no}${d.of ? ` of ${d.of}` : ''} due${d.of ? ' (optional)' : ''}`
+                    : d.payments.length > 1
+                      ? `Instalment ${i + 1} due`
+                      : 'Instalment due (optional)'
                   : d.payments.length > 1
                     ? `Payment ${i + 1}`
                     : 'Payable on'}

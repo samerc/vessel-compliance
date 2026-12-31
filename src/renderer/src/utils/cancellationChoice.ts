@@ -1,5 +1,7 @@
 import type { PolicyEndorsement, SalePolicy } from '../../../shared/types'
 import { isReinstatement } from '../../../shared/policyUndo'
+import { formatDate } from './dateUtils'
+import { ok } from './ipc'
 import { round2, type GivenDiscount } from './premiumCalc'
 import {
   atTime,
@@ -20,6 +22,10 @@ export interface CancelReturn {
   instalments: { date: string; amount: number }[]
   /** Every due date of the policy */
   dueDates: string[]
+  /** In how many instalments the policy was paid; undefined = not known */
+  of?: number
+  /** What the client paid for the whole period: what its instalments are worked out from */
+  paid?: number
 }
 
 /** What the user chose for one policy being cancelled (Vessel sold, Cancel policy on a vessel) */
@@ -160,8 +166,28 @@ export const daysText = (d: number): string => (Number.isInteger(d) ? String(d) 
 export const premiumIsBefore = (p: SalePolicy): boolean =>
   !p.afterDiscount && !!(parseGivenText(p.ncbText) || parseGivenText(p.upccText))
 
+/** What was paid for a cancelled policy typed on the vessel, and its due dates when read */
+export async function paidOnRecord(id: string): Promise<{ paid?: number; dueDates: string[] }> {
+  try {
+    const p = ok(await window.api.getVesselPolicyForCancel(id))
+    return p.policyDocId
+      ? { dueDates: [] }
+      : { paid: premiumPaid(p) || undefined, dueDates: p.dueDates || [] }
+  } catch {
+    // Only its instalments cannot be worked out
+    return { dueDates: [] }
+  }
+}
+
 /** What the client paid */
-export function premiumPaid(p: SalePolicy, c: PolicyChoice): number {
+export function premiumPaid(
+  p: SalePolicy,
+  c: Pick<PolicyChoice, 'premiumIsBefore' | 'ncb' | 'upcc'> = {
+    premiumIsBefore: premiumIsBefore(p),
+    ncb: asField(parseGivenText(p.ncbText)),
+    upcc: asField(parseGivenText(p.upccText))
+  }
+): number {
   const premium = Number(p.premium) || 0
   if (!c.premiumIsBefore || p.policyDocId) return premium
   return [asGiven(c.ncb), asGiven(c.upcc)].reduce(
@@ -230,6 +256,43 @@ export const endorsedPart = (
 export const dueInstalments = (p: SalePolicy): PolicyChoice['instalments'] =>
   (p.dueDates || []).map((dueDate, i) => ({ instalmentNumber: i + 1, dueDate }))
 
+/** The same policy paid in `n` instalments (0 = not known). Their dates only when they were read */
+export const instalmentsOf = (p: SalePolicy, n: number): PolicyChoice['instalments'] =>
+  p.dueDates?.length === n
+    ? dueInstalments(p)
+    : Array.from({ length: n }, (_, i) => ({ instalmentNumber: i + 1, dueDate: '' }))
+
+/** " Credited in 2 of 4 instalments: 4,225.00 (10/09/2026) + 9,125.00 (10/12/2026)." */
+export const creditedNote = (list: { date: string; amount: number }[], of: number): string =>
+  of > 1 && list.length
+    ? ` Credited in ${list.length} of ${of} instalments: ${list
+        .map((i) => money(i.amount) + (i.date ? ` (${formatDate(i.date)})` : ''))
+        .join(' + ')}.`
+    : ''
+function creditedInNote(line: string): Pick<CancelReturn, 'instalments' | 'of'> {
+  const found =
+    / Credited in \d+ of (\d+) instalments: ((?:[\d,]+\.\d\d(?: \(\d\d\/\d\d\/\d{4}\))?(?: \+ )?)+)/.exec(
+      line
+    )
+  if (!found) return { instalments: [] }
+  return {
+    of: Number(found[1]),
+    instalments: found[2].split(' + ').map((x) => {
+      const [, amount, d, m, y] = /^([\d,.]+?\.\d\d)(?: \((\d\d)\/(\d\d)\/(\d{4})\))?/.exec(x) || []
+      return { date: y ? `${y}-${m}-${d}` : '', amount: Number((amount || '').replace(/,/g, '')) }
+    })
+  }
+}
+
+/** Dated, or one of several of the policy; a single one without a date is the whole amount */
+const creditedIn = (
+  res: CancellationResult,
+  c: PolicyChoice
+): { date: string; amount: number }[] =>
+  c.instalments.length > 1 || res.instalments.some((i) => i.dueDate)
+    ? res.instalments.map((i) => ({ date: i.dueDate, amount: i.premiumAmount }))
+    : []
+
 /** For its cancellation endorsement; null = nothing goes back */
 export const creditFor = (
   p: SalePolicy,
@@ -240,8 +303,12 @@ export const creditFor = (
     ? {
         amount: res.returnPremium,
         commission: parseFloat(c.commission) > 0 ? parseFloat(c.commission) : null,
-        instalments: res.instalments.map((i) => ({ date: i.dueDate, amount: i.premiumAmount })),
-        dueDates: p.dueDates || []
+        instalments: creditedIn(res, c),
+        // Another number of instalments was chosen: the dates read are not those
+        dueDates: p.dueDates?.length === c.instalments.length ? p.dueDates : [],
+        of: c.instalments.length || undefined,
+        // One made in the app has its own instalments
+        paid: p.policyDocId ? undefined : premiumPaid(p, c)
       }
     : null
 
@@ -261,7 +328,8 @@ export const returnNote = (res: CancellationResult | null, c: PolicyChoice, cur:
         ').' +
         (parseFloat(c.commission) > 0
           ? ` Commission ${parseFloat(c.commission)}% = ${cur} ${money(res.returnCommission)}.`
-          : '')
+          : '') +
+        creditedNote(creditedIn(res, c), c.instalments.length)
       : ' No return premium worked out (premium or dates missing).'
 
 const cancelledLine = (notes: string | null | undefined): string =>
@@ -277,7 +345,7 @@ export function creditInNotes(notes: string | null | undefined): CancelReturn | 
     ? {
         amount,
         commission: Number(/ Commission ([\d.]+)% = /.exec(last)?.[1]) || null,
-        instalments: [],
+        ...creditedInNote(last),
         dueDates: []
       }
     : null

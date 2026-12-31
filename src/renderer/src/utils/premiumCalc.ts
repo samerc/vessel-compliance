@@ -176,6 +176,12 @@ export function distributeInstalments(
       commissionAmount: comm
     })
   }
+  // The whole premium goes back: the cents left over by the division go on the first
+  if (startIdx < 0 && result.length && remainder > 0) {
+    const premiumAmount = round2(result[0].premiumAmount + remainder)
+    const commissionAmount = round2((premiumAmount * commissionPct) / 100)
+    result[0] = { ...result[0], premiumAmount, commissionAmount }
+  }
   return result
 }
 

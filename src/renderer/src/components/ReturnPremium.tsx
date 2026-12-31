@@ -4,12 +4,14 @@ import { StrMoneyInput } from './quotation-tabs/shared'
 import type { GivenDiscount } from '../utils/premiumCalc'
 import { RECLAIM_BASIS_LABEL, type CancellationResult } from '../utils/cancellationCalc'
 import { asArray } from '../utils/ipc'
+import { formatDate } from '../utils/dateUtils'
 import EndorsedReturn from './EndorsedReturn'
 import {
   daysText,
   endorsedPart,
   endorsedPremiums,
   givenName,
+  instalmentsOf,
   money,
   needsCommission,
   nrPartOf,
@@ -108,6 +110,40 @@ export default function ReturnPremium({
             {c.premiumIsBefore && `: ${cur} ${money(premiumPaid(p, c))} was paid`}
           </span>
         </label>
+      )}
+      {!p.policyDocId && (
+        <div
+          style={{
+            display: 'flex',
+            gap: '6px',
+            alignItems: 'center',
+            marginTop: '6px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span>Instalments of the policy</span>
+          <select
+            aria-label={`Instalments of ${label}`}
+            value={c.instalments.length}
+            onChange={(e) => onChange({ instalments: instalmentsOf(p, Number(e.target.value)) })}
+            style={{ width: 'auto' }}
+          >
+            <option value={0}>Not known</option>
+            {Array.from({ length: 12 }, (_, i) => (
+              <option key={i} value={i + 1}>
+                {i + 1}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {!!res && c.instalments.length > 1 && res.instalments.length > 0 && (
+        <div style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>
+          Credited in {res.instalments.length} of {c.instalments.length} instalments:{' '}
+          {res.instalments
+            .map((i) => money(i.premiumAmount) + (i.dueDate ? ` (${formatDate(i.dueDate)})` : ''))
+            .join(' + ')}
+        </div>
       )}
       {(needsCommission(p) || Number(p.commissionPercent) > 0) && (
         <div

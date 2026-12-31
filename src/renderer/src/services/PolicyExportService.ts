@@ -8157,9 +8157,13 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
         [
           line(
             // A return is credited against the policy's own instalments: their number, when known
-            isReturn && !x.no
-              ? `Instalment due ${polFormatDateUS(x.date)}`
-              : `${polOrdinal(x.no || i + 1)} Instalment due ${polFormatDateUS(x.date)}`
+            [
+              isReturn && !x.no ? '' : polOrdinal(x.no || i + 1),
+              'Instalment',
+              x.date && `due ${polFormatDateUS(x.date)}`
+            ]
+              .filter(Boolean)
+              .join(' ')
           )
         ],
         [line(polFormatCurrency(value(x), currency))]

@@ -50,7 +50,7 @@ import {
   premiumOf,
   type PremiumDraft
 } from '../utils/endorsementPremium'
-import type { CancelReturn } from '../utils/cancellationChoice'
+import { paidOnRecord, type CancelReturn } from '../utils/cancellationChoice'
 import { asArray, ok } from '../utils/ipc'
 import {
   draftOf,
@@ -240,7 +240,7 @@ export default function IssueEndorsement({
       [start.policyId || '', ...(start.policyIds || [])].filter(Boolean),
       start.cancel && (start.before?.day || start.date)
     )
-      .then((c) => {
+      .then(async (c) => {
         if (!live) return
         const { edit } = start
         const mine = edit
@@ -262,13 +262,25 @@ export default function IssueEndorsement({
           onClose()
           return
         }
+        const records = new Map(
+          start.cancel || edit?.page?.cancel
+            ? await Promise.all(
+                mine
+                  .filter((p) => !p.record.policyDocumentId)
+                  .map(async (p) => [p.record.id, await paidOnRecord(p.record.id)] as const)
+              )
+            : []
+        )
+        if (!live) return
         setCtx(c)
         // A company that left already comes back in the heading, with its address
         setBefore(start.before && { ...start.before, ends: start.before.ends?.map(addressed(c)) })
         const back = (p: EndorsablePolicy): CancelReturn | null | undefined =>
           (start.cancel?.returns || start.reinstate?.charges)?.[p.record.id]
         const credit = (p: EndorsablePolicy): PremiumDraft | null => {
-          const d = creditOf(p, back(p))
+          const b = back(p)
+          // Withdrawn: charged again as a whole
+          const d = creditOf(p, start.reinstate && b ? { ...b, instalments: [], of: undefined } : b)
           return d && start.reinstate
             ? {
                 ...d,
@@ -279,12 +291,18 @@ export default function IssueEndorsement({
         }
         setRows(
           mine.map((policy) => ({
-            policy: back(policy)?.dueDates.length
-              ? {
-                  ...policy,
-                  premium: { ...policy.premium, dueDates: back(policy)?.dueDates || [] }
-                }
-              : policy,
+            policy: {
+              ...policy,
+              premium: {
+                ...policy.premium,
+                paid: back(policy)?.paid ?? records.get(policy.record.id)?.paid,
+                // Of the policy itself, else read from its scan
+                dueDates:
+                  [back(policy)?.dueDates, policy.premium.dueDates].find((l) => l?.length) ||
+                  records.get(policy.record.id)?.dueDates ||
+                  []
+              }
+            },
             on: edit
               ? true
               : start.policyIds
@@ -432,7 +450,14 @@ export default function IssueEndorsement({
       return {
         ...r,
         heading,
-        policy: { ...now, premium: { ...now.premium, dueDates: r.policy.premium.dueDates } }
+        policy: {
+          ...now,
+          premium: {
+            ...now.premium,
+            dueDates: r.policy.premium.dueDates,
+            paid: r.policy.premium.paid
+          }
+        }
       }
     })
     const [d, opened] = JSON.parse(fresh.current || '[]') as unknown[]
@@ -1478,6 +1503,7 @@ export default function IssueEndorsement({
                       direct={r.policy.premium.direct}
                       ncb={r.policy.premium.ncb}
                       dueDates={r.policy.premium.dueDates}
+                      paid={r.policy.premium.paid}
                       onChange={(premium) => patchRow(id, { premium })}
                       onRemove={() =>
                         active.filter((x) => x.premium).length > 1
@@ -1673,7 +1699,8 @@ const creditOf = (
         isReturn: true,
         amount: back.amount,
         ...(back.commission != null && { commission: back.commission }),
-        ...(back.instalments.length > 0 && { payments: back.instalments })
+        ...(back.instalments.length > 0 && { payments: back.instalments }),
+        of: back.of
       }
     : null
 
