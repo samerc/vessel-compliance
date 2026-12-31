@@ -278,7 +278,7 @@ export default function SurveyorDirectory(): React.JSX.Element {
   const handleDelete = async (surveyor: Surveyor): Promise<void> => {
     if (
       !(await confirmDialog(
-        `Delete ${surveyor.companyName}? This will fail if they are referenced in any surveys.`
+        `Delete ${surveyor.companyName}? A surveyor with surveys in the app is kept.`
       ))
     )
       return

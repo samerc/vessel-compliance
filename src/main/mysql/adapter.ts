@@ -9181,6 +9181,13 @@ export class MySQLAdapter {
         `This entity is used by ${parts.join(', ')}, so it cannot be deleted. Use Find Duplicates to merge it into the right entity instead.`
       )
     }
+    // A quotation in the recycle bin keeps its name but loses the link
+    await this.pool.execute(
+      `UPDATE quotations q JOIN entities e ON e.id = q.customer_entity_id
+          SET q.co_name = COALESCE(NULLIF(q.co_name, ''), e.name), q.customer_entity_id = NULL
+        WHERE q.customer_entity_id = ?`,
+      [id]
+    )
     // Its own rows go with it (most databases lack the cascading foreign keys)
     await this.pool.execute(
       'UPDATE vessels SET customer_id = NULL, customer_type = NULL WHERE customer_id = ?',
@@ -11614,6 +11621,15 @@ export class MySQLAdapter {
 
   async deleteSurveyor(id: string): Promise<void> {
     if (!this.pool) return
+    const [[use]] = (await this.pool.query(
+      'SELECT COUNT(*) AS n FROM condition_surveys WHERE surveyor_id = ?',
+      [id]
+    )) as QueryRows
+    const n = Number(use?.n || 0)
+    if (n > 0)
+      throw new Error(
+        `${n} survey${n === 1 ? ' was' : 's were'} done by this surveyor, so it cannot be deleted. Choose another surveyor on ${n === 1 ? 'it' : 'them'} first, or keep this one.`
+      )
     await this.pool.execute('DELETE FROM surveyors WHERE id = ?', [id])
   }
 
@@ -21436,6 +21452,15 @@ export class MySQLAdapter {
 
   async deleteVesselType(id: string): Promise<void> {
     if (!this.pool) return
+    const [[use]] = (await this.pool.query(
+      'SELECT COUNT(*) AS n FROM vessels WHERE vessel_type_id = ?',
+      [id]
+    )) as QueryRows
+    const n = Number(use?.n || 0)
+    if (n > 0)
+      throw new Error(
+        `${n} vessel${n === 1 ? ' is' : 's are'} of this type, so it cannot be deleted. Rename it, or give ${n === 1 ? 'that vessel' : 'those vessels'} another type first.`
+      )
     await this.pool.execute('DELETE FROM vessel_types WHERE id = ?', [id])
   }
 
@@ -25317,6 +25342,14 @@ export class MySQLAdapter {
     if (!this.pool) throw new Error('DB Not connected')
     const id = uuidv4()
     await this.inTransaction(async (conn) => {
+      // The customer of last year's policy may be gone from the Directory: no link to nothing
+      const known = async (entityId?: string | null): Promise<string | null> => {
+        if (!entityId) return null
+        const [rows] = await conn.query<RowDataPacket[]>('SELECT 1 FROM entities WHERE id = ?', [
+          entityId
+        ])
+        return rows.length ? entityId : null
+      }
       await conn.execute(
         `INSERT INTO vessel_dynamic_policies (id, vessel_id, policy_type_id, policy_number, condition_id, status, currency, broker_entity_id, customer_entity_id, customer_type, notes, annual_premium, premium_before_discount)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -25328,8 +25361,8 @@ export class MySQLAdapter {
           policy.conditionId || null,
           policy.status || 'active',
           policy.currency || 'USD',
-          policy.brokerEntityId || null,
-          policy.customerEntityId || null,
+          await known(policy.brokerEntityId),
+          await known(policy.customerEntityId),
           policy.customerType || null,
           policy.notes || null,
           policy.annualPremium || null,
@@ -25559,9 +25592,11 @@ export class MySQLAdapter {
                 q.premium_currency AS currency
            FROM policy_documents pd
            JOIN quotations q ON q.id = pd.quotation_id
+           LEFT JOIN vessel_dynamic_policies r ON r.policy_document_id = pd.id
            LEFT JOIN policy_types pt ON pt.id = q.quotation_type_id
            LEFT JOIN vessels v ON v.id = pd.vessel_id
-          WHERE q.customer_entity_id = ?
+          -- The customer of the policy itself: it can be changed after the quotation
+          WHERE IF(r.id IS NULL, q.customer_entity_id, r.customer_entity_id) = ?
           ORDER BY pd.inception_date DESC
           LIMIT 200`,
         [entityId]

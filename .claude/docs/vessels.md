@@ -277,7 +277,7 @@ Entity management page (`src/renderer/src/components/EntityDirectory.tsx`) — t
 - **Create Entity**: Modal with auto-sanctions check after creation (shows spinner)
 - **Delete**: With confirmation warning about linked vessels; clears customer references
 - **Vessel Navigation**: Clicking vessel names navigates to VesselDetail
-- **Find Duplicates**: compares entities of the SAME type by Jaro-Winkler on `dupKey(name)` (lower case, no accents / punctuation / company words like Shipping, Ltd, Co.), default 95%, adjustable slider; plain Jaro-Winkler on full names matched every "X Shipping Ltd." pair. Pairs can be merged directly via `mergeEntities`. The card count is worked out in small slices after load.
+- **Find Duplicates**: compares entities of the SAME type by Jaro-Winkler on `dupKey(name)` (lower case, no accents / punctuation / company words like Shipping, Ltd, Co.), default 95%, adjustable slider; plain Jaro-Winkler on full names matched every "X Shipping Ltd." pair. Pairs can be merged directly via `mergeEntities`. Same names (`wholeNameKey`, `src/shared/duplicateNames.ts`: Ltd = Limited, Co = Company) come first, also a company entered as a person too; each side shows its vessels, UBO links, client and documents. The card count is worked out in small slices after load.
 
 ### Brokers (user 2026-12-31)
 

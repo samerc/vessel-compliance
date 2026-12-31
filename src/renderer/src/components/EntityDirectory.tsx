@@ -76,6 +76,7 @@ import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
 import { SanctionsBadge, EmptyState, Modal, Field, SegmentedControl, Tabs, TableWrap } from './ui'
 import { confirmDialog } from './DialogHost'
+import { wholeNameKey } from '../../../shared/duplicateNames'
 import { formatDate } from '../utils/dateUtils'
 
 /** Sanctions screening older than this counts as out of date */
@@ -175,8 +176,15 @@ function dupKey(name: string): string {
     .filter((t) => t && !NAME_NOISE.has(t))
     .join(' ')
 }
-/** Similarity of two entities for the duplicate finder (0 when the types differ) */
-function dupScore(a: { type: string; key: string }, b: { type: string; key: string }): number {
+interface DupEntry {
+  type: string
+  key: string
+  whole: string
+}
+/** Similarity of two entities for the duplicate finder: 2 = the same name (also when one was
+ *  entered as a company and the other as a person), otherwise 0 to 1, 0 when the types differ */
+function dupScore(a: DupEntry, b: DupEntry): number {
+  if (a.whole && a.whole === b.whole) return 2
   if ((a.type === 'person') !== (b.type === 'person') || !a.key || !b.key) return 0
   return a.key === b.key ? 1 : jaroWinkler(a.key, b.key)
 }
@@ -363,7 +371,13 @@ export default function EntityDirectory({
 
   // Duplicate-matching keys, worked out once per load
   const dupEntries = useMemo(
-    () => allEntities.map((e) => ({ entity: e, type: e.type, key: dupKey(e.name) })),
+    () =>
+      allEntities.map((e) => ({
+        entity: e,
+        type: e.type,
+        key: dupKey(e.name),
+        whole: wholeNameKey(e.name)
+      })),
     [allEntities]
   )
 
@@ -416,6 +430,7 @@ export default function EntityDirectory({
     (p) => showDismissed || !dismissedPairs.has(pairKey(p.a.id, p.b.id))
   )
   const dismissedInRange = duplicatePairs.length - shownPairs.length
+  const sameNamePairs = shownPairs.filter((p) => p.score > 1).length
 
   const handleMerge = async (): Promise<void> => {
     if (!mergeSource || !mergeTarget) return
@@ -814,6 +829,23 @@ export default function EntityDirectory({
   }
 
   const getVesselCount = (entityId: string): number => vesselCountByEntity.get(entityId) ?? 0
+
+  /** What hangs on an entity, to see which of two to keep */
+  const usageLine = (e: Entity): string => {
+    const n = getVesselCount(e.id)
+    const ubo = uboParentIds.get(e.id)?.length || 0
+    const files = entityDocs.filter((d) => d.entityId === e.id && d.filePath).length
+    return (
+      [
+        n && `${n} vessel${n === 1 ? '' : 's'}`,
+        ubo && `UBO of ${ubo}`,
+        policyCustomers.has(e.id) && 'client',
+        files && `${files} document${files === 1 ? '' : 's'}`
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'no vessels, no documents'
+    )
+  }
 
   const getParentCompanies = (entityId: string): Entity[] => {
     return (uboParentIds.get(entityId) || [])
@@ -2781,8 +2813,8 @@ export default function EntityDirectory({
           }
         >
           <p style={{ margin: '0 0 14px', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-            Companies or persons whose names match closely, ignoring punctuation and common words
-            such as Shipping, Maritime, Co. or Ltd.
+            Pairs with the same name come first. The others only look alike (words such as Shipping,
+            Maritime or Co. are ignored): check them before merging.
           </p>
 
           {/* Threshold control */}
@@ -2832,7 +2864,7 @@ export default function EntityDirectory({
                 whiteSpace: 'nowrap'
               }}
             >
-              — {shownPairs.length} pair{shownPairs.length !== 1 ? 's' : ''} found
+              {sameNamePairs} with the same name, {shownPairs.length - sameNamePairs} alike
             </span>
           </div>
           {(dismissedInRange > 0 || showDismissed) && (
@@ -2870,7 +2902,7 @@ export default function EntityDirectory({
                   <tr>
                     <th>Entity A</th>
                     <th>Entity B</th>
-                    <th style={{ textAlign: 'center', width: '80px' }}>Score</th>
+                    <th style={{ textAlign: 'center', width: '110px' }}>Match</th>
                     <th style={{ width: '170px' }}></th>
                   </tr>
                 </thead>
@@ -2880,9 +2912,9 @@ export default function EntityDirectory({
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           {pair.a.type !== 'person' ? (
-                            <Building2 size={14} color={companyColor} />
+                            <Building2 size={14} color={companyColor} style={{ flexShrink: 0 }} />
                           ) : (
-                            <User size={14} color={personColor} />
+                            <User size={14} color={personColor} style={{ flexShrink: 0 }} />
                           )}
                           <div>
                             <div style={{ fontWeight: '600' }}>{pair.a.name}</div>
@@ -2890,21 +2922,27 @@ export default function EntityDirectory({
                               {pair.a.type}
                               {pair.a.identifier ? ` · ${pair.a.identifier}` : ''}
                             </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                              {usageLine(pair.a)}
+                            </div>
                           </div>
                         </div>
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           {pair.b.type !== 'person' ? (
-                            <Building2 size={14} color={companyColor} />
+                            <Building2 size={14} color={companyColor} style={{ flexShrink: 0 }} />
                           ) : (
-                            <User size={14} color={personColor} />
+                            <User size={14} color={personColor} style={{ flexShrink: 0 }} />
                           )}
                           <div>
                             <div style={{ fontWeight: '600' }}>{pair.b.name}</div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                               {pair.b.type}
                               {pair.b.identifier ? ` · ${pair.b.identifier}` : ''}
+                            </div>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                              {usageLine(pair.b)}
                             </div>
                           </div>
                         </div>
@@ -2916,21 +2954,14 @@ export default function EntityDirectory({
                             borderRadius: '20px',
                             fontSize: '0.78rem',
                             fontWeight: '700',
-                            background:
-                              pair.score >= 0.97
-                                ? 'rgba(255,77,77,0.12)'
-                                : pair.score >= 0.92
-                                  ? 'rgba(255,193,7,0.12)'
-                                  : 'rgba(0,200,100,0.1)',
-                            color:
-                              pair.score >= 0.97
-                                ? 'var(--danger)'
-                                : pair.score >= 0.92
-                                  ? 'var(--warning)'
-                                  : 'var(--success)'
+                            whiteSpace: 'nowrap',
+                            background: 'var(--table-header-bg)',
+                            color: pair.score > 1 ? 'var(--danger)' : 'var(--text-secondary)'
                           }}
                         >
-                          {Math.round(pair.score * 100)}%
+                          {pair.score > 1
+                            ? 'Same name'
+                            : `${Math.min(99, Math.round(pair.score * 100))}%`}
                         </span>
                       </td>
                       <td style={{ textAlign: 'center' }}>

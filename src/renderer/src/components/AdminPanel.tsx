@@ -1067,9 +1067,13 @@ export default function AdminPanel({
 
   const handleDeleteVesselType = async (id: string): Promise<void> => {
     if (!(await confirmDialog('Delete this vessel type?'))) return
-    await window.api.deleteVesselType(id)
-    loadVesselTypes()
-    showSuccess('Vessel type deleted')
+    try {
+      await window.api.deleteVesselType(id)
+      loadVesselTypes()
+      showSuccess('Vessel type deleted')
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Failed to delete the vessel type')
+    }
   }
 
   const handleMoveVesselType = async (from: number, to: number): Promise<void> => {

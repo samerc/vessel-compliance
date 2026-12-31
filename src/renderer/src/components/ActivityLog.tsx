@@ -21,6 +21,7 @@ import ColumnSelector from './ColumnSelector'
 import { useColumnPrefs, type ColumnDef } from '../utils/useColumnPrefs'
 import { PageHeader, EmptyState, DateRange, TableWrap } from './ui'
 import { confirmDialog } from './DialogHost'
+import { ok } from '../utils/ipc'
 import { displayDates } from '../../../shared/displayDates'
 
 const ACTION_COLORS: Record<string, { bg: string; color: string }> = {
@@ -68,13 +69,22 @@ function getModuleColor(module: string): string {
 }
 
 // Permission gate first, so the page's hooks always run in the same order
-// Log entity types that can be opened (app-open-record)
-const openableType = (t?: string | null): string | null =>
-  t === 'vessel' || t === 'entity' || t === 'quotation'
-    ? t
-    : t === 'policy' || t === 'policy_document'
-      ? 'policy'
-      : null
+// Log entries whose record has a page of its own or on its vessel. The ids are of many tables
+// (a policy of the app or the vessel's policy record...): the app finds out which when clicked
+const OPENABLE = new Set([
+  'vessel',
+  'vessel_assured',
+  'vessel_document',
+  'entity',
+  'quotation',
+  'policy',
+  'policy_document',
+  'endorsement',
+  'war_declaration',
+  'survey',
+  'defect',
+  'wiki'
+])
 
 /** Dates in the details read dd/mm/yyyy */
 const withDisplayDates = (e: ActivityLogEntry): ActivityLogEntry => ({
@@ -99,6 +109,27 @@ export default function ActivityLog(): React.JSX.Element {
 function ActivityLogView(): React.JSX.Element {
   const { user } = useAuth()
   const { showSuccess, showError } = useToast()
+
+  const openRecord = async (entry: ActivityLogEntry): Promise<void> => {
+    try {
+      const target = ok(await window.api.activityFindRecord(entry.entityId || ''))
+      if (target)
+        window.dispatchEvent(
+          new CustomEvent('app-open-record', {
+            detail:
+              entry.entityType === 'vessel_assured' ? { ...target, section: 'assureds' } : target
+          })
+        )
+      else
+        showError(
+          entry.entityType === 'quotation'
+            ? `${entry.entityName} was deleted. If it is still in the recycle bin of Quotations, it can be restored there.`
+            : `${entry.entityName} was deleted since, so there is nothing to open`
+        )
+    } catch (err) {
+      showError((err instanceof Error && err.message) || 'Could not open the record')
+    }
+  }
 
   // Column preferences
   const ACTIVITY_COLUMNS: ColumnDef[] = [
@@ -620,21 +651,16 @@ function ActivityLogView(): React.JSX.Element {
                     )}
                     {actVisibleSet.has('entity') && (
                       <td>
-                        {entry.entityName && entry.entityId && openableType(entry.entityType) ? (
+                        {entry.entityName &&
+                        entry.entityId &&
+                        OPENABLE.has(entry.entityType || '') ? (
                           <button
                             type="button"
                             className="link-btn"
-                            title={`Open this ${openableType(entry.entityType)}`}
+                            title="Open it"
                             onClick={(e) => {
                               e.stopPropagation()
-                              window.dispatchEvent(
-                                new CustomEvent('app-open-record', {
-                                  detail: {
-                                    type: openableType(entry.entityType),
-                                    id: entry.entityId
-                                  }
-                                })
-                              )
+                              void openRecord(entry)
                             }}
                             style={{
                               fontWeight: 600,

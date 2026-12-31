@@ -646,7 +646,7 @@ function App(): React.JSX.Element {
           setNavigateBackTab(activeTab !== 'directory' ? activeTab : undefined)
           setActiveTab('directory')
         })
-      } else if (type === 'quotation' || type === 'policy') {
+      } else if (type === 'quotation' || type === 'policy' || type === 'wiki') {
         openRecentItem({
           id,
           userId: '',
@@ -2010,25 +2010,15 @@ function App(): React.JSX.Element {
               <Suspense fallback={<LoadingFallback />}>
                 <NotificationsPage
                   onNavigate={(linkType, linkId) => {
-                    if (linkType === 'vessel') {
-                      setNavigateToVesselId(linkId)
-                      setNavigateBackTab('notifications')
-                      setActiveTab('vessels')
-                    } else if (linkType === 'quotation') {
-                      setInitialQuotationId(linkId)
-                      setActiveTab('quotations')
-                    } else if (linkType === 'policy') {
-                      setSelectedPolicyId(linkId)
-                      setActiveTab('policy-detail')
-                    } else if (linkType === 'page') {
+                    if (linkType === 'page') {
                       const [tab, page] = linkId.split(':')
                       navigateTo({ tab: tab as AppTab, sub: page })
-                    } else if (linkType === 'wiki') {
-                      navigateTo({ tab: 'wiki', sub: `topic:${linkId}` })
-                    } else if (linkType === 'entity') {
-                      setInitialEntityId(linkId)
-                      setNavigateBackTab('notifications')
-                      setActiveTab('directory')
+                    } else {
+                      window.dispatchEvent(
+                        new CustomEvent('app-open-record', {
+                          detail: { type: linkType, id: linkId }
+                        })
+                      )
                     }
                   }}
                 />

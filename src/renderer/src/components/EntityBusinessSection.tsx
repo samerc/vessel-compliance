@@ -167,7 +167,7 @@ export default function EntityBusinessSection({
             <EmptyState
               compact
               icon={<Briefcase size={22} />}
-              title="No business recorded for this entity yet"
+              title="Not a client or broker on any quotation, policy or receipt"
             />
           ) : (
             <>

@@ -18,10 +18,18 @@ import { PageHeader, Badge, SegmentedControl, EmptyState, Spinner } from './ui'
 import { useToast } from '../contexts/ToastContext'
 import type { Notification } from '../../../shared/types'
 import { formatDate } from '../utils/dateUtils'
+import { notificationPage } from '../../../shared/recordTarget'
 import { displayDates } from '../../../shared/displayDates'
 
 interface NotificationsPageProps {
   onNavigate?: (linkType: string, linkId: string) => void
+}
+
+/** Its record, or the page of its kind when it names none (the daily alerts) */
+const linkOf = (n: Notification): { type: string; id: string } | null => {
+  if (n.linkType && n.linkId) return { type: n.linkType, id: n.linkId }
+  const page = notificationPage(n.type, n.title)
+  return page ? { type: 'page', id: page.sub ? `${page.tab}:${page.sub}` : page.tab } : null
 }
 
 const FILTER_TABS = [
@@ -213,9 +221,8 @@ export default function NotificationsPage({
         showError((err instanceof Error && err.message) || 'Failed to mark as read')
       }
     }
-    if (notif.linkType && notif.linkId && onNavigate) {
-      onNavigate(notif.linkType, notif.linkId)
-    }
+    const link = linkOf(notif)
+    if (link && onNavigate) onNavigate(link.type, link.id)
   }
 
   const handleDelete = async (e: React.MouseEvent, notif: Notification): Promise<void> => {
@@ -340,7 +347,7 @@ export default function NotificationsPage({
                   gap: '12px',
                   padding: '12px 14px',
                   borderRadius: '8px',
-                  cursor: notif.linkType ? 'pointer' : 'default',
+                  cursor: linkOf(notif) ? 'pointer' : 'default',
                   borderLeft: notif.isRead ? '3px solid transparent' : `3px solid ${typeColor}`,
                   background: notif.isRead ? 'transparent' : 'var(--row-hover)',
                   transition: 'background 0.15s ease'

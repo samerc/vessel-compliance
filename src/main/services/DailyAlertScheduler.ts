@@ -137,10 +137,11 @@ export class DailyAlertScheduler {
     const todayStr = localISO(new Date())
 
     const [rows] = await this.db.pool.query(
-      `SELECT vd.vessel_id, v.name as vesselName, dt.name as docTypeName, vd.expiry_date as expiryDate
+      `SELECT vd.vessel_id, v.name as vesselName, COALESCE(dt.name, ct.name) as docTypeName, vd.expiry_date as expiryDate
        FROM vessel_documents vd
        JOIN vessels v ON vd.vessel_id = v.id
        LEFT JOIN document_types dt ON vd.document_type_id = dt.id
+       LEFT JOIN vessel_custom_doc_types ct ON vd.document_type_id = ct.id
        WHERE v.is_active = TRUE
        AND vd.expiry_date IS NOT NULL
        AND vd.expiry_date > ?
@@ -159,8 +160,8 @@ export class DailyAlertScheduler {
         'document_expiring',
         'Documents expiring soon',
         summary,
-        undefined,
-        undefined
+        items.length === 1 ? 'vessel' : undefined,
+        items.length === 1 ? items[0].vessel_id : undefined
       )
     }
   }
@@ -192,33 +193,23 @@ export class DailyAlertScheduler {
     const futureDate = new Date()
     futureDate.setDate(futureDate.getDate() + days)
     const futureDateStr = localISO(futureDate)
-    const todayStr = localISO(new Date())
+    // From tomorrow: what ends today is told by checkCoverEndedWithoutRenewal
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
 
-    const [rows] = await this.db.pool.query(
-      `SELECT pd.id, pd.policy_number as policyNumber, pd.expiry_date as expiryDate,
-              v.name as vesselName
-       FROM policy_documents pd
-       JOIN vessels v ON pd.vessel_id = v.id
-       WHERE pd.status = 'active'
-       AND v.is_active = TRUE
-       AND pd.expiry_date IS NOT NULL
-       AND pd.expiry_date > ?
-       AND pd.expiry_date <= ?`,
-      [todayStr, futureDateStr]
-    )
-
-    const items = rows as RowDataPacket[]
+    // The policy records of the vessels, so Word policies and those of the app alike
+    const items = await this.db.getCoversEndedWithoutRenewal(localISO(tomorrow), futureDateStr)
     if (items.length > 0) {
       const summary =
         items.length === 1
-          ? `Policy ${items[0].policyNumber} for ${items[0].vesselName} expires ${items[0].expiryDate}`
-          : `${items.length} policies expiring within ${days} days`
+          ? `${items[0].typeName} cover of ${items[0].vesselName} ends on ${items[0].endDate} and has no renewal`
+          : `${items.length} policies end within ${days} days and have no renewal`
       await this.db.notifyGroupsForEvent(
         'policy_expiring',
         'Policies expiring soon',
         summary,
-        undefined,
-        undefined
+        items.length === 1 ? 'vessel' : undefined,
+        items.length === 1 ? items[0].vesselId : undefined
       )
     }
   }

@@ -1401,6 +1401,7 @@ const api: Api = {
   // Activity Log
   activityGetLog: (filters) => ipcRenderer.invoke('activity:getLog', filters),
   activityLog: (entry) => ipcRenderer.invoke('activity:log', entry),
+  activityFindRecord: (id: string) => ipcRenderer.invoke('activity:findRecord', id),
   activityGetDistinctModules: () => ipcRenderer.invoke('activity:getDistinctModules'),
   activityGetDistinctActions: () => ipcRenderer.invoke('activity:getDistinctActions'),
   activityGetDistinctUsers: () => ipcRenderer.invoke('activity:getDistinctUsers'),

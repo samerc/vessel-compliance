@@ -120,6 +120,8 @@ Personal event-driven notifications:
 - **Event Triggers**: Note replies, @mentions, workflow transitions, policy conversions, endorsement due
 - **Notification Groups** (`notification_groups`): Route notifications to teams with event subscriptions
 - **Daily Alert Scheduler** (`DailyAlertScheduler.ts`): Automated checks for expiring documents, policies, blue cards, warranty deadlines, endorsements due. **Cover ended with no renewal** (2026-12-22): a vessel record (active vessel, active record) whose end date is today, or a day since the last run (at most a week back), with no other non-cancelled record of the same vessel and cover ending later -> one notification to the `policy_expiring` groups (`getCoversEndedWithoutRenewal`). Also closes renewed records after their end date (`closeRenewedVesselPolicies`, at start and every 6 h, even when alerts are off)
+- **Where a notification opens**: its record, through `app-open-record`; one without a record (the daily alerts count several vessels) opens the list of its kind (`notificationPage`, `src/shared/recordTarget.ts`). Never give a `compliance_match` the link type `page`: the weekly check marks those read (`retireWeeklyMatchNotifications`)
+- **Policies expiring** reads the vessels' policy records (`getCoversEndedWithoutRenewal`), so Word policies count too
 - **Auto-cleanup**: Read notifications deleted after 90 days
 
 ### Note Replies & @Mentions
@@ -130,6 +132,7 @@ Personal event-driven notifications:
 
 ### Activity Log
 
+- **Opening a record**: the entries keep ids of many tables (`policy` is mostly the vessel's policy record, sometimes a policy of the app), so the click asks `activity:findRecord` (`main/mysql/recordTarget.ts`) what the id is; a deleted record says so. A new entity type with a page goes into `OPENABLE` (ActivityLog.tsx) and `LOOKUPS`
 - **Table**: `activity_log` with indexes on created_at, module, user_id
 - **Page** (`ActivityLog.tsx`): Filters by module/action/user/date, pagination (25/page)
 - **Colored Badges**: Action (CREATE/UPDATE/DELETE/LOGIN/EXPORT) and module badges

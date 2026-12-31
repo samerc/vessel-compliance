@@ -121,6 +121,7 @@ import {
   setAcceptedQuotation,
   setQuotationLost
 } from './mysql/quotationOutcome'
+import { findRecordTarget } from './mysql/recordTarget'
 import { keepApprovedContent, quotationChanges } from './mysql/quotationChanges'
 import {
   assertPolicyReviewed,
@@ -9845,6 +9846,11 @@ app.whenReady().then(() => {
     }
   )
 
+  // The page of a log entry's record (null = deleted since)
+  safeHandle('activity:findRecord', async (event, id: string) => {
+    await requirePermission(event, 'admin:activityLog')
+    return findRecordTarget(db.pool!, String(id))
+  })
   safeHandle('activity:getDistinctModules', async (event) => {
     requireSession(event)
     return await db.getActivityLogDistinctModules()

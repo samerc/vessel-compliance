@@ -2,6 +2,7 @@ import type { DeletedPolicy, UndoPreview, UndoResult, UndoTarget } from '../shar
 import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
 import type { BlueCardVessel } from '../shared/blueCards'
+import type { RecordTarget } from '../shared/recordTarget'
 import type { EntityType } from '../shared/entityTypes'
 import type {
   BrokerCandidate,
@@ -2175,6 +2176,7 @@ export interface Api {
     entityName?: string
     details?: string
   }) => Promise<void>
+  activityFindRecord: (id: string) => Promise<RecordTarget | null>
   activityGetDistinctModules: () => Promise<string[]>
   activityGetDistinctActions: () => Promise<string[]>
   activityGetDistinctUsers: () => Promise<{ id: string; username: string }[]>
