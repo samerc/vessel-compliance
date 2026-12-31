@@ -661,14 +661,15 @@ export function stampsSetting(raw: string | null | undefined): number {
 
 /**
  * "And the relative Debit Advice" (user 2026-12-31): only when what changes is printed on it, the
- * name of the vessel, the insured or the premium. Flag, tonnage, class... are not
+ * name of the vessel, the insured or the premium. Flag, tonnage, class... are not, and a
+ * cancellation or a reinstatement never says it
  */
 export const changesAdvice = (
   page: Pick<EndorsementPage, 'fields' | 'ends' | 'starts' | 'premium' | 'cancel' | 'reinstate'>
 ): boolean =>
-  !!page.fields.name?.trim() ||
-  page.ends.length + page.starts.length > 0 ||
-  !!(page.premium || page.cancel || page.reinstate)
+  !page.cancel &&
+  !page.reinstate &&
+  (!!page.fields.name?.trim() || page.ends.length + page.starts.length > 0 || !!page.premium)
 
 /** What the Debit Advice for the stamps asks; 0 = none: the premium has its own advice */
 export const stampsOf = (page: Pick<EndorsementPage, 'stamps' | 'premium'>): number =>

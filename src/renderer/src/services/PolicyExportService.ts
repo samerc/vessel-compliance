@@ -7766,7 +7766,7 @@ function endorsementPageOf(
     fromTime: time(p.inceptionTime),
     to: p.expiryDate || '',
     toTime: time(p.expiryTime),
-    withAdvice: !!endorsement.affectsDebitAdvice,
+    withAdvice: !!endorsement.affectsDebitAdvice && !endorsement.isCancellation,
     dates: [
       { date: endorsement.effectiveDate, time: time(cancelAt || p.inceptionTime), about: '' }
     ],
