@@ -82,19 +82,23 @@ export default function ReinsurerNotices({
               {n.effectiveOn ? `, from ${formatDate(n.effectiveOn)}` : ''}
             </span>
           </div>
-          <CopyButton text={lineOf(n)} what="a line for the email" label="Copy line" />
-          {hasPermission('policies:manage') && (
-            <button
-              className="btn-primary btn-sm"
-              onClick={() =>
-                void set(n.id, localTodayISO())
-                  .then(() => showUndo('Reinsurer told', () => set(n.id, null)))
-                  .catch((e) => showError((e instanceof Error && e.message) || 'It was not saved'))
-              }
-            >
-              Reinsurer told
-            </button>
-          )}
+          <div className="outcome-actions">
+            <CopyButton text={lineOf(n)} what="a line for the email" label="Copy line" />
+            {hasPermission('policies:manage') && (
+              <button
+                className="btn-primary btn-sm"
+                onClick={() =>
+                  void set(n.id, localTodayISO())
+                    .then(() => showUndo('Reinsurer told', () => set(n.id, null)))
+                    .catch((e) =>
+                      showError((e instanceof Error && e.message) || 'It was not saved')
+                    )
+                }
+              >
+                Reinsurer told
+              </button>
+            )}
+          </div>
         </div>
       ))}
     </>

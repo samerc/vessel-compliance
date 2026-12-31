@@ -174,62 +174,64 @@ export default function WarDeclarations({
               {d?.approvalNote && <span>{d.approvalNote}</span>}
               {remarks.length > 0 && <span>{remarks.join('; ')}</span>}
             </div>
-            {d && (
-              <button
-                className="btn-secondary btn-sm"
-                disabled={busy}
-                title={`Issued by ${d.issuedBy} on ${formatDate(d.issuedOn)}`}
-                onClick={() => void run(() => openFile(d))}
-              >
-                Open
-              </button>
-            )}
-            {canEdit && d && (
-              <>
-                {!d.approvedOn && (
-                  <button
-                    className="btn-primary btn-sm"
-                    disabled={busy}
-                    onClick={() => setApproving({ d, on: localTodayISO(), note: '' })}
-                  >
-                    Mark as approved
-                  </button>
-                )}
+            <div className="outcome-actions">
+              {d && (
                 <button
                   className="btn-secondary btn-sm"
                   disabled={busy}
-                  title="Make a corrected one in its place"
-                  onClick={() => setMaking(row)}
+                  title={`Issued by ${d.issuedBy} on ${formatDate(d.issuedOn)}`}
+                  onClick={() => void run(() => openFile(d))}
                 >
-                  Reissue
+                  Open
                 </button>
-                {d.approvedOn ? (
+              )}
+              {canEdit && d && (
+                <>
+                  {!d.approvedOn && (
+                    <button
+                      className="btn-primary btn-sm"
+                      disabled={busy}
+                      onClick={() => setApproving({ d, on: localTodayISO(), note: '' })}
+                    >
+                      Mark as approved
+                    </button>
+                  )}
                   <button
-                    className="btn-ghost btn-sm"
+                    className="btn-secondary btn-sm"
                     disabled={busy}
-                    onClick={() => void run(() => approve(d, null))}
+                    title="Make a corrected one in its place"
+                    onClick={() => setMaking(row)}
                   >
-                    Take approval back
+                    Reissue
                   </button>
-                ) : (
-                  <button
-                    className="btn-ghost btn-sm"
-                    disabled={busy}
-                    onClick={() => void run(() => remove(d))}
-                  >
-                    Delete
-                  </button>
-                )}
-              </>
-            )}
-            {canEdit && !d && (vessel.id || onLinkVessel) && (
-              <button
-                className="btn-primary btn-sm"
-                onClick={() => (vessel.id ? setMaking(row) : onLinkVessel?.())}
-              >
-                <FilePlus2 size={14} /> Make it
-              </button>
-            )}
+                  {d.approvedOn ? (
+                    <button
+                      className="btn-ghost btn-sm"
+                      disabled={busy}
+                      onClick={() => void run(() => approve(d, null))}
+                    >
+                      Take approval back
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-ghost btn-sm"
+                      disabled={busy}
+                      onClick={() => void run(() => remove(d))}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </>
+              )}
+              {canEdit && !d && (vessel.id || onLinkVessel) && (
+                <button
+                  className="btn-primary btn-sm"
+                  onClick={() => (vessel.id ? setMaking(row) : onLinkVessel?.())}
+                >
+                  <FilePlus2 size={14} /> Make it
+                </button>
+              )}
+            </div>
           </div>
         )
       })}

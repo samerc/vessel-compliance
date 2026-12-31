@@ -3080,6 +3080,7 @@ fieldset {
 }
 .outcome-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
@@ -3096,13 +3097,20 @@ fieldset {
 }
 .outcome-text {
   display: flex;
-  flex: 1;
+  /* Little room: the buttons go under the text, the text stays beside the icon */
+  flex: 1 1 min(320px, 100% - 26px);
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 14px;
   min-width: 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.outcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 .outcome-policy {
   display: inline-flex;

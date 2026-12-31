@@ -71,19 +71,21 @@ export default function WaitingPolicies({
               {clientOf(p) || 'its broker or client'}
             </span>
           </div>
-          {hasPermission('policies:manage') && (
-            <>
-              <button className="btn-secondary btn-sm" onClick={() => void keep(p)}>
-                Stays in force
-              </button>
-              {/* One made in the app is cancelled on its own page */}
-              {(policyDocId || p.linkedPolicyStatus !== 'active') && (
-                <button className="btn-primary btn-sm" onClick={() => onCancel(p)}>
-                  Cancel policy
+          <div className="outcome-actions">
+            {hasPermission('policies:manage') && (
+              <>
+                <button className="btn-secondary btn-sm" onClick={() => void keep(p)}>
+                  Stays in force
                 </button>
-              )}
-            </>
-          )}
+                {/* One made in the app is cancelled on its own page */}
+                {(policyDocId || p.linkedPolicyStatus !== 'active') && (
+                  <button className="btn-primary btn-sm" onClick={() => onCancel(p)}>
+                    Cancel policy
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       ))}
     </>
