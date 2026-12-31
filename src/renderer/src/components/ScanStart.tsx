@@ -19,7 +19,6 @@ import type {
 import type { VesselParticulars } from '../../../shared/vesselParticulars'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
-import { OfacService } from '../services/OfacService'
 import { loadAssuredLists, type AssuredDraft, type AssuredLists } from '../utils/assuredDraft'
 import { asArray, ok } from '../utils/ipc'
 import { readScan } from '../utils/scanReader'
@@ -74,7 +73,7 @@ export default function ScanStart({
   onSaved?: () => void
   onClose: () => void
 }): React.JSX.Element {
-  const { showError, showSuccess } = useToast()
+  const { showError } = useToast()
   const { hasPermission } = useAuth()
   const canAdd = hasPermission('vessels:create')
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
@@ -269,23 +268,10 @@ export default function ScanStart({
     await openVessel(vessel)
   }
 
-  const createCustomer = async (name: string): Promise<string | null> => {
-    try {
-      const check = await OfacService.checkNewRecord(name)
-      if (check.warning) showError(check.warning)
-      const created = ok(await window.api.addEntity({ name, type: 'company', ...check.fields }))
-      setEntities((l) => [...l, created].sort((a, b) => a.name.localeCompare(b.name)))
-      if (check.result?.matchFound)
-        showError(
-          `${name} was added to the Directory, but the sanctions check found possible matches: review it in the Directory`
-        )
-      else showSuccess(`${name} added to the Directory`)
-      return created.id
-    } catch (e) {
-      showError(errText(e, 'Failed to create the customer'))
-      return null
-    }
-  }
+  const keepEntity = (e: Entity): void =>
+    setEntities((l) =>
+      [...l.filter((x) => x.id !== e.id), e].sort((a, b) => a.name.localeCompare(b.name))
+    )
 
   if (data && read)
     return (
@@ -297,7 +283,7 @@ export default function ScanStart({
         characteristics={data.characteristics}
         conditions={data.conditions}
         entities={entities}
-        onCreateCustomer={createCustomer}
+        onEntity={keepEntity}
         opened={read}
         // The form of a new vessel has just shown them
         detailsAsked={addedId === data.vessel.id}

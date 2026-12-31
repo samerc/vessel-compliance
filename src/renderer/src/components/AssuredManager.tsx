@@ -1,3 +1,4 @@
+import { askedForVessel } from '../../../shared/entityTypes'
 import React, { useState, useEffect } from 'react'
 import { Trash2, Users, UserPlus, Building2, User, Loader2, Pencil, X, Save } from 'lucide-react'
 import {
@@ -269,7 +270,7 @@ export default function AssuredManager({
 
   const getDocScore = (entityId: string, entityType: string): { have: number; total: number } => {
     const applicable = entityDocTypes.filter(
-      (t) => t.isRequired && (t.entityScope === 'both' || t.entityScope === entityType)
+      (t) => t.isRequired && askedForVessel(t.entityScope, entityType)
     )
     const docs = entityDocs.filter((d) => d.entityId === entityId)
     const have = applicable.filter((t) =>
@@ -498,7 +499,7 @@ export default function AssuredManager({
                     >
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {entity?.type === 'company' ? (
+                          {entity?.type !== 'person' ? (
                             <Building2 size={15} opacity={0.5} />
                           ) : (
                             <User size={15} opacity={0.5} />
@@ -520,7 +521,7 @@ export default function AssuredManager({
                       </td>
                       <td>
                         <span style={{ fontWeight: 600, color: docColor }}>
-                          {score.have}/{score.total}
+                          {score.total ? `${score.have}/${score.total}` : '-'}
                         </span>
                       </td>
                       <td className="muted">{ubos.length}</td>
@@ -615,7 +616,7 @@ export default function AssuredManager({
                     justifyContent: 'center'
                   }}
                 >
-                  {selectedEntity.type === 'company' ? (
+                  {selectedEntity.type !== 'person' ? (
                     <Building2 size={20} color="var(--accent-primary)" />
                   ) : (
                     <User size={20} color="var(--accent-primary)" />

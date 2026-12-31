@@ -293,8 +293,8 @@ export async function checkQuotation(
     entities.filter((e) => low(e.name) === low(name))
 
   const broker = text(body, 'broker')
-  const customerType = low(text(body, 'customerType', 10)) || 'broker'
-  if (customerType !== 'broker' && customerType !== 'direct')
+  let customerType = low(text(body, 'customerType', 10))
+  if (customerType && customerType !== 'broker' && customerType !== 'direct')
     error('customerType', 'customerType must be broker or direct')
   if (broker) {
     const found = entitiesNamed(broker)
@@ -306,6 +306,12 @@ export async function checkQuotation(
           : `"${broker}" is not in the Directory (it is not created automatically)`
       )
     else {
+      // Not said: a company that is not one of the brokers is the client itself
+      if (!customerType)
+        customerType =
+          found[0].type === 'broker' || !entities.some((e) => e.type === 'broker')
+            ? 'broker'
+            : 'direct'
       fields.coName = found[0].name
       fields.customerEntityId = found[0].id
       fields.customerType = customerType as 'broker' | 'direct'

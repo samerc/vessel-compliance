@@ -458,7 +458,7 @@ export default function FleetAnalytics(): React.JSX.Element {
   // ── Derived: customers (entities that are customers of at least one vessel) ─
   // We don't know at filter-load time which entities are customers, so we show all entities.
   // The backend filters by customer_id anyway.
-  const customerEntities = useMemo(() => entities.filter((e) => e.type === 'company'), [entities])
+  const customerEntities = useMemo(() => entities.filter((e) => e.type !== 'person'), [entities])
 
   // ── Apply filters ───────────────────────────────────────────────────────────
   const applyFilters = useCallback(async () => {

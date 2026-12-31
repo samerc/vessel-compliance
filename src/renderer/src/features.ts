@@ -384,6 +384,17 @@ export const FEATURES: Feature[] = [
     keywords: 'create company person add'
   },
   {
+    id: 'brokers',
+    title: 'Brokers',
+    area: 'Compliance',
+    kind: 'view',
+    permission: 'entities:view',
+    target: { tab: 'directory', sub: 'brokers' },
+    description:
+      'Each broker with the vessels, fleets and policies placed through it, its licence, registration and other documents.',
+    keywords: 'directory broker license registration placed through commission'
+  },
+  {
     id: 'surveyors',
     title: 'Surveyors',
     area: 'Compliance',

@@ -190,7 +190,7 @@ export default function SignedScanModal({
   characteristics,
   conditions,
   entities,
-  onCreateCustomer,
+  onEntity,
   opened,
   detailsAsked,
   onOtherScan,
@@ -207,7 +207,8 @@ export default function SignedScanModal({
   characteristics: PolicyTypeCharacteristic[]
   conditions: PolicyTypeCondition[]
   entities: Entity[]
-  onCreateCustomer: (name: string) => Promise<string | null>
+  /** Added to the Directory, or made a broker, from here */
+  onEntity: (e: Entity) => void
   /** A scan that is read already, its vessel found from it (ScanStart) */
   opened?: { file: ScanFile; pages: ScanPageReading[] }
   /** The vessel's missing details were just shown: they do not open by themselves */
@@ -1842,7 +1843,7 @@ export default function SignedScanModal({
                       characteristics={characteristics}
                       conditions={conditions}
                       entities={entities}
-                      onCreateCustomer={onCreateCustomer}
+                      onEntity={onEntity}
                     />
                   )}
               {reading === null &&

@@ -1,3 +1,4 @@
+import { askedForVessel } from '../../../shared/entityTypes'
 import { imoWarning, normalizeImo, particularsProblem } from '../../../shared/vesselNumbers'
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import {
@@ -51,7 +52,6 @@ import {
 } from '../../../shared/signedScan'
 import type { SignedScanSaved, SignedScanSettings } from '../../../shared/signedScan'
 import { useTheme } from '../contexts/ThemeContext'
-import { OfacService } from '../services/OfacService'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
 import {
@@ -117,6 +117,7 @@ import { beforeCancelled, invertedAssuredDates, vesselNameAt } from '../utils/po
 import { useVesselTabStatus } from '../utils/useVesselTabStatus'
 import VesselSummary from './VesselSummary'
 import VesselSidePanel from './VesselSidePanel'
+import CustomerPicker from './CustomerPicker'
 import ReactivateVesselsModal from './ReactivateVesselsModal'
 import {
   TypeChip,
@@ -2377,8 +2378,8 @@ export default function VesselDetail({
                               const entity = safeEntities.find((e) => e.id === va.entityId)
                               if (!entity) continue
                               const missing: string[] = []
-                              for (const edt of activeEdTypes.filter(
-                                (t) => t.entityScope === 'both' || t.entityScope === entity.type
+                              for (const edt of activeEdTypes.filter((t) =>
+                                askedForVessel(t.entityScope, entity.type)
                               )) {
                                 if (
                                   !allEdDocs.some(
@@ -4629,32 +4630,11 @@ function DynamicPoliciesView({
   const [formCurrency, setFormCurrency] = useState('USD')
   const [formBrokerId, setFormBrokerId] = useState('')
   const [formCustomerType, setFormCustomerType] = useState<'broker' | 'direct' | ''>('')
-  const [brokerSearch, setBrokerSearch] = useState('')
-  const [brokerDropdownOpen, setBrokerDropdownOpen] = useState(false)
-  const [creatingBroker, setCreatingBroker] = useState(false)
-
-  // A broker / customer not in the Directory yet: create it here (sanctions-checked, as the
-  // Directory does) and pick it, without leaving the policy form
-  const createBroker = async (name: string): Promise<string | null> => {
-    setCreatingBroker(true)
-    try {
-      const scan = await OfacService.checkNewRecord(name)
-      if (scan.warning) showError(scan.warning)
-      const created = await window.api.addEntity({ name, type: 'company', ...scan.fields })
-      setEntities((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
-      if (scan.result?.matchFound)
-        showError(
-          `${name} was added to the Directory, but the sanctions check found possible matches: review it in the Directory`
-        )
-      else showSuccess(`${name} added to the Directory`)
-      return created.id
-    } catch (err) {
-      showError((err instanceof Error && err.message) || 'Failed to create the broker')
-      return null
-    } finally {
-      setCreatingBroker(false)
-    }
-  }
+  // A broker / customer added to the Directory, or made a broker, from the policy form
+  const keepEntity = (e: Entity): void =>
+    setEntities((prev) =>
+      [...prev.filter((x) => x.id !== e.id), e].sort((a, b) => a.name.localeCompare(b.name))
+    )
   const [formNotes, setFormNotes] = useState('')
   const [formAnnual, setFormAnnual] = useState<number | null>(null)
   const [formBefore, setFormBefore] = useState<number | null>(null)
@@ -5000,9 +4980,10 @@ function DynamicPoliciesView({
             conditionId: formConditionId || undefined,
             status: formCancels ? undefined : formStatus,
             currency: formCurrency,
-            brokerEntityId: formBrokerId || undefined,
-            customerEntityId: formBrokerId || undefined,
-            customerType: formCustomerType || undefined,
+            // Empty clears it
+            brokerEntityId: formCustomerType === 'direct' ? '' : formBrokerId,
+            customerEntityId: formBrokerId,
+            customerType: formCustomerType as VesselDynamicPolicy['customerType'],
             notes: formNotes,
             annualPremium: formShort.days ? formAnnual : null,
             premiumBeforeDiscount: formShort.ncb || formShort.upcc ? formBefore : null
@@ -5037,7 +5018,7 @@ function DynamicPoliciesView({
           conditionId: formConditionId || undefined,
           status: formStatus,
           currency: formCurrency,
-          brokerEntityId: formBrokerId || undefined,
+          brokerEntityId: formCustomerType === 'direct' ? undefined : formBrokerId || undefined,
           customerEntityId: formBrokerId || undefined,
           customerType: formCustomerType || undefined,
           notes: formNotes,
@@ -6088,113 +6069,14 @@ function DynamicPoliciesView({
                 </Field>
               )}
               <Field label="Customer / broker">
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-                  {(['broker', 'direct'] as const).map((ct) => (
-                    <button
-                      key={ct}
-                      type="button"
-                      onClick={() => setFormCustomerType(ct)}
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: '6px',
-                        fontSize: '0.82rem',
-                        fontWeight: formCustomerType === ct ? 600 : 400,
-                        border:
-                          formCustomerType === ct
-                            ? '1.5px solid var(--accent-primary)'
-                            : '1px solid var(--input-border)',
-                        background: formCustomerType === ct ? 'var(--accent-tint)' : 'transparent',
-                        color:
-                          formCustomerType === ct
-                            ? 'var(--accent-primary)'
-                            : 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        textTransform: 'capitalize'
-                      }}
-                    >
-                      {ct}
-                    </button>
-                  ))}
-                </div>
-                <Combobox
-                  aria-label={formCustomerType === 'direct' ? 'Customer' : 'Broker'}
-                  placeholder={
-                    formCustomerType === 'direct' ? 'Search customer...' : 'Search broker...'
-                  }
-                  // While the field has the focus it shows the search, otherwise the pick
-                  value={
-                    brokerDropdownOpen
-                      ? brokerSearch
-                      : entities.find((e) => e.id === formBrokerId)?.name || ''
-                  }
-                  onInputChange={(t) => {
-                    setBrokerSearch(t)
-                    setBrokerDropdownOpen(true)
+                <CustomerPicker
+                  entities={entities}
+                  value={{ id: formBrokerId, name: '', type: formCustomerType }}
+                  onChange={(c) => {
+                    setFormBrokerId(c.id)
+                    setFormCustomerType(c.type)
                   }}
-                  onFocus={() => {
-                    setBrokerDropdownOpen(true)
-                    setBrokerSearch('')
-                  }}
-                  onBlur={() => setBrokerDropdownOpen(false)}
-                  options={[{ id: '', name: 'None' } as Entity, ...entities]}
-                  filter={(opts, q) => {
-                    const t = q.trim().toLowerCase()
-                    return t ? opts.filter((e) => e.id && e.name.toLowerCase().includes(t)) : opts
-                  }}
-                  getKey={(e) => e.id || 'none'}
-                  getLabel={(e) => e.name}
-                  renderOption={(e) =>
-                    e.id ? (
-                      <span
-                        style={{
-                          color: e.id === formBrokerId ? 'var(--accent-primary)' : undefined,
-                          fontWeight: e.id === formBrokerId ? 600 : 400
-                        }}
-                      >
-                        {e.name}
-                      </span>
-                    ) : (
-                      <span style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>
-                        None
-                      </span>
-                    )
-                  }
-                  onSelect={(e) => {
-                    setFormBrokerId(e.id)
-                    if (!e.id) setFormCustomerType('')
-                    else if (!formCustomerType) setFormCustomerType('broker')
-                    setBrokerDropdownOpen(false)
-                    setBrokerSearch('')
-                  }}
-                  footer={(q, close) => {
-                    const name = q.trim()
-                    if (
-                      !name ||
-                      entities.some((e) => e.name.trim().toLowerCase() === name.toLowerCase())
-                    )
-                      return null
-                    return (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ width: '100%', justifyContent: 'flex-start' }}
-                        disabled={creatingBroker}
-                        onClick={() => {
-                          close()
-                          void createBroker(name).then((id) => {
-                            if (!id) return
-                            setFormBrokerId(id)
-                            if (!formCustomerType) setFormCustomerType('broker')
-                            setBrokerSearch('')
-                            setBrokerDropdownOpen(false)
-                          })
-                        }}
-                      >
-                        <Plus size={13} /> Create “{name}” as a new{' '}
-                        {formCustomerType === 'direct' ? 'customer' : 'broker'}
-                      </button>
-                    )
-                  }}
+                  onEntity={keepEntity}
                 />
               </Field>
             </div>
@@ -6380,7 +6262,7 @@ function DynamicPoliciesView({
             characteristics={characteristics}
             conditions={conditions}
             entities={entities}
-            onCreateCustomer={createBroker}
+            onEntity={keepEntity}
             onClose={() => setScanPolicyId(null)}
             onSaved={() => {
               onReload()

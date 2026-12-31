@@ -2,6 +2,7 @@
 // missing documents. Used by the Subjectivities tab (first open) and by the export (a quotation
 // exported without opening the tab).
 
+import { askedForVessel } from '../../../../shared/entityTypes'
 import {
   PISubjectivity,
   QuotationSubjectivity,
@@ -139,16 +140,17 @@ export async function findMissingDocTypes(
     const edTypesRaw = await masterData('getEntityDocumentTypes')
     const edDocsRaw = await window.api.getEntityDocuments()
     const activeEdTypes = (Array.isArray(edTypesRaw) ? edTypesRaw : []).filter(
-      (t) => t.isActive && (t.isRequired || notRequiredToo)
+      (t) => t.isActive && (t.isRequired || notRequiredToo) && t.entityScope !== 'broker'
     )
     const allEdDocs = Array.isArray(edDocsRaw) ? edDocsRaw : []
-    const entities = entityIds.flatMap((id) => allEntities.find((e) => id && e.id === id) || [])
+    // Its broker is not asked for papers here
+    const entities = entityIds.flatMap(
+      (id) => allEntities.find((e) => id && e.id === id && e.type !== 'broker') || []
+    )
     // No assured recorded: none of their documents is in the app
     if (!entities.length) for (const edt of activeEdTypes) missing.add(`entity:${edt.id}`)
     for (const entity of entities) {
-      for (const edt of activeEdTypes.filter(
-        (t) => t.entityScope === 'both' || t.entityScope === entity.type
-      )) {
+      for (const edt of activeEdTypes.filter((t) => askedForVessel(t.entityScope, entity.type))) {
         if (
           !allEdDocs.some(
             (d) => d.entityId === entity.id && d.documentTypeId === edt.id && d.filePath
@@ -329,14 +331,15 @@ export async function autoSetSubjectivityScopes(
       // Check entity documents dynamically
       if (vesselHasAll && entityDocTypeIds.length > 0) {
         const entities = (vesselAssuredsMap.get(qv.vesselId) || []).flatMap(
-          (a) => allEntities.find((e) => a.entityId && e.id === a.entityId) || []
+          (a) =>
+            allEntities.find((e) => a.entityId && e.id === a.entityId && e.type !== 'broker') || []
         )
         const linked = entityDocTypeIds.flatMap((link) => entityTypesOf(link, scopeEdTypes))
         // No assured recorded on the vessel: none of their documents is in the app
         vesselHasAll = entities.length
           ? entities.every((entity) =>
               linked
-                .filter((edt) => edt.entityScope === 'both' || edt.entityScope === entity.type)
+                .filter((edt) => askedForVessel(edt.entityScope, entity.type))
                 .every((edt) =>
                   scopeEdDocs.some(
                     (d) => d.entityId === entity.id && d.documentTypeId === edt.id && d.filePath

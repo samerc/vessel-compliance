@@ -1,3 +1,4 @@
+import { docTypeApplies, type EntityType } from '../../../shared/entityTypes'
 import React, { useState, useEffect, useEffectEvent, useRef } from 'react'
 import {
   Building2,
@@ -39,7 +40,9 @@ import { CaseToggleBtn } from './CaseToggle'
 import MissingFilePath from './MissingFilePath'
 import DocumentHistoryModal from './DocumentHistoryModal'
 import { confirmDialog } from './DialogHost'
-import { Badge, SanctionsBadge, Field } from './ui'
+import { Badge, SanctionsBadge, Field, InlineEdit } from './ui'
+import { localTodayISO } from '../../../shared/renewal'
+import { formatDate } from '../utils/dateUtils'
 import { ok, isIpcError } from '../utils/ipc'
 import { askVesselFolder } from '../utils/vesselFolder'
 import { decideSanctionsSubject, recheckUpdate } from '../utils/sanctionsDecision'
@@ -131,7 +134,7 @@ export default function EntityEditPanel({
   const [commOpen, setCommOpen] = useState(false)
   const [form, setForm] = useState<{
     name: string
-    type: 'company' | 'person'
+    type: EntityType
     identifier: string
     email: string
     phone: string
@@ -141,7 +144,7 @@ export default function EntityEditPanel({
   const [uboEdit, setUboEdit] = useState<{
     id: string
     name: string
-    type: 'company' | 'person'
+    type: EntityType
     identifier: string
     email: string
     phone: string
@@ -484,6 +487,30 @@ export default function EntityEditPanel({
     }
   }
 
+  const saveExpiry = async (
+    eId: string,
+    documentTypeId: string,
+    date: string | null
+  ): Promise<boolean> => {
+    try {
+      await window.api.updateEntityDocumentExpiry(eId, documentTypeId, date)
+      refresh()
+      return true
+    } catch (error) {
+      showError((error instanceof Error && error.message) || 'The expiry date was not saved')
+      return false
+    }
+  }
+  const expiryText = (date?: string | null): React.JSX.Element => {
+    if (!date) return <span className="muted">Add expiry</span>
+    const expired = date.slice(0, 10) < localTodayISO()
+    return (
+      <span style={{ color: expired ? 'var(--danger)' : 'var(--text-secondary)' }}>
+        {expired ? 'Expired' : 'Expires'} {formatDate(date)}
+      </span>
+    )
+  }
+
   const handleDeleteDoc = async (eId: string, documentTypeId: string): Promise<void> => {
     const name = docTypes.find((t) => t.id === documentTypeId)?.name || 'this document'
     const ok = await confirmDialog(`Unlink the file of ${name}? It stays in the earlier files.`, {
@@ -665,7 +692,7 @@ export default function EntityEditPanel({
 
   const getDocScore = (eId: string, entityType: string): { have: number; total: number } => {
     const applicable = docTypes.filter(
-      (t) => t.isRequired && (t.entityScope === 'both' || t.entityScope === entityType)
+      (t) => t.isRequired && docTypeApplies(t.entityScope, entityType)
     )
     const have = applicable.filter((t) =>
       docs.some(
@@ -691,10 +718,13 @@ export default function EntityEditPanel({
   )
 
   const renderDocRow = (ent: Entity): React.JSX.Element => {
-    const applicable = docTypes.filter(
-      (t) => t.entityScope === 'both' || t.entityScope === ent.type
-    )
     const docsForEnt = docs.filter((d) => d.entityId === ent.id)
+    // A paper on file stays on the list when the type changed (a company made a broker)
+    const applicable = docTypes.filter(
+      (t) =>
+        docTypeApplies(t.entityScope, ent.type) ||
+        docsForEnt.some((d) => d.documentTypeId === t.id && d.filePath)
+    )
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         {applicable.map((dt) => {
@@ -772,6 +802,22 @@ export default function EntityEditPanel({
                 )}
                 {fileMissing && <MissingFilePath filePath={doc!.filePath!} />}
               </span>
+              {hasFile && (canUploadDocs || doc!.expiryDate) && (
+                <span style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                  {canUploadDocs ? (
+                    <InlineEdit
+                      kind="date"
+                      label={`Expiry of ${dt.name}`}
+                      value={doc!.expiryDate?.slice(0, 10) || ''}
+                      onSave={(v) => saveExpiry(ent.id, dt.id, String(v || '') || null)}
+                    >
+                      {expiryText(doc!.expiryDate)}
+                    </InlineEdit>
+                  ) : (
+                    expiryText(doc!.expiryDate)
+                  )}
+                </span>
+              )}
               {hasFile ? (
                 <div style={{ display: 'flex', gap: '4px' }}>
                   {historyBtn}
@@ -1097,12 +1143,11 @@ export default function EntityEditPanel({
               <Field label="Type">
                 <select
                   value={form.type}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, type: e.target.value as 'company' | 'person' }))
-                  }
+                  onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as EntityType }))}
                 >
                   <option value="company">Company</option>
                   <option value="person">Person</option>
+                  <option value="broker">Broker</option>
                 </select>
               </Field>
               <Field label="Identifier">
@@ -1232,7 +1277,7 @@ export default function EntityEditPanel({
               <div
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}
               >
-                {ubo.type === 'company' ? (
+                {ubo.type !== 'person' ? (
                   <Building2 size={14} opacity={0.5} />
                 ) : (
                   <User size={14} opacity={0.5} />
@@ -1462,7 +1507,7 @@ export default function EntityEditPanel({
                         className="hover-effect"
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          {ent.type === 'company' ? (
+                          {ent.type !== 'person' ? (
                             <Building2 size={11} opacity={0.5} />
                           ) : (
                             <User size={11} opacity={0.5} />

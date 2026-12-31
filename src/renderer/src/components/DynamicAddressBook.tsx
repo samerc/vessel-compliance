@@ -695,7 +695,7 @@ export default function DynamicAddressBook(): React.JSX.Element {
                       {/* Name */}
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {r.entityType === 'company' ? (
+                          {r.entityType !== 'person' ? (
                             <Building2
                               size={14}
                               color="var(--accent-primary)"
@@ -715,7 +715,7 @@ export default function DynamicAddressBook(): React.JSX.Element {
                       {/* Type badge */}
                       <td>
                         <Badge
-                          tone={r.entityType === 'company' ? 'accent' : 'violet'}
+                          tone={r.entityType !== 'person' ? 'accent' : 'violet'}
                           style={{ textTransform: 'capitalize' }}
                         >
                           {r.entityType}

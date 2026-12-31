@@ -1,3 +1,4 @@
+import { askedForVessel } from '../../../shared/entityTypes'
 import XLSX from 'xlsx-js-style'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
@@ -46,7 +47,7 @@ function entityDocStatus(
   edDocs: EntityDocument[]
 ): { name: string; valid: boolean; status: 'ON FILE' | 'EXPIRED' | 'MISSING' }[] {
   return edTypes
-    .filter((t) => t.entityScope === 'both' || t.entityScope === entity.type)
+    .filter((t) => askedForVessel(t.entityScope, entity.type))
     .map((t) => {
       const files = edDocs.filter(
         (d) => d.entityId === entity.id && d.documentTypeId === t.id && d.filePath

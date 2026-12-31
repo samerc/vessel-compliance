@@ -1,5 +1,6 @@
 // Compliance Center Document Alerts (pure): the to-do list (expired / expiring documents, and
 // missing ones only where business is coming up) and each vessel's documents completeness.
+import { askedForVessel } from '../../../shared/entityTypes'
 import type {
   DocumentType,
   EndorsementDueRow,
@@ -204,10 +205,9 @@ export function buildDocAlerts(
     for (const a of assuredsByVessel.get(v.id) || []) {
       if (!a.entityId || seen.has(a.entityId)) continue
       seen.add(a.entityId)
-      const scope = a.entityType === 'person' ? 'person' : 'company'
       const name = a.entityName || 'Assured'
       for (const t of input.entityDocTypes) {
-        if (!t.isRequired || (t.entityScope !== 'both' && t.entityScope !== scope)) continue
+        if (!t.isRequired || !askedForVessel(t.entityScope, a.entityType)) continue
         c.total++
         const ed = entityDocMap.get(`${a.entityId}:${t.id}`)
         const label = `${t.name} (${name})`

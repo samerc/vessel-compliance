@@ -1,3 +1,4 @@
+import { askedForVessel } from '../../../shared/entityTypes'
 import { useState, useEffect, useMemo } from 'react'
 import type { jsPDF } from 'jspdf'
 import type { RowInput } from 'jspdf-autotable'
@@ -634,9 +635,7 @@ export default function CustomerComplianceReport(): React.JSX.Element {
           const entity = safeEntities.find((e) => e.id === va.entityId)
           if (!entity) continue
           const missing: string[] = []
-          const applicable = safeEdTypes.filter(
-            (t) => t.entityScope === 'both' || t.entityScope === entity.type
-          )
+          const applicable = safeEdTypes.filter((t) => askedForVessel(t.entityScope, entity.type))
           const docsForEnt = safeEdDocs.filter((d) => d.entityId === entity.id)
           for (const t of applicable) {
             if (!docsForEnt.some((d) => d.documentTypeId === t.id && d.filePath))

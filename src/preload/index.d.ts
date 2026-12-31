@@ -2,6 +2,14 @@ import type { DeletedPolicy, UndoPreview, UndoResult, UndoTarget } from '../shar
 import type { ReportData, ReportSpec } from '../shared/reportData'
 import type { PremiumBreakdown } from '../shared/premium'
 import type { BlueCardVessel } from '../shared/blueCards'
+import type { EntityType } from '../shared/entityTypes'
+import type {
+  BrokerCandidate,
+  BrokerMistake,
+  BrokerRow,
+  CustomerTypeChange,
+  EntityVessels
+} from '../shared/brokers'
 import type {
   ScanAddedFile,
   ScanFile,
@@ -391,6 +399,16 @@ export interface Api {
   getEntityDirectoryStats: () => Promise<import('../shared/types').EntityDirectoryStats>
   /** Deletes every unused entity with no documents on file */
   deleteUnusedEntities: () => Promise<{ deleted: number }>
+  brokersList: () => Promise<BrokerRow[]>
+  /** Companies used as broker so far, and the brokers already chosen */
+  brokersCandidates: () => Promise<BrokerCandidate[]>
+  brokersVesselsOf: (entityId: string) => Promise<EntityVessels>
+  /** Entered as broker with a company that is not one */
+  brokersMistakes: () => Promise<BrokerMistake[]>
+  /** Companies made brokers (or companies again): how many changed */
+  brokersSet: (ids: string[], on: boolean) => Promise<number>
+  /** Returns what the changed records held before, to send back for an Undo */
+  brokersSetCustomerType: (changes: CustomerTypeChange[]) => Promise<CustomerTypeChange[]>
   getEntityHistory: (entityId: string) => Promise<import('../shared/types').ActivityLogEntry[]>
   getEntityNotes: (entityId: string) => Promise<import('../shared/types').EntityNote[]>
   addEntityNote: (entityId: string, note: string) => Promise<import('../shared/types').EntityNote>
@@ -452,10 +470,7 @@ export interface Api {
 
   // Entity Documents
   getEntityDocuments: (entityId?: string) => Promise<EntityDocument[]>
-  analyzeEntityDocuments: (
-    scope: 'company' | 'person',
-    paths: string[]
-  ) => Promise<PaperCandidate[]>
+  analyzeEntityDocuments: (scope: EntityType, paths: string[]) => Promise<PaperCandidate[]>
   /** Papers of a vessel's assured: moved to the vessel folder, renamed and linked */
   fileEntityDocuments: (
     vesselId: string,

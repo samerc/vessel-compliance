@@ -30,6 +30,7 @@ Customer/broker is tracked at the **policy level**, not the vessel level. A vess
 - **c/o line** (`careOfName`, src/shared/careOf.ts): quotation, policy and Debit Advice print "c/o {name}" under the insured only for a broker business. `coName` also holds a DIRECT client's name (it is the Customer column of the quotation list), so `customerType = 'direct'` means no c/o line; without a customer type (older quotations) the typed c/o name, else a Broker-role insured, still prints. The converter counts a direct client as having no broker (no commission / Credit Advice)
 - **Document filtering**: Customer compliance reports only show document types tagged for the policy types the customer covers (e.g., Hull broker sees only Hull-tagged docs)
 - **Vessel list**: has no customer column (removed; the customer belongs to the policy)
+- **Choosing it** (`CustomerPicker`, 2026-12-31): policy form, scan, endorsement's "change on the policy" and the Insured tab of a quotation. "Through a broker" offers the brokers of the Directory only, and adds a new one; a company that is not a broker can be taken, with a line that offers "Enter as direct client" or "Make it a broker". Until brokers are chosen it offers the companies used as one so far. Nothing chosen: the type follows the entity
 
 ### Policy Types & Vessel Policies
 

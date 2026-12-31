@@ -1,3 +1,4 @@
+import { docTypeApplies, type EntityType } from '../shared/entityTypes'
 import { app, shell, BrowserWindow, ipcMain, screen, Menu, utilityProcess, dialog } from 'electron'
 import { joinFiles } from './services/JoinFilesService'
 import { canPreview } from '../shared/documentFiling'
@@ -165,6 +166,16 @@ import {
   takeNoteOut,
   waitingTodo
 } from './mysql/waitingPolicies'
+import {
+  brokerCandidates,
+  brokerMistakes,
+  brokerPapersTodo,
+  entityVessels,
+  listBrokers,
+  setBrokers,
+  setCustomerTypes
+} from './mysql/brokers'
+import type { CustomerTypeChange } from '../shared/brokers'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
 import { FileManagerService } from './services/FileManagerService'
@@ -2696,10 +2707,10 @@ app.whenReady().then(() => {
   // The type of each company / person paper, from its name, then its text
   safeHandle(
     'entityDocs:analyze',
-    async (event, scope: 'company' | 'person', paths: string[]): Promise<PaperCandidate[]> => {
+    async (event, scope: EntityType, paths: string[]): Promise<PaperCandidate[]> => {
       await requirePermission(event, 'entities:edit')
       const types = (await db.getEntityDocumentTypes())
-        .filter((t) => t.isActive && (t.entityScope === 'both' || t.entityScope === scope))
+        .filter((t) => t.isActive && docTypeApplies(t.entityScope, scope))
         .map((t) => ({ id: t.id, name: t.name, shortCode: t.shortCode }))
       const found: PaperCandidate[] = []
       for (const path of (Array.isArray(paths) ? paths : []).slice(0, 30)) {
@@ -2845,6 +2856,60 @@ app.whenReady().then(() => {
   safeHandle('entities:getStats', (event) => {
     requireSession(event)
     return db.getEntityDirectoryStats()
+  })
+  // Brokers of the Directory and what is placed through them (mysql/brokers.ts)
+  safeHandle('brokers:list', async (event) => {
+    await requirePermission(event, 'entities:view')
+    return listBrokers(db.pool!)
+  })
+  safeHandle('brokers:candidates', (event) => {
+    requireSession(event)
+    return brokerCandidates(db.pool!)
+  })
+  safeHandle('brokers:vesselsOf', async (event, entityId: string) => {
+    await requirePermission(event, 'entities:view')
+    return entityVessels(db.pool!, String(entityId))
+  })
+  safeHandle('brokers:mistakes', async (event) => {
+    await requirePermission(event, 'entities:view')
+    return brokerMistakes(db.pool!)
+  })
+  safeHandle('brokers:set', async (event, ids: string[], on: boolean) => {
+    const user = await requirePermission(event, 'entities:edit')
+    const changed = await setBrokers(db.pool!, (Array.isArray(ids) ? ids : []).map(String), !!on)
+    for (const e of changed)
+      db.logActivity({
+        userId: user.id,
+        username: user.username,
+        action: 'UPDATE',
+        module: 'Entities',
+        entityType: 'entity',
+        entityId: e.id,
+        entityName: e.name,
+        details: on ? 'type: company → broker' : 'type: broker → company'
+      }).catch(() => {})
+    return changed.length
+  })
+  // "Broker" or the client itself, on policies and undecided quotations
+  safeHandle('brokers:setCustomerType', async (event, changes: CustomerTypeChange[]) => {
+    const list = (Array.isArray(changes) ? changes : []).filter(
+      (c) => c.customerType === 'broker' || c.customerType === 'direct'
+    )
+    const user = requireSession(event)
+    if (list.some((c) => c.kind === 'policy')) await requirePermission(event, 'policies:manage')
+    if (list.some((c) => c.kind === 'quotation')) await requirePermission(event, 'quotations:edit')
+    const { before, policyIds } = await setCustomerTypes(db.pool!, list)
+    for (const p of await labelsOf(db.pool!, policyIds)) {
+      const was = before.find((c) => c.id === p.id)?.customerType
+      db.addVesselAuditEntry(
+        p.vesselId,
+        'Policy customer',
+        was === 'broker' ? 'Broker' : 'Direct client',
+        `${p.label}: ${was === 'broker' ? 'direct client' : 'broker'}`,
+        user.username
+      ).catch(() => {})
+    }
+    return before
   })
   safeHandle('entities:deleteUnused', async (event) => {
     const user = await requirePermission(event, 'entities:delete')
@@ -8416,6 +8481,7 @@ app.whenReady().then(() => {
       }),
       part('reinsurer', 'policies:manage', async () => add(await noticesTodo(pool))),
       part('waiting policies', 'policies:manage', async () => add(await waitingTodo(pool))),
+      part('broker papers', 'entities:view', async () => add(await brokerPapersTodo(pool))),
       part('surveys', 'surveys:view', async () => {
         add(await surveysTodo(pool))
         out.lateWarranties = await lateWarranties(pool)
@@ -12246,7 +12312,8 @@ app.whenReady().then(() => {
               conditionId: create.conditionId || undefined,
               status: create.status === 'expired' ? 'expired' : 'active',
               currency: String(create.currency || 'USD'),
-              brokerEntityId: create.customerEntityId || undefined,
+              brokerEntityId:
+                create.customerType === 'direct' ? undefined : create.customerEntityId || undefined,
               customerEntityId: create.customerEntityId || undefined,
               customerType: create.customerType || undefined,
               notes: create.notes?.trim() || undefined,

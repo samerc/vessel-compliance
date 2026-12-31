@@ -279,6 +279,17 @@ Entity management page (`src/renderer/src/components/EntityDirectory.tsx`) — t
 - **Vessel Navigation**: Clicking vessel names navigates to VesselDetail
 - **Find Duplicates**: compares entities of the SAME type by Jaro-Winkler on `dupKey(name)` (lower case, no accents / punctuation / company words like Shipping, Ltd, Co.), default 95%, adjustable slider; plain Jaro-Winkler on full names matched every "X Shipping Ltd." pair. Pairs can be merged directly via `mergeEntities`. The card count is worked out in small slices after load.
 
+### Brokers (user 2026-12-31)
+
+A broker is an entity of type `broker` (beside `company` and `person`; `src/shared/entityTypes.ts`). In every rule it counts as a company (screening, address, UBOs, duplicates): test for `'person'`, not for `'company'`. Only its documents differ:
+
+- **Scope `broker`** in Entity Document Types (Broking License and Registration, set once by `migration_broker_doc_types_v1`). `both` = company and person, not brokers: always ask `docTypeApplies(scope, type)`, and `askedForVessel` where the paper is wanted because the entity is an assured of a vessel (alerts, subjectivities, reports): a c/o broker is never asked for papers there. A paper already on file stays on the list when the type changes
+- **Expiry** is entered on the document row (EntityEditPanel); Home asks for a broker's paper 60 days before it ends (`brokerPapersTodo`). A missing paper shows in the Brokers list only
+- **Directory > Brokers** (`Brokers.tsx`, `main/mysql/brokers.ts`, `brokers:*`): list, and a page per broker with its vessels by fleet (active first, the past ones behind a button), renewals, quotations, policies, documents, address, notes. A broker opened from a search or a link lands on its page
+- **Choose the brokers** (`BrokerChooser`): every company used as broker so far; the first time the clear ones are ticked (`looksLikeBroker`: assured nowhere, more policies as broker than as client)
+- **Entered as broker, but not a broker** (`BrokerMistakes`): policies and quotations of the last 90 days not decided yet, made direct one by one or together, with Undo; nothing changes by itself. An unsigned policy made by the app takes the change on its quotation too; a signed one needs a new revision
+- **A company that places vessels** (a manager, a surveyor) stays a company and a direct client: its Business tab adds "Vessels placed through them". An unofficial commission is a note, never on a paper
+
 ### Entity Documents (Configurable)
 
 Entity document types are configurable via Admin Panel → Entity Document Types:

@@ -2120,6 +2120,105 @@ body.density-spacious .glass-card {
 
 /* A select-like control shown as plain text until hovered or focused (e.g. the fleet of a
    vessel row): the value reads like data, the box appears when it is about to be changed */
+.picker-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+.picker-note > svg {
+  flex: none;
+  color: var(--warning);
+}
+.picker-note.muted {
+  border-color: var(--table-border);
+  background: none;
+}
+.brokers-bar,
+.broker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.broker-page {
+  max-width: 900px;
+}
+.broker-head {
+  margin-top: 10px;
+}
+.broker-head h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.entity-vessels + .entity-vessels {
+  margin-top: 16px;
+}
+.entity-vessels h4 {
+  margin: 0 0 4px;
+  font-size: 0.86rem;
+}
+.entity-fleet {
+  margin: 10px 0 2px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.entity-vessel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-bottom: 1px solid var(--table-border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.entity-vessel:hover,
+.entity-vessel:focus-visible {
+  background: var(--row-hover);
+}
+.entity-policies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.broker-mistakes {
+  margin-bottom: 14px;
+}
+.broker-mistakes-head,
+.broker-mistakes-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.broker-mistakes-head {
+  padding: 6px 0;
+}
+.broker-mistakes-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0 3px 22px;
+  border-top: 1px solid var(--table-border);
+  font-size: 0.84rem;
+}
+
 .inline-combo {
   background: transparent;
   border: 1px solid transparent;

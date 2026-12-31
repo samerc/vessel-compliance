@@ -1,11 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRequestedSubTab, SubTabProps } from '../utils/useRequestedSubTab'
-import { Users, ClipboardList, Flag, BookOpen } from 'lucide-react'
+import { Users, ClipboardList, Flag, BookOpen, Handshake } from 'lucide-react'
+import Brokers from './Brokers'
 import EntityDirectory from './EntityDirectory'
 import SurveyorDirectory from './SurveyorDirectory'
 import FlagStateDirectory from './FlagStateDirectory'
 import DynamicAddressBook from './DynamicAddressBook'
 import { PageHeader, Tabs } from './ui'
+
+/** The broker's page a vessel was opened from */
+let lastBroker: string | null = null
 
 interface DirectoryProps extends SubTabProps {
   onNavigateToVessel?: (vesselId: string) => void
@@ -25,12 +29,33 @@ export default function Directory({
   subTabNonce
 }: DirectoryProps): React.JSX.Element {
   const [activeView, setActiveView] = useState<
-    'entities' | 'surveyors' | 'flag-states' | 'address-book'
-  >('entities')
+    'entities' | 'brokers' | 'surveyors' | 'flag-states' | 'address-book'
+  >(lastBroker && !initialEntityId && !openCreate ? 'brokers' : 'entities')
+  const [brokerId, setBrokerId] = useState<string | null>(
+    initialEntityId || openCreate ? null : lastBroker
+  )
+  // Back from a vessel of a broker's page: that page again, once
+  useEffect(() => {
+    lastBroker = null
+  }, [])
+  // A record asked for (search, a link) is looked up in the entities, whatever tab was open
+  const [asked, setAsked] = useState(initialEntityId ?? null)
+  if ((initialEntityId ?? null) !== asked) {
+    setAsked(initialEntityId ?? null)
+    if (initialEntityId) setActiveView('entities')
+  }
+  useEffect(() => {
+    if (activeView !== 'brokers' || !brokerId) return
+    const leaving = (e: Event): void => {
+      if ((e as CustomEvent).detail?.type !== 'entity') lastBroker = brokerId
+    }
+    window.addEventListener('app-open-record', leaving, true)
+    return () => window.removeEventListener('app-open-record', leaving, true)
+  }, [activeView, brokerId])
   useRequestedSubTab(
     subTab,
     subTabNonce,
-    ['entities', 'surveyors', 'flag-states', 'address-book'] as const,
+    ['entities', 'brokers', 'surveyors', 'flag-states', 'address-book'] as const,
     setActiveView
   )
 
@@ -39,7 +64,7 @@ export default function Directory({
       <PageHeader
         icon={<BookOpen size={26} />}
         title="Directory"
-        subtitle="Entities, surveyors, flag states, and the contact address book."
+        subtitle="Entities, brokers, surveyors, flag states, and the contact address book."
       />
       <Tabs
         style={{ marginBottom: '24px' }}
@@ -47,6 +72,7 @@ export default function Directory({
         onChange={setActiveView}
         items={[
           { key: 'entities', label: 'Entities', icon: <Users size={16} /> },
+          { key: 'brokers', label: 'Brokers', icon: <Handshake size={16} /> },
           { key: 'surveyors', label: 'Surveyors', icon: <ClipboardList size={16} /> },
           { key: 'flag-states', label: 'Flag States', icon: <Flag size={16} /> },
           { key: 'address-book', label: 'Address Book', icon: <BookOpen size={16} /> }
@@ -60,8 +86,13 @@ export default function Directory({
           onInitialEntityConsumed={onInitialEntityConsumed}
           openCreate={openCreate}
           onCreateConsumed={onCreateConsumed}
+          onOpenBroker={(id) => {
+            setBrokerId(id)
+            setActiveView('brokers')
+          }}
         />
       )}
+      {activeView === 'brokers' && <Brokers openId={brokerId} onOpen={setBrokerId} />}
       {activeView === 'surveyors' && <SurveyorDirectory />}
       {activeView === 'flag-states' && (
         <FlagStateDirectory onNavigateToVessel={onNavigateToVessel} />

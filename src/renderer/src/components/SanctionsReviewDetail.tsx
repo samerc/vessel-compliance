@@ -1,3 +1,4 @@
+import { ENTITY_TYPE_LABEL } from '../../../shared/entityTypes'
 import { CheckCircle, ExternalLink, ShieldAlert, X } from 'lucide-react'
 import type {
   ComplianceCheckResult,
@@ -162,10 +163,7 @@ export default function SanctionsReviewDetail({
             </>
           ) : (
             <>
-              <Row
-                label="Type"
-                value={entity ? (entity.type === 'person' ? 'Person' : 'Company') : undefined}
-              />
+              <Row label="Type" value={entity ? ENTITY_TYPE_LABEL[entity.type] : undefined} />
               <Row label="Identifier" value={entity?.identifier} />
               <Row label="Email" value={entity?.email} />
               <Row

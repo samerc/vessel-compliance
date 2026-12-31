@@ -1,3 +1,4 @@
+import { docTypeApplies, type EntityType } from '../../../shared/entityTypes'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   Search,
@@ -9,6 +10,7 @@ import {
   ChevronsRight,
   Shield,
   Building2,
+  Handshake,
   Loader2,
   X,
   Pencil,
@@ -37,6 +39,7 @@ import {
 import RemapFilePathsModal from './RemapFilePathsModal'
 import EntityEditPanel from './EntityEditPanel'
 import EntityBusinessSection from './EntityBusinessSection'
+import EntityVessels from './EntityVessels'
 import EntityNotesHistory from './EntityNotesHistory'
 import {
   Entity,
@@ -174,7 +177,7 @@ function dupKey(name: string): string {
 }
 /** Similarity of two entities for the duplicate finder (0 when the types differ) */
 function dupScore(a: { type: string; key: string }, b: { type: string; key: string }): number {
-  if (a.type !== b.type || !a.key || !b.key) return 0
+  if ((a.type === 'person') !== (b.type === 'person') || !a.key || !b.key) return 0
   return a.key === b.key ? 1 : jaroWinkler(a.key, b.key)
 }
 
@@ -182,12 +185,15 @@ export default function EntityDirectory({
   initialEntityId,
   onInitialEntityConsumed,
   openCreate,
-  onCreateConsumed
+  onCreateConsumed,
+  onOpenBroker
 }: {
   initialEntityId?: string | null
   onInitialEntityConsumed?: () => void
   openCreate?: boolean
   onCreateConsumed?: () => void
+  /** A broker opened from a search or a link has its own page */
+  onOpenBroker?: (id: string) => void
 }): React.JSX.Element {
   const [entities, setEntities] = useState<Entity[]>([])
   const [allEntities, setAllEntities] = useState<Entity[]>([])
@@ -215,7 +221,7 @@ export default function EntityDirectory({
   const [isLoading, setIsLoading] = useState(false)
 
   const [viewMode, setViewMode] = useState<'all' | 'customers'>('all')
-  const [typeFilter, setTypeFilter] = useState<'all' | 'company' | 'person'>('all')
+  const [typeFilter, setTypeFilter] = useState<'all' | EntityType>('all')
   const [ofacStatusFilter, setOfacStatusFilter] = useState<string>('all')
   // "Needs attention" filter (one at a time) and the counts behind the cards
   const [gapFilter, setGapFilter] = useState<EntityGap | null>(null)
@@ -281,7 +287,7 @@ export default function EntityDirectory({
   }, [openCreate, onCreateConsumed])
   const [createForm, setCreateForm] = useState({
     name: '',
-    type: 'company' as 'company' | 'person',
+    type: 'company' as EntityType,
     identifier: '',
     email: '',
     phone: ''
@@ -726,10 +732,14 @@ export default function EntityDirectory({
   if ((initialEntityId ?? null) !== selectedInitialId && (!initialEntityId || hasEntities)) {
     setSelectedInitialId(initialEntityId ?? null)
     const entity = initialEntityId ? allEntities.find((e) => e.id === initialEntityId) : undefined
-    if (entity) setSelectedEntity(entity)
+    if (entity && entity.type !== 'broker') setSelectedEntity(entity)
   }
   useEffect(() => {
-    if (initialEntityId && hasEntities) onInitialEntityConsumed?.()
+    if (!initialEntityId || !hasEntities) return
+    onInitialEntityConsumed?.()
+    if (allEntities.find((e) => e.id === initialEntityId)?.type === 'broker')
+      onOpenBroker?.(initialEntityId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialEntityId, hasEntities, onInitialEntityConsumed])
 
   // Changing page closes the detail panel (adjusting state during render)
@@ -845,7 +855,7 @@ export default function EntityDirectory({
 
   const getDocScore = (entity: Entity): { have: number; total: number } => {
     const applicableTypes = entityDocTypes.filter(
-      (t) => t.isRequired && (t.entityScope === 'both' || t.entityScope === entity.type)
+      (t) => t.isRequired && docTypeApplies(t.entityScope, entity.type)
     )
     const docsForEntity = entityDocs.filter((d) => d.entityId === entity.id)
     const have = applicableTypes.filter((t) =>
@@ -866,11 +876,11 @@ export default function EntityDirectory({
       if (n > 0) missing.push(`${n} required document${n === 1 ? '' : 's'} missing`)
     }
     const row = entities.find((e) => e.id === entity.id) ?? entity
-    if (entity.type === 'company' && row.addressCount !== undefined) {
+    if (entity.type !== 'person' && row.addressCount !== undefined) {
       total++
       if (!row.addressCount) missing.push('No address')
     }
-    if (entity.type === 'company' && (assuredsByEntity.get(entity.id)?.length ?? 0) > 0) {
+    if (entity.type !== 'person' && (assuredsByEntity.get(entity.id)?.length ?? 0) > 0) {
       total++
       if (!entityUBOs.some((u) => u.assuredEntityId === entity.id)) missing.push('No UBOs listed')
     }
@@ -1135,7 +1145,7 @@ export default function EntityDirectory({
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0 0 4px' }}>Entities</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>
             {stats
-              ? `${stats.total.toLocaleString()} owners, managers, brokers and UBOs: ${stats.companies.toLocaleString()} companies, ${stats.persons.toLocaleString()} persons`
+              ? `${stats.total.toLocaleString()} owners, managers, brokers and UBOs: ${stats.companies.toLocaleString()} companies, ${stats.persons.toLocaleString()} persons${stats.brokers ? `, ${stats.brokers} brokers` : ''}`
               : 'Owners, managers, brokers and UBOs across your fleet.'}
           </p>
         </div>
@@ -1310,7 +1320,8 @@ export default function EntityDirectory({
           items={[
             { key: 'all', label: 'All types' },
             { key: 'company', label: 'Companies', icon: <Building2 size={13} /> },
-            { key: 'person', label: 'Persons', icon: <User size={13} /> }
+            { key: 'person', label: 'Persons', icon: <User size={13} /> },
+            { key: 'broker', label: 'Brokers', icon: <Handshake size={13} /> }
           ]}
         />
 
@@ -1655,7 +1666,7 @@ export default function EntityDirectory({
                                   height: '34px',
                                   borderRadius: '8px',
                                   background:
-                                    entity.type === 'company'
+                                    entity.type !== 'person'
                                       ? accentBg
                                       : isLight
                                         ? 'rgba(156,39,176,0.1)'
@@ -1666,7 +1677,7 @@ export default function EntityDirectory({
                                   flexShrink: 0
                                 }}
                               >
-                                {entity.type === 'company' ? (
+                                {entity.type !== 'person' ? (
                                   <Building2 size={16} color={companyColor} />
                                 ) : (
                                   <User size={16} color={personColor} />
@@ -1713,12 +1724,12 @@ export default function EntityDirectory({
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.4px',
                                 background:
-                                  entity.type === 'company'
+                                  entity.type !== 'person'
                                     ? accentBg
                                     : isLight
                                       ? 'rgba(156,39,176,0.1)'
                                       : 'rgba(186,104,200,0.1)',
-                                color: entity.type === 'company' ? companyColor : personColor
+                                color: entity.type !== 'person' ? companyColor : personColor
                               }}
                             >
                               {entity.type}
@@ -1886,7 +1897,7 @@ export default function EntityDirectory({
                     flexShrink: 0
                   }}
                 >
-                  {selectedEntity.type === 'company' ? (
+                  {selectedEntity.type !== 'person' ? (
                     <Building2 size={24} color="white" />
                   ) : (
                     <User size={24} color="white" />
@@ -1913,12 +1924,12 @@ export default function EntityDirectory({
                       textTransform: 'uppercase',
                       letterSpacing: '0.4px',
                       background:
-                        selectedEntity.type === 'company'
+                        selectedEntity.type !== 'person'
                           ? accentBg
                           : isLight
                             ? 'rgba(156,39,176,0.1)'
                             : 'rgba(186,104,200,0.1)',
-                      color: selectedEntity.type === 'company' ? companyColor : personColor
+                      color: selectedEntity.type !== 'person' ? companyColor : personColor
                     }}
                   >
                     {selectedEntity.type}
@@ -2353,6 +2364,13 @@ export default function EntityDirectory({
                     </div>
                   )}
                 </div>
+                <div style={{ padding: '0 20px 16px' }}>
+                  <EntityVessels
+                    entityId={selectedEntity.id}
+                    broker={selectedEntity.type === 'broker'}
+                    placedOnly
+                  />
+                </div>
                 <EntityBusinessSection
                   key={selectedEntity.id}
                   entityId={selectedEntity.id}
@@ -2451,11 +2469,12 @@ export default function EntityDirectory({
               <select
                 value={createForm.type}
                 onChange={(e) =>
-                  setCreateForm((f) => ({ ...f, type: e.target.value as 'company' | 'person' }))
+                  setCreateForm((f) => ({ ...f, type: e.target.value as EntityType }))
                 }
               >
                 <option value="company">Company</option>
                 <option value="person">Person</option>
+                <option value="broker">Broker</option>
               </select>
             </Field>
             <Field label="Identifier" span="all">
@@ -2571,7 +2590,7 @@ export default function EntityDirectory({
                   gap: '10px'
                 }}
               >
-                {mergeSource.type === 'company' ? (
+                {mergeSource.type !== 'person' ? (
                   <Building2 size={18} color={companyColor} />
                 ) : (
                   <User size={18} color={personColor} />
@@ -2613,7 +2632,7 @@ export default function EntityDirectory({
                     gap: '10px'
                   }}
                 >
-                  {mergeTarget.type === 'company' ? (
+                  {mergeTarget.type !== 'person' ? (
                     <Building2 size={18} color={companyColor} />
                   ) : (
                     <User size={18} color={personColor} />
@@ -2685,7 +2704,7 @@ export default function EntityDirectory({
                           }}
                           className="hover-effect"
                         >
-                          {e.type === 'company' ? (
+                          {e.type !== 'person' ? (
                             <Building2 size={14} opacity={0.5} />
                           ) : (
                             <User size={14} opacity={0.5} />
@@ -2860,7 +2879,7 @@ export default function EntityDirectory({
                     <tr key={pairKey(pair.a.id, pair.b.id)}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {pair.a.type === 'company' ? (
+                          {pair.a.type !== 'person' ? (
                             <Building2 size={14} color={companyColor} />
                           ) : (
                             <User size={14} color={personColor} />
@@ -2876,7 +2895,7 @@ export default function EntityDirectory({
                       </td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {pair.b.type === 'company' ? (
+                          {pair.b.type !== 'person' ? (
                             <Building2 size={14} color={companyColor} />
                           ) : (
                             <User size={14} color={personColor} />

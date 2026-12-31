@@ -1,3 +1,4 @@
+import { DOC_SCOPE_LABEL, type EntityDocScope } from '../../../shared/entityTypes'
 import { needsPermission } from '../../../shared/requests'
 import { Fragment, useState, useEffect, useEffectEvent, lazy, Suspense } from 'react'
 import {
@@ -173,12 +174,12 @@ export default function AdminPanel({
   const [entityDocTypes, setEntityDocTypes] = useState<EntityDocumentType[]>([])
   const [newEdtName, setNewEdtName] = useState('')
   const [newEdtDescription, setNewEdtDescription] = useState('')
-  const [newEdtScope, setNewEdtScope] = useState<'company' | 'person' | 'both'>('both')
+  const [newEdtScope, setNewEdtScope] = useState<EntityDocScope>('both')
   const [newEdtRequired, setNewEdtRequired] = useState(true)
   const [editingEdtId, setEditingEdtId] = useState<string | null>(null)
   const [editEdtName, setEditEdtName] = useState('')
   const [editEdtDescription, setEditEdtDescription] = useState('')
-  const [editEdtScope, setEditEdtScope] = useState<'company' | 'person' | 'both'>('both')
+  const [editEdtScope, setEditEdtScope] = useState<EntityDocScope>('both')
   const [editEdtRequired, setEditEdtRequired] = useState(true)
 
   const [roles, setRoles] = useState<AssuredRole[]>([])
@@ -2724,7 +2725,7 @@ export default function AdminPanel({
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                       Scope:
                     </span>
-                    {(['company', 'person', 'both'] as const).map((s) => (
+                    {(['company', 'person', 'both', 'broker'] as const).map((s) => (
                       <button
                         key={s}
                         type="button"
@@ -2748,7 +2749,7 @@ export default function AdminPanel({
                           textTransform: 'capitalize'
                         }}
                       >
-                        {s}
+                        {DOC_SCOPE_LABEL[s]}
                       </button>
                     ))}
                   </div>
@@ -2848,7 +2849,7 @@ export default function AdminPanel({
                                 >
                                   Scope:
                                 </span>
-                                {(['company', 'person', 'both'] as const).map((s) => (
+                                {(['company', 'person', 'both', 'broker'] as const).map((s) => (
                                   <button
                                     key={s}
                                     type="button"
@@ -2873,7 +2874,7 @@ export default function AdminPanel({
                                       textTransform: 'capitalize'
                                     }}
                                   >
-                                    {s}
+                                    {DOC_SCOPE_LABEL[s]}
                                   </button>
                                 ))}
                                 <label
@@ -2977,7 +2978,7 @@ export default function AdminPanel({
                               textTransform: 'capitalize'
                             }}
                           >
-                            {edt.entityScope}
+                            {DOC_SCOPE_LABEL[edt.entityScope]}
                           </span>
                         </td>
                         <td>

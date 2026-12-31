@@ -1,3 +1,4 @@
+import { docTypeApplies, type EntityType } from '../../../shared/entityTypes'
 import type {
   AssuredRole,
   Entity,
@@ -28,7 +29,7 @@ export interface AssuredDraft {
   fromKey: string
   /** Another company with the same name as an existing one */
   separate: boolean
-  type: 'company' | 'person'
+  type: EntityType
   identifier: string
   email: string
   phone: string
@@ -211,7 +212,7 @@ export function removeAssured(list: AssuredDraft[], key: string): AssuredDraft[]
 
 /** Paper types of a company / person */
 export const typesFor = (lists: AssuredLists, type: string): EntityDocumentType[] =>
-  lists.docTypes.filter((t) => t.entityScope === 'both' || t.entityScope === type)
+  lists.docTypes.filter((t) => docTypeApplies(t.entityScope, type))
 
 /** Papers with one type each, and the choice where several have the same */
 export function papersOf(

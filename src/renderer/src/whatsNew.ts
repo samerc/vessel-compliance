@@ -31,6 +31,11 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         tag: 'New',
+        text: 'Brokers have their own tab in the Directory: each broker with its vessels by fleet, policies, renewals, broking license, registration and other documents. Choose them once with "Choose the brokers"; policies entered as broker with a company that is not one can then be changed to direct client together.',
+        featureId: 'brokers'
+      },
+      {
+        tag: 'New',
         text: 'Check before signing, for the policies typed in Word: open the vessel, Policies, Check before signing. The app reads the Word files in the folder of the vessel and shows what differs from the quotation, from the vessel and between the policy and its debit and credit advices. Every check is kept, with who made it. Home, the vessel page and the signed scan window say when a policy was not checked, or was changed in Word after its check.'
       },
       {

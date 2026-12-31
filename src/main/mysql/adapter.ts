@@ -6780,6 +6780,19 @@ export class MySQLAdapter {
             )
         await this.setSetting('migration_doc_short_codes_v1', '1')
       }
+      // The papers kept of a broker, set once: changed or deleted in Settings afterwards
+      if ((await this.getSetting('migration_broker_doc_types_v1')) !== '1') {
+        const [[last]] = await this.pool.query<RowDataPacket[]>(
+          'SELECT COALESCE(MAX(order_index), 0) AS n FROM entity_document_types'
+        )
+        for (const [i, name] of ['Broking License', 'Registration'].entries())
+          await this.pool.query(
+            `INSERT INTO entity_document_types (id, name, entity_scope, is_required, order_index, is_active, short_code)
+             VALUES (?, ?, 'broker', TRUE, ?, TRUE, ?)`,
+            [uuidv4(), name, Number(last.n) + 1 + i, name]
+          )
+        await this.setSetting('migration_broker_doc_types_v1', '1')
+      }
       // Workflow steps out of line with the status (user 2026-10-31, run once): revisions and
       // copies were made without a step; a quotation converted before conversions marked it
       if ((await this.getSetting('migration_quotation_steps_v1')) !== '1') {
@@ -8890,7 +8903,9 @@ export class MySQLAdapter {
   // Directory "needs attention" conditions on `entities e` (filters and counts use the same SQL).
   // Unused = no link to a vessel, UBO, policy, live quotation, policy document, blue card,
   // receipt or commission override (the same records that block deleteEntity).
-  private static readonly ENTITY_UNUSED_SQL = `NOT EXISTS (SELECT 1 FROM vessel_assureds x WHERE x.entity_id = e.id)
+  // A broker is entered on purpose, before its first policy
+  private static readonly ENTITY_UNUSED_SQL = `e.type <> 'broker'
+      AND NOT EXISTS (SELECT 1 FROM vessel_assureds x WHERE x.entity_id = e.id)
       AND NOT EXISTS (SELECT 1 FROM entity_ubos x WHERE x.assured_entity_id = e.id OR x.ubo_entity_id = e.id)
       AND NOT EXISTS (SELECT 1 FROM vessel_dynamic_policies x WHERE x.customer_entity_id = e.id OR x.broker_entity_id = e.id)
       AND NOT EXISTS (SELECT 1 FROM quotations x WHERE x.customer_entity_id = e.id AND x.deleted_at IS NULL)
@@ -8906,11 +8921,12 @@ export class MySQLAdapter {
 
   static readonly ENTITY_GAP_SQL: Record<EntityGap, string> = {
     missingDocs: `EXISTS (SELECT 1 FROM entity_document_types t
-        WHERE t.is_active = 1 AND t.is_required = 1 AND t.entity_scope IN ('both', e.type)
+        WHERE t.is_active = 1 AND t.is_required = 1
+          AND (t.entity_scope = e.type OR (t.entity_scope = 'both' AND e.type <> 'broker'))
           AND NOT EXISTS (SELECT 1 FROM entity_documents d WHERE d.entity_id = e.id
             AND d.document_type_id = t.id AND d.file_path IS NOT NULL AND d.file_path <> ''))`,
-    noAddress: `(e.type = 'company' AND NOT EXISTS (SELECT 1 FROM entity_addresses a WHERE a.entity_id = e.id))`,
-    noUbo: `(e.type = 'company' AND EXISTS (SELECT 1 FROM vessel_assureds va WHERE va.entity_id = e.id)
+    noAddress: `(e.type <> 'person' AND NOT EXISTS (SELECT 1 FROM entity_addresses a WHERE a.entity_id = e.id))`,
+    noUbo: `(e.type <> 'person' AND EXISTS (SELECT 1 FROM vessel_assureds va WHERE va.entity_id = e.id)
         AND NOT EXISTS (SELECT 1 FROM entity_ubos u WHERE u.assured_entity_id = e.id))`,
     staleScreening: `(e.ofac_checked_at IS NULL OR e.ofac_checked_at < DATE_SUB(NOW(), INTERVAL 6 MONTH))`,
     unused: `(${MySQLAdapter.ENTITY_UNUSED_SQL})`
@@ -8921,6 +8937,7 @@ export class MySQLAdapter {
       total: 0,
       companies: 0,
       persons: 0,
+      brokers: 0,
       missingDocs: 0,
       noAddress: 0,
       noUbo: 0,
@@ -8934,6 +8951,7 @@ export class MySQLAdapter {
       `SELECT COUNT(*) AS total,
               SUM(e.type = 'company') AS companies,
               SUM(e.type = 'person') AS persons,
+              SUM(e.type = 'broker') AS brokers,
               SUM(${g.missingDocs}) AS missingDocs,
               SUM(${g.noAddress}) AS noAddress,
               SUM(${g.noUbo}) AS noUbo,
@@ -24178,7 +24196,8 @@ export class MySQLAdapter {
                                      THEN ? ELSE policy_number END,
                 customer_entity_id = COALESCE(?, customer_entity_id),
                 customer_type = COALESCE(?, customer_type),
-                broker_entity_id = COALESCE(broker_entity_id, ?)
+                broker_entity_id = CASE WHEN customer_type = 'direct' THEN NULL
+                                        ELSE COALESCE(broker_entity_id, ?) END
           WHERE id = ?`,
         [
           p.policyDocumentId,

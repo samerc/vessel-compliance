@@ -3,6 +3,7 @@ import type { PremiumBreakdown } from './premium'
 import type { BlueCardVessel } from './blueCards'
 import type { AdviceFile, EndorsementPage } from './endorsementPage'
 import type { SignedEndorsement } from './signedScan'
+import type { EntityDocScope, EntityType } from './entityTypes'
 export interface FileNode {
   name: string
   path: string
@@ -79,7 +80,7 @@ export interface VesselDocument {
 export interface Entity {
   id: string
   name: string
-  type: 'company' | 'person'
+  type: EntityType
   identifier?: string // Optional note to distinguish between same-named entities
   email?: string
   phone?: string
@@ -107,6 +108,7 @@ export interface EntityDirectoryStats {
   total: number
   companies: number
   persons: number
+  brokers: number
   missingDocs: number
   noAddress: number
   noUbo: number
@@ -129,7 +131,7 @@ export interface EntityDocumentType {
   id: string
   name: string
   description?: string
-  entityScope: 'company' | 'person' | 'both'
+  entityScope: EntityDocScope
   isRequired: boolean
   orderIndex: number
   isActive: boolean
@@ -181,7 +183,7 @@ export interface VesselAssured {
   fromDate?: string | null
   /** From the linked entity (read only) */
   entityName?: string
-  entityType?: 'company' | 'person'
+  entityType?: EntityType
 }
 
 /** An assured that is no longer on the vessel */
@@ -919,7 +921,7 @@ export interface EntityQueryParams {
   page?: number
   limit?: number
   search?: string
-  type?: 'all' | 'company' | 'person'
+  type?: 'all' | EntityType
   ofacStatus?: 'all' | 'CLEARED' | 'MATCH' | 'PENDING' | 'POTENTIAL_MATCH'
   sortField?: 'name' | 'type'
   sortOrder?: 'asc' | 'desc'
@@ -2726,6 +2728,8 @@ export interface HomeTodoItem {
   title: string
   note?: string
   vesselId?: string
+  /** A broker's paper: `vesselName` is its name */
+  entityId?: string
   vesselName: string
   /** yyyy-mm-dd: when it is due, or when the quotation was made (`sent`) */
   date: string

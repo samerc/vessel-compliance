@@ -242,7 +242,7 @@ Only `type` (`"P&I"` / `"Hull"`) and `vessels` are required. What is not given s
 | Field | |
 |---|---|
 | `vessels` | 1-50 of `{ imoNumber \| registryNumber \| name, premium, agreedValue, ivValue }`. A vessel in the app is linked and its own details are used. Otherwise give `name` (+ `flag`, `vesselType`, `classification`, `builtYear`, `rebuiltYear`, `grossTonnage`, `callSign`): typed on the quotation only |
-| `broker`, `customerType` | exact Directory name; `broker` (default) or `direct` |
+| `broker`, `customerType` | exact Directory name; `broker` or `direct`. Left out: `broker` when the company is one of the brokers of the Directory (or none is chosen yet), else `direct` |
 | `title`, `period`, `validityDays`, `currency` | currency default USD |
 | `premium` | one vessel only; a fleet gives it per vessel. Never calculated |
 | `instalments`, `instalmentDays`, `nonRefundable` | 1-12; days default from settings; `"first_instalment"` or a percentage |

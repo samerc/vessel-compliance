@@ -347,6 +347,12 @@ export default function HomePage({
     return { type: 'vessel', id: item.vesselId, section }
   }
   const open = (item: HomeTodoItem): void => {
+    if (item.entityId) {
+      window.dispatchEvent(
+        new CustomEvent('app-open-record', { detail: { type: 'entity', id: item.entityId } })
+      )
+      return
+    }
     const record = recordOf(item)
     if (!record) return
     const list = [groups.approve, groups.late, groups.week, groups.later, waiting].find((g) =>

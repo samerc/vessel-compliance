@@ -1,3 +1,4 @@
+import CustomerPicker, { type CustomerChoice } from '../CustomerPicker'
 import { useState, useEffect, useEffectEvent } from 'react'
 import { Plus, Trash2, X, RefreshCw } from 'lucide-react'
 import {
@@ -59,6 +60,7 @@ export default function InsuredTab({
   const [newRoleName, setNewRoleName] = useState('')
   const [newGroupName, setNewGroupName] = useState('')
   const [coInputValue, setCoInputValue] = useState(quotation.coName || '')
+  const [customerId, setCustomerId] = useState(quotation.customerEntityId || '')
   const [customerType, setCustomerType] = useState<'broker' | 'direct' | ''>(
     quotation.customerType || ''
   )
@@ -249,19 +251,13 @@ export default function InsuredTab({
     loadData()
   }
 
-  const saveCoName = (val: string): void => {
-    updateField('coName', val || null)
-    // Try to match to an entity for customerEntityId
-    const matched = entities.find((e) => e.name.toLowerCase().trim() === val.toLowerCase().trim())
-    if (matched) {
-      updateField('customerEntityId', matched.id)
-      if (!customerType) {
-        setCustomerType('broker')
-        updateField('customerType', 'broker')
-      }
-    } else {
-      updateField('customerEntityId', null)
-    }
+  const saveCustomer = (c: CustomerChoice): void => {
+    if (c.name !== coInputValue) updateField('coName', c.name || null)
+    if (c.id !== customerId) updateField('customerEntityId', c.id || null)
+    if (c.type !== customerType) updateField('customerType', c.type || null)
+    setCoInputValue(c.name)
+    setCustomerId(c.id)
+    setCustomerType(c.type)
   }
 
   const renderAssuredRow = (a: QuotationAssured): React.JSX.Element => {
@@ -376,72 +372,13 @@ export default function InsuredTab({
       </p>
       {/* Customer / Broker */}
       <h3 style={{ fontSize: '1rem', marginBottom: '14px' }}>Customer / Broker</h3>
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-        {(['broker', 'direct'] as const).map((ct) => (
-          <button
-            key={ct}
-            type="button"
-            onClick={() => {
-              setCustomerType(ct)
-              updateField('customerType', ct)
-            }}
-            style={{
-              padding: '5px 14px',
-              borderRadius: '6px',
-              fontSize: '0.82rem',
-              fontWeight: customerType === ct ? 600 : 400,
-              border:
-                customerType === ct
-                  ? '1.5px solid var(--accent-primary)'
-                  : '1px solid var(--input-border)',
-              background:
-                customerType === ct ? 'rgba(var(--accent-primary-rgb), 0.1)' : 'transparent',
-              color: customerType === ct ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              cursor: 'pointer',
-              textTransform: 'capitalize'
-            }}
-          >
-            {ct}
-          </button>
-        ))}
-      </div>
-      <div style={{ position: 'relative', maxWidth: '420px', marginBottom: '28px' }}>
-        <Combobox
-          aria-label={customerType === 'direct' ? 'Customer' : 'Broker'}
-          value={coInputValue}
-          onInputChange={setCoInputValue}
-          options={entities}
-          filter={(list, typed) => matchEntities(list, typed)}
-          getKey={(e) => e.id}
-          getLabel={(e) => e.name}
-          getDetail={(e) => `(${e.type})`}
-          onSelect={(e) => {
-            setCoInputValue(e.name)
-            updateField('coName', e.name)
-            updateField('customerEntityId', e.id)
-            if (!customerType) {
-              setCustomerType('broker')
-              updateField('customerType', 'broker')
-            }
-          }}
-          onBlur={(text) => saveCoName(text)}
-          // Free text: Enter keeps the typed name, Down / Up pick from the Directory
-          autoHighlight={false}
-          minChars={1}
-          hideWhenEmpty
-          placeholder={
-            customerType === 'direct'
-              ? 'Search customer or type a name...'
-              : 'Search broker or type a name...'
-          }
-          inputStyle={{ paddingRight: '44px' }}
-        />
-        <CaseToggleBtn
-          value={coInputValue}
-          onChange={(v) => {
-            setCoInputValue(v)
-            saveCoName(v)
-          }}
+      <div style={{ position: 'relative', maxWidth: '520px', marginBottom: '28px' }}>
+        <CustomerPicker
+          entities={entities}
+          value={{ id: customerId, name: coInputValue, type: customerType }}
+          onChange={saveCustomer}
+          onEntity={(e) => setEntities((prev) => [...prev.filter((x) => x.id !== e.id), e])}
+          freeText
         />
       </div>
 

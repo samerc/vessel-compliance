@@ -1,5 +1,4 @@
-import { useState } from 'react'
-import { Plus, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import type {
   Entity,
   PolicyType,
@@ -14,7 +13,8 @@ import {
 } from '../utils/scanPolicyForm'
 import type { FormValue, FromWhere, PolicyEdits, PolicySuggestions } from '../utils/scanPolicyForm'
 import { AnnualPremiumField, BeforeDiscountField } from './AnnualPremiumField'
-import { Combobox, DateInput, Field, MoneyInput } from './ui'
+import CustomerPicker from './CustomerPicker'
+import { DateInput, Field, MoneyInput } from './ui'
 
 // The record of a policy that the scan adds to the vessel: filled from the pages, the rest
 // suggested from the last policy, whose values stand under each field.
@@ -51,7 +51,7 @@ export default function ScanPolicyForm({
   characteristics,
   conditions,
   entities,
-  onCreateCustomer
+  onEntity
 }: {
   types: PolicyType[]
   typeId: string
@@ -67,11 +67,9 @@ export default function ScanPolicyForm({
   characteristics: PolicyTypeCharacteristic[]
   conditions: PolicyTypeCondition[]
   entities: Entity[]
-  /** Adds a company to the Directory (sanctions-checked); its id, or null when it failed */
-  onCreateCustomer: (name: string) => Promise<string | null>
+  /** Added to the Directory, or made a broker, from here */
+  onEntity: (e: Entity) => void
 }): React.JSX.Element {
-  const [search, setSearch] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
   const setValue = (id: string, v: FormValue): void =>
     onEdit({ values: { ...edits.values, [id]: v } })
   const fields = s ? characteristics.filter((c) => c.id in s.fields) : []
@@ -80,13 +78,6 @@ export default function ScanPolicyForm({
   const conds = conditions.filter((c) => c.policyTypeId === typeId)
   const customerId = edits.customerId ?? String(s?.customerId.value || '')
   const customerType = edits.customerType || s?.customerType || ''
-  const create = async (name: string): Promise<void> => {
-    setCreating(true)
-    const id = await onCreateCustomer(name)
-    setCreating(false)
-    setSearch(null)
-    if (id) onEdit({ customerId: id })
-  }
 
   return (
     <div className="scan-policy-form">
@@ -277,60 +268,12 @@ export default function ScanPolicyForm({
               </>
             }
           >
-            <div style={{ display: 'flex', gap: 8 }}>
-              <select
-                aria-label="Broker or direct customer"
-                value={customerType || 'broker'}
-                onChange={(e) => onEdit({ customerType: e.target.value as 'broker' | 'direct' })}
-                style={{ width: 110, flex: 'none' }}
-              >
-                <option value="broker">Broker</option>
-                <option value="direct">Direct</option>
-              </select>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <Combobox
-                  aria-label="Customer / broker"
-                  placeholder="Search the Directory..."
-                  value={search ?? (entities.find((e) => e.id === customerId)?.name || '')}
-                  onInputChange={setSearch}
-                  onFocus={() => setSearch('')}
-                  onBlur={() => setSearch(null)}
-                  options={[{ id: '', name: 'None' } as Entity, ...entities]}
-                  filter={(opts, q) => {
-                    const t = q.trim().toLowerCase()
-                    return t ? opts.filter((e) => e.id && e.name.toLowerCase().includes(t)) : opts
-                  }}
-                  getKey={(e) => e.id || 'none'}
-                  getLabel={(e) => e.name}
-                  onSelect={(e) => {
-                    onEdit({ customerId: e.id })
-                    setSearch(null)
-                  }}
-                  footer={(q, close) => {
-                    const name = q.trim() || s.unknownCustomer || ''
-                    if (
-                      !name ||
-                      entities.some((e) => e.name.trim().toLowerCase() === name.toLowerCase())
-                    )
-                      return null
-                    return (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ width: '100%', justifyContent: 'flex-start' }}
-                        disabled={creating}
-                        onClick={() => {
-                          close()
-                          void create(name)
-                        }}
-                      >
-                        <Plus size={13} /> Add “{name}” to the Directory
-                      </button>
-                    )
-                  }}
-                />
-              </div>
-            </div>
+            <CustomerPicker
+              entities={entities}
+              value={{ id: customerId, name: '', type: customerType }}
+              onChange={(c) => onEdit({ customerId: c.id, customerType: c.type || undefined })}
+              onEntity={onEntity}
+            />
           </Field>
         )}
         {s && (

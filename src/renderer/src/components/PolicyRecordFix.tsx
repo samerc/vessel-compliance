@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { Pencil } from 'lucide-react'
-import type { VesselDynamicPolicy } from '../../../shared/types'
+import type { Entity, VesselDynamicPolicy } from '../../../shared/types'
 import { useToast } from '../contexts/ToastContext'
 import { confirmDoubleCover } from '../utils/doubleCover'
 import { ok } from '../utils/ipc'
 import { invertedAssuredDates } from '../utils/policyAssureds'
 import { PolicyAssuredsEditor } from './PolicyAssureds'
-import { Combobox, DateInput, Field, Modal } from './ui'
+import CustomerPicker, { type CustomerChoice } from './CustomerPicker'
+import { DateInput, Field, Modal } from './ui'
 
 /**
  * What an endorsement prints of a policy filled in on the vessel (period, customer, insured),
@@ -23,7 +24,7 @@ export default function PolicyRecordFix({
   record: VesselDynamicPolicy
   label: string
   vesselName: string
-  entities: { id: string; name: string }[]
+  entities: Entity[]
   onSaved: () => Promise<void>
   onClose: () => void
 }): React.JSX.Element {
@@ -34,14 +35,14 @@ export default function PolicyRecordFix({
   const end = dated(/end|expir/i)
   const [from, setFrom] = useState((start?.valueDate || '').slice(0, 10))
   const [to, setTo] = useState((end?.valueDate || '').slice(0, 10))
-  const [type, setType] = useState(record.customerType || 'broker')
-  const [customer, setCustomer] = useState({
+  const [customer, setCustomer] = useState<CustomerChoice>({
     id: record.customerEntityId || '',
-    name: record.customerName || ''
+    name: record.customerName || '',
+    type: record.customerType || ''
   })
   const [assureds, setAssureds] = useState(record.assureds || [])
   const [saving, setSaving] = useState(false)
-  const unknown = !!customer.name.trim() && !customer.id
+  const type = customer.type || 'broker'
 
   const save = async (): Promise<void> => {
     const inverted = invertedAssuredDates(assureds)
@@ -86,7 +87,7 @@ export default function PolicyRecordFix({
       )
         await window.api.updateVesselDynamicPolicy(record.id, {
           customerEntityId: customer.id,
-          customerType: type as VesselDynamicPolicy['customerType'],
+          customerType: type,
           brokerEntityId: type === 'broker' ? customer.id : ''
         })
       if (JSON.stringify(assureds) !== JSON.stringify(record.assureds || []))
@@ -113,12 +114,7 @@ export default function PolicyRecordFix({
           <button className="btn-secondary" disabled={saving} onClick={onClose}>
             Cancel
           </button>
-          <button
-            className="btn-primary"
-            disabled={saving || unknown}
-            title={unknown ? 'Choose the customer from the list, or leave it empty' : undefined}
-            onClick={() => void save()}
-          >
+          <button className="btn-primary" disabled={saving} onClick={() => void save()}>
             {saving ? 'Saving...' : 'Save on the policy'}
           </button>
         </>
@@ -138,23 +134,8 @@ export default function PolicyRecordFix({
             <DateInput value={to} onChange={(e) => setTo(e.target.value)} />
           </Field>
         )}
-        <Field label="Customer">
-          <Combobox
-            options={entities}
-            getKey={(e) => e.id}
-            getLabel={(e) => e.name}
-            value={customer.name}
-            onInputChange={(name) => setCustomer({ id: '', name })}
-            onSelect={(e) => setCustomer({ id: e.id, name: e.name })}
-            placeholder="Search company..."
-            aria-label="Customer"
-          />
-        </Field>
-        <Field label="The customer is">
-          <select value={type} onChange={(e) => setType(e.target.value as typeof type)}>
-            <option value="broker">A broker (printed as c/o)</option>
-            <option value="direct">The client itself</option>
-          </select>
+        <Field label="Customer" hint="A broker is printed as c/o" span="all">
+          <CustomerPicker entities={entities} value={customer} onChange={setCustomer} />
         </Field>
       </div>
       <PolicyAssuredsEditor
