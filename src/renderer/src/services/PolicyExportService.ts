@@ -2537,8 +2537,8 @@ async function polPack(
   })
   rebuilt += xml.slice(pos)
   if (look) {
-    // Not the T&C, a section of its own after the policy
-    const end = rebuilt.indexOf('<w:sectPr')
+    // Not the T&C, a section of its own after the policy (an endorsement has none)
+    const end = look === 'text' ? rebuilt.lastIndexOf('<w:sectPr') : rebuilt.indexOf('<w:sectPr')
     rebuilt = polTextLook(rebuilt.slice(0, end)) + rebuilt.slice(end)
   }
   zip.file('word/document.xml', rebuilt)
@@ -7817,7 +7817,9 @@ async function polEndorsementBlob(
   page: EndorsementPage,
   number: number,
   body: { lead: string; blocks: EndorsementBlock[] },
-  look: EndorsementLook
+  look: EndorsementLook,
+  /** Cost of the stamps, in LL: its Debit Advice is the last page */
+  stamps = 0
 ): Promise<Blob> {
   const W = POL_CONTENT_W
   const LABEL = Math.round(W * 0.3)
@@ -8021,16 +8023,15 @@ async function polEndorsementBlob(
     ])
   )
 
+  const footer = await polBuildAdviceFooter(null, look.settings)
   const document = new Document({
     numbering: polMakeDocxNumbering(),
-    sections: [
-      {
-        properties: polMakePageProperties(),
-        headers: { default: new Header({ children: polLetterhead(look) }) },
-        footers: { default: await polBuildAdviceFooter(null, look.settings) },
-        children
-      }
-    ]
+    sections: [children, ...(stamps ? [polStampsPage(page, number, stamps)] : [])].map((part) => ({
+      properties: polMakePageProperties(),
+      headers: { default: new Header({ children: polLetterhead(look) }) },
+      footers: { default: footer },
+      children: part
+    }))
   })
   return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'text')
 }
@@ -8346,13 +8347,15 @@ async function polEndorsementAdvice(source: AdviceSource, kind: AdviceKind): Pro
   return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'advice')
 }
 
-/** The Debit Advice for the cost of the stamps, as the office writes it (user 2026-12-29) */
-async function polStampsAdvice(
+/**
+ * The Debit Advice for the cost of the stamps, as the office writes it (user 2026-12-29): the last
+ * page of the endorsement, never a file that looks like a Debit Advice to send (user 2026-12-31)
+ */
+function polStampsPage(
   page: EndorsementPage,
   number: number,
-  amount: number,
-  look: EndorsementLook
-): Promise<Blob> {
+  amount: number
+): (Paragraph | Table)[] {
   const line = (
     text: string,
     o: { bold?: boolean; under?: boolean; right?: boolean; after?: number } = {}
@@ -8396,7 +8399,7 @@ async function polStampsAdvice(
     })
   }
   const bold = { bold: true }
-  const children: (Paragraph | Table)[] = [
+  return [
     line('DEBIT ADVICE', { bold: true, under: true, right: true }),
     line(`${page.city || 'Beirut'}, ${polFormatDateUS(page.issuedOn)}`, { right: true }),
     polEmptyP(),
@@ -8435,18 +8438,6 @@ async function polStampsAdvice(
       0.72
     )
   ]
-  const document = new Document({
-    numbering: polMakeDocxNumbering(),
-    sections: [
-      {
-        properties: polMakePageProperties(),
-        headers: { default: new Header({ children: polLetterhead(look) }) },
-        footers: { default: await polBuildAdviceFooter(null, look.settings, null) },
-        children
-      }
-    ]
-  })
-  return polPack(document, polIsDraftNumber(page.policyNumber), undefined, 'advice')
 }
 
 /** The Word files of an endorsement written in the window: its own, and its advices */
@@ -8459,12 +8450,12 @@ export function endorsementWordFiles(
     const bytes = async (blob: Blob): Promise<Uint8Array> =>
       new Uint8Array(await blob.arrayBuffer())
     const files: EndorsementFiles = {
-      endorsement: await bytes(await polEndorsementBlob(page, number, endorsementBody(page), look))
+      endorsement: await bytes(
+        await polEndorsementBlob(page, number, endorsementBody(page), look, stampsOf(page))
+      )
     }
     const { premium } = page
     const titles = advicesOf(premium)
-    const stamps = stampsOf(page)
-    if (stamps) files.stamps = await bytes(await polStampsAdvice(page, number, stamps, look))
     if (!premium || !titles.premium) return files
     const source = { page, number, premium, look, companyName: await polCompanyName() }
     files.premium = await bytes(await polEndorsementAdvice(source, 'premium'))

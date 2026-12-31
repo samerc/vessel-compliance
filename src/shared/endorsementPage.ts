@@ -70,7 +70,7 @@ export interface EndorsementPage {
   issuedOn: string
   /** What it costs or gives back; not on pages written before 2026-12-29 */
   premium?: EndorsementPremium | null
-  /** Cost of the stamps, in LL: its Debit Advice is made when the premium makes none */
+  /** Cost of the stamps, in LL: its Debit Advice is the last page when the premium makes none */
   stamps?: number | null
   /** It cancels the policy; 'cards' = its blue cards with it */
   cancel?: 'cover' | 'cards' | null
@@ -659,10 +659,20 @@ export function stampsSetting(raw: string | null | undefined): number {
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_STAMPS
 }
 
+/**
+ * "And the relative Debit Advice" (user 2026-12-31): only when what changes is printed on it, the
+ * name of the vessel, the insured or the premium. Flag, tonnage, class... are not
+ */
+export const changesAdvice = (
+  page: Pick<EndorsementPage, 'fields' | 'ends' | 'starts' | 'premium' | 'cancel' | 'reinstate'>
+): boolean =>
+  !!page.fields.name?.trim() ||
+  page.ends.length + page.starts.length > 0 ||
+  !!(page.premium || page.cancel || page.reinstate)
+
 /** What the Debit Advice for the stamps asks; 0 = none: the premium has its own advice */
 export const stampsOf = (page: Pick<EndorsementPage, 'stamps' | 'premium'>): number =>
   advicesOf(page.premium).premium ? 0 : Math.max(0, Number(page.stamps) || 0)
-export const STAMPS_TITLE = 'Debit Advice'
 
 /** A Word file made with the endorsement */
 export interface AdviceFile {
@@ -675,7 +685,6 @@ export interface EndorsementFiles {
   endorsement: Uint8Array
   premium?: Uint8Array
   commission?: Uint8Array
-  stamps?: Uint8Array
 }
 /** Where they were saved: the endorsement (no title) first */
 export type EndorsementWritten = AdviceFile[]

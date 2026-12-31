@@ -253,8 +253,6 @@ import type {
 import { plainNumber } from '../shared/scanPolicies'
 import {
   advicesOf,
-  STAMPS_TITLE,
-  stampsOf,
   endorsementProblem,
   type AdviceFile,
   type EndorsementFiles,
@@ -11418,8 +11416,7 @@ app.whenReady().then(() => {
       const wanted = [
         { title: '', data: files?.endorsement },
         ...(titles.premium ? [{ title: titles.premium, data: files?.premium }] : []),
-        ...(titles.commission ? [{ title: titles.commission, data: files?.commission }] : []),
-        ...(stampsOf(e.page) ? [{ title: STAMPS_TITLE, data: files?.stamps }] : [])
+        ...(titles.commission ? [{ title: titles.commission, data: files?.commission }] : [])
       ]
       if (
         wanted.some(

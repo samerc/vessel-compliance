@@ -25,6 +25,11 @@
   --violet: #b39ddb;
   --bg-sticky-header: #18202b;
 
+  /* A plain button must look like one next to the coloured ones */
+  --btn-bg: #263345;
+  --btn-bg-hover: #2f3f55;
+  --btn-border: rgba(255, 255, 255, 0.22);
+
   /* Inputs & Tables */
   --input-bg: #111821;
   --input-border: rgba(255, 255, 255, 0.14);
@@ -64,6 +69,9 @@
   --glass-border-color: #e3e8ee;
   --shadow-lg: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.04);
 
+  --btn-bg: #f1f4f8;
+  --btn-bg-hover: #e6ebf2;
+  --btn-border: #b4c0cc;
   --input-bg: #ffffff;
   --input-border: #cbd4dd;
   --input-text: #0f1e2e;
@@ -715,9 +723,9 @@ textarea:focus {
 }
 
 .btn-secondary {
-  background: var(--bg-card);
+  background: var(--btn-bg);
   color: var(--text-primary);
-  border: var(--glass-border);
+  border: 1px solid var(--btn-border);
   transition:
     background 0.2s ease,
     border-color 0.2s ease,
@@ -725,7 +733,7 @@ textarea:focus {
 }
 
 .btn-secondary:hover {
-  background: var(--bg-card-hover);
+  background: var(--btn-bg-hover);
 }
 
 .btn-secondary:active {

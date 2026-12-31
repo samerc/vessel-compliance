@@ -21,6 +21,7 @@ import {
   missingNumbers,
   nextEndorsementNumber,
   premiumCase,
+  stampsOf,
   valuesOfCase,
   wordingValues,
   WORDING_CASES,
@@ -64,7 +65,8 @@ import {
   type EndorsablePolicy,
   type EndorsementContext,
   type EndorsementDraft,
-  type EndorsementHeading
+  type EndorsementHeading,
+  writtenHeading
 } from '../utils/issueEndorsement'
 import { promptDialog } from './DialogHost'
 import BlueCardsReissue from './BlueCardsReissue'
@@ -291,7 +293,7 @@ export default function IssueEndorsement({
             id: edit?.id || null,
             number: edit?.endorsementNumber || nextEndorsementNumber(policy.known),
             // The heading stays as it was written: the vessel may have changed since
-            heading: edit?.page || {},
+            heading: writtenHeading(edit?.page),
             earlier: {},
             premium: edit?.page?.premium
               ? premiumDraftOf(
@@ -845,6 +847,12 @@ export default function IssueEndorsement({
             ))
           )}
         </ul>
+        {pages.some((p) => stampsOf(p)) && (
+          <p className="muted">
+            The last page of the endorsement is the Debit Advice for the stamps, for the office
+            only: leave it out when you print or send.
+          </p>
+        )}
         {plan && (
           <p className="muted" style={{ marginBottom: 0 }}>
             The vessel&apos;s record does not have these changes yet.
@@ -879,11 +887,15 @@ export default function IssueEndorsement({
           pages[0]
     if (!page) return null
     const values = wordingValues(page)
-    const list = wordingsOf(wordings, kind)
+    const filled = (t: string): string => t.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m)
+    // Two that read the same here are one choice: nothing would change below
+    const list = wordingsOf(wordings, kind).filter(
+      (w, i, all) => all.findIndex((x) => filled(x.text) === filled(w.text)) === i
+    )
     const ofPremium = page.premium && premiumCaseOf(page) === kind ? page.premium.text : null
     const text = ofPremium ?? draft.texts[kind] ?? list[0]?.text ?? ''
-    const known = list.findIndex((w) => w.text === text)
-    const shown = text.replace(/\{(\w+)\}/g, (m, k: string) => values[k] ?? m)
+    const shown = filled(text)
+    const known = list.findIndex((w) => filled(w.text) === shown)
     const setText = (t: string): void => change({ texts: { ...draft.texts, [kind]: t } })
     const label = WORDING_CASES.find((c) => c.key === kind)?.label || ''
     return (
@@ -891,6 +903,7 @@ export default function IssueEndorsement({
         <div className="end-wording-top">
           <label htmlFor={`w-${kind}`}>{label}</label>
           <select
+            hidden={known === 0 && list.length === 1}
             aria-label={`Wording: ${label}`}
             value={known}
             onChange={(e) => {
@@ -1517,8 +1530,8 @@ export default function IssueEndorsement({
                     }
                   />
                   <span>
-                    Make the Debit Advice for the cost of stamps (LL{' '}
-                    {(draft.stamps || ctx.stamps).toLocaleString('en-US')})
+                    Add the Debit Advice for the cost of stamps (LL{' '}
+                    {(draft.stamps || ctx.stamps).toLocaleString('en-US')}) as the last page
                     {unpaid.length < active.length &&
                       ` of ${unpaid.map((r) => r.policy.label).join(' and ')}`}
                   </span>
@@ -1545,7 +1558,7 @@ export default function IssueEndorsement({
                 <EndorsementTop
                   key={`${record.id}${kept?.used ? '-kept' : ''}${round}`}
                   label={r.policy.label}
-                  heading={headingOf(r)}
+                  heading={{ ...headingOf(r), withAdvice: pageOf(r).withAdvice }}
                   own={!editing && rest.length > 0}
                   written={editing}
                   signed={record.linkedPolicyStatus === 'active' && !!record.linkedPolicySigned}
@@ -1553,7 +1566,7 @@ export default function IssueEndorsement({
                   onReset={() =>
                     patchRow(record.id, {
                       heading: {
-                        ...start.edit?.page,
+                        ...writtenHeading(start.edit?.page),
                         ...(r.heading.withAdvice !== undefined && {
                           withAdvice: r.heading.withAdvice
                         }),

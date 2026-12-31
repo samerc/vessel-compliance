@@ -34,7 +34,7 @@ function StampsCost(): React.JSX.Element {
     <div style={{ maxWidth: 320, marginBottom: 20 }}>
       <Field
         label="Cost of stamps on an endorsement (LL)"
-        hint="On its own Debit Advice when there is no premium to pay. Empty or 0: none is made"
+        hint="Its Debit Advice is the last page of the endorsement when there is no premium to pay. Empty or 0: none"
       >
         <MoneyInput
           value={amount}

@@ -218,10 +218,15 @@ export default function EndorsementTop({
       <label className="end-check">
         <input
           type="checkbox"
-          checked={h.withAdvice}
+          checked={!!h.withAdvice}
           onChange={(e) => onSet({ withAdvice: e.target.checked })}
         />
-        <span>&quot;And the relative Debit Advice&quot;</span>
+        <span>
+          &quot;And the relative Debit Advice&quot;{' '}
+          <span className="field-hint">
+            ticked by itself when the name, the insured or the premium changes
+          </span>
+        </span>
       </label>
       {companies.some((c) => c.roles.length > 1) && (
         <label className="end-check">

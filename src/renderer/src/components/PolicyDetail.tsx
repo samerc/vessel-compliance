@@ -27,6 +27,7 @@ import {
   Copy,
   FileSpreadsheet,
   Files,
+  ChevronDown,
   MoreHorizontal,
   PenTool,
   FolderOpen,
@@ -2179,7 +2180,7 @@ export default function PolicyDetail({
                 setShowActionsMenu(!showActionsMenu)
               }}
             >
-              <MoreHorizontal size={16} /> Actions
+              <MoreHorizontal size={16} /> Actions <ChevronDown size={14} />
             </button>
             {showActionsMenu &&
               createPortal(

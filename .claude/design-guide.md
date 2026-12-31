@@ -72,6 +72,7 @@ Redesign (2026-10): two themes, dark (`:root`) and light (`.light`); the retired
 | `--input-border` | `rgba(255,255,255,0.14)` | `#cbd4dd` | Input default border |
 | `--table-header-bg` | `rgba(255,255,255,0.03)` | `#f8fafb` | Table header fill |
 | `--table-border` | `rgba(255,255,255,0.08)` | `#e3e8ee` | Table row dividers |
+| `--btn-bg` / `--btn-bg-hover` / `--btn-border` | `#263345` / `#2f3f55` / `rgba(255,255,255,0.22)` | `#f1f4f8` / `#e6ebf2` / `#b4c0cc` | `.btn-secondary`: it must look like a button beside a coloured one |
 | `--glass-border` | `1px solid rgba(255,255,255,0.08)` | `1px solid #e3e8ee` | Card/modal borders (full shorthand) |
 | `--danger` | `#f97066` | `#b42318` | Destructive actions, expired |
 | `--success` | `#4cc38a` | `#17663f` | Positive, valid |

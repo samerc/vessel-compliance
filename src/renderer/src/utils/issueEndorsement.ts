@@ -17,6 +17,7 @@ import {
   endorsementNumberOf,
   headingAfter,
   insuredAfter,
+  changesAdvice,
   closingCase,
   leadCase,
   premiumCase,
@@ -59,9 +60,11 @@ export type EndorsementHeading = Pick<
   | 'fromTime'
   | 'to'
   | 'toTime'
-  | 'withAdvice'
   | 'city'
->
+> & {
+  /** "And the relative Debit Advice", when the user chose it; else it follows what changes */
+  withAdvice?: boolean
+}
 
 export interface EndorsablePolicy {
   record: VesselDynamicPolicy
@@ -294,7 +297,6 @@ export async function loadEndorsementContext(
             fromTime: timeText(doc?.inceptionTime, doc?.timezone || zone),
             to: (doc?.expiryDate || recordDate(p, 'end')).slice(0, 10),
             toTime: timeText(doc?.expiryTime, doc?.timezone || zone),
-            withAdvice: true,
             city: doc?.closingCity || 'Beirut'
           },
           premium: {
@@ -424,6 +426,7 @@ export function pageFor(
     draft.texts[kind] ?? wordingsOf(wordings, kind)[0]?.text ?? ''
   const page: EndorsementPage = {
     ...heading,
+    withAdvice: false,
     dates: draft.dates.map((d) => ({ ...d, time: d.time.trim() || heading.fromTime })),
     fields: Object.fromEntries(Object.entries(draft.fields).filter(([, v]) => v?.trim())),
     // The same as the new one = the vessel was changed first: not known any more
@@ -463,8 +466,18 @@ export function pageFor(
     ...(draft.cancel && { cancel: policy.code === 'P' ? 'cards' : 'cover' }),
     ...(draft.reinstate && { reinstate: true })
   }
+  page.withAdvice = heading.withAdvice ?? changesAdvice(page)
   const kind = leadCase(page)
   return kind ? { ...page, lead: textFor(kind) } : page
+}
+
+/** The heading an endorsement was written with; the line on the Debit Advice only when chosen */
+export function writtenHeading(
+  page: EndorsementPage | null | undefined
+): Partial<EndorsementHeading> {
+  if (!page) return {}
+  const { withAdvice, ...heading } = page
+  return withAdvice === changesAdvice(page) ? heading : { ...heading, withAdvice }
 }
 
 /** An endorsement written in the window, opened again */
