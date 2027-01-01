@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync } from 'fs'
 import { basename, dirname, join, normalize } from 'path'
 import type { DocFilingPlace } from '../shared/types'
-import { PDF_FOLDER } from './policyFolder'
+import { PDF_FOLDER, yearFoldersOf } from './policyFolder'
 
 /**
  * Where a vessel's documents go: {vessel}\{year}\Documents, the year being the one its active
@@ -111,13 +111,7 @@ const hasYearFolders = (dir: string): boolean => {
 
 /** Does the vessel's folder have one for this year: 2026, 2026-2 or "2026 -2"? */
 export function hasYearFolder(vesselFolder: string, year: number): boolean {
-  try {
-    return readdirSync(vesselFolder, { withFileTypes: true }).some(
-      (e) => e.isDirectory() && Number(YEAR_RE.exec(e.name)?.[1]) === year
-    )
-  } catch {
-    return false
-  }
+  return yearFoldersOf(vesselFolder).some((y) => y.year === year)
 }
 
 /**

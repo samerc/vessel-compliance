@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'path'
 import { PDFDocument } from 'pdf-lib'
-import { PDF_FOLDER, writeIntoFolder } from '../policyFolder'
+import { PDF_FOLDER, writeIntoFolder, yearFolderIn, yearFoldersOf } from '../policyFolder'
 import { appendTcToPdf, countPdfPages, removeTempFiles } from './DocxToPdfService'
 import { safeFileName } from '../../shared/signedScan'
 import type { ScanAddedFile, ScanFile, ScanJoined } from '../../shared/signedScan'
@@ -119,10 +119,7 @@ export function resolveSignedFolder(
     return inPdf(yearDir, dirname(yearDir))
   }
   if (existsSync(dir)) {
-    const years = readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && YEAR_FOLDER_RE.test(e.name))
-      .map((e) => join(dir, e.name))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    const years = yearFoldersOf(dir).map((y) => y.dir)
     const own = [...years, dir].find(
       (d) =>
         holdsPolicyNumber(d, policyNumber) || holdsPolicyNumber(join(d, PDF_FOLDER), policyNumber)
@@ -130,7 +127,7 @@ export function resolveSignedFolder(
     if (own) return inPdf(own, dir)
   }
   if (!existsSync(dir)) throw new Error(`The folder ${dir} was not found`)
-  return { ...inPdf(join(dir, String(year)), dir), byYear: true }
+  return { ...inPdf(yearFolderIn(dir, year), dir), byYear: true }
 }
 
 export async function pdfPageCount(data: Buffer): Promise<number> {

@@ -1,7 +1,8 @@
 import { access, readdir, stat } from 'fs/promises'
-import { join, parse } from 'path'
+import { join, normalize, parse } from 'path'
 import type { WordFile, WordPaper, WordPolicyFolder } from '../shared/wordPolicy'
 import { isDraftNumber, isWordFile, numberInName } from '../shared/wordPolicy'
+import { yearFoldersOf } from './policyFolder'
 import { forkWorker } from './workerProcess'
 import type { WordText } from './workers/wordReader'
 
@@ -10,7 +11,6 @@ import type { WordText } from './workers/wordReader'
  * PDF and Documents folders. They are only read, never changed.
  */
 
-const YEAR_RE = /^((?:19|20)\d\d)(?:\s*-\s*\d+)?$/
 /** Older years are signed long ago */
 const YEARS = 2
 const MAX_FILES = 40
@@ -51,15 +51,14 @@ export async function listWordPapers(
   vesselFolder: string
 ): Promise<Required<Pick<WordPolicyFolder, 'papers' | 'looked' | 'others'>>> {
   const entries = await readdir(vesselFolder, { withFileTypes: true })
-  const years = entries.filter((e) => e.isDirectory() && YEAR_RE.test(e.name))
-  const newest = [...new Set(years.map((e) => YEAR_RE.exec(e.name)![1]))].sort().slice(-YEARS)
-  const folders = [
-    '',
-    ...years.filter((e) => newest.includes(YEAR_RE.exec(e.name)![1])).map((e) => e.name)
-  ]
+  const years = yearFoldersOf(vesselFolder)
+  const newest = [...new Set(years.map((y) => y.year))].slice(0, YEARS)
+  const folders = years.filter((y) => newest.includes(y.year))
+  // Filed by year first ({client}\2026\{vessel}): the vessel's folder is one of them already
+  if (!years.some((y) => y.dir === normalize(vesselFolder)))
+    folders.unshift({ name: '', year: 0, dir: vesselFolder })
   const found = await Promise.all(
-    folders.map(async (folder) => {
-      const dir = join(vesselFolder, folder)
+    folders.map(async ({ name: folder, dir }) => {
       const files = folder ? await readdir(dir, { withFileTypes: true }) : entries
       return Promise.all(
         files
@@ -78,7 +77,7 @@ export async function listWordPapers(
     !isDraftNumber(p.number) || p.folder === all.find((x) => x.number === p.number)!.folder
   return {
     papers: all.filter((p) => p.number && own(p)),
-    looked: folders,
+    looked: folders.map((f) => f.name),
     others: all.filter((p) => !p.number).map((p) => p.name)
   }
 }
