@@ -1,3 +1,4 @@
+import { policiesWithoutClient } from './policyClients'
 import type { Cover } from '../documentsFolder'
 import type { FolderUse } from '../vesselFolders'
 import {
@@ -12425,17 +12426,19 @@ export class MySQLAdapter {
 
     const rules: DataValidationRuleResult[] = []
 
-    // 1. Vessels without customer
-    const [r1] = (await this.pool.query(
-      'SELECT id, name FROM vessels WHERE is_active = TRUE AND customer_id IS NULL'
-    )) as QueryRows
+    // 1. Policies without customer (it is on the policy, not on the vessel)
+    const r1 = await policiesWithoutClient(this.pool)
     rules.push({
-      id: 'vessels-no-customer',
-      name: 'Vessels without customer assigned',
-      description: 'Active vessels that have no customer entity linked',
-      category: 'vessels',
+      id: 'policies-no-client',
+      name: 'Active policies without a client',
+      description: 'Active policies entered without their broker or direct client',
+      category: 'policies',
       count: r1.length,
-      items: r1.map((r) => ({ id: r.id, name: r.name, type: 'vessel' }))
+      items: r1.map((r) => ({
+        id: r.id,
+        name: `${r.vesselName} - ${r.typeName} ${r.number || ''}`.trim(),
+        type: 'policy'
+      }))
     })
 
     // 2. Vessels without fleet

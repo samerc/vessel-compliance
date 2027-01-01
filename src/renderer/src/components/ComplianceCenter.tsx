@@ -38,6 +38,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { formatDate, formatDateTime } from '../utils/dateUtils'
 import { ok } from '../utils/ipc'
+import { openPolicyClients, POLICY_CLIENTS_CHANGED_EVENT } from '../utils/policyClients'
 import { confirmDialog, promptDialog } from './DialogHost'
 import { PageHeader, Tabs, Badge, Field, Spinner } from './ui'
 import DocumentAlerts from './DocumentAlerts'
@@ -374,6 +375,14 @@ export default function ComplianceCenter({
       setValidationLoading(false)
     }
   }, [])
+  // A client chosen in the window over this page
+  useEffect(() => {
+    const again = (): void => {
+      if (activeTab === 'dataQuality') void loadDataValidation()
+    }
+    window.addEventListener(POLICY_CLIENTS_CHANGED_EVENT, again)
+    return () => window.removeEventListener(POLICY_CLIENTS_CHANGED_EVENT, again)
+  }, [activeTab, loadDataValidation])
 
   useEffect(() => {
     // Initial loads: every loader sets state only after its IPC call resolves
@@ -1267,6 +1276,21 @@ export default function ComplianceCenter({
                               >
                                 {rule.description}
                               </div>
+                              {rule.id === 'policies-no-client' &&
+                                hasIssues &&
+                                hasPermission('policies:manage') && (
+                                  <button
+                                    type="button"
+                                    className="btn-secondary btn-sm"
+                                    style={{ marginTop: '6px' }}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      openPolicyClients()
+                                    }}
+                                  >
+                                    Choose the clients
+                                  </button>
+                                )}
                               {!!rule.leftAsIs && (
                                 <div
                                   style={{

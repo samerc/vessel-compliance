@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ThumbsDown } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import type { NavTarget } from '../features'
+import { POLICY_CLIENTS_CHANGED_EVENT } from '../utils/policyClients'
 import type {
   DocumentType,
   HomeTodo,
@@ -325,6 +326,11 @@ export default function HomePage({
   }, [todo, issues, names, today])
 
   const status = usePolicyStatus(() => void loadTodo())
+  useEffect(() => {
+    const again = (): void => void loadTodo()
+    window.addEventListener(POLICY_CLIENTS_CHANGED_EVENT, again)
+    return () => window.removeEventListener(POLICY_CLIENTS_CHANGED_EVENT, again)
+  }, [loadTodo])
   const notRenewed = groups.late.filter((i) => ticked?.has(i.key) && i.policyIds?.length)
   const setExpired = async (): Promise<void> => {
     const ids = [...new Set(notRenewed.flatMap((i) => i.policyIds || []))]
@@ -394,6 +400,11 @@ export default function HomePage({
       label: 'Survey warranties past their date',
       n: todo?.lateWarranties ?? null,
       target: { tab: 'surveys', sub: 'due' }
+    },
+    {
+      label: todo?.noClient === 1 ? 'Policy without a client' : 'Policies without a client',
+      n: todo?.noClient ?? null,
+      target: { action: 'policy-clients' }
     },
     {
       label: 'Sanctions to review',

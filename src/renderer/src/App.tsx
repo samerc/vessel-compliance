@@ -70,6 +70,8 @@ import {
   UNHANDLED_DROP_EVENT
 } from './components/DocumentFiling'
 import GlobalVesselFolders from './components/GlobalVesselFolders'
+import GlobalPolicyClients from './components/PoliciesWithoutClient'
+import { openPolicyClients } from './utils/policyClients'
 import { openAllVesselFolders } from './utils/vesselFolders'
 import GlobalScan, { OPEN_SCAN_EVENT } from './components/GlobalScan'
 import type { PolicyContext, RecentItem } from '../../shared/types'
@@ -379,6 +381,8 @@ function App(): React.JSX.Element {
           return void window.dispatchEvent(new Event(OPEN_SCAN_EVENT))
         case 'vessel-folders':
           return openAllVesselFolders()
+        case 'policy-clients':
+          return openPolicyClients()
         case 'whats-new':
           return setShowWhatsNew(true)
         case 'release-history':
@@ -2046,6 +2050,7 @@ function App(): React.JSX.Element {
           </ErrorBoundary>
           {/* After the page: it also opens in front of a window of the page */}
           <GlobalVesselFolders />
+          <GlobalPolicyClients />
         </main>
         <UpdateNotification />
         <GlobalSearch

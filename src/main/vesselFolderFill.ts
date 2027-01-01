@@ -3,7 +3,14 @@ import { normalize, parse } from 'path'
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 import type { FolderOption, VesselFolderList, VesselFolderRow } from '../shared/vesselFolderRows'
 import { policyBaseFolder, vesselFolderOf } from './documentsFolder'
-import { clientFolders, commonRoot, vesselFolderAbove, walkForVessels } from './vesselFolders'
+import {
+  clientFolders,
+  commonRoot,
+  folderNumbers,
+  holdsPolicy,
+  vesselFolderAbove,
+  walkForVessels
+} from './vesselFolders'
 import { folderAnswers } from './wordPolicies'
 
 /**
@@ -22,6 +29,8 @@ interface VesselPaths {
   documents: string
   /** The folders of its files, as stored, one per file */
   dirs: string[]
+  /** The policy numbers that tell its folder */
+  numbers: string[]
 }
 
 const YEAR_RE = /^((?:19|20)\d\d)(?:\s*-\s*\d+)?$/
@@ -38,6 +47,19 @@ async function vesselPaths(pool: Pool): Promise<VesselPaths[]> {
        LEFT JOIN vessel_documents d ON d.vessel_id = v.id AND d.file_path <> ''
       ORDER BY v.name, v.id`
   )
+  const [policies] = await pool.query<RowDataPacket[]>(
+    `SELECT p.vessel_id AS vesselId, COALESCE(p.policy_number, '') AS number, t.code,
+            p.status = 'active' AS active,
+            COALESCE((SELECT DATE_FORMAT(MAX(x.value_date), '%Y-%m-%d')
+                        FROM vessel_policy_values x WHERE x.policy_id = p.id), '') AS end
+       FROM vessel_dynamic_policies p JOIN policy_types t ON t.id = p.policy_type_id`
+  )
+  const cover = new Map<string, Parameters<typeof folderNumbers>[0]>()
+  for (const p of policies)
+    cover.set(p.vesselId, [
+      ...(cover.get(p.vesselId) || []),
+      { number: p.number, code: p.code || '', active: !!Number(p.active), end: p.end }
+    ])
   const out = new Map<string, VesselPaths>()
   for (const r of rows) {
     const v: VesselPaths = out.get(r.id) || {
@@ -47,7 +69,8 @@ async function vesselPaths(pool: Pool): Promise<VesselPaths[]> {
       insured: !!Number(r.insured),
       policies: r.policy_folder || '',
       documents: r.documents_folder || '',
-      dirs: []
+      dirs: [],
+      numbers: folderNumbers(cover.get(r.id) || [])
     }
     if (r.file_path) v.dirs.push(normalize(String(r.file_path)).replace(/[\\/][^\\/]*$/, ''))
     out.set(r.id, v)
@@ -91,6 +114,19 @@ function claims(vessels: VesselPaths[], rows: VesselFolderRow[]): Map<string, nu
   return new Map([...by].map(([k, ids]) => [k, ids.size]))
 }
 
+/** What is known of a folder besides its name; null = it is not there */
+async function seen(
+  here: string,
+  v: VesselPaths
+): Promise<Pick<FolderOption, 'year' | 'proven'> | null> {
+  const year = await newestYear(here)
+  return year === undefined ? null : { year, proven: await holdsPolicy(here, v.numbers) }
+}
+
+/** The one with its policy first, then the newest */
+const byProof = (a: FolderOption, b: FolderOption): number =>
+  Number(b.proven) - Number(a.proven) || (b.year || 0) - (a.year || 0) || b.files - a.files
+
 function judge(row: VesselFolderRow, claimed: Map<string, number>, byName: boolean): void {
   const [one, second] = row.options
   const note = !one
@@ -103,9 +139,13 @@ function judge(row: VesselFolderRow, claimed: Map<string, number>, byName: boole
           ? 'another vessel has this folder too'
           : ENDED_RE.test(one.folder)
             ? 'among the terminated risks'
-            : byName
-              ? 'found by its name only'
-              : undefined
+            : one.proven
+              ? undefined
+              : byName
+                ? 'found by its name only'
+                : row.insured
+                  ? 'its active policy is not in this folder'
+                  : 'none of its policies is in this folder'
   row.note = note
   row.sure = !!one && !note
 }
@@ -142,7 +182,14 @@ export async function foldersToSet(pool: Pool, local: Local): Promise<VesselFold
     const add = (folder: string, kind: FolderOption['kind'], files: number): void => {
       const o = found.get(low(folder))
       if (o) o.files += files
-      else found.set(low(folder), { folder: normalize(folder), files, year: null, kind })
+      else
+        found.set(low(folder), {
+          folder: normalize(folder),
+          files,
+          year: null,
+          kind,
+          proven: false
+        })
     }
     // One of the two is set already: the other follows it
     for (const d of ownFolders(v)) add(d, 'named', 0)
@@ -158,10 +205,10 @@ export async function foldersToSet(pool: Pool, local: Local): Promise<VesselFold
       }
     const options: FolderOption[] = []
     for (const o of found.values()) {
-      const year = await newestYear(normalize(local(o.folder)))
-      if (year !== undefined) options.push({ ...o, year })
+      const at = await seen(normalize(local(o.folder)), v)
+      if (at) options.push({ ...o, ...at })
     }
-    options.sort((a, b) => (b.year || 0) - (a.year || 0) || b.files - a.files)
+    options.sort(byProof)
     rows.push({
       vesselId: v.id,
       vesselName: v.name,
@@ -196,10 +243,10 @@ export async function searchVesselFolders(
   await inTurns(wanted, async (v) => {
     const options: FolderOption[] = []
     for (const dir of (found.get(v.name) || []).slice(0, 5)) {
-      const year = await newestYear(dir)
-      if (year !== undefined) options.push({ folder: stored(dir), files: 0, year, kind: 'named' })
+      const at = await seen(dir, v)
+      if (at) options.push({ folder: stored(dir), files: 0, kind: 'named', ...at })
     }
-    options.sort((a, b) => (b.year || 0) - (a.year || 0))
+    options.sort(byProof)
     if (options.length)
       rows.push({
         vesselId: v.id,

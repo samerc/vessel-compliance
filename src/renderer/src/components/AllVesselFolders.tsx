@@ -16,9 +16,9 @@ interface Row extends VesselFolderRow {
 
 const toRow = (r: VesselFolderRow): Row => ({
   ...r,
-  // Of several, the one with the newest year is marked; the user still has to tick it
+  // Of several, the only one with its policy is marked; the user still has to tick it
   folder:
-    r.options.length === 1 || (r.options[0]?.year || 0) > (r.options[1]?.year || 0)
+    r.options.length === 1 || (r.options[0]?.proven && !r.options[1].proven)
       ? r.options[0].folder
       : '',
   on: r.sure
@@ -177,7 +177,8 @@ export default function AllVesselFolders({ onClose }: { onClose: () => void }): 
                     (
                     {[
                       o.year ? `newest year ${o.year}` : 'no year folders',
-                      o.files && `${o.files} document${o.files === 1 ? '' : 's'}`
+                      o.files && `${o.files} document${o.files === 1 ? '' : 's'}`,
+                      o.proven && 'its policy is in it'
                     ]
                       .filter(Boolean)
                       .join(', ')}

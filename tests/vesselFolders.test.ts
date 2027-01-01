@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { documentsFolderFor, yearsToAsk } from '../src/main/documentsFolder'
 import { findYearFolder, prepareYearFolder } from '../src/main/policyFolder'
-import { vesselFolderAbove, walkForVessels } from '../src/main/vesselFolders'
+import {
+  folderNumbers,
+  holdsPolicy,
+  vesselFolderAbove,
+  walkForVessels
+} from '../src/main/vesselFolders'
 
 const at = (...parts: string[]): string => join('C:\\Files', ...parts)
 
@@ -14,9 +19,42 @@ test('the folder of the vessel above its documents', () => {
   assert.equal(above('Client', 'Sample', '2026', 'Documents'), at('Client', 'Sample'))
   // A folder with its name inside its year
   assert.equal(above('Client', 'Sample', '2026', 'Documents', 'Sample'), at('Client', 'Sample'))
+  // A copy in the Documents folder of the vessel
+  assert.equal(above('Client', 'Sample', 'Documents', 'Sample'), at('Client', 'Sample'))
   // A client with the vessel's name
   assert.equal(above('Sample', 'MV Sample', '2026', 'Documents'), at('Sample', 'MV Sample'))
   assert.equal(above('Client', 'Other', '2026'), null)
+})
+
+test('a folder is sure when the policy of today is in it', async () => {
+  const policy = (number: string, code: string, end: string, active = true): never =>
+    ({ number, code, end, active }) as never
+  const numbers = folderNumbers([
+    policy('P25990001', 'P', '2026-12-18'),
+    policy('P 26990002', 'P', '2027-12-18'),
+    policy('H26990003', 'H', '2028-01-01'),
+    policy('P24990004', 'P', '2029-01-01', false)
+  ])
+  assert.deepEqual(numbers, ['P26990002'])
+  // Without an active one, its last
+  assert.deepEqual(folderNumbers([policy('H24990005', 'H', '2025-01-01', false)]), ['H24990005'])
+  const root = mkdtempSync(join(tmpdir(), 'vc-proof-'))
+  try {
+    for (const d of ['Old/2025', 'New/2026/PDF', 'Deep/2026/a/b'])
+      mkdirSync(join(root, d), { recursive: true })
+    writeFileSync(join(root, 'Old/2025/P25990001 - Sample.doc'), '')
+    // A longer number is another one
+    writeFileSync(join(root, 'Old/2025/P269900021 - Sample.doc'), '')
+    writeFileSync(join(root, 'New/2026/PDF/P-26990002 - Sample.pdf'), '')
+    writeFileSync(join(root, 'Deep/2026/a/b/P26990002.pdf'), '')
+    assert.equal(await holdsPolicy(join(root, 'Old'), numbers), false)
+    assert.equal(await holdsPolicy(join(root, 'New'), numbers), true)
+    assert.equal(await holdsPolicy(join(root, 'Deep'), numbers), false)
+    assert.equal(await holdsPolicy(join(root, 'Gone'), numbers), false)
+    assert.equal(await holdsPolicy(join(root, 'New'), []), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('the share is looked through once for many vessels', async () => {

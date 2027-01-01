@@ -26,87 +26,46 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     version: '8.1.0',
-    update: 'policy-cover-review',
-    date: '2026-12-29',
+    update: 'policy-work',
+    date: '2027-01-02',
     items: [
       {
         tag: 'New',
-        text: 'Brokers have their own tab in the Directory: each broker with its vessels by fleet, policies, renewals, broking license, registration and other documents. Choose them once with "Choose the brokers"; policies entered as broker with a company that is not one can then be changed to direct client together.',
+        text: 'Check before signing, for the policies typed in Word: open the vessel, Policies, Check before signing. The app reads the Word files and shows what differs from the quotation, from the vessel and between the policy and its debit and credit advices.'
+      },
+      {
+        tag: 'New',
+        text: 'Endorsements for any policy: open the vessel, Policies, Endorsement. Pick what changes and the wording; the app works out the premium if there is one and makes the Word file, with its debit and credit advices, in the folder of the policy.'
+      },
+      {
+        tag: 'New',
+        text: 'Cancel a policy with its reason, with or without a return premium: the app writes the endorsement and the credit advice. A cancellation, a sale or a deleted policy entered by mistake can be put back.'
+      },
+      {
+        tag: 'New',
+        text: 'Blue cards replaced together after a change of flag, name or owner: open the vessel, Policies, Blue cards. They get the next number (-2, -3).'
+      },
+      {
+        tag: 'New',
+        text: 'War declaration: make it from an approved war quotation and mark it when the reinsurer answers. The war policy made in the app gets its number after that.'
+      },
+      {
+        tag: 'New',
+        text: 'Compare a quotation with the policy the vessel has now, to see what changes before it is sent.'
+      },
+      {
+        tag: 'New',
+        text: 'Brokers have their own tab in the Directory, with their vessels, policies, renewals and papers.',
         featureId: 'brokers'
       },
       {
         tag: 'New',
-        text: 'Check before signing, for the policies typed in Word: open the vessel, Policies, Check before signing. The app reads the Word files in the folder of the vessel and shows what differs from the quotation, from the vessel and between the policy and its debit and credit advices. Every check is kept, with who made it. Home, the vessel page and the signed scan window say when a policy was not checked, or was changed in Word after its check.'
+        text: 'Policies without a client: Home says how many there are. One click gives each its broker or client.',
+        featureId: 'policy-clients'
       },
       {
         tag: 'New',
-        text: 'Write an endorsement for any policy, made in the app or typed by hand: open the vessel, Policies, Endorsement. Pick what changes; the Word file is made in our format and saved in the folder of the policy. Hull and P&I can be done together, each with its own number.'
-      },
-      {
-        tag: 'New',
-        text: 'Additional or return premium on an endorsement, for any policy: enter the annual premium, the app works out the pro-rata, the NCB and the payments, and makes the debit and credit advices with it.'
-      },
-      {
-        tag: 'New',
-        text: 'Each case of an endorsement has a list of wordings to choose from. Edit the text and save it as a new wording, or change the lists in Policy Settings, Document texts, Endorsements.',
-        featureId: 'policy-settings'
-      },
-      {
-        tag: 'New',
-        text: 'Replace several blue cards together, after a change of flag, name or owner, or to name another company: they start on the date you give, end when the old ones did, and get the next number (-2, -3). For a policy typed in Word: open the vessel, Policies, Blue cards. The app reads the cards in the folder of the vessel and saves the new ones beside them in Word.'
-      },
-      {
-        tag: 'New',
-        text: 'War declaration: open an approved war quotation and make the declaration of each vessel. The Word file is saved in the folder of the vessel, before the policy exists. Mark it as approved when the reinsurer answers, or reissue it to correct it. The war policy can be prepared meanwhile and gets its number after the approval; this can be switched off in Policy Settings, War, Declaration.',
-        featureId: 'policy-settings'
-      },
-      {
-        tag: 'New',
-        text: 'Cancel a policy with its reason, with a return premium or without calculation. For a policy typed in Word the app then writes the cancellation endorsement with its credit advice, also after a vessel is sold.'
-      },
-      {
-        tag: 'New',
-        text: 'Policies of one vessel with different brokers: when the vessel is sold, choose who cancels. The other policies stay active, with a reminder on the vessel and on Home, until their own broker or client cancels, from the same date or another.'
-      },
-      {
-        tag: 'New',
-        text: 'Mistakes can be corrected: put a cancelled policy back in force, undo the sale of a vessel in one step from its Actions menu, and restore a policy deleted from a vessel. If the cancellation was already sent, the app writes the endorsement that puts the policy back.'
-      },
-      {
-        tag: 'New',
-        text: 'Tell the reinsurer: when a war policy is cancelled or endorsed, a reminder stays on the vessel and on Home until you mark the reinsurer as told.'
-      },
-      {
-        tag: 'New',
-        text: 'The app warns when a vessel already has an active policy of the same type for the same days.'
-      },
-      {
-        tag: 'New',
-        text: 'Edit Policy shows the whole policy in one screen: period, insured, premium, warranties, deductibles, conditions... Everything is saved as you type and changes the policy only, without a revised quotation. For a fleet, the app asks which other policies get the same change.'
-      },
-      {
-        tag: 'New',
-        text: 'Review tab on a policy: read it as it will be printed, next to what is missing and what differs from the quotation. A policy is reviewed before it is exported for signing or signed. The person who prepared it can review it too.'
-      },
-      {
-        tag: 'New',
-        text: 'Add assured on a policy: add a missing company, even a new one, in one step. It can go on the vessel at the same time.'
-      }
-    ]
-  },
-  {
-    version: '8.1.0',
-    update: 'document-design',
-    date: '2026-12-28',
-    items: [
-      {
-        tag: 'New',
-        text: 'Policies, Debit Advices and Credit Advices made in the app now look like the ones we type in Word.'
-      },
-      {
-        tag: 'New',
-        text: 'Change how they look in Policy Settings, Document Design: text size, margins, spaces, footer, how the vessel is written and more. Preview it on a policy before you save.',
-        featureId: 'policy-settings'
+        text: 'Policies, debit and credit advices can be prepared in the app in our Word format. This is not in use yet: go on in Word until you are told.'
       }
     ]
   },

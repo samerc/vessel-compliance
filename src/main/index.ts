@@ -1,3 +1,5 @@
+import { countWithoutClient, policiesWithoutClient, stillOpen } from './mysql/policyClients'
+import type { PolicyClientChange } from '../shared/policyClients'
 import { docTypeApplies, type EntityType } from '../shared/entityTypes'
 import { app, shell, BrowserWindow, ipcMain, screen, Menu, utilityProcess, dialog } from 'electron'
 import { joinFiles } from './services/JoinFilesService'
@@ -2893,6 +2895,33 @@ app.whenReady().then(() => {
         details: on ? 'type: company → broker' : 'type: broker → company'
       }).catch(() => {})
     return changed.length
+  })
+  // Active policies entered without a broker or client (mysql/policyClients.ts)
+  safeHandle('policyClients:missing', async (event) => {
+    await requirePermission(event, 'policies:manage')
+    return policiesWithoutClient(db.pool!)
+  })
+  safeHandle('policyClients:set', async (event, changes: PolicyClientChange[]) => {
+    const user = await requirePermission(event, 'policies:manage')
+    const list = await stillOpen(db.pool!, Array.isArray(changes) ? changes : [])
+    for (const { policyId, client, vesselId, label, was } of list) {
+      await db.updateVesselDynamicPolicy(policyId, {
+        brokerEntityId: client?.type === 'broker' ? client.entityId : '',
+        customerEntityId: client?.entityId || '',
+        // '' clears it
+        customerType: (client?.type || '') as VesselDynamicPolicy['customerType']
+      })
+      const text =
+        client && `${client.name} (${client.type === 'broker' ? 'broker' : 'direct client'})`
+      db.addVesselAuditEntry(
+        vesselId,
+        'Policy customer',
+        was,
+        `${label}: ${text || 'none'}`,
+        user.username
+      ).catch(() => {})
+    }
+    return list.map((c) => c.policyId)
   })
   // "Broker" or the client itself, on policies and undecided quotations
   safeHandle('brokers:setCustomerType', async (event, changes: CustomerTypeChange[]) => {
@@ -8460,6 +8489,7 @@ app.whenReady().then(() => {
       started: [],
       drafts: null,
       lateWarranties: null,
+      noClient: null,
       failed: []
     }
     const part = async (
@@ -8516,6 +8546,9 @@ app.whenReady().then(() => {
         add(withChecks(unsigned, checks))
       }),
       part('reinsurer', 'policies:manage', async () => add(await noticesTodo(pool))),
+      part('policies without a client', 'policies:manage', async () => {
+        out.noClient = await countWithoutClient(pool)
+      }),
       part('waiting policies', 'policies:manage', async () => add(await waitingTodo(pool))),
       part('broker papers', 'entities:view', async () => add(await brokerPapersTodo(pool))),
       part('surveys', 'surveys:view', async () => {

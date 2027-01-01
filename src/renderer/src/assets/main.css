@@ -2219,6 +2219,27 @@ body.density-spacious .glass-card {
   font-size: 0.84rem;
 }
 
+.no-client {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--table-border);
+}
+.no-client-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.no-client-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.no-client-choices .muted {
+  font-weight: 400;
+  font-size: 0.76rem;
+}
+
 .inline-combo {
   background: transparent;
   border: 1px solid transparent;

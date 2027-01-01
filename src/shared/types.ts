@@ -2754,6 +2754,8 @@ export interface HomeTodo {
   started: { vesselId: string; start: string }[]
   drafts: { all: number; mine: number } | null
   lateWarranties: number | null
+  /** Active policies entered without a broker or client */
+  noClient: number | null
   /** Parts that could not be read */
   failed: string[]
 }

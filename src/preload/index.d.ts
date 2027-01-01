@@ -412,6 +412,11 @@ export interface Api {
   brokersSet: (ids: string[], on: boolean) => Promise<number>
   /** Returns what the changed records held before, to send back for an Undo */
   brokersSetCustomerType: (changes: CustomerTypeChange[]) => Promise<CustomerTypeChange[]>
+  policyClientsMissing: () => Promise<import('../shared/policyClients').PolicyWithoutClient[]>
+  /** The policies that were changed: one that got a client meanwhile is left as it is */
+  policyClientsSet: (
+    changes: import('../shared/policyClients').PolicyClientChange[]
+  ) => Promise<string[]>
   getEntityHistory: (entityId: string) => Promise<import('../shared/types').ActivityLogEntry[]>
   getEntityNotes: (entityId: string) => Promise<import('../shared/types').EntityNote[]>
   addEntityNote: (entityId: string, note: string) => Promise<import('../shared/types').EntityNote>

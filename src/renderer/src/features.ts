@@ -32,6 +32,7 @@ export type AppAction =
   | 'file-documents'
   | 'open-scan'
   | 'vessel-folders'
+  | 'policy-clients'
   | 'whats-new'
   | 'release-history'
   | 'profile'
@@ -170,6 +171,17 @@ export const FEATURES: Feature[] = [
     description:
       'Finds the folder of each vessel on the server, from its documents or its name, and sets them in one go for its policies and documents. Also in the Folders window of a vessel.',
     keywords: 'folder path server directory set bulk documents policies location'
+  },
+  {
+    id: 'policy-clients',
+    title: 'Policies without a client',
+    area: 'Fleet',
+    kind: 'action',
+    permission: 'policies:manage',
+    target: { action: 'policy-clients' },
+    description:
+      'The active policies entered without their broker or client, with the companies it may be: one click sets it.',
+    keywords: 'customer broker client direct missing empty policy'
   },
   {
     id: 'document-history',

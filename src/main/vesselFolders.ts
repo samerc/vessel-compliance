@@ -26,21 +26,61 @@ export function isVesselFolderName(folder: string, vesselName: string): boolean 
 }
 
 const YEAR_FOLDER_RE = /^(?:19|20)\d\d(?:\s*-\s*\d+)?$/
+/** Folders that are inside a vessel's folder */
+const WITHIN_RE = /^(?:(?:19|20)\d\d(?:\s*-\s*\d+)?|documents)$/i
 
 /** The vessel's folder above one of its files or folders; null = no folder has its name.
- *  Vessel\2026\Documents\Vessel is the outer one; without a year between them the inner one is
- *  taken, for a client with the vessel's name */
+ *  Vessel\2026\Documents\Vessel is the outer one; without a year or Documents between them the
+ *  inner one is taken, for a client with the vessel's name */
 export function vesselFolderAbove(path: string, vesselName: string): string | null {
   let found: string | null = null
-  let yearAbove = false
+  let within = false
   for (let dir = normalize(path); dirname(dir) !== dir; dir = dirname(dir)) {
-    if (YEAR_FOLDER_RE.test(basename(dir))) yearAbove = true
-    else if (isVesselFolderName(basename(dir), vesselName) && (!found || yearAbove)) {
+    if (WITHIN_RE.test(basename(dir))) within = true
+    else if (isVesselFolderName(basename(dir), vesselName) && (!found || within)) {
       found = dir
-      yearAbove = false
+      within = false
     }
   }
   return found
+}
+
+/** The policy numbers written in a text or file name: "P26990001 - Sample.doc", "P-26990001" */
+export const policyNumbersIn = (text: string): string[] =>
+  [...text.toUpperCase().matchAll(/(?<![A-Z])([A-Z])[\s-]?(2\d{6,9})(?!\d)/g)].map(
+    (m) => m[1] + m[2]
+  )
+
+/** The numbers that tell a vessel's folder of today: its newest active policy, the P&I one when
+ *  there is one (the office rule for a vessel in two folders); without an active one, its last */
+export function folderNumbers(
+  policies: { number: string; code: string; active: boolean; end: string }[]
+): string[] {
+  const active = policies.filter((p) => p.active)
+  const open = active.length ? active : policies
+  const pi = open.filter((p) => p.code === 'P')
+  const list = pi.length ? pi : open
+  const last = list
+    .map((p) => p.end)
+    .sort()
+    .at(-1)
+  return list.filter((p) => p.end === last).flatMap((p) => policyNumbersIn(p.number))
+}
+
+/** Is one of the numbers in a file name of the folder, its year folders or a folder in these? */
+export async function holdsPolicy(folder: string, numbers: string[], below = 2): Promise<boolean> {
+  if (!numbers.length) return false
+  const items = await readdir(folder, { withFileTypes: true }).catch(() => [])
+  if (items.some((e) => e.isFile() && policyNumbersIn(e.name).some((n) => numbers.includes(n))))
+    return true
+  if (!below) return false
+  // The newest year first: most are found there
+  const dirs = items.filter((e) => e.isDirectory()).map((e) => e.name)
+  dirs.sort((a, b) =>
+    (YEAR_FOLDER_RE.test(b) ? b : '').localeCompare(YEAR_FOLDER_RE.test(a) ? a : '')
+  )
+  for (const d of dirs) if (await holdsPolicy(join(folder, d), numbers, below - 1)) return true
+  return false
 }
 
 export interface FolderUse {

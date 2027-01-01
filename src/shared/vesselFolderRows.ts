@@ -9,6 +9,8 @@ export interface FolderOption {
   year: number | null
   /** `named` = it has the vessel's name; `other` = its documents are there, under another name */
   kind: 'named' | 'other'
+  /** The number of its policy of today is in a file name there */
+  proven: boolean
 }
 export interface VesselFolderRow {
   vesselId: string
@@ -17,7 +19,7 @@ export interface VesselFolderRow {
   /** Has an active policy */
   insured: boolean
   options: FolderOption[]
-  /** One folder, sure enough to be ticked in advance */
+  /** One folder, and its policy is in it: ticked in advance */
   sure: boolean
   /** Why it has to be looked at */
   note?: string
