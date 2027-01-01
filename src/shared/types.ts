@@ -1,3 +1,4 @@
+import type { RoleGroup } from './roleGroups'
 import type { ReportSpec } from './reportData'
 import type { PremiumBreakdown } from './premium'
 import type { BlueCardVessel } from './blueCards'
@@ -97,9 +98,9 @@ export interface Entity {
 
 /** Directory "needs attention" filters (getEntitiesPaginated `gap`) */
 export type EntityGap =
-  | 'missingDocs' // a required document type in scope has no file
-  | 'noAddress' // company without an address
-  | 'noUbo' // company that is a vessel assured with no UBO listed
+  | 'missingDocs' // insured company or its UBO: a required document type has no file
+  | 'noAddress' // insured company without an address
+  | 'noUbo' // insured company with no UBO listed
   | 'staleScreening' // not screened for sanctions in the last 6 months
   | 'unused' // not linked to any vessel, policy, quotation, receipt or UBO
 
@@ -927,6 +928,8 @@ export interface EntityQueryParams {
   sortOrder?: 'asc' | 'desc'
   customersOnly?: boolean
   gap?: EntityGap
+  /** Only those with such a role on a vessel, or UBOs */
+  role?: RoleGroup
 }
 
 export interface SurveyorQueryParams {

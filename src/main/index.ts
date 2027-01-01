@@ -78,7 +78,7 @@ import type {
 } from '../shared/types'
 import type { ReportSpec } from '../shared/reportData'
 import { BLUE_CARD_TYPES, blueCardPrefix, type BlueCardVessel } from '../shared/blueCards'
-import { join, dirname, resolve, normalize, extname, basename, sep } from 'path'
+import { join, dirname, resolve, normalize, extname, basename, parse, sep } from 'path'
 import { cleanCompanyName, documentFileBase, renameToDocumentName } from './documentNaming'
 import {
   guessDocumentType,
@@ -272,7 +272,7 @@ import {
   type EndorsementToSave,
   type EndorsementWritten
 } from '../shared/endorsementPage'
-import { checkStateOf, CHECKS_SINCE, isPolicyPaper } from '../shared/wordPolicy'
+import { checkStateOf, CHECKS_SINCE, isDraftNumber, isPolicyPaper } from '../shared/wordPolicy'
 import type {
   WordCheckState,
   WordPaper,
@@ -284,6 +284,8 @@ import {
   type DeclarationToIssue,
   type WarDeclaration
 } from '../shared/warDeclaration'
+import { ADDRESS_MAX, addressesIn, type AddressReading } from '../shared/policyAddresses'
+import { vesselsToReadAddresses } from './mysql/addressGaps'
 import { folderAnswers, listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
 import {
   findExpiryDate,
@@ -11937,6 +11939,83 @@ app.whenReady().then(() => {
     if (!folder) throw new Error('The vessel has no folder yet')
     return readWordPapers((await wordPapersIn(folder)).papers.filter((p) => p.number === number))
   })
+  // The addresses of the insured that have none, from the vessels' Word policies (only read)
+  const ADDRESS_PAPERS = 6
+  safeHandle('addresses:vessels', async (event) => {
+    await requirePermission(event, 'entities:addresses')
+    return vesselsToReadAddresses(db.pool!)
+  })
+  safeHandle(
+    'addresses:read',
+    async (event, vesselId: string, entityIds: string[]): Promise<AddressReading> => {
+      await requirePermission(event, 'entities:addresses')
+      await requirePermission(event, ...WORD_READERS)
+      const { name, policies } = await db.getVesselFolders(String(vesselId))
+      const docs = await db.getVesselDocumentsFolder(vesselId)
+      const wanted = new Set((Array.isArray(entityIds) ? entityIds : []).map(String))
+      const companies = (await db.getEntities()).filter((e) => wanted.has(e.id))
+      // Its own folder, else the one above its documents that has its name
+      const folders = new Set<string>()
+      if (policies) folders.add(normalize(resolveFilePath(policyBaseFolder(policies))))
+      for (const d of [docs.folder, ...docs.candidates]) {
+        const dir = d && vesselFolderAbove(resolveFilePath(d), name)
+        if (dir) folders.add(normalize(dir))
+      }
+      let folder: string | null = null
+      for (const f of folders) {
+        if (await folderAnswers(f, 8000)) {
+          folder = f
+          break
+        }
+        if (!(await folderAnswers(parse(f).root, 8000))) return { found: [], away: true }
+      }
+      if (!folder) return { found: [], problem: 'no-folder' }
+      const papers = (await listWordPapers(folder)).papers
+        .filter((p) => isPolicyPaper(p.name) && !isDraftNumber(p.number))
+        .slice(0, ADDRESS_PAPERS)
+      if (papers.length === 0) return { found: [], problem: 'no-policy' }
+      const { files } = await readWordPapers(papers)
+      if (files.length === 0) return { found: [], problem: 'unreadable' }
+      return { found: addressesIn(files, name, companies) }
+    }
+  )
+  safeHandle(
+    'addresses:save',
+    async (event, items: { entityId: string; address: string; paper?: string }[]) => {
+      const user = await requirePermission(event, 'entities:addresses')
+      const list = (Array.isArray(items) ? items : []).map((i) => ({
+        entityId: String(i.entityId),
+        address: String(i.address || '').trim(),
+        paper: i.paper
+      }))
+      const long = list.find((i) => i.address.length > ADDRESS_MAX)
+      if (long) throw new Error(`An address can have ${ADDRESS_MAX} characters at most`)
+      const names = new Map((await db.getEntities()).map((e) => [e.id, e.name]))
+      let saved = 0
+      for (const i of list) {
+        if (!i.address || !names.has(i.entityId)) continue
+        // Someone else gave it one meanwhile
+        if ((await db.getEntityAddresses(i.entityId)).length > 0) continue
+        await db.addEntityAddress({
+          entityId: i.entityId,
+          label: 'Main address',
+          addressLine1: i.address
+        })
+        saved++
+        db.logActivity({
+          userId: user.id,
+          username: user.username,
+          action: 'UPDATE',
+          module: 'Entities',
+          entityType: 'entity',
+          entityId: i.entityId,
+          entityName: names.get(i.entityId) || '',
+          details: `Address added${i.paper ? ` from ${i.paper}` : ''}: ${i.address}`
+        }).catch(() => {})
+      }
+      return { saved, skipped: list.length - saved }
+    }
+  )
   safeHandle('wordPolicy:text', async (event, data: Uint8Array): Promise<string> => {
     await requirePermission(event, ...WORD_READERS)
     const [text] = await readWordTexts([data])

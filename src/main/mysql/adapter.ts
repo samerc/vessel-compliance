@@ -8,6 +8,7 @@ import {
 } from '../../shared/vesselNumbers'
 import { addressForRole } from '../../shared/assuredAddress'
 import { isTba } from '../../shared/tba'
+import { roleGroupsOf } from '../../shared/roleGroups'
 import {
   mergePendingResults,
   parseHits,
@@ -6718,6 +6719,16 @@ export class MySQLAdapter {
         )
         await this.setSetting('migration_override_underwriting_v1', '1')
       }
+      // User 2027-01-01: Compliance sees the vessels and the companies it screens
+      if ((await this.getSetting('migration_compliance_group_v2')) !== '1') {
+        for (const key of ['vessels:view', 'entities:view'])
+          await this.pool.execute(
+            `INSERT IGNORE INTO group_permissions (group_id, permission_key)
+             SELECT id, ? FROM user_groups WHERE name = 'Compliance'`,
+            [key]
+          )
+        await this.setSetting('migration_compliance_group_v2', '1')
+      }
       // Clearing a hit became its own permission: every group that could clear before
       // (Review sanctions results) keeps it
       if ((await this.getSetting('migration_compliance_clear_v1')) !== '1') {
@@ -8866,6 +8877,26 @@ export class MySQLAdapter {
       }
     }
 
+    if (params.role === 'ubo')
+      conditions.push('EXISTS (SELECT 1 FROM entity_ubos ru WHERE ru.ubo_entity_id = e.id)')
+    else if (params.role) {
+      // The roles are typed freely: the ones in use that belong to the group
+      const [used] = await this.pool.query<RowDataPacket[]>(
+        'SELECT DISTINCT role FROM vessel_assureds'
+      )
+      const group = params.role
+      const roles = used
+        .map((r) => String(r.role || ''))
+        .filter((r) => roleGroupsOf(r).includes(group))
+      if (roles.length === 0) conditions.push('FALSE')
+      else {
+        conditions.push(
+          'EXISTS (SELECT 1 FROM vessel_assureds rv WHERE rv.entity_id = e.id AND rv.role IN (?))'
+        )
+        values.push(roles as unknown as SqlValue)
+      }
+    }
+
     if (params.customersOnly) {
       conditions.push(
         "id IN (SELECT DISTINCT customer_entity_id FROM vessel_dynamic_policies WHERE customer_entity_id IS NOT NULL AND status = 'active')"
@@ -8919,14 +8950,28 @@ export class MySQLAdapter {
 
   private static readonly ENTITY_HAS_FILES_SQL = `EXISTS (SELECT 1 FROM entity_documents d WHERE d.entity_id = e.id AND d.file_path IS NOT NULL AND d.file_path <> '')`
 
+  // On a vessel with an active policy: an assured of the vessel, or of that policy
+  private static readonly ENTITY_INSURED_SQL = `(
+      EXISTS (SELECT 1 FROM vessel_assureds iv JOIN vessel_dynamic_policies ip ON ip.vessel_id = iv.vessel_id
+        WHERE iv.entity_id = e.id AND ip.status = 'active')
+      OR EXISTS (SELECT 1 FROM vessel_policy_assureds ia JOIN vessel_dynamic_policies ip ON ip.id = ia.policy_id
+        WHERE ia.entity_id = e.id AND ip.status = 'active'))`
+
+  // The papers, the address and the UBOs are asked of the insured only (user 2027-01-01), with the
+  // papers of their UBOs; a broker's papers have their own page
   static readonly ENTITY_GAP_SQL: Record<EntityGap, string> = {
-    missingDocs: `EXISTS (SELECT 1 FROM entity_document_types t
+    missingDocs: `(${MySQLAdapter.ENTITY_INSURED_SQL} OR EXISTS (SELECT 1 FROM entity_ubos iu
+          JOIN vessel_assureds iv ON iv.entity_id = iu.assured_entity_id
+          JOIN vessel_dynamic_policies ip ON ip.vessel_id = iv.vessel_id AND ip.status = 'active'
+        WHERE iu.ubo_entity_id = e.id))
+      AND EXISTS (SELECT 1 FROM entity_document_types t
         WHERE t.is_active = 1 AND t.is_required = 1
           AND (t.entity_scope = e.type OR (t.entity_scope = 'both' AND e.type <> 'broker'))
           AND NOT EXISTS (SELECT 1 FROM entity_documents d WHERE d.entity_id = e.id
             AND d.document_type_id = t.id AND d.file_path IS NOT NULL AND d.file_path <> ''))`,
-    noAddress: `(e.type <> 'person' AND NOT EXISTS (SELECT 1 FROM entity_addresses a WHERE a.entity_id = e.id))`,
-    noUbo: `(e.type <> 'person' AND EXISTS (SELECT 1 FROM vessel_assureds va WHERE va.entity_id = e.id)
+    noAddress: `(e.type <> 'person' AND ${MySQLAdapter.ENTITY_INSURED_SQL}
+        AND NOT EXISTS (SELECT 1 FROM entity_addresses a WHERE a.entity_id = e.id))`,
+    noUbo: `(e.type <> 'person' AND ${MySQLAdapter.ENTITY_INSURED_SQL}
         AND NOT EXISTS (SELECT 1 FROM entity_ubos u WHERE u.assured_entity_id = e.id))`,
     staleScreening: `(e.ofac_checked_at IS NULL OR e.ofac_checked_at < DATE_SUB(NOW(), INTERVAL 6 MONTH))`,
     unused: `(${MySQLAdapter.ENTITY_UNUSED_SQL})`

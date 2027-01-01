@@ -48,6 +48,7 @@ import VesselManager from './components/VesselManager'
 import { SetupScreen } from './components/SetupScreen'
 import { LoginScreen } from './components/LoginScreen'
 import UserProfileModal from './components/UserProfileModal'
+import PageAccess from './components/PageAccess'
 import { useAuth } from './contexts/AuthContext'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { UpdateNotification } from './components/UpdateNotification'
@@ -1726,48 +1727,50 @@ function App(): React.JSX.Element {
               />
             )}
             {activeTab === 'vessels' && (
-              <VesselManager
-                {...sub('vessels')}
-                initialVesselId={navigateToVesselId}
-                initialVesselSection={navigateToVesselSection}
-                initialSurveyId={navigateToSurveyId}
-                initialPolicyId={navigateToPolicyId}
-                onClearInitialVessel={() => {
-                  setNavigateToVesselId(null)
-                  setNavigateToVesselSection(undefined)
-                  setNavigateToSurveyId(null)
-                  setNavigateToPolicyId(null)
-                }}
-                onNavigateBack={
-                  navigateBackTab
-                    ? () => {
-                        setActiveTab(navigateBackTab)
-                        setNavigateBackTab(undefined)
-                      }
-                    : undefined
-                }
-                navigateBackLabel={
-                  navigateBackTab
-                    ? (
-                        {
-                          dashboard: 'Back to Home',
-                          surveys: 'Back to Surveys',
-                          compliance: 'Back to Compliance',
-                          directory: 'Back to Directory',
-                          renewals: 'Back to Renewals',
-                          admin: 'Back to System Setup',
-                          'policies-list': 'Back to Policies'
-                        } as Record<string, string>
-                      )[navigateBackTab] || 'Back'
-                    : undefined
-                }
-                onNavigateToQuotation={(qId) => {
-                  setInitialQuotationId(qId)
-                  setActiveTab('quotations')
-                }}
-                openCreate={createIntent === 'vessel'}
-                onCreateConsumed={() => setCreateIntent(null)}
-              />
+              <PageAccess page="Vessels" any={['vessels:view']}>
+                <VesselManager
+                  {...sub('vessels')}
+                  initialVesselId={navigateToVesselId}
+                  initialVesselSection={navigateToVesselSection}
+                  initialSurveyId={navigateToSurveyId}
+                  initialPolicyId={navigateToPolicyId}
+                  onClearInitialVessel={() => {
+                    setNavigateToVesselId(null)
+                    setNavigateToVesselSection(undefined)
+                    setNavigateToSurveyId(null)
+                    setNavigateToPolicyId(null)
+                  }}
+                  onNavigateBack={
+                    navigateBackTab
+                      ? () => {
+                          setActiveTab(navigateBackTab)
+                          setNavigateBackTab(undefined)
+                        }
+                      : undefined
+                  }
+                  navigateBackLabel={
+                    navigateBackTab
+                      ? (
+                          {
+                            dashboard: 'Back to Home',
+                            surveys: 'Back to Surveys',
+                            compliance: 'Back to Compliance',
+                            directory: 'Back to Directory',
+                            renewals: 'Back to Renewals',
+                            admin: 'Back to System Setup',
+                            'policies-list': 'Back to Policies'
+                          } as Record<string, string>
+                        )[navigateBackTab] || 'Back'
+                      : undefined
+                  }
+                  onNavigateToQuotation={(qId) => {
+                    setInitialQuotationId(qId)
+                    setActiveTab('quotations')
+                  }}
+                  openCreate={createIntent === 'vessel'}
+                  onCreateConsumed={() => setCreateIntent(null)}
+                />
+              </PageAccess>
             )}
             <Suspense fallback={<LoadingFallback />}>
               {activeTab === 'admin' && (
@@ -1783,21 +1786,23 @@ function App(): React.JSX.Element {
                 />
               )}
               {activeTab === 'directory' && (
-                <Directory
-                  {...sub('directory')}
-                  onNavigateToVessel={(vesselId) => {
-                    setNavigateToVesselId(vesselId)
-                    setNavigateBackTab('directory')
-                    setActiveTab('vessels')
-                  }}
-                  initialEntityId={initialEntityId}
-                  onInitialEntityConsumed={() => setInitialEntityId(null)}
-                  openCreate={createIntent === 'entity'}
-                  onCreateConsumed={() => setCreateIntent(null)}
-                />
+                <PageAccess page="Directory" any={['entities:view']}>
+                  <Directory
+                    {...sub('directory')}
+                    onNavigateToVessel={(vesselId) => {
+                      setNavigateToVesselId(vesselId)
+                      setNavigateBackTab('directory')
+                      setActiveTab('vessels')
+                    }}
+                    initialEntityId={initialEntityId}
+                    onInitialEntityConsumed={() => setInitialEntityId(null)}
+                    openCreate={createIntent === 'entity'}
+                    onCreateConsumed={() => setCreateIntent(null)}
+                  />
+                </PageAccess>
               )}
-              {activeTab === 'compliance' &&
-                (hasPermission('compliance:view') ? (
+              {activeTab === 'compliance' && (
+                <PageAccess page="Compliance Center" any={['compliance:view']}>
                   <ComplianceCenter
                     {...sub('compliance')}
                     initialTab={complianceSubTab}
@@ -1814,28 +1819,18 @@ function App(): React.JSX.Element {
                       setActiveTab('directory')
                     }}
                   />
-                ) : (
-                  <div
-                    style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                  >
-                    You do not have permission to view this page.
-                  </div>
-                ))}
+                </PageAccess>
+              )}
             </Suspense>
-            {activeTab === 'sanctions-search' &&
-              (hasPermission('sanctions:search') ? (
+            {activeTab === 'sanctions-search' && (
+              <PageAccess page="Sanctions Search" any={['sanctions:search']}>
                 <Suspense fallback={<LoadingFallback />}>
                   <SanctionsSearch {...sub('sanctions-search')} />
                 </Suspense>
-              ) : (
-                <div
-                  style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                >
-                  You do not have permission to view this page.
-                </div>
-              ))}
-            {activeTab === 'surveys' &&
-              (hasPermission('surveys:view') || hasPermission('reports:view') ? (
+              </PageAccess>
+            )}
+            {activeTab === 'surveys' && (
+              <PageAccess page="Surveys" any={['surveys:view', 'reports:view']}>
                 <Suspense fallback={<LoadingFallback />}>
                   <SurveysPage
                     {...sub('surveys')}
@@ -1850,82 +1845,78 @@ function App(): React.JSX.Element {
                     }}
                   />
                 </Suspense>
-              ) : (
-                <div
-                  style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                >
-                  You do not have permission to view this page.
-                </div>
-              ))}
+              </PageAccess>
+            )}
             {activeTab === 'calculators' && (
               <Suspense fallback={<LoadingFallback />}>
                 <Calculators {...sub('calculators')} />
               </Suspense>
             )}
-            {activeTab === 'receipts' &&
-              (hasPermission('policies:view') ? (
+            {activeTab === 'receipts' && (
+              <PageAccess page="Receipts" any={['policies:view']}>
                 <Suspense fallback={<LoadingFallback />}>
                   <ReceiptManager />
                 </Suspense>
-              ) : (
-                <div
-                  style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}
-                >
-                  You do not have permission to view this page.
-                </div>
-              ))}
+              </PageAccess>
+            )}
             {activeTab === 'quotations' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <QuotationManager
-                  {...sub('quotations')}
-                  onNavigateToPolicy={(policyId) => {
-                    setSelectedPolicyId(policyId)
-                    setActiveTab('policy-detail')
-                  }}
-                  onNavigateToPolicySetup={(quotationId) => {
-                    setPolicySetupQuotationId(quotationId)
-                    setActiveTab('policy-setup')
-                  }}
-                  initialQuotationId={initialQuotationId}
-                  onClearInitialQuotation={() => {
-                    setInitialQuotationId(null)
-                  }}
-                  policyContext={quotationPolicyContext}
-                  onClearPolicyContext={() => {
-                    setQuotationPolicyContext(null)
-                  }}
-                  onReturnToPolicy={(policyId) => {
-                    setSelectedPolicyId(policyId)
-                    setQuotationPolicyContext(null)
-                    setInitialQuotationId(null)
-                    setActiveTab('policy-detail')
-                  }}
-                  openCreate={createIntent === 'quotation'}
-                  onCreateConsumed={() => setCreateIntent(null)}
-                />
-              </Suspense>
+              <PageAccess page="Quotations" any={['quotations:view']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <QuotationManager
+                    {...sub('quotations')}
+                    onNavigateToPolicy={(policyId) => {
+                      setSelectedPolicyId(policyId)
+                      setActiveTab('policy-detail')
+                    }}
+                    onNavigateToPolicySetup={(quotationId) => {
+                      setPolicySetupQuotationId(quotationId)
+                      setActiveTab('policy-setup')
+                    }}
+                    initialQuotationId={initialQuotationId}
+                    onClearInitialQuotation={() => {
+                      setInitialQuotationId(null)
+                    }}
+                    policyContext={quotationPolicyContext}
+                    onClearPolicyContext={() => {
+                      setQuotationPolicyContext(null)
+                    }}
+                    onReturnToPolicy={(policyId) => {
+                      setSelectedPolicyId(policyId)
+                      setQuotationPolicyContext(null)
+                      setInitialQuotationId(null)
+                      setActiveTab('policy-detail')
+                    }}
+                    openCreate={createIntent === 'quotation'}
+                    onCreateConsumed={() => setCreateIntent(null)}
+                  />
+                </Suspense>
+              </PageAccess>
             )}
             {activeTab === 'renewals' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <RenewalsPage
-                  {...sub('renewals')}
-                  onNavigateToVessel={(vesselId) => {
-                    setNavigateToVesselId(vesselId)
-                    setNavigateToVesselSection('policies')
-                    setNavigateBackTab('renewals')
-                    setActiveTab('vessels')
-                  }}
-                  onCreateRenewalQuotation={(qId) => {
-                    setInitialQuotationId(qId)
-                    setActiveTab('quotations')
-                  }}
-                />
-              </Suspense>
+              <PageAccess page="Renewals" any={['policies:view', 'compliance:view']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <RenewalsPage
+                    {...sub('renewals')}
+                    onNavigateToVessel={(vesselId) => {
+                      setNavigateToVesselId(vesselId)
+                      setNavigateToVesselSection('policies')
+                      setNavigateBackTab('renewals')
+                      setActiveTab('vessels')
+                    }}
+                    onCreateRenewalQuotation={(qId) => {
+                      setInitialQuotationId(qId)
+                      setActiveTab('quotations')
+                    }}
+                  />
+                </Suspense>
+              </PageAccess>
             )}
             {activeTab === 'reports' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <Reports {...sub('reports')} />
-              </Suspense>
+              <PageAccess page="Reports" any={['reports:view', 'analytics:view']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <Reports {...sub('reports')} />
+                </Suspense>
+              </PageAccess>
             )}
             {activeTab === 'templates' && (
               <Suspense fallback={<LoadingFallback />}>
@@ -1943,68 +1934,72 @@ function App(): React.JSX.Element {
               </Suspense>
             )}
             {activeTab === 'policies-list' && (
-              <Suspense fallback={<LoadingFallback />}>
-                <div className="page wide">
-                  <PageHeader
-                    icon={<FileCheck size={26} />}
-                    title="Policies"
-                    subtitle="Every policy: made in the app, or recorded on a vessel page."
-                  />
-                  <PolicyList
-                    onSelectPolicy={(id) => {
-                      setSelectedPolicyId(id)
-                      setActiveTab('policy-detail')
-                    }}
-                    onOpenVessel={(vesselId, recordId) => {
-                      setNavigateToPolicyId(recordId)
-                      setNavigateToVesselId(vesselId)
-                      setNavigateToVesselSection('policies')
-                      setNavigateBackTab('policies-list')
-                      setActiveTab('vessels')
-                    }}
-                  />
-                </div>
-              </Suspense>
+              <PageAccess page="Policies" any={['policies:view']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <div className="page wide">
+                    <PageHeader
+                      icon={<FileCheck size={26} />}
+                      title="Policies"
+                      subtitle="Every policy: made in the app, or recorded on a vessel page."
+                    />
+                    <PolicyList
+                      onSelectPolicy={(id) => {
+                        setSelectedPolicyId(id)
+                        setActiveTab('policy-detail')
+                      }}
+                      onOpenVessel={(vesselId, recordId) => {
+                        setNavigateToPolicyId(recordId)
+                        setNavigateToVesselId(vesselId)
+                        setNavigateToVesselSection('policies')
+                        setNavigateBackTab('policies-list')
+                        setActiveTab('vessels')
+                      }}
+                    />
+                  </div>
+                </Suspense>
+              </PageAccess>
             )}
             {activeTab === 'policy-detail' && selectedPolicyId && (
-              <Suspense fallback={<LoadingFallback />}>
-                <PolicyDetail
-                  key={selectedPolicyId}
-                  policyId={selectedPolicyId}
-                  startEdit={
-                    policyOpened?.policyId === selectedPolicyId ? policyOpened.edit : undefined
-                  }
-                  backLabel={policyOpened?.fromVessel ? 'Back to the vessel' : undefined}
-                  onBack={() =>
-                    leaveThen(() => {
-                      setSelectedPolicyId(null)
-                      if (policyOpened?.fromVessel) {
-                        setNavigateToVesselId(policyOpened.fromVessel)
-                        setNavigateToVesselSection('policies')
-                        setNavigateBackTab(undefined)
+              <PageAccess page="Policies" any={['policies:view']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <PolicyDetail
+                    key={selectedPolicyId}
+                    policyId={selectedPolicyId}
+                    startEdit={
+                      policyOpened?.policyId === selectedPolicyId ? policyOpened.edit : undefined
+                    }
+                    backLabel={policyOpened?.fromVessel ? 'Back to the vessel' : undefined}
+                    onBack={() =>
+                      leaveThen(() => {
+                        setSelectedPolicyId(null)
+                        if (policyOpened?.fromVessel) {
+                          setNavigateToVesselId(policyOpened.fromVessel)
+                          setNavigateToVesselSection('policies')
+                          setNavigateBackTab(undefined)
+                          setActiveTab('vessels')
+                        } else setActiveTab('policies-list')
+                      })
+                    }
+                    onNavigateToVessel={(vesselId) =>
+                      leaveThen(() => {
+                        setNavigateToVesselId(vesselId)
+                        setNavigateBackTab('policies-list')
                         setActiveTab('vessels')
-                      } else setActiveTab('policies-list')
-                    })
-                  }
-                  onNavigateToVessel={(vesselId) =>
-                    leaveThen(() => {
-                      setNavigateToVesselId(vesselId)
-                      setNavigateBackTab('policies-list')
-                      setActiveTab('vessels')
-                    })
-                  }
-                  onNavigateToQuotation={(quotationId: string, policyCtx?: PolicyContext) =>
-                    leaveThen(() => {
-                      setInitialQuotationId(quotationId)
-                      if (policyCtx) setQuotationPolicyContext(policyCtx)
-                      setActiveTab('quotations')
-                    })
-                  }
-                  onNavigateToPolicy={(newPolicyId: string) =>
-                    leaveThen(() => setSelectedPolicyId(newPolicyId))
-                  }
-                />
-              </Suspense>
+                      })
+                    }
+                    onNavigateToQuotation={(quotationId: string, policyCtx?: PolicyContext) =>
+                      leaveThen(() => {
+                        setInitialQuotationId(quotationId)
+                        if (policyCtx) setQuotationPolicyContext(policyCtx)
+                        setActiveTab('quotations')
+                      })
+                    }
+                    onNavigateToPolicy={(newPolicyId: string) =>
+                      leaveThen(() => setSelectedPolicyId(newPolicyId))
+                    }
+                  />
+                </Suspense>
+              </PageAccess>
             )}
             {activeTab === 'notifications' && (
               <Suspense fallback={<LoadingFallback />}>
@@ -2025,22 +2020,24 @@ function App(): React.JSX.Element {
               </Suspense>
             )}
             {activeTab === 'policy-setup' && policySetupQuotationId && (
-              <Suspense fallback={<LoadingFallback />}>
-                <PolicySetupWizard
-                  quotationId={policySetupQuotationId}
-                  onComplete={(policyId) => {
-                    setPolicySetupQuotationId(null)
-                    setSelectedPolicyId(policyId)
-                    setActiveTab('policy-detail')
-                  }}
-                  onCancel={() =>
-                    leaveThen(() => {
+              <PageAccess page="Converting a quotation" any={['quotations:edit']}>
+                <Suspense fallback={<LoadingFallback />}>
+                  <PolicySetupWizard
+                    quotationId={policySetupQuotationId}
+                    onComplete={(policyId) => {
                       setPolicySetupQuotationId(null)
-                      setActiveTab('quotations')
-                    })
-                  }
-                />
-              </Suspense>
+                      setSelectedPolicyId(policyId)
+                      setActiveTab('policy-detail')
+                    }}
+                    onCancel={() =>
+                      leaveThen(() => {
+                        setPolicySetupQuotationId(null)
+                        setActiveTab('quotations')
+                      })
+                    }
+                  />
+                </Suspense>
+              </PageAccess>
             )}
           </ErrorBoundary>
         </main>

@@ -23,6 +23,7 @@ User groups and granular permissions:
 - **UI Enforcement**: `hasPermission()` from `useAuth()` gates buttons, tabs, sidebar items
 - **Server Enforcement**: `requirePermission(event, 'key')` in IPC handlers
 - **System Groups**: "Administrator" (all permissions) seeded on first run
+- **Pages** (2027-01-01): every page in `App.tsx` sits in `<PageAccess any={[...]}>` with the permission of its menu entry, so a link opens nothing the menu hides; it says what is missing, with Home and Ask an administrator. The lists themselves stay readable in main (pick-lists need them). Renewals also opens with `compliance:view` (expired ones only). The Compliance group sees vessels and entities
 
 ### Theme System
 - **User-Specific Themes**: Each user's theme preference (light/dark) is stored in the database (`users.theme_preference`)

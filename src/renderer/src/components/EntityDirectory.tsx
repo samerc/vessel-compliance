@@ -28,6 +28,7 @@ import {
   Download,
   FolderOpen,
   FileExclamationPoint,
+  MapPin,
   MapPinOff,
   UserX,
   Clock,
@@ -78,6 +79,14 @@ import { SanctionsBadge, EmptyState, Modal, Field, SegmentedControl, Tabs, Table
 import { confirmDialog } from './DialogHost'
 import { wholeNameKey } from '../../../shared/duplicateNames'
 import { formatDate } from '../utils/dateUtils'
+import {
+  ROLE_GROUPS,
+  roleGroupLabel,
+  roleGroupsFor,
+  type RoleGroup
+} from '../../../shared/roleGroups'
+import { needsPermission } from '../../../shared/requests'
+import AddressesFromPolicies from './AddressesFromPolicies'
 
 /** Sanctions screening older than this counts as out of date */
 const SCREENING_MAX_AGE_MS = 182 * 86400000
@@ -87,19 +96,19 @@ const GAP_CARDS: { key: EntityGap; label: string; hint: string; icon: React.Reac
   {
     key: 'missingDocs',
     label: 'Missing documents',
-    hint: 'A required document type has no file',
+    hint: 'Companies on vessels with an active policy, and their UBOs: a required document has no file',
     icon: <FileExclamationPoint size={16} />
   },
   {
     key: 'noUbo',
     label: 'No UBOs',
-    hint: 'Companies that are vessel assureds with no beneficial owner listed',
+    hint: 'Companies on vessels with an active policy, with no beneficial owner listed',
     icon: <UserX size={16} />
   },
   {
     key: 'noAddress',
     label: 'No address',
-    hint: 'Companies without an address on file',
+    hint: 'Companies on vessels with an active policy, without an address on file',
     icon: <MapPinOff size={16} />
   },
   {
@@ -231,6 +240,8 @@ export default function EntityDirectory({
   const [viewMode, setViewMode] = useState<'all' | 'customers'>('all')
   const [typeFilter, setTypeFilter] = useState<'all' | EntityType>('all')
   const [ofacStatusFilter, setOfacStatusFilter] = useState<string>('all')
+  const [roleFilter, setRoleFilter] = useState<RoleGroup | ''>('')
+  const [readingAddresses, setReadingAddresses] = useState(false)
   // "Needs attention" filter (one at a time) and the counts behind the cards
   const [gapFilter, setGapFilter] = useState<EntityGap | null>(null)
   const [stats, setStats] = useState<EntityDirectoryStats | null>(null)
@@ -245,21 +256,23 @@ export default function EntityDirectory({
   const ENTITY_COLUMNS: ColumnDef[] = [
     { id: 'name', label: 'Name', defaultVisible: true },
     { id: 'type', label: 'Type', defaultVisible: false },
+    { id: 'role', label: 'Role', defaultVisible: true },
     { id: 'profile', label: 'Profile', defaultVisible: true },
     { id: 'sanctions', label: 'Sanctions', defaultVisible: true },
     { id: 'screened', label: 'Screened', defaultVisible: true },
     { id: 'documents', label: 'Documents', defaultVisible: true },
     { id: 'vessels', label: 'Vessels', defaultVisible: true }
   ]
-  // v2: the Profile and Last screened columns were added (the old saved choice hid them)
+  // v3: the Role column was added (the old saved choice hid it)
   const { visibleColumns: entVisibleCols, setVisibleColumns: setEntVisibleCols } = useColumnPrefs(
-    'entities_v2',
+    'entities_v3',
     ENTITY_COLUMNS
   )
   const entVisSet = new Set(entVisibleCols)
   const COLUMN_WIDTHS: Record<string, string> = {
     name: '280px',
     type: '100px',
+    role: '130px',
     profile: '110px',
     sanctions: '132px',
     screened: '104px',
@@ -609,7 +622,8 @@ export default function EntityDirectory({
         type: typeFilter,
         ofacStatus: ofacStatusFilter as EntityQueryParams['ofacStatus'],
         customersOnly: viewMode === 'customers' ? true : undefined,
-        gap: gapFilter ?? undefined
+        gap: gapFilter ?? undefined,
+        role: roleFilter || undefined
       })
     const applyPage = (result: PaginatedResult<Entity> | null | undefined): void => {
       setEntities(Array.isArray(result?.data) ? result.data : [])
@@ -663,7 +677,17 @@ export default function EntityDirectory({
     }
 
     void (full ? loadAll() : loadPage())
-  }, [page, limit, debouncedSearch, typeFilter, ofacStatusFilter, viewMode, gapFilter, reloadKey])
+  }, [
+    page,
+    limit,
+    debouncedSearch,
+    typeFilter,
+    ofacStatusFilter,
+    roleFilter,
+    viewMode,
+    gapFilter,
+    reloadKey
+  ])
 
   // "Needs attention" counts: on open and after every change
   useEffect(() => {
@@ -682,6 +706,7 @@ export default function EntityDirectory({
     debouncedSearch,
     typeFilter,
     ofacStatusFilter,
+    roleFilter,
     limit,
     viewMode,
     gapFilter
@@ -789,7 +814,8 @@ export default function EntityDirectory({
   // vesselCountByEntity[entityId] = count of unique vessel IDs (direct + via UBO)
   const vesselCountByEntity = useMemo(() => {
     const m = new Map<string, number>()
-    for (const [entityId, directLinks] of assuredsByEntity) {
+    for (const entityId of new Set([...assuredsByEntity.keys(), ...uboParentIds.keys()])) {
+      const directLinks = assuredsByEntity.get(entityId) || []
       const directIds = new Set(directLinks.map((l) => l.vesselId))
       const parentIds = uboParentIds.get(entityId) || []
       for (const parentId of parentIds) {
@@ -829,6 +855,15 @@ export default function EntityDirectory({
   }
 
   const getVesselCount = (entityId: string): number => vesselCountByEntity.get(entityId) ?? 0
+
+  /** Owner, Manager, UBO... on the vessels */
+  const rolesOf = (entityId: string): string =>
+    roleGroupsFor(
+      (assuredsByEntity.get(entityId) || []).map((l) => l.role || ''),
+      uboParentIds.has(entityId)
+    )
+      .map(roleGroupLabel)
+      .join(', ')
 
   /** What hangs on an entity, to see which of two to keep */
   const usageLine = (e: Entity): string => {
@@ -1162,8 +1197,20 @@ export default function EntityDirectory({
   const personColor = isLight ? '#9c27b0' : '#ba68c8'
 
   // ── Render ───────────────────────────────────────────────────────────────────
+  const canReadAddresses =
+    hasPermission('entities:addresses') &&
+    ['policies:manage', 'quotations:edit', 'quotations:approve'].some((p) => hasPermission(p))
+
   return (
     <div className="fade-in">
+      {readingAddresses && (
+        <AddressesFromPolicies
+          onClose={(changed) => {
+            setReadingAddresses(false)
+            if (changed) loadData()
+          }}
+        />
+      )}
       {/* Header */}
       <header
         style={{
@@ -1357,6 +1404,21 @@ export default function EntityDirectory({
           ]}
         />
 
+        {/* Role filter */}
+        <select
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value as RoleGroup | '')}
+          style={{ padding: '7px 10px', fontSize: '0.82rem', minWidth: '110px' }}
+          aria-label="Filter by role on the vessels"
+        >
+          <option value="">All roles</option>
+          {ROLE_GROUPS.map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+
         {/* OFAC filter */}
         <select
           value={ofacStatusFilter}
@@ -1463,6 +1525,22 @@ export default function EntityDirectory({
                   : `Delete ${stats.unusedDeletable} without documents`}
               </button>
             )}
+          {gapFilter === 'noAddress' && total > 0 && (
+            <button
+              className="btn-primary btn-sm"
+              disabled={!canReadAddresses}
+              title={
+                canReadAddresses
+                  ? 'Reads the addresses in the Word policies of the vessels; you choose what is added'
+                  : needsPermission(
+                      hasPermission('entities:addresses') ? 'policies:manage' : 'entities:addresses'
+                    )
+              }
+              onClick={() => setReadingAddresses(true)}
+            >
+              <MapPin size={13} /> Fill from the policies
+            </button>
+          )}
           <button className="btn-secondary btn-sm" onClick={() => setGapFilter(null)}>
             <X size={13} /> Clear filter
           </button>
@@ -1579,7 +1657,9 @@ export default function EntityDirectory({
                   {ENTITY_COLUMNS.filter((col) => entVisSet.has(col.id)).map((col) => (
                     <th
                       key={col.id}
-                      data-drop={{ screened: 1, profile: 2, documents: 3 }[col.id as string]}
+                      data-drop={
+                        { screened: 1, profile: 2, documents: 3, role: 4 }[col.id as string]
+                      }
                     >
                       {col.label}
                     </th>
@@ -1622,7 +1702,7 @@ export default function EntityDirectory({
                         title={searchTerm ? 'No entities match your search' : 'No entities found'}
                         text={
                           searchTerm
-                            ? 'Type and status filters also apply.'
+                            ? 'Type, role and status filters also apply.'
                             : 'Entities are the owners, managers, brokers and UBOs linked to vessels.'
                         }
                         action={
@@ -1766,6 +1846,19 @@ export default function EntityDirectory({
                             >
                               {entity.type}
                             </span>
+                          </td>
+                        )}
+                        {/* Role on the vessels */}
+                        {entVisSet.has('role') && (
+                          <td
+                            style={{
+                              fontSize: '0.8rem',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis'
+                            }}
+                            title={rolesOf(entity.id)}
+                          >
+                            {rolesOf(entity.id) || <span className="muted">-</span>}
                           </td>
                         )}
                         {/* Profile completeness */}

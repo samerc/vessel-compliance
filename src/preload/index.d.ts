@@ -34,6 +34,7 @@ import type {
   WordPolicyCheckToSave,
   WordPolicyFolder
 } from '../shared/wordPolicy'
+import type { AddressReading, AddressVessel } from '../shared/policyAddresses'
 import type { DeclarationToIssue, WarDeclaration } from '../shared/warDeclaration'
 import {
   ConversionVesselOverrides,
@@ -2487,6 +2488,13 @@ export interface Api {
     vesselId: string,
     number: string
   ) => Promise<{ files: WordFile[]; failed: string[] }>
+  /** Insured companies without an address, by vessel; their address in its Word policies */
+  addressesVessels: () => Promise<AddressVessel[]>
+  addressesRead: (vesselId: string, entityIds: string[]) => Promise<AddressReading>
+  /** `skipped` = those that got an address meanwhile */
+  addressesSave: (
+    items: { entityId: string; address: string; paper?: string }[]
+  ) => Promise<{ saved: number; skipped: number }>
   /** The text of a Word file made by the app */
   wordPolicyText: (data: Uint8Array) => Promise<string>
   /** Replaced ones included, the last one first */
