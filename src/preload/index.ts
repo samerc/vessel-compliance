@@ -1593,6 +1593,11 @@ const api: Api = {
   wordPolicyList: (vesselId: string) => ipcRenderer.invoke('wordPolicy:list', vesselId),
   wordPolicyRead: (vesselId: string, number: string) =>
     ipcRenderer.invoke('wordPolicy:read', vesselId, number),
+  vesselFoldersList: () => ipcRenderer.invoke('vesselFolders:list'),
+  vesselFoldersSearch: (vesselIds: string[]) =>
+    ipcRenderer.invoke('vesselFolders:search', vesselIds),
+  vesselFoldersSave: (vesselId: string, dir: string) =>
+    ipcRenderer.invoke('vesselFolders:save', vesselId, dir),
   addressesVessels: () => ipcRenderer.invoke('addresses:vessels'),
   addressesRead: (vesselId: string, entityIds: string[]) =>
     ipcRenderer.invoke('addresses:read', vesselId, entityIds),

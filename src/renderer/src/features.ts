@@ -31,6 +31,7 @@ export type AppAction =
   | 'new-entity'
   | 'file-documents'
   | 'open-scan'
+  | 'vessel-folders'
   | 'whats-new'
   | 'release-history'
   | 'profile'
@@ -158,6 +159,17 @@ export const FEATURES: Feature[] = [
       'From the Vessels page or here, or on a vessel, Policies tab, Add from scan: the app reads the signed scan of one or several policies made outside the app, finds the vessel (or adds it, filled from the scan), offers the details the vessel lacks, fills the policy records, splits the scan into its documents, names them, adds the T&C and saves them in the policy folder.',
     keywords:
       'scanner scan new vessel call sign split pdf rename signed policy debit advice blue card endorsement terms'
+  },
+  {
+    id: 'vessel-folders',
+    title: 'Folders of all vessels',
+    area: 'Fleet',
+    kind: 'action',
+    permission: 'policies:manage',
+    target: { action: 'vessel-folders' },
+    description:
+      'Finds the folder of each vessel on the server, from its documents or its name, and sets them in one go for its policies and documents. Also in the Folders window of a vessel.',
+    keywords: 'folder path server directory set bulk documents policies location'
   },
   {
     id: 'document-history',

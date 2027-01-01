@@ -5,8 +5,10 @@ import {
   type AddressReading,
   type AddressVessel
 } from '../../../shared/policyAddresses'
+import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
+import { openAllVesselFolders } from '../utils/vesselFolders'
 import { EmptyState, Modal, Spinner, TableWrap } from './ui'
 
 interface Row {
@@ -40,6 +42,7 @@ export default function AddressesFromPolicies({
   onClose: (changed: boolean) => void
 }): React.JSX.Element {
   const { showError, showSuccess } = useToast()
+  const { hasPermission } = useAuth()
   const [rows, setRows] = useState<Row[] | null>(null)
   const [done, setDone] = useState(0)
   const [total, setTotal] = useState(0)
@@ -163,6 +166,7 @@ export default function AddressesFromPolicies({
   )
   const withAddress = shown.filter((r) => r.paper)
   const without = shown.filter((r) => !r.paper)
+  const noFolder = (rows || []).filter((r) => r.why === WHY['no-folder'] && !r.address).length
   const ticked = (rows || []).filter((r) => r.on && r.address.trim())
 
   const save = async (): Promise<void> => {
@@ -321,12 +325,14 @@ export default function AddressesFromPolicies({
                 </button>
               </>
             )}
-            {!running && done < total && (
+            {!running && (done < total || noFolder > 0) && (
               <>
                 <span style={{ color: away ? 'var(--warning)' : undefined }}>
                   {away
                     ? `The server with the policies cannot be reached: ${done} of ${total} vessels read. You can still type an address.`
-                    : `Stopped after ${done} of ${total} vessels.`}
+                    : done < total
+                      ? `Stopped after ${done} of ${total} vessels.`
+                      : `${total} vessels read.`}
                 </span>
                 <button
                   className="btn-secondary btn-sm"
@@ -350,6 +356,19 @@ export default function AddressesFromPolicies({
               style={{ width: '230px' }}
             />
           </div>
+          {!running && noFolder > 0 && hasPermission('documents:upload') && (
+            <p style={{ margin: '10px 0 0' }}>
+              {noFolder} could not be looked for: the folder of the vessel is not known.{' '}
+              <button
+                type="button"
+                className="link-btn"
+                title="Opens in front of this window. Press Read again after it"
+                onClick={openAllVesselFolders}
+              >
+                Set the folders of all vessels
+              </button>
+            </p>
+          )}
           {part('Found', withAddress)}
           {part(running ? 'Not found yet' : 'Not found', without)}
         </>

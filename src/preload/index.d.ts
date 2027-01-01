@@ -34,6 +34,7 @@ import type {
   WordPolicyCheckToSave,
   WordPolicyFolder
 } from '../shared/wordPolicy'
+import type { VesselFolderList, VesselFolderRow } from '../shared/vesselFolderRows'
 import type { AddressReading, AddressVessel } from '../shared/policyAddresses'
 import type { DeclarationToIssue, WarDeclaration } from '../shared/warDeclaration'
 import {
@@ -2488,6 +2489,14 @@ export interface Api {
     vesselId: string,
     number: string
   ) => Promise<{ files: WordFile[]; failed: string[] }>
+  /** The vessels without a folder, with the one their documents tell; the share searched for the
+   *  others; one vessel's folder set for its policies and documents, where it has none */
+  vesselFoldersList: () => Promise<VesselFolderList>
+  vesselFoldersSearch: (
+    vesselIds: string[]
+  ) => Promise<{ rows: VesselFolderRow[]; complete: boolean }>
+  /** false = it had both already */
+  vesselFoldersSave: (vesselId: string, dir: string) => Promise<boolean>
   /** Insured companies without an address, by vessel; their address in its Word policies */
   addressesVessels: () => Promise<AddressVessel[]>
   addressesRead: (vesselId: string, entityIds: string[]) => Promise<AddressReading>

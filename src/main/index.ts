@@ -286,6 +286,7 @@ import {
 } from '../shared/warDeclaration'
 import { ADDRESS_MAX, addressesIn, type AddressReading } from '../shared/policyAddresses'
 import { vesselsToReadAddresses } from './mysql/addressGaps'
+import { foldersToSet, searchVesselFolders } from './vesselFolderFill'
 import { folderAnswers, listWordPapers, readWordPapers, readWordTexts } from './wordPolicies'
 import {
   findExpiryDate,
@@ -7447,12 +7448,23 @@ app.whenReady().then(() => {
       event,
       kind === 'documents' ? 'documents:upload' : 'policies:manage'
     )
+    await setVesselFolder(vesselId, kind, dir, user.username)
+  })
+  /** `onlyEmpty` leaves a folder that is set as it is; true = changed */
+  const setVesselFolder = async (
+    vesselId: string,
+    kind: VesselFolderKind,
+    dir: string,
+    username: string,
+    onlyEmpty = false
+  ): Promise<boolean> => {
     if (typeof dir !== 'string' || !dir.trim()) throw new Error('Choose a folder')
     if (!existsSync(resolveFilePath(dir))) throw new Error(`The folder ${dir} was not found`)
     const old = await db.getVesselFolders(vesselId)
+    if (onlyEmpty && old[kind]) return false
     const place = kind === 'documents' ? (await documentsPlace(vesselId, null, dir)).folder : null
     const folder = canonicalizeFilePath(place || policyBaseFolder(dir))
-    if (old[kind] === folder) return
+    if (old[kind] === folder) return false
     if (kind === 'documents') {
       await db.setVesselDocumentsFolder(vesselId, folder)
       await shareVesselFolder(vesselId, folder)
@@ -7462,8 +7474,29 @@ app.whenReady().then(() => {
       kind === 'documents' ? 'Documents folder' : 'Policy folder',
       old[kind],
       folder,
-      user.username
+      username
     ).catch(() => {})
+    return true
+  }
+  // The folders of all vessels in one go: found, looked at by the user, then set one by one
+  safeHandle('vesselFolders:list', async (event) => {
+    await requirePermission(event, 'policies:manage')
+    await requirePermission(event, 'documents:upload')
+    return foldersToSet(db.pool!, resolveFilePath)
+  })
+  safeHandle('vesselFolders:search', async (event, vesselIds: string[]) => {
+    await requirePermission(event, 'policies:manage')
+    await requirePermission(event, 'documents:upload')
+    const ids = (Array.isArray(vesselIds) ? vesselIds : []).map(String)
+    return searchVesselFolders(db.pool!, ids, resolveFilePath, canonicalizeFilePath)
+  })
+  safeHandle('vesselFolders:save', async (event, vesselId: string, dir: string) => {
+    const user = await requirePermission(event, 'policies:manage')
+    await requirePermission(event, 'documents:upload')
+    // The policies first: with the documents a folder named like the vessel would set both
+    const policies = await setVesselFolder(vesselId, 'policies', dir, user.username, true)
+    const documents = await setVesselFolder(vesselId, 'documents', dir, user.username, true)
+    return policies || documents
   })
   safeHandle('vessel:openFolder', async (event, vesselId: string, which: string) => {
     requireSession(event)

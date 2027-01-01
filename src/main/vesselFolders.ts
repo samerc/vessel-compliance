@@ -25,11 +25,22 @@ export function isVesselFolderName(folder: string, vesselName: string): boolean 
     .includes(wanted)
 }
 
-/** The vessel's folder above one of its files or folders; null = no folder has its name */
+const YEAR_FOLDER_RE = /^(?:19|20)\d\d(?:\s*-\s*\d+)?$/
+
+/** The vessel's folder above one of its files or folders; null = no folder has its name.
+ *  Vessel\2026\Documents\Vessel is the outer one; without a year between them the inner one is
+ *  taken, for a client with the vessel's name */
 export function vesselFolderAbove(path: string, vesselName: string): string | null {
-  for (let dir = normalize(path); dirname(dir) !== dir; dir = dirname(dir))
-    if (isVesselFolderName(basename(dir), vesselName)) return dir
-  return null
+  let found: string | null = null
+  let yearAbove = false
+  for (let dir = normalize(path); dirname(dir) !== dir; dir = dirname(dir)) {
+    if (YEAR_FOLDER_RE.test(basename(dir))) yearAbove = true
+    else if (isVesselFolderName(basename(dir), vesselName) && (!found || yearAbove)) {
+      found = dir
+      yearAbove = false
+    }
+  }
+  return found
 }
 
 export interface FolderUse {
@@ -95,7 +106,7 @@ export async function findVesselFolders(
       else if (below > 1 && !INSIDE_RE.test(name)) next.push([path, below - 1])
     }
     // A vessel's folder: nothing of another vessel is in it
-    return dirs.some((d) => /^(?:19|20)\d\d(?:\s*-\s*\d+)?$/.test(d)) ? [] : next
+    return dirs.some((d) => YEAR_FOLDER_RE.test(d)) ? [] : next
   }
   const walk = async (start: [string, number][]): Promise<void> => {
     let level = start
@@ -123,6 +134,41 @@ export async function findVesselFolders(
   clearTimeout(timer)
   over = true
   return [...found.values()]
+}
+
+/** The folders of many vessels, the share looked through once. `complete` = all of it was seen */
+export async function walkForVessels(
+  names: string[],
+  root: string,
+  ms = 90_000
+): Promise<{ found: Map<string, string[]>; complete: boolean }> {
+  const found = new Map<string, string[]>()
+  const until = Date.now() + ms
+  let level: [string, number][] = [[root, DEPTH + 1]]
+  while (level.length && Date.now() < until) {
+    const next: [string, number][] = []
+    const queue = level
+    await Promise.all(
+      Array.from({ length: AT_ONCE }, async () => {
+        for (let at = queue.shift(); at && Date.now() < until; at = queue.shift()) {
+          const [dir, below] = at
+          const items = await readdir(dir, { withFileTypes: true }).catch(() => [])
+          const dirs = items.filter((e) => e.isDirectory()).map((e) => e.name)
+          // A vessel's folder: nothing of another vessel is in it
+          const inVessel = dirs.some((d) => YEAR_FOLDER_RE.test(d))
+          for (const d of dirs) {
+            const path = join(dir, d)
+            const own = names.filter((n) => isVesselFolderName(d, n))
+            for (const n of own) found.set(n, [...(found.get(n) || []), path])
+            if (!own.length && !inVessel && below > 1 && !INSIDE_RE.test(d))
+              next.push([path, below - 1])
+          }
+        }
+      })
+    )
+    level = next
+  }
+  return { found, complete: Date.now() < until }
 }
 
 /** Clients' folders the vessel's new folder may belong in: those of its relations, most first */

@@ -4,6 +4,7 @@ import type { VesselFolderKind, VesselFolders } from '../../../shared/types'
 import { useAuth } from '../contexts/AuthContext'
 import { useToast } from '../contexts/ToastContext'
 import { ok } from '../utils/ipc'
+import { openAllVesselFolders } from '../utils/vesselFolders'
 import { Modal, Spinner } from './ui'
 
 const ROWS = [
@@ -128,6 +129,20 @@ export default function VesselFoldersModal({
       <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
         A change is for the next files. Files already filed stay where they are.
       </p>
+      {hasPermission('policies:manage') && hasPermission('documents:upload') && (
+        <p style={{ margin: '10px 0 0' }}>
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              onClose()
+              openAllVesselFolders()
+            }}
+          >
+            Set the folders of all vessels in one go
+          </button>
+        </p>
+      )}
     </Modal>
   )
 }

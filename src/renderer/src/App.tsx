@@ -69,6 +69,8 @@ import {
   OPEN_FILING_EVENT,
   UNHANDLED_DROP_EVENT
 } from './components/DocumentFiling'
+import GlobalVesselFolders from './components/GlobalVesselFolders'
+import { openAllVesselFolders } from './utils/vesselFolders'
 import GlobalScan, { OPEN_SCAN_EVENT } from './components/GlobalScan'
 import type { PolicyContext, RecentItem } from '../../shared/types'
 import { useMediaQuery } from './utils/useMediaQuery'
@@ -375,6 +377,8 @@ function App(): React.JSX.Element {
           return void window.dispatchEvent(new Event(OPEN_FILING_EVENT))
         case 'open-scan':
           return void window.dispatchEvent(new Event(OPEN_SCAN_EVENT))
+        case 'vessel-folders':
+          return openAllVesselFolders()
         case 'whats-new':
           return setShowWhatsNew(true)
         case 'release-history':
@@ -2040,6 +2044,8 @@ function App(): React.JSX.Element {
               </PageAccess>
             )}
           </ErrorBoundary>
+          {/* After the page: it also opens in front of a window of the page */}
+          <GlobalVesselFolders />
         </main>
         <UpdateNotification />
         <GlobalSearch
