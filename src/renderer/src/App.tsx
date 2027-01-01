@@ -1492,7 +1492,6 @@ function App(): React.JSX.Element {
             }}
           >
             {(hasPermission('admin:settings') ||
-              hasPermission('fileManager:view') ||
               hasPermission('quotations:settings') ||
               hasPermission('admin:activityLog') ||
               hasPermission('api:review') ||

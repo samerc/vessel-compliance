@@ -40,8 +40,6 @@ export const LEGACY_ERROR_VALUE_CHANNELS: ReadonlySet<string> = new Set([
   'db:updateQuotationCustomWarranty',
   'db:updateQuotationSubjectivity',
   'email:addTemplate',
-  'fileManager:moveFolder',
-  'fileManager:renameFolder',
   'flagState:addPort',
   'hull:addAdditionalCondition',
   'hull:addAgreedValueOption',

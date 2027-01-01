@@ -659,7 +659,7 @@ export const FEATURES: Feature[] = [
     title: 'Settings',
     area: 'Settings',
     kind: 'page',
-    permission: ['admin:settings', 'fileManager:view'],
+    permission: 'admin:settings',
     target: { tab: 'admin' },
     description:
       'Document types, roles, policy types, compliance schedule, report settings and more.',
@@ -725,16 +725,6 @@ export const FEATURES: Feature[] = [
     target: { tab: 'admin', sub: 'reportSettings' },
     description: 'Company name, logo and colors used on PDF reports.',
     keywords: 'logo pdf branding'
-  },
-  {
-    id: 'file-manager',
-    title: 'File manager',
-    area: 'Settings',
-    kind: 'view',
-    permission: 'fileManager:view',
-    target: { tab: 'admin', sub: 'fileManager' },
-    description: 'Browse and manage uploaded files.',
-    keywords: 'files documents folder'
   },
   {
     id: 'set-sanctions-data',

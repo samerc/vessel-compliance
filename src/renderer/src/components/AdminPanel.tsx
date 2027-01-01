@@ -64,7 +64,6 @@ import {
 } from '../services/ReportSettingsService'
 import { useToast } from '../contexts/ToastContext'
 import { useAuth } from '../contexts/AuthContext'
-const FileManager = lazy(() => import('./FileManager'))
 // The Settings hub also hosts the quotation, policy and user settings pages
 const QuotationSettings = lazy(() => import('./QuotationSettings'))
 const PolicySettings = lazy(() => import('./PolicySettings'))
@@ -77,7 +76,6 @@ const HUB_PAGES = new Set([
   'quotationSettings',
   'policySettings',
   'users',
-  'fileManager',
   'activityLog',
   'apiRequests'
 ])
@@ -102,7 +100,7 @@ const SETTINGS_GROUPS: { label: string; ids: string[] }[] = [
   },
   { label: 'Compliance', ids: ['compliance', 'sanctionsData', 'dailyAlerts'] },
   { label: 'Users & access', ids: ['users', 'userGroups', 'userAccess', 'notifGroups'] },
-  { label: 'Files', ids: ['fileManager', 'filePaths', 'fileTypes'] },
+  { label: 'Files', ids: ['filePaths', 'fileTypes'] },
   { label: 'Activity', ids: ['activityLog', 'logRetention', 'apiRequests'] }
 ]
 
@@ -1753,9 +1751,6 @@ export default function AdminPanel({
     ...(hasPermission('api:review')
       ? [{ id: 'apiRequests', label: 'Claude Requests', icon: <Inbox size={16} /> }]
       : []),
-    ...(hasPermission('fileManager:view')
-      ? [{ id: 'fileManager', label: 'File Manager', icon: <FolderOpen size={16} /> }]
-      : []),
     ...(isAdmin
       ? [
           { id: 'userGroups', label: 'User Groups', icon: <Users size={16} />, adminOnly: true },
@@ -2075,17 +2070,6 @@ export default function AdminPanel({
             {effectiveSection === 'users' && <UserManager />}
             {effectiveSection === 'activityLog' && <ActivityLog />}
             {effectiveSection === 'apiRequests' && <ApiRequests />}
-          </Suspense>
-        )}
-        {effectiveSection === 'fileManager' && (
-          <Suspense
-            fallback={
-              <div style={{ padding: '40px', color: 'var(--text-secondary)' }}>
-                Loading File Manager…
-              </div>
-            }
-          >
-            <FileManager />
           </Suspense>
         )}
 

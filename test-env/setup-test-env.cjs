@@ -3,7 +3,7 @@
 // - creates test-env/Al Bahriah/{Quotations,Vessels}
 // - creates a TEST "Register of Quotations.xlsx" (only if missing) that continues from the
 //   highest quotation number in the database, so approvals in tests take numbers there
-// - sets the quotationRegistryPath and file_manager_root settings to these test paths
+// - sets the quotationRegistryPath setting to the test register
 // Refuses to run against anything but a local database.
 const path = require('path')
 const fs = require('fs')
@@ -122,9 +122,7 @@ const HEADERS = [
   await set('quotationRegistryPath', REGISTER)
   // Always: a prod dump must never leave tests pointing at the office's register
   await set('policyRegistryPath', POLICIES)
-  await set('file_manager_root', BASE)
   console.log('quotationRegistryPath ->', REGISTER)
-  console.log('file_manager_root     ->', BASE)
   await c.end()
 })().catch((e) => {
   console.error(e.message)

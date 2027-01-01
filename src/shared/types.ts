@@ -5,15 +5,6 @@ import type { BlueCardVessel } from './blueCards'
 import type { AdviceFile, EndorsementPage } from './endorsementPage'
 import type { SignedEndorsement } from './signedScan'
 import type { EntityDocScope, EntityType } from './entityTypes'
-export interface FileNode {
-  name: string
-  path: string
-  isDirectory: boolean
-  children?: FileNode[]
-  size?: number
-  modified?: string
-}
-
 export interface DocumentType {
   id: string
   name: string
@@ -521,14 +512,6 @@ export const PERMISSION_CATEGORIES = [
     permissions: [
       { key: 'email:view', label: 'View email templates' },
       { key: 'email:manage', label: 'Create / edit / delete email templates' }
-    ]
-  },
-  {
-    key: 'fileManager',
-    label: 'File Manager',
-    permissions: [
-      { key: 'fileManager:view', label: 'View file manager' },
-      { key: 'fileManager:manage', label: 'Move / rename files and folders' }
     ]
   },
   {

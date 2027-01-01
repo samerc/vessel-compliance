@@ -177,7 +177,6 @@ import {
   SavedReport,
   ReportConfig,
   CustomValidationRule,
-  FileNode,
   EntityDocumentType,
   EntityDocument,
   PolicyEndorsement,
@@ -2876,26 +2875,6 @@ export interface Api {
     { data: number[]; fileName: string; pageCount: number } | { error: true; message: string }
   >
 
-  // File Manager
-  fileManagerGetRoot: () => Promise<string | null>
-  fileManagerSetRoot: (rootPath: string) => Promise<void>
-  fileManagerReadDirectory: (dirPath: string) => Promise<FileNode[]>
-  fileManagerReadTree: (dirPath: string, depth?: number) => Promise<FileNode>
-  fileManagerMoveFolder: (
-    sourcePath: string,
-    destParentPath: string
-  ) => Promise<{ oldPath: string; newPath: string; remapped: number }>
-  fileManagerRenameFolder: (
-    folderPath: string,
-    newName: string
-  ) => Promise<{ oldPath: string; newPath: string; remapped: number }>
-  fileManagerCreateFolder: (parentPath: string, name: string) => Promise<string>
-  fileManagerExists: (filePath: string) => Promise<boolean>
-  fileManagerHealthCheck: () => Promise<
-    { table: string; id: string; column: string; path: string; label: string; exists: boolean }[]
-  >
-  fileManagerOpenInExplorer: (filePath: string) => Promise<void>
-  fileManagerOpenFile: (filePath: string) => Promise<void>
 
   // DOCX-to-PDF Conversion
   convertDocxToPdf: (docxPath: string) => Promise<string>

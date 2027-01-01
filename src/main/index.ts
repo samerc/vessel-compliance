@@ -195,7 +195,6 @@ import {
 import type { CustomerTypeChange } from '../shared/brokers'
 import { auth } from './auth'
 import { complianceScheduler } from './services/ComplianceScheduler'
-import { FileManagerService } from './services/FileManagerService'
 import { DailyAlertScheduler } from './services/DailyAlertScheduler'
 import { updateService } from './services/UpdateService'
 import { formatDateForMySQL } from './mysql/utils'
@@ -12902,83 +12901,6 @@ app.whenReady().then(() => {
       throw new Error(`The folder ${folder} was not found: it was moved, renamed or is offline`)
     const err = await shell.openPath(folder)
     if (err) throw new Error(err)
-  })
-
-  // ==================== File Manager ====================
-  // File Manager operations are confined to the configured root folder (local or its
-  // network-mapped form) so the IPC cannot browse / open arbitrary locations on the machine.
-  const assertInFileManagerRoot = async (target: string): Promise<string> => {
-    if (!target || typeof target !== 'string') throw new Error('Invalid path')
-    const root = await db.getSetting('file_manager_root')
-    if (!root) throw new Error('File manager root folder is not configured')
-    const norm = (p: string): string =>
-      resolve(p)
-        .replace(/[\\/]+$/, '')
-        .toLowerCase()
-    const t = norm(target)
-    const roots = [norm(root), norm(resolveFilePath(root))]
-    const inside = roots.some((r) => t === r || t.startsWith(r + sep))
-    if (!inside) throw new Error('Path is outside the file manager root folder')
-    return target
-  }
-
-  safeHandle('fileManager:getRoot', async (event) => {
-    requireSession(event)
-    return db.getSetting('file_manager_root')
-  })
-  safeHandle('fileManager:setRoot', async (event, rootPath: string) => {
-    await requirePermission(event, 'admin:settings')
-    return db.setSetting('file_manager_root', rootPath)
-  })
-  safeHandle('fileManager:readDirectory', async (event, dirPath: string) => {
-    await requirePermission(event, 'fileManager:view', 'fileManager:manage')
-    return FileManagerService.readDirectory(await assertInFileManagerRoot(dirPath))
-  })
-  safeHandle('fileManager:readTree', async (event, dirPath: string, depth?: number) => {
-    await requirePermission(event, 'fileManager:view', 'fileManager:manage')
-    return FileManagerService.readTree(await assertInFileManagerRoot(dirPath), depth)
-  })
-  safeHandle(
-    'fileManager:moveFolder',
-    async (event, sourcePath: string, destParentPath: string) => {
-      await requirePermission(event, 'fileManager:manage')
-      await assertInFileManagerRoot(sourcePath)
-      await assertInFileManagerRoot(destParentPath)
-      const result = FileManagerService.moveItem(sourcePath, destParentPath)
-      const remapped = await db.remapAllFilePaths(result.oldPath, result.newPath)
-      return { ...result, remapped: remapped.remapped }
-    }
-  )
-  safeHandle('fileManager:renameFolder', async (event, folderPath: string, newName: string) => {
-    await requirePermission(event, 'fileManager:manage')
-    await assertInFileManagerRoot(folderPath)
-    if (!newName || /[\\/]/.test(newName) || newName.includes('..')) throw new Error('Invalid name')
-    const result = FileManagerService.renameItem(folderPath, newName)
-    const remapped = await db.remapAllFilePaths(result.oldPath, result.newPath)
-    return { ...result, remapped: remapped.remapped }
-  })
-  safeHandle('fileManager:createFolder', async (event, parentPath: string, name: string) => {
-    await requirePermission(event, 'fileManager:manage')
-    await assertInFileManagerRoot(parentPath)
-    if (!name || /[\\/]/.test(name) || name.includes('..')) throw new Error('Invalid name')
-    return FileManagerService.createFolder(parentPath, name)
-  })
-  safeHandle('fileManager:exists', (event, filePath: string) => {
-    requireSession(event)
-    return FileManagerService.exists(filePath)
-  })
-  safeHandle('fileManager:healthCheck', async (event) => {
-    requireSession(event)
-    const allPaths = await db.getAllStoredFilePaths()
-    return allPaths.map((p) => ({ ...p, exists: FileManagerService.exists(p.path) }))
-  })
-  safeHandle('fileManager:openInExplorer', async (event, filePath: string) => {
-    await requirePermission(event, 'fileManager:view', 'fileManager:manage')
-    shell.showItemInFolder(await assertInFileManagerRoot(filePath))
-  })
-  safeHandle('fileManager:openFile', async (event, filePath: string) => {
-    await requirePermission(event, 'fileManager:view', 'fileManager:manage')
-    return shell.openPath(await assertInFileManagerRoot(filePath))
   })
 
   // Initialize update service with main window
