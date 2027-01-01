@@ -139,6 +139,7 @@ import { addRegistryVessel } from '../utils/addRegistryVessel'
 import ConditionSurveyManager from './ConditionSurveyManager'
 import WarrantyManager from './WarrantyManager'
 import ConfirmationModal from './ConfirmationModal'
+import MovedFiles from './MovedFiles'
 import RemapFilePathsModal from './RemapFilePathsModal'
 import VesselFoldersModal from './VesselFoldersModal'
 import VesselQuotationsView from './VesselQuotationsView'
@@ -2584,6 +2585,16 @@ export default function VesselDetail({
         )}
       </header>
 
+      <MovedFiles
+        kind="vessel"
+        id={vessel.id}
+        name={vessel.name}
+        onChanged={() => {
+          void loadDocuments()
+          void loadDynamicPolicies()
+        }}
+      />
+
       {/* Tabs and their content, with the notes panel beside them */}
       <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -4001,7 +4012,16 @@ export default function VesselDetail({
         />
       )}
 
-      {showFolders && <VesselFoldersModal vessel={vessel} onClose={() => setShowFolders(false)} />}
+      {showFolders && (
+        <VesselFoldersModal
+          vessel={vessel}
+          onMovesChanged={() => {
+            void loadDocuments()
+            void loadDynamicPolicies()
+          }}
+          onClose={() => setShowFolders(false)}
+        />
+      )}
       {showRemapModal && (
         <RemapFilePathsModal
           vesselId={vessel.id}

@@ -1,3 +1,17 @@
+import {
+  applyMovedFiles,
+  checkMovedFiles,
+  ignoreMissing,
+  lookInFolder,
+  movesOf,
+  noteFiles,
+  officeRoot,
+  rememberAll,
+  undoMove,
+  type Corrected
+} from './mysql/movedFiles'
+import type { PathForms } from './movedFiles'
+import type { FileOwner, MovedFilesCheck, MoveSuggestion } from '../shared/movedFiles'
 import { countWithoutClient, policiesWithoutClient, stillOpen } from './mysql/policyClients'
 import type { PolicyClientChange } from '../shared/policyClients'
 import { docTypeApplies, type EntityType } from '../shared/entityTypes'
@@ -4675,7 +4689,128 @@ app.whenReady().then(() => {
     requireSession(event)
     if (!Array.isArray(filePaths)) return []
     const missing = await Promise.all(filePaths.slice(0, 5000).map(fileMissingAsync))
+    const there = filePaths.filter((p, i) => missing[i] === false && typeof p === 'string')
+    // A file just added is among them: its ID is needed should it move
+    void pathForms()
+      .then((forms) => forms && noteFiles(db.pool!, there, forms))
+      .catch((e) => console.error('[MovedFiles] IDs not saved:', errorMessage(e)))
     return missing.map((m) => !m)
+  })
+
+  // ==================== Files moved outside the app (mysql/movedFiles.ts) ====================
+  let usualRoot: string | null | undefined
+  const pathForms = async (): Promise<PathForms | null> => {
+    if (!db.pool) return null
+    if (!filePathLocal && usualRoot === undefined) usualRoot = await officeRoot(db.pool, '')
+    const root = filePathLocal || usualRoot
+    return root
+      ? { root, local: (p) => normalize(resolveFilePath(p)), stored: canonicalizeFilePath }
+      : null
+  }
+  const fileOwner = (o: FileOwner): FileOwner => {
+    if (!o || typeof o.id !== 'string' || !['vessel', 'entity'].includes(o.kind))
+      throw new Error('Nothing to look at')
+    return { kind: o.kind, id: o.id }
+  }
+  /** Told in the history of each vessel, and once in the activity log */
+  const noteMove = (
+    { move, vesselIds }: Corrected,
+    user: { id: string; username: string },
+    undone = false,
+    byItself = false
+  ): void => {
+    const [from, to] = undone ? [move.to, move.from] : [move.from, move.to]
+    const what = move.isDir ? 'Folder' : 'File'
+    for (const id of vesselIds)
+      db.addVesselAuditEntry(
+        id,
+        undone ? `${what} move undone` : `${what} moved`,
+        from,
+        to,
+        byItself ? 'system' : user.username
+      ).catch(() => {})
+    db.logActivity({
+      userId: user.id,
+      username: user.username,
+      action: 'UPDATE',
+      module: 'Documents',
+      details: undone
+        ? `Undid: ${what.toLowerCase()} ${move.from} is now ${move.to} (${move.count} saved paths)`
+        : `${what} ${from} is now ${to}: ${move.count} saved paths corrected${byItself ? ' by the app' : ''}`
+    }).catch(() => {})
+  }
+  const movedChecks = new Map<string, Promise<MovedFilesCheck>>()
+  safeHandle('movedFiles:check', async (event, o: FileOwner, again?: boolean) => {
+    const user = requireSession(event)
+    const owner = fileOwner(o)
+    const forms = await pathForms()
+    if (!forms) return { moved: [], suggestions: [], missing: [] }
+    const key = `${owner.kind}:${owner.id}:${!!again}`
+    const run =
+      movedChecks.get(key) ||
+      checkMovedFiles(db.pool!, owner, forms, user.username, !!again)
+        .then(({ result, corrected }) => {
+          for (const c of corrected) noteMove(c, user, false, true)
+          return result
+        })
+        .finally(() => movedChecks.delete(key))
+    movedChecks.set(key, run)
+    return run
+  })
+  const formsNow = async (): Promise<PathForms> => {
+    const forms = await pathForms()
+    if (!forms)
+      throw new Error('The folder of the office is not known yet: see File Paths in Settings')
+    return forms
+  }
+  safeHandle('movedFiles:lookIn', async (event, o: FileOwner, paths: string[], folder: string) => {
+    await requirePermission(event, 'documents:upload')
+    if (typeof folder !== 'string' || !folder.trim()) throw new Error('Choose a folder')
+    const list = (Array.isArray(paths) ? paths : []).map(String)
+    return lookInFolder(db.pool!, fileOwner(o), list, folder.trim(), await formsNow())
+  })
+  safeHandle('movedFiles:apply', async (event, o: FileOwner, suggestion: MoveSuggestion) => {
+    const user = await requirePermission(event, 'documents:upload')
+    if (!Array.isArray(suggestion?.items) || !suggestion.to) throw new Error('Nothing to change')
+    const forms = await formsNow()
+    const done = await applyMovedFiles(db.pool!, fileOwner(o), suggestion, forms, user.username)
+    if (done) noteMove(done, user)
+    return done?.move || null
+  })
+  safeHandle('movedFiles:dismiss', async (event, o: FileOwner, paths: string[]) => {
+    await requirePermission(event, 'documents:upload')
+    const list = (Array.isArray(paths) ? paths : []).map(String)
+    await ignoreMissing(db.pool!, fileOwner(o), list, await formsNow())
+  })
+  safeHandle('movedFiles:list', async (event, o: FileOwner) => {
+    requireSession(event)
+    return movesOf(db.pool!, fileOwner(o))
+  })
+  safeHandle('movedFiles:restore', async (event, id: string) => {
+    const user = await requirePermission(event, 'documents:upload')
+    const undone = await undoMove(db.pool!, String(id), user.username)
+    if (!undone) throw new Error('Somebody else put it back already')
+    noteMove(undone, user, true)
+  })
+  // Once after the update, by one PC: the IDs of everything in the records, so that what moves
+  // from now on is found. Not while the app starts
+  void dbStartupDone.then(() => {
+    setTimeout(async () => {
+      try {
+        if (!db.pool || (await db.getSetting('file_ids_saved'))) return
+        const forms = await pathForms()
+        const release = forms && (await db.tryNamedLock('vc_file_ids'))
+        if (!forms || !release) return
+        try {
+          if (await rememberAll(db.pool, forms))
+            await db.setSetting('file_ids_saved', new Date().toISOString())
+        } finally {
+          await release()
+        }
+      } catch (e) {
+        console.error('[MovedFiles] first pass:', errorMessage(e))
+      }
+    }, 60_000)
   })
 
   safeHandle('fs:open', async (event, filePath: string) => {

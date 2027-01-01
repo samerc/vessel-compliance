@@ -1066,6 +1066,34 @@ CREATE TABLE IF NOT EXISTS api_requests (
   INDEX idx_api_requests_status (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Folders and files moved outside the app, found again by the ID Windows gives them
+-- (main/movedFiles.ts). lost_at = found nowhere; ignored_at = the user says it is gone
+CREATE TABLE IF NOT EXISTS file_ids (
+  path_hash CHAR(40) PRIMARY KEY,
+  path TEXT NOT NULL,
+  file_id VARCHAR(50) NULL,
+  lost_at DATETIME NULL,
+  ignored_at DATETIME NULL,
+  saved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The saved paths corrected after a move: what each record had before, to put it back
+CREATE TABLE IF NOT EXISTS folder_moves (
+  id VARCHAR(36) PRIMARY KEY,
+  from_path TEXT NOT NULL,
+  to_path TEXT NOT NULL,
+  is_dir BOOLEAN DEFAULT TRUE,
+  how VARCHAR(20) NULL,
+  owners LONGTEXT NULL,
+  changed INT DEFAULT 0,
+  changes LONGTEXT NOT NULL,
+  moved_by VARCHAR(255) NULL,
+  moved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  undone_at DATETIME NULL,
+  undone_by VARCHAR(255) NULL,
+  INDEX idx_folder_moves_at (moved_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS custom_validation_rules (
   id VARCHAR(36) PRIMARY KEY,
   name VARCHAR(255) NOT NULL,

@@ -412,6 +412,32 @@ export interface Api {
   brokersSet: (ids: string[], on: boolean) => Promise<number>
   /** Returns what the changed records held before, to send back for an Undo */
   brokersSetCustomerType: (changes: CustomerTypeChange[]) => Promise<CustomerTypeChange[]>
+  /** Folders and files moved outside the app: what is found by its ID is corrected at once.
+   *  `again` = also what was searched for lately */
+  movedFilesCheck: (
+    owner: import('../shared/movedFiles').FileOwner,
+    again?: boolean
+  ) => Promise<import('../shared/movedFiles').MovedFilesCheck>
+  /** Which of these missing files are in a folder; nothing is changed */
+  movedFilesLookIn: (
+    owner: import('../shared/movedFiles').FileOwner,
+    paths: string[],
+    folder: string
+  ) => Promise<import('../shared/movedFiles').MoveSuggestion>
+  /** null = there was nothing left to change */
+  movedFilesApply: (
+    owner: import('../shared/movedFiles').FileOwner,
+    suggestion: import('../shared/movedFiles').MoveSuggestion
+  ) => Promise<import('../shared/movedFiles').FolderMove | null>
+  /** They are gone: not told about again */
+  movedFilesDismiss: (
+    owner: import('../shared/movedFiles').FileOwner,
+    paths: string[]
+  ) => Promise<void>
+  movedFilesList: (
+    owner: import('../shared/movedFiles').FileOwner
+  ) => Promise<import('../shared/movedFiles').FolderMove[]>
+  movedFilesRestore: (id: string) => Promise<void>
   policyClientsMissing: () => Promise<import('../shared/policyClients').PolicyWithoutClient[]>
   /** The policies that were changed: one that got a client meanwhile is left as it is */
   policyClientsSet: (

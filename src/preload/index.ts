@@ -122,6 +122,13 @@ const api: Api = {
   brokersMistakes: () => ipcRenderer.invoke('brokers:mistakes'),
   brokersSet: (ids, on) => ipcRenderer.invoke('brokers:set', ids, on),
   brokersSetCustomerType: (changes) => ipcRenderer.invoke('brokers:setCustomerType', changes),
+  movedFilesCheck: (owner, again) => ipcRenderer.invoke('movedFiles:check', owner, again),
+  movedFilesLookIn: (owner, paths, folder) =>
+    ipcRenderer.invoke('movedFiles:lookIn', owner, paths, folder),
+  movedFilesApply: (owner, suggestion) => ipcRenderer.invoke('movedFiles:apply', owner, suggestion),
+  movedFilesDismiss: (owner, paths) => ipcRenderer.invoke('movedFiles:dismiss', owner, paths),
+  movedFilesList: (owner) => ipcRenderer.invoke('movedFiles:list', owner),
+  movedFilesRestore: (id) => ipcRenderer.invoke('movedFiles:restore', id),
   policyClientsMissing: () => ipcRenderer.invoke('policyClients:missing'),
   policyClientsSet: (changes) => ipcRenderer.invoke('policyClients:set', changes),
   getEntityHistory: (entityId: string) => ipcRenderer.invoke('entities:getHistory', entityId),

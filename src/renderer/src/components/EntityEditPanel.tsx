@@ -1,5 +1,6 @@
 import { docTypeApplies, type EntityType } from '../../../shared/entityTypes'
 import React, { useState, useEffect, useEffectEvent, useRef } from 'react'
+import MovedFiles from './MovedFiles'
 import {
   Building2,
   User,
@@ -1119,6 +1120,7 @@ export default function EntityEditPanel({
 
   return (
     <div>
+      <MovedFiles kind="entity" id={entity.id} name={entity.name} onChanged={refresh} />
       {/* Core fields — identity/name is shown by the parent header; the Edit trigger lives
           there too. When not editing, this section shows only the contacts (if any). */}
       {(editingCore || entity.email || entity.phone) && (

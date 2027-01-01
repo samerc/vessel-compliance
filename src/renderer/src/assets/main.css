@@ -2240,6 +2240,48 @@ body.density-spacious .glass-card {
   font-size: 0.76rem;
 }
 
+.moved-files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  background: var(--accent-tint);
+  font-size: 0.85rem;
+}
+.moved-files-bar.warn {
+  border-color: var(--warning);
+  background: transparent;
+}
+.moved-files-bar > span {
+  flex: 1;
+  min-width: 200px;
+  overflow-wrap: anywhere;
+}
+.moved-files-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--table-border);
+  font-size: 0.85rem;
+}
+.moved-files-path {
+  overflow-wrap: anywhere;
+}
+.moved-files-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.moved-files-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .inline-combo {
   background: transparent;
   border: 1px solid transparent;
