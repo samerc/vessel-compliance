@@ -4792,17 +4792,16 @@ app.whenReady().then(() => {
     noteMove(undone, user, true)
   })
   // Once after the update, by one PC: the IDs of everything in the records, so that what moves
-  // from now on is found. Not while the app starts
+  // from now on is found. Not while the app starts. Later starts only look at the office folder
   void dbStartupDone.then(() => {
     setTimeout(async () => {
       try {
-        if (!db.pool || (await db.getSetting('file_ids_saved'))) return
+        if (!db.pool) return
         const forms = await pathForms()
         const release = forms && (await db.tryNamedLock('vc_file_ids'))
         if (!forms || !release) return
         try {
-          if (await rememberAll(db.pool, forms))
-            await db.setSetting('file_ids_saved', new Date().toISOString())
+          await rememberAll(db.pool, forms)
         } finally {
           await release()
         }

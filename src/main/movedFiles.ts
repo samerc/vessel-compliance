@@ -63,8 +63,8 @@ const KEEP_MS = 3 * 60_000
 /** The folders seen while searching, by ID. One search of the share at a time, used by the next */
 export class FolderFinder {
   private seen = new Map<string, string>()
-  /** Searched for everywhere, until when not again */
-  private nowhere = new Map<string, number>()
+  /** Searched for and not found, until when not again. `whole` = the share was seen to its end */
+  private nowhere = new Map<string, { until: number; whole: boolean }>()
   private last: Promise<unknown> = Promise.resolve()
 
   /** What was found nowhere is searched for again */
@@ -99,17 +99,19 @@ export class FolderFinder {
       if (path && now?.state === 'there' && now.id === id) found.set(id, path)
     }
     const until = Date.now() + ms
+    const without = (): string[][] => groups.filter((g) => !g.some((id) => found.has(id)))
     const open = (): boolean =>
-      groups.some(
-        (g) =>
-          !g.some((id) => found.has(id)) && g.some((id) => (this.nowhere.get(id) || 0) < Date.now())
-      )
+      without().some((g) => g.some((id) => (this.nowhere.get(id)?.until || 0) < Date.now()))
     for (const dir of near) await this.walk(dir, 3, wanted, found, open, until)
     const searched = open()
-    const complete = searched && (await this.walk(root, SHARE_DEPTH, wanted, found, open, until))
-    if (complete && open())
-      for (const id of wanted) if (!found.has(id)) this.nowhere.set(id, Date.now() + KEEP_MS)
-    return { found, complete: complete || !searched }
+    if (searched) {
+      const whole = await this.walk(root, SHARE_DEPTH, wanted, found, open, until)
+      // A folder closed to this user, or a slow line: not again at each opening
+      const next = { until: Date.now() + (whole ? KEEP_MS : 10 * 60_000), whole }
+      for (const id of without().flat()) this.nowhere.set(id, next)
+    }
+    const complete = without().every((g) => g.every((id) => this.nowhere.get(id)?.whole))
+    return { found, complete }
   }
 
   /** Level by level; true = all of it was seen */
@@ -279,6 +281,8 @@ export async function traceMoves(
   const byPlace = new Map<string, string[]>()
   for (const p of open) {
     if (!left(p) || !FILE_RE.test(p)) continue
+    // Its folder may still turn up
+    if (!complete && at(dirname(p)).state === 'gone') continue
     const dirs = (chains.get(pathKey(p)) || [])
       .slice(0, -1)
       .filter((c) => at(c).state === 'there' && !moves.has(pathKey(c)))

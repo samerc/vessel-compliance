@@ -4,6 +4,7 @@ import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise'
 import {
   chainOf,
   commonFolder,
+  isMost,
   isWithin,
   movedPath,
   pathKey,
@@ -32,6 +33,7 @@ import {
   vesselFolderAbove,
   type FolderUse
 } from '../vesselFolders'
+import { vesselFolderOf } from '../documentsFolder'
 import { folderAnswers } from '../wordPolicies'
 
 // Every saved path of the app, corrected together when a folder moved: a client's folder holds
@@ -48,6 +50,8 @@ interface Source {
   json?: boolean
   /** Corrected with the others, but nobody is told when it is missing */
   quiet?: boolean
+  /** Made with the first file in it: no folder there yet is nothing missing */
+  madeLater?: boolean
   /** Its updated_at is the user's last change: a path is none */
   stamped?: boolean
 }
@@ -59,7 +63,13 @@ const SURVEY_LABEL = `CONCAT('Survey: ', COALESCE(x.file_name, 'file'))`
 
 const SOURCES: Source[] = [
   { table: 'vessels', column: 'policy_folder', label: `'Policy folder'`, vessel: 'x.id' },
-  { table: 'vessels', column: 'documents_folder', label: `'Documents folder'`, vessel: 'x.id' },
+  {
+    table: 'vessels',
+    column: 'documents_folder',
+    label: `'Documents folder'`,
+    vessel: 'x.id',
+    madeLater: true
+  },
   {
     table: 'vessel_documents',
     column: 'file_path',
@@ -250,6 +260,18 @@ export async function officeRoot(pool: Pool, set: string): Promise<string | null
   return root && !/^[a-z]:\\users$/i.test(root) ? root : null
 }
 
+/** The office's disk, as it was when all IDs were saved. Another one at the same path (the PC of
+ *  someone at home, a test folder) has none of the files, and must not say they are gone */
+async function onOfficeDisk(pool: Pool, forms: PathForms): Promise<boolean> {
+  const [[row]] = await pool.query<RowDataPacket[]>(
+    'SELECT setting_value AS id FROM app_settings WHERE setting_key = ?',
+    [ROOT_ID]
+  )
+  if (!row?.id) return false
+  const now = await identity(forms.local(forms.root))
+  return now.state === 'there' && now.id === row.id
+}
+
 const toMove = (r: RowDataPacket): FolderMove => ({
   id: r.id,
   from: r.from_path,
@@ -263,6 +285,7 @@ const MOVE_COLUMNS = `id, from_path, to_path, is_dir, changed, moved_by,
   DATE_FORMAT(moved_at, '%Y-%m-%d %H:%i') AS at`
 
 const LOCK = 'vc_moved_files'
+const ROOT_ID = 'file_ids_root'
 
 export interface Corrected {
   move: FolderMove
@@ -410,7 +433,8 @@ export async function checkMovedFiles(
 ): Promise<{ result: MovedFilesCheck; corrected: Corrected[] }> {
   const corrected: Corrected[] = []
   const away = { result: { away: true, moved: [], suggestions: [], missing: [] }, corrected }
-  const answers = (): Promise<boolean> => folderAnswers(forms.local(forms.root), 8000)
+  const answers = async (): Promise<boolean> =>
+    (await folderAnswers(forms.local(forms.root), 8000)) && onOfficeDisk(pool, forms)
   if (!(await answers())) return away
   const undone = new Set<string>()
   const [back] = await pool.query<RowDataPacket[]>(
@@ -474,6 +498,11 @@ export async function checkMovedFiles(
       )
     : [[]]
   for (const r of told) label.delete(pathKey(r.path))
+  for (const p of saved.filter((s) => s.source.madeLater).flatMap((s) => s.paths)) {
+    const vessel = vesselFolderOf(forms.stored(p))
+    if (vessel && (await identity(forms.local(vessel))).state === 'there')
+      label.delete(storedKey(p, forms))
+  }
   const open = gone.filter((p) => label.has(pathKey(p)))
 
   const labelled = (m: MovedPath): MovedPath & { label: string } => ({
@@ -603,6 +632,8 @@ async function searchByName(
   return list
 }
 
+const NOT_THE_OFFICE = 'The office files cannot be seen from this PC'
+
 /** A folder the user chose: which of the missing files are in it */
 export async function lookInFolder(
   pool: Pool,
@@ -612,6 +643,7 @@ export async function lookInFolder(
   forms: PathForms
 ): Promise<MoveSuggestion> {
   const to = forms.stored(folder)
+  if (!(await onOfficeDisk(pool, forms))) throw new Error(NOT_THE_OFFICE)
   if (!isWithin(to, forms.root))
     throw new Error(`Choose a folder in ${forms.root}: the others cannot open files elsewhere`)
   const mine = new Map<string, string>()
@@ -652,6 +684,7 @@ export async function applyMovedFiles(
   forms: PathForms,
   by: string
 ): Promise<Corrected | null> {
+  if (!(await onOfficeDisk(pool, forms))) throw new Error(NOT_THE_OFFICE)
   const mine = new Set(
     (await pathsOf(pool, owner, forms)).flatMap((s) => s.paths.map((p) => storedKey(p, forms)))
   )
@@ -718,6 +751,7 @@ export async function movesOf(pool: Pool, owner: FileOwner): Promise<FolderMove[
 export async function undoMove(pool: Pool, id: string, by: string): Promise<Corrected | null> {
   const conn = await pool.getConnection()
   try {
+    await conn.query('SELECT GET_LOCK(?, 30)', [LOCK])
     await conn.beginTransaction()
     const [[row]] = await conn.query<RowDataPacket[]>(
       `SELECT ${MOVE_COLUMNS}, changes, owners FROM folder_moves
@@ -759,6 +793,7 @@ export async function undoMove(pool: Pool, id: string, by: string): Promise<Corr
     await conn.rollback().catch(() => {})
     throw err
   } finally {
+    await conn.query('SELECT RELEASE_LOCK(?)', [LOCK]).catch(() => {})
     conn.release()
   }
 }
@@ -769,7 +804,7 @@ export async function noteFiles(pool: Pool, paths: string[], forms: PathForms): 
   const fresh = paths.filter(
     (p) => isAbsolute(p) && !noted.has(pathKey(p)) && isWithin(forms.stored(p), forms.root)
   )
-  if (!fresh.length) return
+  if (!fresh.length || !(await onOfficeDisk(pool, forms))) return
   const all = new Map(
     fresh.flatMap((p) => chainOf(forms.stored(p), forms.root)).map((p) => [pathKey(p), p])
   )
@@ -787,25 +822,31 @@ export async function noteFiles(pool: Pool, paths: string[], forms: PathForms): 
   for (const p of fresh) noted.add(pathKey(p))
 }
 
-/** Once, after the update: the IDs of all files and folders in the records. false = not all of
- *  them could be seen */
+/** Once, after the update, and again if the office gets another disk: the IDs of all files and
+ *  folders in the records. Nothing is saved from a PC where most of the files are not */
 export async function rememberAll(pool: Pool, forms: PathForms): Promise<boolean> {
   if (!(await folderAnswers(forms.local(forms.root), 8000))) return false
+  if (await onOfficeDisk(pool, forms)) return true
   const all = new Map<string, string>()
+  const saved = new Set<string>()
   for (const s of await savedPaths(pool, null, forms))
-    for (const p of s.paths)
+    for (const p of s.paths) {
+      saved.add(storedKey(p, forms))
       for (const c of chainOf(forms.stored(p), forms.root)) all.set(pathKey(c), c)
+    }
   const there: { path: string; id: string }[] = []
   await inTurns(all.values(), async (path) => {
     const n = await identity(forms.local(path))
     if (n.state === 'there' && n.id) there.push({ path, id: n.id })
   })
-  const known = await savedIds(pool, [...all.keys()])
-  // Opened vessels saved theirs already: a difference is theirs to look into
-  await rememberIds(
-    pool,
-    there.filter((t) => !known.has(pathKey(t.path))),
-    known
+  const seen = there.filter((t) => saved.has(pathKey(t.path))).length
+  const root = await identity(forms.local(forms.root))
+  if (root.state !== 'there' || !root.id || !isMost(seen, saved.size)) return false
+  await rememberIds(pool, there)
+  await pool.query(
+    `INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+    [ROOT_ID, root.id]
   )
-  return folderAnswers(forms.local(forms.root), 8000)
+  return true
 }

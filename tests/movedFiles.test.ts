@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -169,6 +170,29 @@ test('a copy is another folder: not corrected by itself, but its files are found
       [o.at('Client/Else/b/reg.pdf')]
     )
   } finally {
+    o.end()
+  }
+})
+
+test('a folder closed to the user: nothing is taken as lost, and a pause before the next search', async () => {
+  const o = office([...FILES, 'Closed/x.pdf'])
+  const outside = mkdtempSync(join(tmpdir(), 'vc-outside-'))
+  const finder = new FolderFinder()
+  const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`
+  const look = (): Promise<Traced> => traceMoves(FILES.map(o.at), o.forms, o.saved, finder)
+  try {
+    await o.save()
+    execFileSync('icacls', [o.at('Closed'), '/deny', `${user}:(RD)`])
+    renameSync(o.at('Client/ABC'), join(outside, 'ABC'))
+    assert.deepEqual((await look()).lost, [])
+    renameSync(join(outside, 'ABC'), o.at('Back'))
+    const paused = await look()
+    assert.deepEqual([paused.moves, paused.lost], [[], []])
+    finder.forget()
+    assert.deepEqual(short(o, await look()), [win('Client/ABC>Back')])
+  } finally {
+    execFileSync('icacls', [o.at('Closed'), '/remove:d', user])
+    rmSync(outside, { recursive: true, force: true })
     o.end()
   }
 })

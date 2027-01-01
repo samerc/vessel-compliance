@@ -47,6 +47,9 @@ export interface MovedFilesCheck {
   missing: MissingFiles[]
 }
 
+/** Enough of the saved files seen to know it is the office's disk (some were lost over the years) */
+export const isMost = (seen: number, all: number): boolean => all > 0 && seen >= all * 0.6
+
 /** One form for a path, to compare it: Windows does not tell A from a, nor / from \ */
 export const pathKey = (p: string): string =>
   p
