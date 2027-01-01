@@ -23,6 +23,8 @@ Block-scoped `const [arCols]` repeated across multiple migration blocks causes T
 
 ### New columns must be nullable or have a DEFAULT
 If a `NOT NULL` column is added and an older client version inserts without it, the insert fails.
+`schema.sql` is cut into statements at every `;`: none in its comments, or the whole migration fails (only a line in the log).
+
 All schema migrations in this project add columns as `NULL` or with a `DEFAULT` — maintain this invariant.
 
 ### Schema migrations are additive and safe across versions

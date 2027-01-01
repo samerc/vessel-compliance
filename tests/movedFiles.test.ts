@@ -90,6 +90,22 @@ test('a folder renamed or moved is found by its ID', async () => {
   }
 })
 
+test('a folder moved right after a search that found nothing', async () => {
+  const o = office([...FILES, 'Other/X/2026/x.pdf'])
+  const finder = new FolderFinder()
+  const look = (): Promise<Traced> =>
+    traceMoves([...FILES, 'Other/X/2026/x.pdf'].map(o.at), o.forms, o.saved, finder)
+  try {
+    await o.save()
+    rmSync(o.at('Other/X'), { recursive: true })
+    assert.ok((await look()).lost.includes(pathKey(o.at('Other/X'))))
+    renameSync(o.at('Client'), o.at('Client Ltd'))
+    assert.deepEqual(short(o, await look()), ['Client>Client Ltd'])
+  } finally {
+    o.end()
+  }
+})
+
 test('the client above it renamed: one move for all in it', async () => {
   const o = office([...FILES, 'Client/Fleet/Z/2026/z.pdf'])
   try {

@@ -63,60 +63,69 @@ const KEEP_MS = 3 * 60_000
 /** The folders seen while searching, by ID. One search of the share at a time, used by the next */
 export class FolderFinder {
   private seen = new Map<string, string>()
-  private wholeAt = 0
+  /** Searched for everywhere, until when not again */
+  private nowhere = new Map<string, number>()
   private last: Promise<unknown> = Promise.resolve()
 
-  /** `complete` = all of the share was seen, so what is not found is not there */
+  /** What was found nowhere is searched for again */
+  forget(): void {
+    this.nowhere.clear()
+  }
+
+  /** `groups` = the IDs of the folders above one path: one of them is enough.
+   *  `complete` = all of the share was seen, so what is not found is not there */
   async find(
-    wanted: Set<string>,
+    groups: string[][],
     near: string[],
     root: string,
     ms = 45_000
   ): Promise<{ found: Map<string, string>; complete: boolean }> {
-    const run = this.last.then(() => this.search(wanted, near, root, ms))
+    const run = this.last.then(() => this.search(groups, near, root, ms))
     this.last = run.catch(() => {})
     return run
   }
 
   private async search(
-    wanted: Set<string>,
+    groups: string[][],
     near: string[],
     root: string,
     ms: number
   ): Promise<{ found: Map<string, string>; complete: boolean }> {
     const found = new Map<string, string>()
-    const open = new Set(wanted)
+    const wanted = new Set(groups.flat())
     for (const id of wanted) {
       const path = this.seen.get(id)
       const now = path ? await identity(path) : null
-      if (path && now?.state === 'there' && now.id === id) {
-        found.set(id, path)
-        open.delete(id)
-      }
+      if (path && now?.state === 'there' && now.id === id) found.set(id, path)
     }
-    if (!open.size) return { found, complete: true }
-    if (Date.now() - this.wholeAt < KEEP_MS) return { found, complete: true }
     const until = Date.now() + ms
-    for (const dir of near) await this.walk(dir, 3, open, found, until)
-    const complete = open.size ? await this.walk(root, SHARE_DEPTH, open, found, until) : true
-    if (open.size && complete) this.wholeAt = Date.now()
-    return { found, complete }
+    const open = (): boolean =>
+      groups.some(
+        (g) =>
+          !g.some((id) => found.has(id)) && g.some((id) => (this.nowhere.get(id) || 0) < Date.now())
+      )
+    for (const dir of near) await this.walk(dir, 3, wanted, found, open, until)
+    const searched = open()
+    const complete = searched && (await this.walk(root, SHARE_DEPTH, wanted, found, open, until))
+    if (complete && open())
+      for (const id of wanted) if (!found.has(id)) this.nowhere.set(id, Date.now() + KEEP_MS)
+    return { found, complete: complete || !searched }
   }
 
   /** Level by level; true = all of it was seen */
   private async walk(
     start: string,
     depth: number,
-    open: Set<string>,
+    wanted: Set<string>,
     found: Map<string, string>,
+    open: () => boolean,
     until: number
   ): Promise<boolean> {
     let level = [start]
     let whole = true
-    for (let d = 0; d < depth && level.length && open.size; d++) {
+    for (let d = 0; d < depth && level.length && open(); d++) {
       const next: string[] = []
       await inTurns(level, async (dir) => {
-        if (!open.size) return
         if (Date.now() > until) {
           whole = false
           return
@@ -136,7 +145,7 @@ export class FolderFinder {
           const now = await identity(path)
           if (now.state !== 'there' || !now.id) continue
           this.seen.set(now.id, path)
-          if (open.delete(now.id)) found.set(now.id, path)
+          if (wanted.has(now.id)) found.set(now.id, path)
           next.push(path)
         }
       })
@@ -211,27 +220,30 @@ export async function traceMoves(
   // The folders above them, all in one search
   const wanted = new Map<string, string>()
   const near = new Map<string, string>()
+  const groups: string[][] = []
   for (const p of gone) {
+    const group: string[] = []
     for (const c of chains.get(pathKey(p)) || []) {
       const id = left(c)
       const wasDir = pathKey(c) !== pathKey(p) || !FILE_RE.test(p)
       if (!id || !wasDir) continue
       wanted.set(pathKey(c), id)
+      group.push(id)
       let up = dirname(c)
       while (at(up).state === 'gone' && isWithin(up, forms.root)) up = dirname(up)
       if (pathKey(up) !== pathKey(forms.root)) near.set(pathKey(up), forms.local(up))
     }
+    if (group.length) groups.push(group)
   }
   let found = new Map<string, string>()
   if (wanted.size) {
-    const r = await finder.find(
-      new Set(wanted.values()),
-      [...near.values()],
-      forms.local(forms.root)
-    )
+    const r = await finder.find(groups, [...near.values()], forms.local(forms.root))
     found = r.found
     complete = r.complete
-    for (const [key, id] of wanted) if (complete && !found.has(id)) lost.push(key)
+    if (complete)
+      for (const g of groups)
+        if (!g.some((id) => found.has(id)))
+          for (const [key, id] of wanted) if (g.includes(id)) lost.push(key)
   }
   const proven = new Map<string, boolean>()
   for (const p of gone) {

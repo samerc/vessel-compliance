@@ -1067,7 +1067,7 @@ CREATE TABLE IF NOT EXISTS api_requests (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Folders and files moved outside the app, found again by the ID Windows gives them
--- (main/movedFiles.ts). lost_at = found nowhere; ignored_at = the user says it is gone
+-- (main/movedFiles.ts). lost_at = found nowhere, ignored_at = the user says it is gone
 CREATE TABLE IF NOT EXISTS file_ids (
   path_hash CHAR(40) PRIMARY KEY,
   path TEXT NOT NULL,

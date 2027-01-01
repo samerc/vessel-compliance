@@ -138,7 +138,7 @@ export default function MovedFiles({
   )
 
   return (
-    <div className="moved-files">
+    <div className={kind === 'entity' ? 'moved-files in-panel' : 'moved-files'}>
       {news.map((m) => (
         <div key={m.id} className="moved-files-bar">
           <FolderInput size={16} aria-hidden />
@@ -156,7 +156,7 @@ export default function MovedFiles({
             </button>
           )}
           <button
-            className="btn-icon"
+            className="btn-ghost btn-icon"
             aria-label="Close this message"
             onClick={() => setMoved({ id, list: news.filter((x) => x.id !== m.id) })}
           >
@@ -202,7 +202,7 @@ export default function MovedFiles({
             </>
           }
         >
-          <p className="muted" style={{ marginTop: 0 }}>
+          <p className="muted" style={{ margin: '0 0 12px' }}>
             They were moved, renamed or deleted outside the app. Only the app&apos;s records change
             here, never the files.
           </p>

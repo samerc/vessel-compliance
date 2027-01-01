@@ -2240,6 +2240,9 @@ body.density-spacious .glass-card {
   font-size: 0.76rem;
 }
 
+.moved-files.in-panel {
+  padding: 12px 20px 0;
+}
 .moved-files-bar {
   display: flex;
   flex-wrap: wrap;

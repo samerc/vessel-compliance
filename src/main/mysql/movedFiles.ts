@@ -262,6 +262,8 @@ const toMove = (r: RowDataPacket): FolderMove => ({
 const MOVE_COLUMNS = `id, from_path, to_path, is_dir, changed, moved_by,
   DATE_FORMAT(moved_at, '%Y-%m-%d %H:%i') AS at`
 
+const LOCK = 'vc_moved_files'
+
 export interface Corrected {
   move: FolderMove
   vesselIds: string[]
@@ -278,6 +280,9 @@ async function correct(
 ): Promise<Corrected | null> {
   const conn = await pool.getConnection()
   try {
+    // Two vessels of a client opened together: the second finds its paths corrected already
+    const [[lock]] = await conn.query<RowDataPacket[]>('SELECT GET_LOCK(?, 30) AS got', [LOCK])
+    if (Number(lock.got) !== 1) throw new Error('Another user is correcting folders: try again')
     await conn.beginTransaction()
     const all = await savedPaths(conn, null, forms)
     const to = places(all)
@@ -328,11 +333,14 @@ async function correct(
       [id]
     )
     await conn.commit()
+    // The files of the other vessels too, should the folder move again before they are opened
+    void noteFiles(pool, [...to.values()], forms).catch(() => {})
     return { move: toMove(row), vesselIds: [...vessels], entityIds: [...entities] }
   } catch (err) {
     await conn.rollback().catch(() => {})
     throw err
   } finally {
+    await conn.query('SELECT RELEASE_LOCK(?)', [LOCK]).catch(() => {})
     conn.release()
   }
 }
@@ -410,6 +418,7 @@ export async function checkMovedFiles(
   )
   for (const r of back) undone.add(`${pathKey(r.from_path)}|${pathKey(r.to_path)}`)
 
+  if (again) finder.forget()
   let saved: Saved[] = []
   let gone: string[] = []
   const refused = new Map<string, MovedPath>()
@@ -719,15 +728,18 @@ export async function undoMove(pool: Pool, id: string, by: string): Promise<Corr
       await conn.rollback()
       return null
     }
+    let back = 0
     for (const c of JSON.parse(row.changes)) {
       const s = SOURCES.find((x) => x.table === c.table && x.column === c.column)
       if (!s) continue
-      await conn.query(
+      const [r] = await conn.query(
         `UPDATE ${s.table} SET ${s.column} = ?${s.stamped ? ', updated_at = updated_at' : ''}
           WHERE id = ? AND BINARY ${s.column} = ?`,
         [c.from, c.id, c.to]
       )
+      back += (r as { affectedRows: number }).affectedRows
     }
+    if (!back) throw new Error('It was moved again since: undo the last move first')
     await conn.query('UPDATE folder_moves SET undone_at = NOW(), undone_by = ? WHERE id = ?', [
       by,
       id

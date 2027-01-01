@@ -65,6 +65,10 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         tag: 'New',
+        text: 'Folders renamed or moved in Windows are found again: open the vessel or company and the app corrects its files by itself. What it cannot find is shown there, with a button to choose the folder.'
+      },
+      {
+        tag: 'New',
         text: 'Policies, debit and credit advices can be prepared in the app in our Word format. This is not in use yet: go on in Word until you are told.'
       }
     ]
